@@ -659,6 +659,51 @@ export const STEPS = {
   async expectDiaryTriggerUsed(run, _ctx, { timeoutMs = 60000 } = {}) {
     await run.poll(async () => (await run.operator('GET', '/memory/consolidation')).diary.liveDay === null, timeoutMs, 'a diary trigger is still open');
   },
+  /** Staging only (operator POST /memory/reflection/trigger, under the same switch as the diary trigger): the
+   * running Beijing day is reflected on now. When the last reflection was committed is noted for `expectReflection`. */
+  async triggerReflection(run, ctx) {
+    ctx.reflectionAt = (await run.operator('GET', '/memory/consolidation')).reflection.lastAt;
+    await run.operator('POST', '/memory/reflection/trigger', {});
+  },
+  /** The reflection asked for by `triggerReflection` was committed (operator GET /memory/consolidation): its counts
+   * (`added`, `refreshed`, `dropped`), what became of the self document (`doc`: 'written', a refusal code or null)
+   * and the refusals by code (`rejected`, the whole object) are as given; what is not given is not checked. */
+  async expectReflection(run, ctx, { added, refreshed, dropped, doc, rejected, timeoutMs = 90000 }) {
+    if (!Object.hasOwn(ctx, 'reflectionAt')) fail('expectReflection: no triggerReflection before it in this scenario');
+    const state = await run.poll(async () => { const { reflection } = await run.operator('GET', '/memory/consolidation'); return reflection.liveDay === null && reflection.lastAt !== ctx.reflectionAt && reflection.last ? reflection : null; }, timeoutMs, 'no reflection was committed after the trigger');
+    delete ctx.reflectionAt;
+    for (const [key, wanted] of Object.entries({ added, refreshed, dropped, doc })) if (wanted !== undefined && state.last[key] !== wanted) fail(`the reflection's ${key} is ${JSON.stringify(state.last[key])}, expected ${JSON.stringify(wanted)}`);
+    const sorted = value => JSON.stringify(Object.entries(value ?? {}).sort());
+    if (rejected !== undefined && sorted(state.last.rejected) !== sorted(rejected)) fail(`the reflection refused ${JSON.stringify(state.last.rejected)}, expected ${JSON.stringify(rejected)}`);
+  },
+  /** Her own items (operator GET /memory, the ones owned by nobody but her) whose text contains `contains`: exactly
+   * `count` (default 1), each of `kind` when given, private, marked as hers and as written by the reflection, with the
+   * persona card it was written under; the listing of none carries an account number or a person label in its text. */
+  async expectSelfItem(run, _ctx, { contains, kind, count = 1 }) {
+    const found = (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.personIsSelf === true && typeof item.text === 'string' && item.text.includes(contains));
+    if (found.length !== count) fail(`${found.length} of her own items contain ${JSON.stringify(contains)}, expected ${count}`);
+    for (const item of found) {
+      if (kind !== undefined && item.kind !== kind) fail(`her own item containing ${JSON.stringify(contains)} is a ${item.kind}, expected a ${kind}`);
+      if (item.visibility !== 'private' || item.personIsOwner || item.source?.machine !== 'reflection' || typeof item.cardId !== 'string' || !item.cardId) fail(`her own item containing ${JSON.stringify(contains)} is not a private item of hers written by the reflection under a persona card`);
+      if (/\b[pm]-[0-9a-f]{6}\b/.test(item.text) || Object.values(run.data.people).some(person => JSON.stringify(item).includes(person.qq))) fail(`her own item containing ${JSON.stringify(contains)} names somebody`);
+    }
+  },
+  /** The reflection requests the model was sent during this scenario (the fake model logs their whole input):
+   * at least one (or exactly `count`) contains `contains`; each of those contains none of `absent`, no account
+   * number, no person or member label, and says what the reflection is for. */
+  async expectReflectionInput(run, ctx, { contains, absent, count }) {
+    const requests = run.modelLog(ctx).filter(entry => entry.reflection === true);
+    if (!requests.every(entry => typeof entry.maintenance === 'string' && entry.stream === false)) fail('the model request log lacks the reflection input');
+    const selected = requests.filter(entry => entry.maintenance.includes(contains));
+    if (count === undefined ? !selected.length : selected.length !== count) fail(`${selected.length} reflection request(s) contain ${JSON.stringify(contains)}, expected ${count ?? 'at least 1'}`);
+    for (const entry of selected) {
+      for (const text of list(absent ?? [])) if (entry.maintenance.includes(text)) fail(`a reflection request containing ${JSON.stringify(contains)} also contains ${JSON.stringify(text)}`);
+      const leaked = Object.values(run.data.people).find(person => entry.maintenance.includes(person.qq));
+      if (leaked) fail(`a reflection request contains the account number ${leaked.qq}`);
+      if (/\b[pm]-[0-9a-f]{6}\b/.test(entry.maintenance)) fail('a reflection request names a person by label');
+      if (!entry.system.startsWith('这是你自己的整理时间。')) fail('a reflection request does not say what the reflection is for');
+    }
+  },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
    * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
   async expectDiary(run, _ctx, { contains, timeoutMs = 90000 }) {

@@ -53,6 +53,13 @@ export function consolidationRows(body, userText) {
   if (body?.stream === true) return null;
   try { const rows = JSON.parse(userText)?.messages; return Array.isArray(rows) && rows.every(row => Array.isArray(row) && row.length === 4 && row.every(cell => typeof cell === 'string')) ? rows : null; } catch { return null; }
 }
+/** The material rows of a reflection request of the memory worker (her diaries, moods, notes, what she read and her
+ * own items, each with a `ref`), or null for any other request. */
+export function reflectionRows(body, userText) {
+  if (body?.stream === true) return null;
+  const lists = ['diaries', 'moods', 'essays', 'seen', 'items'];
+  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && lists.every(key => Array.isArray(input[key])) ? lists.flatMap(key => input[key]).filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
+}
 /** The material rows of a diary request (its digests and notes, each with a `ref`), or null for any other request. */
 export function diaryRows(body, userText) {
   if (body?.stream === true) return null;
@@ -97,6 +104,22 @@ export function planReply(body, rules = []) {
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
     return { kind: 'text', consolidation: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify({ summary: scripted.summary, feeling: scripted.feeling ?? '', facts }) };
   }
+  // A reflection request is answered by the first rule that has `reflection` and whose `match` occurs in one of its
+  // rows: { match, reflection: { add?, refresh?, drop?, doc?, docFrom? } }, the answer as Authority takes it, where a
+  // ref written "@text" stands for the ref of the first row containing that text. Without such a rule the answer
+  // is `{}` (nothing kept). Logged with `reflection: true` and its user message as `maintenance`.
+  const reflected = reflectionRows(body, userText);
+  if (reflected) {
+    const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
+    const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.reflection && reflected.some(row => holds(row, item.match)))?.reflection ?? {};
+    const ref = value => typeof value === 'string' && value.startsWith('@') ? reflected.find(row => holds(row, value.slice(1)))?.ref ?? 'x999' : value, refs = list => Array.isArray(list) ? list.map(ref) : list;
+    const answer = {
+      ...(scripted.add ? { add: scripted.add.map(entry => ({ ...entry, from: refs(entry.from) })) } : {}), ...(scripted.refresh ? { refresh: scripted.refresh.map(entry => ({ ref: ref(entry.ref), from: refs(entry.from) })) } : {}),
+      ...(scripted.drop ? { drop: refs(scripted.drop) } : {}), ...(scripted.doc ? { doc: scripted.doc, docFrom: refs(scripted.docFrom) } : {}),
+    };
+    const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
+    return { kind: 'text', reflection: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
+  }
   const openMaterial = openDiaryRows(body, userText), material = openMaterial ?? diaryRows(body, userText);
   if (material) {
     const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
@@ -106,7 +129,7 @@ export function planReply(body, rules = []) {
     const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, usedIds: material.filter(row => !scripted || holds(row, scripted.match)).map(row => row.ref) };
     return { kind: 'text', ...(openMaterial ? { openDiary: true } : { diary: true }), maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }
-  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && userText.includes(item.match)) ?? {};
+  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && userText.includes(item.match)) ?? {};
   const usage = { ...DEFAULT_USAGE, ...rule.usage };
   usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   const users = messages.filter(message => message?.role === 'user');

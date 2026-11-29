@@ -171,6 +171,8 @@ test('the worker\'s entry point runs neither old diary task: no automatic privat
   const source = fs.readFileSync(new URL('./main.mjs', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '');
   for (const gone of ['MemoryMaintenance', 'maintenance.js', 'maintenanceBatch', 'writeDiary', "'public'"]) assert.ok(!source.includes(gone), gone);
   assert.ok(source.includes('consolidation.runOnce()') && source.includes('diary.runOnce()'));
+  // One tick: consolidation, then the diary, then her reflection, one after the other.
+  assert.match(source, /await consolidation\.runOnce\(\); await diary\.runOnce\(\); await reflection\.runOnce\(\);/);
 });
 
 test('memory work thinks: an answer cut at the cap is retried, never counted invalid, never moves the cursor; the reasoning is stored nowhere', async t => {

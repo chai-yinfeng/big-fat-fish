@@ -294,6 +294,32 @@ class ConsolidationResetTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
             db.close()
 
+    def test_her_reflection_restarts_and_her_own_items_of_earlier_replays_are_removed(self):
+        import json
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / 'authority.sqlite'
+            db = sqlite3.connect(str(database))
+            db.executescript('''CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                CREATE TABLE streams(capability_id TEXT,stream_id TEXT,person_id TEXT,audience TEXT,entity_id TEXT);
+                CREATE TABLE observations(id TEXT PRIMARY KEY,capability_id TEXT,stream_id TEXT);
+                CREATE TABLE maintenance_tasks(id TEXT PRIMARY KEY,mode TEXT);
+                CREATE TABLE memory_items(id TEXT PRIMARY KEY,person_id TEXT,kind TEXT);
+                CREATE TABLE memory_tokens(token TEXT,memory_id TEXT);''')
+            db.executemany('INSERT INTO maintenance_tasks VALUES(?,?)', [('t1', 'reflection'), ('t2', 'private')])
+            db.executemany('INSERT INTO memory_items VALUES(?,?,?)', [('w1', 'person:self', 'wonder'), ('d1', 'person:self', 'selfdoc'), ('l1', None, 'learning'), ('f1', 'p1', None), ('n1', 'p1', 'outer')])
+            db.executemany('INSERT INTO memory_tokens VALUES(?,?)', [('mock', 'w1'), ('mock', 'f1')])
+            state = {'e': {'since': 5, 'day': '2026-11-28', 'calls': 3, 'reflection': {'lastDay': '2026-11-28', 'lastAt': 9, 'issued': 't1', 'last': {'added': 2}}, 'streams': {}}}
+            db.execute("INSERT INTO metadata VALUES('consolidation',?)", (json.dumps(state),))
+            db.commit()
+            sa.reset_consolidation(database)
+            after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
+            self.assertNotIn('reflection', after['e'])
+            self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
+            self.assertEqual(db.execute('SELECT id FROM memory_items ORDER BY id').fetchall(), [('f1',), ('l1',), ('n1',)])
+            self.assertEqual(db.execute('SELECT memory_id FROM memory_tokens').fetchall(), [('f1',)])
+            db.close()
+
     def test_a_group_conversation_restarts_like_a_private_one_so_a_second_replay_of_the_day_gets_its_batches(self):
         import json
         import sqlite3

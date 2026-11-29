@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
-import { consolidationRows, diaryRows, openDiaryRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE } from './fake-model.mjs';
+import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
@@ -251,4 +251,22 @@ test('scripted model: an open diary request (one person\'s digests, no notes) is
   assert.deepEqual([openDiaryRows(secret, secret.messages[1].content), diaryRows(body, body.messages[1].content), planReply(secret, scripted).diary, planReply(secret, scripted).openDiary], [null, null, true, undefined]);
   for (const content of ['Reply OK.', JSON.stringify({ persona: '', sources: [] }), JSON.stringify({ messages: [['o1', '对方', '21:03', 'x']] }), JSON.stringify({ day: '2026-11-18', digests: [] })]) assert.equal(openDiaryRows({ stream: false }, content), null, content);
   assert.equal(openDiaryRows({ stream: true }, body.messages[1].content), null);
+});
+
+test('scripted model: a reflection request is answered by a `reflection` rule, "@text" standing for the ref of the row that holds the text; without a rule nothing is kept', async () => {
+  const { reflectionMessages, parseReflection } = await import('../../capabilities/memory/reflection.js');
+  const task = { taskId: 't', day: '2026-11-28', persona: 'MOCK 人设', diaries: [{ ref: 'r1', day: '2026-11-27', text: 'MOCK-旧日记' }, { ref: 'r2', day: '2026-11-28', text: 'MOCK-日记甲' }], moods: [{ ref: 'm1', time: '11-28 19:00', text: 'MOCK-心情' }], essays: [], seen: [],
+    items: [{ ref: 'i1', kind: 'wonder', text: 'MOCK-好奇', source: 'diary', ageDays: 1, refreshed: 0 }], doc: { text: '', locked: false } };
+  const body = { stream: false, messages: reflectionMessages(task) };
+  assert.deepEqual(reflectionRows(body, body.messages[1].content).map(row => row.ref), ['r1', 'r2', 'm1', 'i1']);
+  assert.equal(reflectionRows({ stream: true, messages: body.messages }, body.messages[1].content), null);
+  assert.equal(diaryRows(body, body.messages[1].content), null);
+  const rules = [{ match: 'MOCK-日记甲', reply: 'MOCK-聊天回复' }, { match: 'MOCK-别的', reflection: { drop: ['i1'] } },
+    { match: 'MOCK-日记甲', reflection: { add: [{ kind: 'wonder', text: 'MOCK-新的', source: 'chat', from: ['@MOCK-日记甲', 'm1'] }], refresh: [{ ref: '@MOCK-好奇', from: ['@MOCK-日记甲'] }], drop: ['@MOCK-没有这行'], doc: { text: 'MOCK-文档' }, docFrom: ['@MOCK-好奇'] } }];
+  const plan = planReply(body, rules);
+  assert.deepEqual([plan.reflection, plan.diary, plan.userText, plan.stream, plan.maintenance], [true, undefined, '', false, body.messages[1].content]);
+  assert.deepEqual(parseReflection(plan.text), { add: [{ kind: 'wonder', text: 'MOCK-新的', source: 'chat', from: ['r2', 'm1'] }], refresh: [{ ref: 'i1', from: ['r2'] }], drop: ['x999'], doc: { text: 'MOCK-文档' }, docFrom: ['i1'] });
+  assert.deepEqual(parseReflection(planReply(body, [{ match: 'MOCK-日记甲', reply: 'MOCK-聊天回复' }]).text), {});
+  // A rule with `reflection` answers no chat.
+  assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-日记甲' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });

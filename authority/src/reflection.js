@@ -304,6 +304,8 @@ export class ReflectionDomain extends InitiationDomain {
       close(); delete own.deferredAt;
       this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(input.taskId, 'reflection', '', encoding);
       const result = { day: task.day, ...counts, doc, rejected };
+      // How the last reflection went, for the operator: counts and reason codes, no text.
+      reflection.last = result;
       // The day, the card, counts and reason codes only: no text.
       this.store.audit({ type: 'reflection.committed', entityId: e.id, ...result, cardId: task.cardId, revision: this.store.nextRevision(), at: now });
       this.saveConsolidationState(all);

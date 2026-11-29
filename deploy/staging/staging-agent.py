@@ -443,7 +443,8 @@ def reset_consolidation(database):
     """Deterministic reruns of the consolidation scenarios, while Authority is stopped: every private
     conversation starts the replay with nothing waiting (its cursor at its newest observation) and with
     today's batches unused; no day's diaries count as written (the diary markers go, the private one and each
-    person's open one, so the day an earlier replay had written can be triggered again). Digests, facts and
+    person's open one, so the day an earlier replay had written can be triggered again; her nightly reflection
+    restarts the same way, and her own items of earlier replays are removed). Digests, facts and
     diaries already written stay, and so does the open diary's list. A group conversation (a shared one bound to its
     own scope key `group:<stream>`) restarts the same way: a group gets two batches a day like anybody, and without
     this the second replay of a day finds a group's batches used up by the first and writes no group digest.
@@ -461,6 +462,9 @@ def reset_consolidation(database):
             own.pop('deferredAt', None)
             own.pop('diary', None)
             own.pop('openDiary', None)
+            # Her nightly reflection restarts too: its marker goes (the day can be triggered again), and so do her own
+            # items of earlier replays (below), which would otherwise fill the limits of a kind after a few replays.
+            own.pop('reflection', None)
             streams = own.setdefault('streams', {})
             for capability, stream in db.execute("SELECT capability_id,stream_id FROM streams WHERE entity_id=? AND (audience='private' OR (audience='shared' AND person_id='group:'||stream_id))", (entity,)).fetchall():
                 entry = streams.setdefault(capability + '\0' + stream, {})
@@ -471,7 +475,11 @@ def reset_consolidation(database):
                     entry['lastObservationId'] = newest[0]
                 count += 1
         db.execute("UPDATE metadata SET value=? WHERE key='consolidation'", (json.dumps(state),))
-        db.execute("DELETE FROM maintenance_tasks WHERE mode IN ('consolidation','diary','diary.open')")
+        db.execute("DELETE FROM maintenance_tasks WHERE mode IN ('consolidation','diary','diary.open','reflection')")
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_items'").fetchone():
+            own_items = "SELECT id FROM memory_items WHERE person_id='person:self' AND kind IN ('wonder','want','view','selfdoc')"
+            db.execute('DELETE FROM memory_tokens WHERE memory_id IN (%s)' % own_items)
+            db.execute('DELETE FROM memory_items WHERE id IN (%s)' % own_items)
         db.commit()
         return count
     finally:

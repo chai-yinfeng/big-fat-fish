@@ -328,7 +328,8 @@ export class ConsolidationDomain extends MemoryDomain {
       // (staging and tests only): today while a `diaryTrigger` of the running day is not used up yet.
       diary: { lastDay: own?.diary?.lastDay ?? null, lastAt: own?.diary?.lastAt ?? null, skipped: own?.diary?.skipped ?? 0, liveDay: own?.diary?.liveDay === day ? day : null },
       // Her nightly reflection (reflection.js): the same four fields.
-      reflection: { lastDay: own?.reflection?.lastDay ?? null, lastAt: own?.reflection?.lastAt ?? null, skipped: own?.reflection?.skipped ?? 0, liveDay: own?.reflection?.liveDay === day ? day : null },
+      // `last`: how the last one that was committed went (counts and reason codes).
+      reflection: { lastDay: own?.reflection?.lastDay ?? null, lastAt: own?.reflection?.lastAt ?? null, skipped: own?.reflection?.skipped ?? 0, liveDay: own?.reflection?.liveDay === day ? day : null, last: own?.reflection?.last ?? null },
       // What review() made of the facts and of the intents consolidation extracted, each by its own reason codes.
       extracted: reviewed('fact.report'), extractedIntents: reviewed('intent.note'),
       // Digests that still cover a forgotten observation (an older release forgot it without the cascade).

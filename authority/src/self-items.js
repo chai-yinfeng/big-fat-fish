@@ -35,9 +35,11 @@ export const SELF_ITEMS = Object.freeze({
 export const REFLECTION = Object.freeze({
   /** Its input, of the persona card now current: her newest private diaries, her moods and notes of the last
    * `recentDays`, machine notes of what she read or watched in the last `seenDays` (and the newest learning notes),
-   * her live items, the persona. Counts, and characters of each kind together. */
-  diaries: 3, diaryChars: 1500, recentDays: 7, moods: 10, moodChars: 600, essays: 5, essayChars: 1200,
-  seenDays: 14, seen: 6, seenChars: 1500, learning: 3, items: 25, itemChars: 2000, personaChars: 1000,
+   * her live items, the persona. Counts, and characters of each kind together. The whole request (the worker's
+   * instruction included) must fit the gateway's bound of 8000 characters for a memory completion with every list
+   * full; the persona gives way first (capabilities/memory/reflection.test.js holds the two together). */
+  diaries: 3, diaryChars: 1000, recentDays: 7, moods: 10, moodChars: 400, essays: 5, essayChars: 600,
+  seenDays: 14, seen: 6, seenChars: 900, learning: 3, items: 14, itemChars: 900, personaChars: 1000,
   /** One night's answer: new items (and of one kind), refreshed ones, dropped ones. */
   add: 4, addPerKind: 2, refresh: 8, drop: 10,
   /** The self document may change by this many characters (edit distance) a night. */

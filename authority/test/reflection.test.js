@@ -102,7 +102,7 @@ test('when: after 03:00, before 05:00 only once nightly consolidation and that d
   // Nothing identifying leaves Authority: no memory or diary ID, no label, no account.
   assert.doesNotMatch(JSON.stringify(task), new RegExp(`${diaryId}|p-[0-9a-f]{6}|9999\\d{8}|person:`));
   assert.equal(commit({ taskId: task.taskId, outcome: 'ok' }).status, 'committed');
-  assert.deepEqual([state().reflection.lastDay, next().reason, a.consolidationStatus().reflection], [dayName(0), 'idle', { lastDay: dayName(0), lastAt: clock.now, skipped: 0, liveDay: null }]);
+  assert.deepEqual([state().reflection.lastDay, next().reason, a.consolidationStatus().reflection], [dayName(0), 'idle', { lastDay: dayName(0), lastAt: clock.now, skipped: 0, liveDay: null, last: { day: dayName(0), added: 0, refreshed: 0, dropped: 0, doc: null, rejected: {} } }]);
   // Nights that were missed are not made up for: on day 4 only day 3 is looked at, and it has nothing new.
   clock.now = at(4, 5.5);
   assert.deepEqual([next().reason, state().reflection.lastDay, state().calls], ['nothing_new', dayName(3), 0]);

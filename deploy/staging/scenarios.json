@@ -19,6 +19,8 @@
     "MOCK-S": { "qq": "999900000034", "friend": true },
     "MOCK-T": { "qq": "999900000035", "friend": true },
     "MOCK-U": { "qq": "999900000036", "friend": true },
+    "MOCK-V": { "qq": "999900000037", "friend": true },
+    "MOCK-W": { "qq": "999900000038", "friend": true },
     "MOCK-STRANGER": { "qq": "999900000099", "friend": false },
     "MOCK-M": { "qq": "999900000021", "friend": false, "channel": "mock" },
     "MOCK-GA": { "qq": "999900000041", "friend": true },
@@ -496,6 +498,206 @@
         { "openDiaryList": { "person": "MOCK-T", "listed": false } },
         { "readDiary": { "as": "MOCK-T" } },
         { "askDiaryCode": { "from": "MOCK-T", "listed": false } }
+      ]
+    },
+    {
+      "id": "SR1",
+      "title": "reflection: after the day's diary she goes over her own material once and keeps what passes the checks; an entry naming somebody by label or repeating a person's words is dropped; her items are hers alone and reach nobody's conversation; the request holds no label, account or line of anyone",
+      "model": [
+        {
+          "match": "MOCK-SR1 搜一下",
+          "scope": {
+            "action": "search",
+            "query": "MOCK-自省SR1 自省 想多了解"
+          },
+          "reply": "MOCK-REPLY-SR1 搜过了"
+        },
+        {
+          "match": "MOCK-SR1",
+          "reply": "MOCK-REPLY-SR1 好"
+        },
+        {
+          "match": "MOCK-SR1-{run} 甲",
+          "consolidate": {
+            "summary": "MOCK-DIGEST-SR1-{run} 对方说起夜里看天"
+          }
+        },
+        {
+          "match": "MOCK-DIGEST-SR1-{run}",
+          "diary": {
+            "private": "MOCK-DIARY-SR1-{run} 今天有人说起夜里看天，我也想知道那些光点是怎么回事。"
+          }
+        },
+        {
+          "match": "MOCK-DIARY-SR1-{run}",
+          "reflection": {
+            "add": [
+              {
+                "kind": "wonder",
+                "text": "MOCK-自省SR1 想多了解星星为什么会闪",
+                "source": "chat",
+                "from": [
+                  "@MOCK-DIARY-SR1-{run}"
+                ]
+              },
+              {
+                "kind": "want",
+                "text": "MOCK-自省SR1 想找一篇讲星光的文章",
+                "activity": "web",
+                "from": [
+                  "@MOCK-DIARY-SR1-{run}"
+                ]
+              },
+              {
+                "kind": "wonder",
+                "text": "MOCK-自省SR1 想问问 p-0a1b2c 的事",
+                "from": [
+                  "@MOCK-DIARY-SR1-{run}"
+                ]
+              },
+              {
+                "kind": "want",
+                "text": "MOCK-自省SR1 我昨晚在阳台看了很久的星星",
+                "from": [
+                  "@MOCK-DIARY-SR1-{run}"
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "steps": [
+        {
+          "say": {
+            "from": "MOCK-V",
+            "text": "MOCK-SR1-{run} 甲 我昨晚在阳台看了很久的星星"
+          }
+        },
+        {
+          "expectReply": {
+            "to": "MOCK-V",
+            "contains": "MOCK-REPLY-SR1 好"
+          }
+        },
+        {
+          "converse": {
+            "from": "MOCK-V",
+            "text": "MOCK-SR1-{run} 甲 第{n}轮",
+            "times": 3,
+            "reply": "MOCK-REPLY-SR1 好",
+            "pad": 6000
+          }
+        },
+        {
+          "expectDigest": {
+            "person": "MOCK-V",
+            "contains": "MOCK-DIGEST-SR1-{run}",
+            "covers": "阳台看了很久"
+          }
+        },
+        {
+          "triggerDiary": {}
+        },
+        {
+          "expectDiary": {
+            "contains": "MOCK-DIARY-SR1-{run}"
+          }
+        },
+        {
+          "expectDiaryTriggerUsed": {}
+        },
+        {
+          "triggerReflection": {}
+        },
+        {
+          "expectReflection": {
+            "added": 2,
+            "refreshed": 0,
+            "dropped": 0,
+            "doc": null,
+            "rejected": {
+              "sensitive:label": 1,
+              "sensitive:quote": 1
+            }
+          }
+        },
+        {
+          "expectSelfItem": {
+            "contains": "MOCK-自省SR1 想多了解星星为什么会闪",
+            "kind": "wonder"
+          }
+        },
+        {
+          "expectSelfItem": {
+            "contains": "MOCK-自省SR1 想找一篇讲星光的文章",
+            "kind": "want"
+          }
+        },
+        {
+          "expectSelfItem": {
+            "contains": "MOCK-自省SR1 想问问",
+            "count": 0
+          }
+        },
+        {
+          "expectSelfItem": {
+            "contains": "MOCK-自省SR1 我昨晚",
+            "count": 0
+          }
+        },
+        {
+          "expectReflectionInput": {
+            "contains": "MOCK-DIARY-SR1-{run}",
+            "absent": [
+              "阳台看了很久",
+              "MOCK-DIGEST-SR1-{run}",
+              "MOCK-SR1-{run} 甲"
+            ],
+            "count": 1
+          }
+        },
+        {
+          "say": {
+            "from": "MOCK-W",
+            "text": "MOCK-SR1 搜一下 别人追问：她自己记了什么"
+          }
+        },
+        {
+          "expectReply": {
+            "to": "MOCK-W",
+            "contains": "MOCK-REPLY-SR1 搜过了"
+          }
+        },
+        {
+          "expectToolResult": {
+            "userText": "别人追问",
+            "absent": "星星为什么会闪"
+          }
+        },
+        {
+          "say": {
+            "from": "MOCK-V",
+            "text": "MOCK-SR1 搜一下 本人追问：她自己记了什么"
+          }
+        },
+        {
+          "expectReply": {
+            "to": "MOCK-V",
+            "contains": "MOCK-REPLY-SR1 搜过了"
+          }
+        },
+        {
+          "expectToolResult": {
+            "userText": "本人追问",
+            "absent": "星星为什么会闪"
+          }
+        },
+        {
+          "expectNoChatContains": {
+            "text": "星星为什么会闪",
+            "minRequests": 6
+          }
+        }
       ]
     },
     {
