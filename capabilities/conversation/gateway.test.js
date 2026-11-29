@@ -174,8 +174,14 @@ test('through the real model gateway: an initiated run is proactive spend, refus
   assert.equal((await control('/spend')).tier, 'reduced');
   await assert.rejects(run('qq:init:2', { text: 'MOCK-EVENT', initiated: true }), { code: 'BUDGET_EXHAUSTED' });
   assert.equal(upstream, 1);
-  assert.equal(await run('r-1', { text: '你好' }), '好的');
+  // A run she starts herself that is merely light (one she was woken towards) is still proactive work.
+  await assert.rejects(run('qq:init:3', { text: 'MOCK-EVENT', initiated: true, light: true }), { code: 'BUDGET_EXHAUSTED' });
+  // A poke is the person's doing: answered past the reduced tier and counted as ordinary chat.
+  const before = spend.byTier.proactive;
+  assert.equal(await run('qq:poke:1', { text: 'MOCK-EVENT 戳一戳', initiated: true, light: true, poke: true }), '好的');
   spend = await control('/spend');
   assert.ok(spend.byTier.conversation > 0);
-  assert.equal(upstream, 2);
+  assert.deepEqual([spend.byTier.proactive, upstream], [before, 2]);
+  assert.equal(await run('r-1', { text: '你好' }), '好的');
+  assert.equal(upstream, 3);
 });
