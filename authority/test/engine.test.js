@@ -124,8 +124,8 @@ test('learning cannot change relationships, appraisal once per observation, cap 
   const results = a.processPending();
   assert.deepEqual(results.map(r => r.status), ['accepted','rejected','rejected','accepted','rejected']);
   assert.equal(a.snapshot().relationships.p1.score, 1);
-  assert.match(a.context('chat', { streamId: 'two' }).text, /LEARNING_MARKER/);
-  assert.doesNotMatch(a.context('chat', { streamId: 'group' }).text, /LEARNING_MARKER/);
+  assert.match(a.context('read', { streamId: 'two' }).text, /LEARNING_MARKER/);
+  for (const streamId of ['two', 'group']) assert.doesNotMatch(a.context('chat', { streamId }).text, /LEARNING_MARKER/);
   const rev = a.snapshot().personaRevision;
   rejection(() => a.revisePersona({ expectedRevision: rev + 1, patch: { name: 'new' }, reason: 'admin' }), 'CONFLICT');
   a.revisePersona({ expectedRevision: rev, patch: { name: 'new' }, reason: 'operator' });
@@ -158,7 +158,7 @@ test('sensitive retention conservatively rejects even quoted values', t => {
   assert.equal(a.snapshot().facts.length, 0);
 });
 
-test('learning source is external not a human alias, self knowledge cannot retrieve personal facts', t => {
+test('learning source is external not a human alias, self knowledge cannot retrieve personal facts and is read only in her own conversation', t => {
   const { a } = fixture(t);
   submit(a, observe(a), { payload: { key: 'drink', value: 'tea', quote: 'tea' } });
   const source = observe(a, { role: 'external', actorId: 'bilibili:up-42', text: 'A useful reading distinction.' }, 'read');
@@ -168,7 +168,16 @@ test('learning source is external not a human alias, self knowledge cannot retri
   assert.equal(note.evidence.actorId, 'bilibili:up-42');
   assert.match(a.context('read', { streamId: 'one' }).text, /SELF_KNOWLEDGE/);
   assert.doesNotMatch(a.context('read', { streamId: 'one' }).text, /drink|Reported by/);
-  for (const streamId of ['one', 'bob']) assert.match(a.context('chat', { streamId }).text, /SELF_KNOWLEDGE/);
+  // No person's private conversation reads a learning note (context, search, read); her own conversation does.
+  for (const streamId of ['one', 'bob']) {
+    assert.doesNotMatch(a.context('chat', { streamId, query: 'SELF_KNOWLEDGE', windowFromAt: 1000 }).text, /SELF_KNOWLEDGE/);
+    assert.doesNotMatch(a.context('chat', { streamId }).text, /SELF_KNOWLEDGE/);
+    assert.deepEqual(a.memorySearch('chat', { streamId, query: 'SELF_KNOWLEDGE' }).items, []);
+    assert.equal(a.memoryRead('chat', { streamId, id: note.id }).item, null);
+  }
+  a.store.db.prepare('INSERT INTO streams(capability_id,stream_id,person_id,audience,entity_id) VALUES(?,?,?,?,?)').run('chat', 'chat:self', 'person:self', 'private', note.entityId ?? 'entity:big-fat-fish');
+  assert.match(a.context('chat', { streamId: 'chat:self' }).text, /SELF_KNOWLEDGE/);
+  assert.equal(a.memoryRead('chat', { streamId: 'chat:self', id: note.id }).item.text, 'SELF_KNOWLEDGE');
   assert.doesNotMatch(a.context('chat', { streamId: 'group' }).text, /SELF_KNOWLEDGE/);
   const bad = observe(a, { role: 'user', eventId: 'false-human', text: 'reading' }, 'read');
   submit(a, bad, { proposalId: 'false-human', type: 'learning.note', payload: { text: 'not external', quote: 'reading' } }, 'read');

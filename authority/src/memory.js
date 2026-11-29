@@ -113,7 +113,9 @@ export class MemoryDomain {
    * `digestsBefore` to a shared conversation only when it is one) also reads its own group digests whose dialogue has
    * left the window, and no other group's. A member's private conversation, given `digestsBefore`, also reads the
    * digests of the enabled groups that person is in (GROUP_MEMBER); nothing of a private conversation is ever read in
-   * a group. */
+   * a group.
+   * A learning note (kind 'learning', owned by nobody) is read by the learning capability and in her own conversation
+   * only: no person's private conversation and no group reads one. */
   visibility(scope,policy,{digestsBefore}={}){
     if(scope.audience==='shared'){
       const open="m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
@@ -141,12 +143,12 @@ export class MemoryDomain {
       // Without the group tables (a migration list of a test or a drill) there is no group and no such clause.
       const member=this.store.groups?` OR (${GROUP_DIGEST} AND m.visibility='private' AND ${GROUP_MEMBER})`:'',own=this.store.groups?[scope.personId]:[];
       return{
-        sql:`COALESCE(m.kind,'')<>'inner' AND (COALESCE(m.kind,'')<>'digest' OR (m.person_id=? AND m.visibility='private' AND json_extract(m.body,'$.toAt')<?)${member}) AND (m.visibility='public' OR m.person_id=? OR (m.collection='notes' AND m.kind='learning')${member}) AND `+OPEN_INTENT_SQL,
+        sql:`COALESCE(m.kind,'')<>'inner' AND (COALESCE(m.kind,'')<>'digest' OR (m.person_id=? AND m.visibility='private' AND json_extract(m.body,'$.toAt')<?)${member}) AND (m.visibility='public' OR m.person_id=?${member}) AND `+OPEN_INTENT_SQL,
         args:[scope.personId,digestsBefore,...own,scope.personId,...own,this.now()]
       };
     }
     return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest') AND (m.visibility='public' OR m.person_id=? OR (m.collection='notes' AND m.kind='learning')) AND "+OPEN_INTENT_SQL,
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest') AND (m.visibility='public' OR m.person_id=?) AND "+OPEN_INTENT_SQL,
       args:[scope.personId,this.now()]
     };
   }
