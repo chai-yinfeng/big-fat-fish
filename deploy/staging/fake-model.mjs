@@ -15,7 +15,9 @@
 // `scope` makes the first answer a companion_scope call with exactly these arguments (a search, read or recall);
 // the answer after its result is `reply`.
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
-// that tool, i.e. in her private wake-up); the answer after its result is `reply`.
+// that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
+// call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
+// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text.
 // Each logged request also records `tools` (the names of the tools it offered), `notes` (the memory-hub note of every user message, oldest first),
 // `turns` (the number of user messages) and `hashes` (one per message, system first), so a scenario can
 // compare whole requests without the log holding every request in full.
@@ -34,7 +36,7 @@
 // An open diary request (one person's digests of the day: the same JSON without `notes`) is answered the same
 // way from the rule's `diary.open`, as `{ open, usedIds }`, and logged with `openDiary: true` instead of `diary`.
 // A web search (the gateway's /v1/web/search) gets one fixed MOCK result and is logged with `search: true`
-// and the query as `userText`. A vision request is a non-streamed chat completion and is answered like one.
+// and the query as `userText`; a query containing "MOCK-自查" also gets the one page the fake web can be read from. A vision request is a non-streamed chat completion and is answered like one.
 // A release with provider adapters also gets the mock provider (fake-provider.mjs) and its capability row; its
 // upstream requests are logged with `provider: "mock"` and the method and path as `userText`.
 import fs from 'node:fs';
@@ -143,7 +145,13 @@ export function planReply(body, rules = []) {
   if (base.stream && rule.scope && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_scope')) return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: rule.scope } };
   if (base.stream && rule.activity && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: rule.content } };
-  if (base.stream && rule.self && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_self')) return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: rule.self } };
+  const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self], answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
+  if (base.stream && answered < selfCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_self')) {
+    const args = selfCalls[answered], about = args.activity?.about;
+    // "@text": the ref of the briefing line that holds it ("- [i2] ...text..."); one that is nowhere stays as written.
+    const ref = typeof about === 'string' && about.startsWith('@') ? /^- \[(i\d+)\] /.exec(userText.split('\n').find(line => /^- \[i\d+\] /.test(line) && line.includes(about.slice(1))) ?? '')?.[1] ?? about : about;
+    return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: about === undefined ? args : { ...args, activity: { ...args.activity, about: ref } } } };
+  }
   if (base.stream && rule.propose && rule.activity && !rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1 && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && rule.propose && rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1) {
     return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: { action: 'propose', ref, type: rule.retry.type, payload: rule.retry.payload } } };
@@ -163,6 +171,8 @@ export function renderReply(plan) {
 
 /** The one page the fake web has: two pages of a read and longer than the 8000 characters the gateway once cut it to, its first and last lines marked. */
 export const MOCK_LONG_PAGE = Object.freeze({ url: 'https://example.com/MOCK-long-page', title: 'MOCK-LONG-PAGE', content: ['MOCK-LONG-PAGE-HEAD', ...Array.from({ length: 130 }, (_, n) => `MOCK-LONG-PAGE-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(40)), 'MOCK-LONG-PAGE-TAIL'].join('\n') });
+/** A search whose query contains this also finds that page (what she looks up on her own reads a link of her own search). */
+export const MOCK_SELF_QUERY = 'MOCK-自查';
 /** fetch stand-in. Every request is appended to `logFile`; anything but chat completions, web search and reading the
  * one fake page is refused. */
 export function createFakeUpstream({ scriptFile, logFile }) {
@@ -173,7 +183,7 @@ export function createFakeUpstream({ scriptFile, logFile }) {
     if (String(url) === 'https://api.deepseek.com/v1/tools/search') {
       const query = String(JSON.parse(options.body)?.query ?? '');
       fs.appendFileSync(logFile, JSON.stringify({ at: Date.now(), stream: false, search: true, userText: query }) + '\n', { mode: 0o600 });
-      return new Response(JSON.stringify({ results: [{ title: 'MOCK-SEARCH-RESULT', url: 'https://example.com/mock', snippet: 'MOCK-SEARCH-SNIPPET' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ results: [{ title: 'MOCK-SEARCH-RESULT', url: 'https://example.com/mock', snippet: 'MOCK-SEARCH-SNIPPET' }, ...(query.includes(MOCK_SELF_QUERY) ? [{ title: MOCK_LONG_PAGE.title, url: MOCK_LONG_PAGE.url, snippet: 'MOCK-LONG-PAGE-SNIPPET' }] : [])] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (String(url) === 'https://api.deepseek.com/v1/tools/fetch') {
       let asked; try { asked = JSON.parse(options.body)?.url; } catch {}

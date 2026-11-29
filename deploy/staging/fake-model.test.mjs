@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
-import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE } from './fake-model.mjs';
+import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
@@ -269,4 +269,23 @@ test('scripted model: a reflection request is answered by a `reflection` rule, "
   assert.deepEqual(parseReflection(planReply(body, [{ match: 'MOCK-日记甲', reply: 'MOCK-聊天回复' }]).text), {});
   // A rule with `reflection` answers no chat.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-日记甲' }] }, rules.slice(1)).text, DEFAULT_REPLY);
+});
+
+test('scripted model: a list under `self` is one companion_self call after another, then the reply; "@text" in an activity\'s `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {
+  const calls = [{ activity: { action: 'search', query: 'MOCK-自查 星光', about: '@讲星光的文章' } }, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, { mood: 'MOCK 读完了' }];
+  const script = [{ match: '私下时间', self: calls, reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
+  const briefing = '[私下时间 · 这不是任何人发来的话] 现在是 MOCK\n最近在想的事（MOCK）：\n- [i1] MOCK 想多了解星星（好奇 · 来自你自己 · 0 天前）\n- [i2] MOCK 想找一篇讲星光的文章（想做的事 · 来自你自己 · 0 天前）';
+  const turn = [{ role: 'system', content: system }, user(briefing)], result = { role: 'tool', content: '{}' }, asked = { role: 'assistant', tool_calls: [] };
+  const plan = results => planReply({ stream: true, tools: own, messages: [...turn, ...Array.from({ length: results }, () => [asked, result]).flat()] }, script);
+  assert.deepEqual([plan(0).kind, plan(0).call.arguments], ['tool', { activity: { action: 'search', query: 'MOCK-自查 星光', about: 'i2' } }]);
+  assert.deepEqual(plan(1).call.arguments, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, 'a text that is on no line stays as written (Authority refuses it)');
+  assert.deepEqual(plan(2).call.arguments, { mood: 'MOCK 读完了' });
+  assert.deepEqual([plan(3).kind, plan(3).text], ['text', '<休息>']);
+  // Without the tool on offer nothing is called, as with a single `self`.
+  assert.equal(planReply({ stream: true, tools, messages: turn }, script).kind, 'text');
+  const root = fs.mkdtempSync('/tmp/fmodel-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const upstream = createFakeUpstream({ scriptFile: path.join(root, 'script.json'), logFile: path.join(root, 'log.jsonl') });
+  const search = async query => (await (await upstream('https://api.deepseek.com/v1/tools/search', { body: JSON.stringify({ query }) })).json()).results.map(row => row.url);
+  assert.deepEqual([await search('MOCK-搜一下'), await search(`${MOCK_SELF_QUERY} 星光`)], [['https://example.com/mock'], ['https://example.com/mock', MOCK_LONG_PAGE.url]]);
 });

@@ -678,12 +678,14 @@ export const STEPS = {
   },
   /** Her own items (operator GET /memory, the ones owned by nobody but her) whose text contains `contains`: exactly
    * `count` (default 1), each of `kind` when given, private, marked as hers and as written by the reflection, with the
-   * persona card it was written under; the listing of none carries an account number or a person label in its text. */
-  async expectSelfItem(run, _ctx, { contains, kind, count = 1 }) {
+   * persona card it was written under; the listing of none carries an account number or a person label in its text.
+   * `state`: what each is now ('active', 'open', 'done' or 'expired'). */
+  async expectSelfItem(run, _ctx, { contains, kind, state, count = 1 }) {
     const found = (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.personIsSelf === true && typeof item.text === 'string' && item.text.includes(contains));
     if (found.length !== count) fail(`${found.length} of her own items contain ${JSON.stringify(contains)}, expected ${count}`);
     for (const item of found) {
       if (kind !== undefined && item.kind !== kind) fail(`her own item containing ${JSON.stringify(contains)} is a ${item.kind}, expected a ${kind}`);
+      if (state !== undefined && item.state !== state) fail(`her own item containing ${JSON.stringify(contains)} is ${item.state}, expected ${state}`);
       if (item.visibility !== 'private' || item.personIsOwner || item.source?.machine !== 'reflection' || typeof item.cardId !== 'string' || !item.cardId) fail(`her own item containing ${JSON.stringify(contains)} is not a private item of hers written by the reflection under a persona card`);
       if (/\b[pm]-[0-9a-f]{6}\b/.test(item.text) || Object.values(run.data.people).some(person => JSON.stringify(item).includes(person.qq))) fail(`her own item containing ${JSON.stringify(contains)} names somebody`);
     }
@@ -703,6 +705,16 @@ export const STEPS = {
       if (/\b[pm]-[0-9a-f]{6}\b/.test(entry.maintenance)) fail('a reflection request names a person by label');
       if (!entry.system.startsWith('这是你自己的整理时间。')) fail('a reflection request does not say what the reflection is for');
     }
+  },
+  /** What she read on her own, as the owner's page lists it (operator GET /self/reflection `activities`): exactly
+   * `count` (default 1) of `host` in state `status`, each with a kept title containing `title` when given. The list
+   * holds no link. */
+  async expectActivity(run, _ctx, { host, status = 'done', title, count = 1 }) {
+    const rows = (await run.operator('GET', '/self/reflection')).activities;
+    if (!Array.isArray(rows)) fail('her page lists no activities');
+    if (/https?:/.test(JSON.stringify(rows))) fail('the list of what she read holds a link');
+    const found = rows.filter(row => row.host === host && row.status === status && (title === undefined || row.title.includes(title)));
+    if (found.length !== count) fail(`${found.length} read(s) of ${host} are ${status}${title === undefined ? '' : ' with a title containing ' + JSON.stringify(title)}, expected ${count}`);
   },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
    * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
