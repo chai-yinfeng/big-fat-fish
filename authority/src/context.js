@@ -52,7 +52,7 @@ export function opaqueMember(capabilityId, streamId, actorId) {
 export const DIGEST_LABEL = '经历摘要（机器整理，不是原话）';
 /** A machine digest of a group conversation: the names in it are group cards, each written with its member label. */
 export const GROUP_DIGEST_LABEL = '群里的经历摘要（机器整理，不是原话；人名是群名片，可被本人修改）';
-const KINDS = { reported: '归属陈述（非独立核验）', digest: DIGEST_LABEL, groupDigest: GROUP_DIGEST_LABEL, experience: '会话经验', learning: '私有学习', self: '私有自省', intent: '你给眼前这位留的打算（你自己记的，不是对方的话）' };
+const KINDS = { reported: '归属陈述（非独立核验）', digest: DIGEST_LABEL, groupDigest: GROUP_DIGEST_LABEL, experience: '会话经验', learning: '私有学习', self: '私有自省', view: '你自己看过、读过之后的看法（你自己记的）', intent: '你给眼前这位留的打算（你自己记的，不是对方的话）' };
 function memoryLine(entry) {
   const content = entry.attribution === 'reported'
     ? `Reported by ${opaquePerson(entry.personId)} (unverified): ${entry.key}: ${entry.value}`
@@ -140,7 +140,7 @@ export function renderContextParts(persona, entries, budget) {
   const personaText = personaContextText(persona);
   const groups = new Map(), ids = new Map();
   for (const entry of entries) {
-    const kind = entry.attribution === 'reported' ? 'reported' : entry.kind === 'digest' ? entry.scope?.kind === 'group' ? 'groupDigest' : 'digest' : entry.summary !== undefined ? 'experience' : entry.kind === 'learning' ? 'learning' : entry.kind === 'intent' ? 'intent' : 'self';
+    const kind = entry.attribution === 'reported' ? 'reported' : entry.kind === 'digest' ? entry.scope?.kind === 'group' ? 'groupDigest' : 'digest' : entry.summary !== undefined ? 'experience' : entry.kind === 'learning' ? 'learning' : entry.kind === 'intent' ? 'intent' : entry.kind === 'view' ? 'view' : 'self';
     if (!groups.has(kind)) { groups.set(kind, []); ids.set(kind, []); }
     groups.get(kind).push(memoryLine(entry)); ids.get(kind).push(entry.id);
   }

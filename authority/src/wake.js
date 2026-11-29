@@ -16,6 +16,7 @@
 import { SENSITIVE } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
+import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export { SELF_PERSON };
@@ -154,14 +155,21 @@ export function renderCard(card, now) {
   ].join('\n');
 }
 /** What she is told when she wakes. `diary`: { day, text } or null; `mood`: { text, at } or null (both her own earlier
- * words under the persona card now current); `cards`: rendered cards; `reachedToday`: people she reached out to today. */
-export function renderBriefing({ now, reason, diary, mood, cards, reachedToday }) {
+ * words under the persona card now current); `cards`: rendered cards; `reachedToday`: people she reached out to today.
+ * After those, when there are any (all of the same card, all her own): `essays` [{ text, at }], her newest notes;
+ * `items` [{ ref, kind, text, sourceType, at }], what she has been thinking about, each under a short ref of this
+ * wake-up; `doc`, how she sees herself. Facts and her own earlier words: nothing here asks her to do anything. */
+export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, essays = [], items = [], doc = null }) {
+  const days = at => `${Math.max(0, Math.floor((now - at) / DAY))} 天前`;
   return [
     `现在是 ${beijingClock(now)}（北京时间）。这次醒来是因为：${REASON_WORDS[reason] ?? REASON_WORDS.schedule}。`,
     diary ? `你最近一篇日记（${diary.day}）：${JSON.stringify(diary.text)}` : '你还没有写过日记。',
     mood ? `你上次写下的心情（${ago(now - mood.at)}前）：${JSON.stringify(mood.text)}` : '你还没有写过心情。',
     `今天你已经主动找过 ${reachedToday} 个人。`,
     cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，方括号里是这个人的代号；卡上的数字只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。',
+    ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
+    ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
+    ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
   ].join('\n');
 }
 /** What stands where a message would be in the turn she starts in one person's conversation (the bridge passes it on

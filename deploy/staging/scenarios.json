@@ -713,6 +713,91 @@
       ]
     },
     {
+      "id": "SR3",
+      "title": "briefing: the wake-up after a reflection is told her newest note, what she has been thinking about (her own items, each under a short ref, as hers to do or not) and nobody's card",
+      "model": [
+        {
+          "match": "私下时间",
+          "reply": "<休息>"
+        }
+      ],
+      "steps": [
+        {
+          "quietHours": {
+            "window": "none"
+          }
+        },
+        {
+          "wake": {
+            "enabled": true,
+            "times": [
+              "10:00",
+              "19:00"
+            ]
+          }
+        },
+        {
+          "reach": {
+            "enabled": false
+          }
+        },
+        {
+          "expectSelfItem": {
+            "contains": "MOCK-自省SR1 想多了解星星为什么会闪",
+            "kind": "wonder"
+          }
+        },
+        {
+          "wakeNow": {}
+        },
+        {
+          "expectWake": {
+            "outcome": "done",
+            "did": {
+              "rested": true
+            },
+            "cards": 0
+          }
+        },
+        {
+          "expectPrompt": {
+            "userText": "私下时间",
+            "contains": "你最近的随笔：\n- （0 天前）\"MOCK-随笔SR1-"
+          }
+        },
+        {
+          "expectPrompt": {
+            "userText": "私下时间",
+            "contains": "最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）："
+          }
+        },
+        {
+          "expectPrompt": {
+            "userText": "私下时间",
+            "contains": "] MOCK-自省SR1 想多了解星星为什么会闪（好奇 · 来自你自己 · 0 天前）"
+          }
+        },
+        {
+          "expectPrompt": {
+            "userText": "私下时间",
+            "contains": "] MOCK-自省SR1 想找一篇讲星光的文章（想做的事 · 来自你自己 · 0 天前）"
+          }
+        },
+        {
+          "expectPrompt": {
+            "userText": "私下时间",
+            "contains": "现在没有可以去找的人。"
+          }
+        },
+        {
+          "expectPrompt": {
+            "userText": "私下时间",
+            "absent": "阳台看了很久"
+          }
+        }
+      ]
+    },
+    {
       "id": "G1",
       "title": "group-not-enabled: in a group nobody enabled, a mention and her name get silence, no model call, no conversation and nothing recorded; a group the owner is not in cannot be enabled",
       "model": [{"match": "MOCK-G1-{run}", "reply": "MOCK-REPLY-G1 不该出现"}],

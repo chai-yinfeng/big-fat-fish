@@ -29,6 +29,7 @@ import { opaquePerson } from './context.js';
 import { roomProjection } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
+import { BRIEFING } from './self-items.js';
 import { REACH, SELF_PERSON, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, nextWake, refusedReason, refusedText, renderBriefing, renderCard, renderReachEvent, repeatsWords, selfStream, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, BEIJING = 8 * 3600000;
@@ -605,15 +606,33 @@ export class InitiationDomain extends OpenDiaryDomain {
     const diary = this.latestPrivateDiary(entityId, cardId), mood = (own.moods ?? []).findLast(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId) ?? null;
     const { cards, excluded } = this.#cards(own, entityId, now);
     const reachedToday = Object.values(own.reach?.people ?? {}).filter(record => (record.ats ?? []).some(at => at >= midnight)).length;
+    // Her own, of the same card: her newest notes; what she has been thinking about (live `wonder` and open `want`,
+    // the most recently refreshed first, each under a short ref of this wake-up); her self document. These are in
+    // no retrieval of her conversation (memory.js), so nothing is shown twice.
+    const essays = []; let essayChars = 0;
+    for (const note of (own.notes ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId).slice(-BRIEFING.essays).reverse()) {
+      const text = clip(note.text, BRIEFING.essayChars - essayChars);
+      if ([...text].length < 2) break;
+      essayChars += [...text].length; essays.push({ text, at: note.at });
+    }
+    const thoughts = []; let thoughtChars = 0;
+    for (const item of this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view').sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
+      if (thoughts.length >= BRIEFING.items || thoughtChars + [...item.text].length > BRIEFING.itemChars) break;
+      thoughtChars += [...item.text].length; thoughts.push({ ref: 'i' + (thoughts.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
+    }
+    const selfDoc = this.currentSelfDoc(entityId, cardId);
     // `candidates` (label -> person) stays here: it is what `reach` is held against, and it is never shown or logged.
     // `shownIds`: what this briefing showed her that can be forgotten (her diary, the digests and intents of the cards):
     // IDs only. Whatever she writes in this wake-up was written after reading those (`forgetInitiative` below).
     own.out = { id: randomUUID(), capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason,
       counts: { cards: cards.length, excluded, diary: !!diary, mood: !!mood }, candidates: Object.fromEntries(cards.map(card => [card.label, card.personId])), did: {},
-      shownIds: [...new Set([...(diary ? [diary.id] : []), ...cards.flatMap(card => card.ids)])] };
+      shownIds: [...new Set([...(diary ? [diary.id] : []), ...cards.flatMap(card => card.ids), ...thoughts.map(item => item.id), ...(selfDoc ? [selfDoc.id] : [])])],
+      // The short refs of "what she has been thinking about" in this briefing -> the item each stands for (never shown).
+      itemRefs: Object.fromEntries(thoughts.map(item => [item.ref, item.id])) };
     own.lastWakeAt = now;
     return done({ id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs,
-      briefing: renderBriefing({ now, reason, diary: diary && { day: diary.day, text: diary.text }, mood: mood && { text: mood.text, at: mood.at }, cards: cards.map(card => card.text), reachedToday }) });
+      briefing: renderBriefing({ now, reason, diary: diary && { day: diary.day, text: diary.text }, mood: mood && { text: mood.text, at: mood.at }, cards: cards.map(card => card.text), reachedToday,
+        essays, items: thoughts.map(({ id, ...shown }) => shown), doc: selfDoc?.text ?? null }) });
   }
   /** A wake-up ends: one log entry. After one that ran, each person she named and Authority accepted is held against
    * the forced rules and the fuses once more, and a request to that person is registered (`state.items`; the caller

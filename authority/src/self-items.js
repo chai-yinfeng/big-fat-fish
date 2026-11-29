@@ -31,6 +31,13 @@ export const SELF_ITEMS = Object.freeze({
   /** Stored importance; they lapse by `expiresAt`, not by the retention half-life. */
   importance: 0.5,
 });
+/** Her briefing when she wakes (wake.js): her newest notes, what she has been thinking about (live `wonder` and
+ * open `want`), and her self document. Counts and characters of each block; together with the document they stay
+ * under 2200 characters. */
+export const BRIEFING = Object.freeze({ essays: 2, essayChars: 600, items: 8, itemChars: 600 });
+/** How an item is described to her. */
+export const SELF_KIND_WORDS = Object.freeze({ wonder: '好奇', want: '想做的事', view: '看法' });
+export const SELF_SOURCE_WORDS = Object.freeze({ chat: '来自聊天', diary: '来自日记', video: '来自看过的视频', web: '来自读过的网页', self: '来自你自己' });
 /** The nightly reflection (reflection.js) that writes them. */
 export const REFLECTION = Object.freeze({
   /** Its input, of the persona card now current: her newest private diaries, her moods and notes of the last
