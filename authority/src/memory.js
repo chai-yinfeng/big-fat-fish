@@ -7,6 +7,7 @@ import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_L
 import { SENSITIVE } from './policies.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, intentState } from './intents.js';
+import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
 import { channel } from '../../capabilities/channels/index.js';
 
 const DAY=86400000;
@@ -33,6 +34,9 @@ const GROUP_MEMBER=`EXISTS (SELECT 1 FROM group_members g
   JOIN conversation_flags f ON f.capability_id=g.capability_id AND f.stream_id=g.stream_id AND f.enabled=1
   JOIN streams s ON s.capability_id=g.capability_id AND s.stream_id=g.stream_id AND s.audience='shared' AND s.person_id=m.person_id
   WHERE g.left_at IS NULL AND g.joined_at<=json_extract(m.body,'$.fromAt'))`;
+/** Nothing owned by the reserved person `person:self` (her own items, self-items.js) is read outside her own
+ * conversation. Such a row is private and nobody else's, so the rules below leave it out already; this states it. */
+const NOT_SELF=`COALESCE(m.person_id,'')<>'${SELF_PERSON}'`;
 const placeholders=values=>values.map(()=>'?').join(',');
 const uniqueIds=ids=>{
   if(!Array.isArray(ids)||!ids.length||ids.length>100)fail('VALIDATION_ERROR','Select 1 to 100 source IDs');
@@ -52,7 +56,8 @@ const sourceOf=entry=>({
   role:entry.evidence?.role??null,
   proposal:entry.proposalId?PROPOSAL_TYPES[entry.type]??(entry.kind==='learning'?'learning.note':entry.kind==='intent'?'intent.note':'self.note'):null,
   // Only on what background consolidation wrote, not the conversation: a machine digest, or a fact it extracted.
-  ...(entry.kind==='digest'?{machine:'digest'}:entry.proposalId?.startsWith('cons:')?{machine:'extracted'}:{})
+  // Also on one of her own items (self-items.js), which the nightly reflection wrote.
+  ...(entry.kind==='digest'?{machine:'digest'}:entry.proposalId?.startsWith('cons:')?{machine:'extracted'}:SELF_ITEM_KINDS.includes(entry.kind)&&entry.personId===SELF_PERSON&&entry.by!=='operator'?{machine:'reflection'}:{})
 });
 export class MemoryDomain {
   entity(id=DEFAULT_ENTITY_ID){
@@ -115,10 +120,12 @@ export class MemoryDomain {
    * digests of the enabled groups that person is in (GROUP_MEMBER); nothing of a private conversation is ever read in
    * a group.
    * A learning note (kind 'learning', owned by nobody) is read by the learning capability and in her own conversation
-   * only: no person's private conversation and no group reads one. */
+   * only: no person's private conversation and no group reads one.
+   * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
+   * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below. */
   visibility(scope,policy,{digestsBefore}={}){
     if(scope.audience==='shared'){
-      const open="m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
+      const open=NOT_SELF+" AND m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
       if(digestsBefore!==undefined&&policy==='conversation.v1'&&scope.personId.startsWith(GROUP_PREFIX))return{
         sql:`((${open}) OR (${GROUP_DIGEST} AND m.person_id=? AND m.visibility='private' AND json_extract(m.body,'$.toAt')<?))`,
         args:[scope.personId,digestsBefore]
@@ -129,26 +136,28 @@ export class MemoryDomain {
       };
     }
     if(policy==='learning.v1')return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest') AND m.collection='notes' AND m.kind='learning'",
+      sql:NOT_SELF+" AND COALESCE(m.kind,'') NOT IN ('inner','digest') AND m.collection='notes' AND m.kind='learning'",
       args:[]
     };
     // Her own conversation (the private wake-up) is bound to the reserved person, who is nobody: it reads what is
     // hers, learning notes, and public material that belongs to no person. Public material of a person is left out
     // as well, so nothing of anybody (not even an opaque label) is in a wake-up.
+    // Of her own items (self-items.js) only a `view` that has not lapsed is retrieved: it is something she went
+    // through herself. `wonder`, `want` and `selfdoc` reach her through her briefing only, so none is shown twice.
     if(scope.personId===SELF_PERSON)return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent') AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
-      args:[SELF_PERSON]
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','wonder','want','selfdoc') AND "+LIVE_VIEW_SQL+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
+      args:[this.now(),SELF_PERSON]
     };
     if(digestsBefore!==undefined&&scope.audience==='private'&&policy==='conversation.v1'){
       // Without the group tables (a migration list of a test or a drill) there is no group and no such clause.
       const member=this.store.groups?` OR (${GROUP_DIGEST} AND m.visibility='private' AND ${GROUP_MEMBER})`:'',own=this.store.groups?[scope.personId]:[];
       return{
-        sql:`COALESCE(m.kind,'')<>'inner' AND (COALESCE(m.kind,'')<>'digest' OR (m.person_id=? AND m.visibility='private' AND json_extract(m.body,'$.toAt')<?)${member}) AND (m.visibility='public' OR m.person_id=?${member}) AND `+OPEN_INTENT_SQL,
+        sql:`${NOT_SELF} AND COALESCE(m.kind,'')<>'inner' AND (COALESCE(m.kind,'')<>'digest' OR (m.person_id=? AND m.visibility='private' AND json_extract(m.body,'$.toAt')<?)${member}) AND (m.visibility='public' OR m.person_id=?${member}) AND `+OPEN_INTENT_SQL,
         args:[scope.personId,digestsBefore,...own,scope.personId,...own,this.now()]
       };
     }
     return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest') AND (m.visibility='public' OR m.person_id=?) AND "+OPEN_INTENT_SQL,
+      sql:NOT_SELF+" AND COALESCE(m.kind,'') NOT IN ('inner','digest') AND (m.visibility='public' OR m.person_id=?) AND "+OPEN_INTENT_SQL,
       args:[scope.personId,this.now()]
     };
   }
@@ -306,8 +315,12 @@ export class MemoryDomain {
         ...entry,archived:r.status==='active'&&!r.pinned&&now-r.created_world_at>e.retention_days*DAY*4,
         // An intent as it is now: an open one past its time shows as expired.
         ...(r.kind==='intent'?{state:intentState(entry,this.now())}:{}),
+        // One of her own items as it is now: one past its time shows as expired.
+        ...(r.person_id===SELF_PERSON&&SELF_ITEM_KINDS.includes(r.kind)?{state:selfItemState(entry,this.now())}:{}),
         // For display: the same opaque label the people listing uses, never an account number.
-        personLabel:r.person_id?opaquePerson(r.person_id):null,personIsOwner:r.person_id==='person:owner',source:sourceOf(entry)
+        personLabel:r.person_id?opaquePerson(r.person_id):null,personIsOwner:r.person_id==='person:owner',
+        // Owned by the reserved person, who is nobody: it is her own.
+        ...(r.person_id===SELF_PERSON?{personIsSelf:true}:{}),source:sourceOf(entry)
       };
     }).filter(r=>input.includeArchived!==false||(!r.archived&&r.status==='active'));
     // A diary of the two-diary format (body.v 2) is shown with the persona card it was written under; an open one
@@ -357,7 +370,8 @@ export class MemoryDomain {
       const row=this.store.db.prepare('SELECT * FROM memory_items WHERE entity_id=? AND id=?').get(input.entityId,input.id);
       // A digest paraphrases one person's private conversation: it is never made public.
       // Nor is an intent: her to-do about one person stays that person's.
-      if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals')fail('FORBIDDEN','Not a public material',403);
+      // Nor anything of her own (self-items.js): it is read in her own conversation and nowhere else.
+      if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals'||row.person_id===SELF_PERSON||SELF_ITEM_KINDS.includes(row.kind))fail('FORBIDDEN','Not a public material',403);
       if(SENSITIVE.test(memoryContent(JSON.parse(row.body))))fail('FORBIDDEN','Sensitive material requires a separate explicit process',403);
       const body={
         ...JSON.parse(row.body),visibility:'public'
@@ -434,7 +448,7 @@ export class MemoryDomain {
       personaText:'',
       world
     };
-    const rows=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND revision>? AND collection IN ('facts','notes','experiences') ORDER BY revision,id LIMIT ?`).all(e.id,after,limit),
+    const rows=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND revision>? AND collection IN ('facts','notes','experiences') AND COALESCE(person_id,'')<>? ORDER BY revision,id LIMIT ?`).all(e.id,after,SELF_PERSON,limit),
     latest=this.store.db.prepare('SELECT MAX(revision) AS revision FROM diaries WHERE entity_id=?').get(e.id).revision??after;
     const cursor=rows.length?rows.at(-1).revision:Math.max(after,latest);
     let remaining=6000;
@@ -514,22 +528,37 @@ export class MemoryDomain {
       else if(this.store.db.prepare('SELECT id FROM observations WHERE entity_id=? AND id=? AND forgotten=0').get(e.id,id))sources.add(id);
       else fail('NOT_FOUND','Selected memory or source not found',404);
     }
-    let changed=true;
-    while(changed){
-      const n=memoryIds.size+sources.size+diaryIds.size;
-      for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=?').all(id))sources.add(r.observation_id);
-      for(const source of sources)for(const r of this.store.db.prepare('SELECT m.id FROM memory_items m JOIN memory_sources s ON s.memory_id=m.id WHERE m.entity_id=? AND s.observation_id=?').all(e.id,source))memoryIds.add(r.id);
-      // One way: a digest derived from a forgotten observation goes with it. A digest has no evidence
-      // row, so it pulls in neither the other observations it covers nor their memories.
-      for(const source of sources)for(const r of this.store.db.prepare("SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom') j WHERE m.entity_id=? AND m.kind='digest' AND j.value=?").all(e.id,source))memoryIds.add(r.id);
-      for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT d.id FROM diaries d JOIN diary_sources s ON s.diary_id=d.id WHERE d.entity_id=? AND s.memory_id=?').all(e.id,id))diaryIds.add(r.id);
-      changed=n!==memoryIds.size+sources.size+diaryIds.size;
-    }
+    // Her own items (self-items.js) name what they were made from in `derivedFrom` (IDs only). One made from a
+    // removed diary or a removed memory goes with it; so does every item made from such an item (a `want` from a
+    // `wonder`, a self document from either), and every later version of a removed self-document version (it
+    // carries that version's words on, so the document of that persona card is left empty).
+    const selfDerived=field=>this.store.db.prepare(`SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom.${field}') j WHERE m.entity_id=? AND m.collection='notes' AND m.kind IN (${SELF_ITEM_KINDS_SQL}) AND j.value=?`),
+    fromDiary=selfDerived('diaries'),fromMemory=selfDerived('memories'),
+    laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?");
+    const expand=()=>{
+      let changed=true;
+      while(changed){
+        const n=memoryIds.size+sources.size+diaryIds.size;
+        for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=?').all(id))sources.add(r.observation_id);
+        for(const source of sources)for(const r of this.store.db.prepare('SELECT m.id FROM memory_items m JOIN memory_sources s ON s.memory_id=m.id WHERE m.entity_id=? AND s.observation_id=?').all(e.id,source))memoryIds.add(r.id);
+        // One way: a digest derived from a forgotten observation goes with it. A digest has no evidence
+        // row, so it pulls in neither the other observations it covers nor their memories.
+        for(const source of sources)for(const r of this.store.db.prepare("SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom') j WHERE m.entity_id=? AND m.kind='digest' AND j.value=?").all(e.id,source))memoryIds.add(r.id);
+        for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT d.id FROM diaries d JOIN diary_sources s ON s.diary_id=d.id WHERE d.entity_id=? AND s.memory_id=?').all(e.id,id))diaryIds.add(r.id);
+        for(const id of diaryIds)for(const r of fromDiary.all(e.id,id))memoryIds.add(r.id);
+        for(const id of memoryIds)for(const r of [...fromMemory.all(e.id,id),...laterDoc.all(e.id,id)])memoryIds.add(r.id);
+        changed=n!==memoryIds.size+sources.size+diaryIds.size;
+      }
+    };
+    expand();
+    // A diary written after reading a removed diary goes too: one hop, no further.
+    const readerDiaryIds=this.store.db.prepare("SELECT DISTINCT d.id,j.value AS readId FROM diaries d,json_each(d.body,'$.readDiaryIds') j WHERE d.entity_id=?").all(e.id).filter(row=>diaryIds.has(row.readId)).map(row=>row.id);
+    for(const id of readerDiaryIds)diaryIds.add(id);
+    // Her own items made from a diary that goes for that reason go as well (the hop above is not taken again).
+    expand();
     // A diary that holds more than what is being forgotten (it used other material too) is removed whole.
     const mixedDiaryIds=new Set([...diaryIds].filter(id=>this.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(id).some(source=>!memoryIds.has(source.memory_id))));
-    // A diary written after reading a removed diary goes too: one hop, no further.
-    for(const reader of this.store.db.prepare("SELECT DISTINCT d.id,j.value AS readId FROM diaries d,json_each(d.body,'$.readDiaryIds') j WHERE d.entity_id=?").all(e.id).filter(row=>diaryIds.has(row.readId)).map(row=>row.id))mixedDiaryIds.add(reader);
-    for(const id of mixedDiaryIds)diaryIds.add(id);
+    for(const id of readerDiaryIds)mixedDiaryIds.add(id);
     // Diaries that stay but may still speak of what is forgotten: the retrieval tokens of the forgotten text,
     // looked for in every remaining diary. A hint for the owner, who decides diary by diary; nothing is removed.
     const forgotten=uniqueTokens([...[...memoryIds].map(id=>memoryContent(JSON.parse(this.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id).body))),
@@ -539,6 +568,7 @@ export class MemoryDomain {
       const text=String(JSON.parse(row.body).text??'').normalize('NFKC').toLowerCase();
       return forgotten.filter(token=>text.includes(token)).length>=Math.min(2,forgotten.length);
     }).slice(0,50).map(row=>row.id);
+    const selfRows=[...memoryIds].map(id=>this.store.db.prepare(`SELECT id,kind,status FROM memory_items WHERE id=? AND person_id=? AND kind IN (${SELF_ITEM_KINDS_SQL})`).get(id,SELF_PERSON)).filter(Boolean);
     const sourceEvents=[...sources].map(id=>this.store.db.prepare('SELECT capability_id AS capabilityId,stream_id AS streamId,event_id AS eventId FROM observations WHERE id=?').get(id));
     // Scope: a person-private memory could only have reached that person's own
     // conversations (and its source streams). Public/unowned material, or a
@@ -576,6 +606,11 @@ export class MemoryDomain {
       // Of those, the diaries that also hold other content (other people's, or other days'): removed whole.
       mixedDiaryIds:[...mixedDiaryIds],
       mentionDiaryIds,
+      // Of the memory IDs: her own items that go along (self-items.js) and the versions of her self document, and
+      // whether a current version is among them (the document of that persona card is then empty).
+      selfItemIds:selfRows.filter(row=>row.kind!=='selfdoc').map(row=>row.id),
+      selfDocIds:selfRows.filter(row=>row.kind==='selfdoc').map(row=>row.id),
+      selfDocCleared:selfRows.some(row=>row.kind==='selfdoc'&&row.status==='active'),
       sourceObservationIds:[...sources],
       sourceEvents,
       affectedStreams:(entityWide?allStreams:scoped).map(({capabilityId,streamId})=>({capabilityId,streamId})),

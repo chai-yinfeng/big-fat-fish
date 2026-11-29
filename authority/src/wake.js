@@ -114,6 +114,22 @@ export function repeatsWords(reason, texts, length = 8) {
 }
 /** A reason as it may be kept: the label of the person it is for becomes "对方", any other label "另一个人". */
 export const withoutLabels = (reason, label) => reason.replace(LABEL, found => found === label ? '对方' : '另一个人').trim();
+/** Why a text she keeps for herself as one of her own items (self-items.js) is refused, or null. Such an item is
+ * about a topic and her own thoughts, never about a person: beyond the checks of a mood (`refusedText`) it may not
+ * match a category above (`sensitive:<category>`), hold a person or group-member label (`sensitive:label`), repeat a
+ * run of 8 characters of `words` (what people wrote lately: `sensitive:quote`) or contain one of `names` (group cards
+ * and name-like fact values of 2 characters or more: `sensitive:name`). A refused text is dropped whole.
+ * These are lexicons and patterns: another wording gets through, so nothing here replaces the forget cascade. */
+export function refusedSelfText(value, max, { words = [], names = [] } = {}) {
+  const plain = refusedText(value, max);
+  if (plain) return plain;
+  const hit = REASON_CATEGORIES.find(([, pattern]) => pattern.test(value));
+  if (hit) return `sensitive:${hit[0]}`;
+  if (/[pm]-[0-9a-f]{6}/.test(value)) return 'sensitive:label';
+  if (repeatsWords(value, words)) return 'sensitive:quote';
+  const fold = text => String(text).normalize('NFKC').toLowerCase(), held = fold(value);
+  return names.some(name => typeof name === 'string' && [...name.trim()].length >= 2 && held.includes(fold(name.trim()))) ? 'sensitive:name' : null;
+}
 
 const REASON_WORDS = { schedule: '到点了', manual: '主人让你现在醒一次' };
 export const clip = (value, max) => { const chars = [...String(value)]; return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''); };
