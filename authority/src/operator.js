@@ -139,6 +139,11 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       // Read-only: the newest runs she was asked to start herself and how each ended (labels and times, no text).
       // Read-only: her private wake-up (settings, schedule, her moods and notes, the wake log with the pick worked through).
       if (req.method === 'GET' && req.url === '/initiative') { respond(200, { ok: true, value: authority.initiativeView() }); return; }
+      // Read-only: what she keeps for herself (her items and self document per persona card, the owner's lock, how the
+      // last nightly reflection went). Her own words; nothing of anyone.
+      if (req.method === 'GET' && url.pathname === '/self/reflection') {
+        respond(200, { ok: true, value: authority.reflectionView(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }); return;
+      }
       if (req.method === 'GET' && req.url === '/initiative/log') { respond(200, { ok: true, value: authority.initiationLog() }); return; }
       // Read-only: the content service's background jobs (state, times, result, why one was refused), people as opaque labels.
       if (req.method === 'GET' && req.url === '/jobs') {
@@ -212,6 +217,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         '/memory/intent/delete': 'deleteIntent',
         // One of her moods or notes, removed by the owner (not a forget; no pause needed).
         '/self/initiative/delete': 'deleteSelfRecord',
+        // Her self document of one persona card: locked against the nightly reflection, or emptied; and one of her
+        // items removed (none of these is a forget; no pause needed).
+        '/self/doc/lock': 'setSelfDocLock', '/self/doc/clear': 'clearSelfDoc', '/self/item/delete': 'deleteSelfItem',
         '/diary/draft': 'savePublicDiaryDraft', '/diary/publish': 'publishDiary',
         // Who gets an open diary, and a new passcode for one of them (shown to the owner once).
         '/diary/open/listed': 'setOpenDiaryListed', '/diary/open/code': 'resetOpenDiaryCode',

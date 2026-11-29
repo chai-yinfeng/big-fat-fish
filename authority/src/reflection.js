@@ -25,6 +25,7 @@ import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { refusedSelfText } from './wake.js';
 import { REFLECTION, SELF_ITEMS, SELF_SOURCE_TYPES, selfItemState } from './self-items.js';
+import { DEFAULT_ENTITY_ID } from './store.js';
 
 const DAY = 86400000;
 const sha256 = value => createHash('sha256').update(value).digest('hex');
@@ -78,6 +79,90 @@ export class ReflectionDomain extends InitiationDomain {
   reflectionSettings() {
     const row = this.store.db.prepare("SELECT value FROM metadata WHERE key='reflection'").get();
     return row ? JSON.parse(row.value) : {};
+  }
+  /** Operator only, read-only: what she keeps for herself (self-items.js), persona card by persona card (the current
+   * one first; a card is listed when it is current or holds anything). Per card: her items (live and lapsed: kind,
+   * text, where the material came from, whether it is outside content alone, how often it came back, when it lapses,
+   * its state now), the current version of her self document and the versions it replaced (newest first), and the
+   * owner's lock. `reflection`: when the nightly reflection last ran and how it went (counts and reason codes).
+   * Never what an item was made from (`derivedFrom`), and nobody's label: nothing here is about a person. */
+  reflectionView(input = {}) {
+    closed(input, ['entityId'], []);
+    const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), now = this.now(), current = this.currentCardId(e.id), settings = this.reflectionSettings()[e.id]?.cards ?? {};
+    const rows = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view','selfdoc') ORDER BY revision").all(e.id, SELF_PERSON).map(row => this.store.memory(row));
+    const titles = Object.fromEntries(this.listPersonaCards({ entityId: e.id }).cards.map(card => [card.id, card.title])), cardOf = item => item.cardId ?? DEFAULT_CARD_ID;
+    const version = item => ({ id: item.id, text: item.text, at: item.at ?? null, by: item.by ?? 'reflection' });
+    const cards = [current, ...new Set([...rows.map(cardOf), ...Object.keys(settings)])].filter((id, index, all) => all.indexOf(id) === index).map(cardId => {
+      const mine = rows.filter(item => cardOf(item) === cardId), docs = mine.filter(item => item.kind === 'selfdoc'), doc = docs.findLast(item => item.status === 'active') ?? null;
+      return {
+        cardId, title: titles[cardId] ?? null, current: cardId === current, locked: settings[cardId]?.locked === true, clearedAt: settings[cardId]?.clearedAt ?? null,
+        doc: doc && version(doc), versions: docs.filter(item => item !== doc).reverse().slice(0, SELF_ITEMS.selfdoc.versions).map(version),
+        items: mine.filter(item => item.kind !== 'selfdoc').reverse().map(item => ({
+          id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType ?? null, taint: item.taint === true, refreshCount: item.refreshCount ?? 0,
+          at: item.at ?? null, refreshedAt: item.refreshedAt ?? null, expiresAt: item.expiresAt ?? null, state: selfItemState(item, now), ...(item.activity ? { activity: item.activity } : {}),
+        })),
+      };
+    });
+    const own = this.consolidationState()[e.id]?.reflection ?? {};
+    return { entityId: e.id, cards, reflection: { lastDay: own.lastDay ?? null, lastAt: own.lastAt ?? null, skipped: own.skipped ?? 0, last: own.last ?? null } };
+  }
+  /** One persona card's entry of the owner's settings is changed and saved; returns the entry. */
+  #setCard(entityId, cardId, change) {
+    const all = this.reflectionSettings(), card = ((all[entityId] ||= {}).cards ||= {})[cardId] ||= {};
+    change(card);
+    this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('reflection',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
+    return card;
+  }
+  /** A persona card the owner names must exist. */
+  #card(e, cardId) {
+    identifier(cardId);
+    if (!this.listPersonaCards({ entityId: e.id }).cards.some(card => card.id === cardId)) fail('CONFLICT', 'Persona card not found', 409);
+    return cardId;
+  }
+  /** Operator only: `{entityId?,cardId,locked}`. While a persona card's self document is locked the nightly
+   * reflection may not change it (`doc_locked`; the lock is read as it stands when an answer is committed). Her
+   * items are not affected. No pause needed. */
+  setSelfDocLock(input) {
+    closed(input, ['entityId', 'cardId', 'locked'], ['cardId', 'locked']);
+    if (typeof input.locked !== 'boolean') fail('VALIDATION_ERROR', 'locked must be boolean');
+    return this.store.transaction(() => {
+      const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), cardId = this.#card(e, input.cardId);
+      this.#setCard(e.id, cardId, card => { card.locked = input.locked; });
+      const revision = this.store.nextRevision();
+      this.store.audit({ type: 'reflection.doc-locked', entityId: e.id, cardId, locked: input.locked, revision, at: this.now() });
+      return { cardId, locked: input.locked, revision };
+    });
+  }
+  /** Operator only: `{entityId?,cardId}`. The self document of one persona card is emptied: its current version is
+   * kept as a replaced one (like every earlier version) and no version is current, so her briefing shows none and the
+   * next reflection starts from nothing. Not a forget: no pause, no conversation is retired, and what the document was
+   * made from stays. 409 when the card has no current version (the page is out of date). */
+  clearSelfDoc(input) {
+    closed(input, ['entityId', 'cardId'], ['cardId']);
+    return this.store.transaction(() => {
+      const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), cardId = this.#card(e, input.cardId), doc = this.currentSelfDoc(e.id, cardId), now = this.now();
+      if (!doc) fail('CONFLICT', 'Self document is already empty', 409);
+      const revision = this.store.nextRevision();
+      this.store.db.prepare("UPDATE memory_items SET status='superseded',revision=? WHERE id=?").run(revision, doc.id);
+      this.#setCard(e.id, cardId, card => { card.clearedAt = now; });
+      this.store.audit({ type: 'reflection.doc-cleared', entityId: e.id, cardId, id: doc.id, revision, at: now });
+      return { cardId, id: doc.id, cleared: true, revision };
+    });
+  }
+  /** Operator only: `{entityId?,id}` removes one of her items (a `wonder`, a `want` or a `view`; the self document
+   * has its own clear). Like the owner's delete of an intent it is not a forget: nothing else is removed, no pause,
+   * no conversation is retired. 409 when it is gone. */
+  deleteSelfItem(input) {
+    closed(input, ['entityId', 'id'], ['id']);
+    identifier(input.id);
+    return this.store.transaction(() => {
+      const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), row = this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view')").get(e.id, input.id, SELF_PERSON);
+      if (!row) fail('CONFLICT', 'Item not found', 409);
+      this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(row.id);
+      const revision = this.store.nextRevision();
+      this.store.audit({ type: 'reflection.item-deleted', entityId: e.id, id: row.id, revision, at: this.now() });
+      return { id: row.id, deleted: true, revision };
+    });
   }
   /** Her own items of one persona card, as memory entries with their row status, oldest first. */
   selfItems(entityId, cardId) {

@@ -213,6 +213,68 @@ test('the self document: locked by the owner, never from outside content alone, 
   assert.equal(editDistance('MOCK 甲乙丙', 'MOCK 甲丁丙戊'), 2);
 });
 
+test('the owner\'s page and hand: her items and document per card without what they came from; a lock holds the document, a clear empties it, an item is deleted alone; none is a forget', async t => {
+  const { a, root, clock, chat, diary, wake, night, items, ref, audit } = fixture(t);
+  chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲');
+  clock.now = at(1, 5);
+  diary('MOCK-私密第0天：我发现自己喜欢慢慢想一件事。');
+  wake({ mood: 'MOCK 心情 安静' });
+  night(() => ({ add: [{ kind: 'wonder', text: 'MOCK 想多了解耐心是怎么来的', from: ['r1'] }, { kind: 'want', text: 'MOCK 想找一篇讲耐心的文章', activity: 'web', from: ['r1'] }] }));
+  clock.now += HOUR; wake({ mood: 'MOCK 心情 还是安静' });
+  night(task => ({ refresh: [{ ref: ref(task, '耐心是怎么来的'), from: [task.moods.at(-1).ref] }] }));
+  const write = text => night(task => ({ doc: { text }, docFrom: [ref(task, '耐心是怎么来的'), 'r1'] })).result.doc;
+  assert.equal(write('MOCK 我好像对安静的东西更有耐心'), 'written');
+  assert.equal(write('MOCK 我好像对安静的东西更有耐心，也更愿意等'), 'written');
+  const view = a.reflectionView(), [card] = view.cards, epoch = a.entity(DEFAULT_ENTITY_ID).memory_epoch;
+  assert.deepEqual([view.cards.length, card.cardId, card.current, card.locked, card.clearedAt, card.doc.text, card.versions.map(item => item.text), view.reflection.lastDay, view.reflection.last.doc],
+    [1, 'card:default', true, false, null, 'MOCK 我好像对安静的东西更有耐心，也更愿意等', ['MOCK 我好像对安静的东西更有耐心'], dayName(1), 'written']);
+  assert.deepEqual(card.items.map(item => [item.kind, item.text, item.sourceType, item.taint, item.refreshCount, item.state, item.activity]).sort(),
+    [['want', 'MOCK 想找一篇讲耐心的文章', 'diary', false, 0, 'open', 'web'], ['wonder', 'MOCK 想多了解耐心是怎么来的', 'diary', false, 1, 'active', undefined]]);
+  assert.ok(card.items.every(item => Number.isFinite(item.expiresAt)));
+  // IDs of what an item was made from, a person's label or an account are nowhere in the page.
+  assert.doesNotMatch(JSON.stringify(view), /derivedFrom|taskId|p-[0-9a-f]{6}|9999/);
+  // The lock: written here, read by the commit; the items still change while it holds.
+  for (const input of [{ cardId: 'card:default' }, { cardId: 'card:default', locked: 'yes' }, { cardId: 'card:default', locked: true, text: 'x' }]) assert.throws(() => a.setSelfDocLock(input), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => a.setSelfDocLock({ cardId: 'card:none', locked: true }), { code: 'CONFLICT' });
+  assert.equal(a.setSelfDocLock({ cardId: 'card:default', locked: true }).locked, true);
+  const held = night(task => { assert.equal(task.doc.locked, true); return { doc: { text: 'MOCK 我变了' }, docFrom: ['r1'], add: [{ kind: 'wonder', text: 'MOCK 想多了解等待', from: ['r1'] }] }; }).result;
+  assert.deepEqual([held.doc, held.added, a.reflectionView().cards[0].locked, a.reflectionView().cards[0].doc.text], ['doc_locked', 1, true, 'MOCK 我好像对安静的东西更有耐心，也更愿意等']);
+  assert.equal(a.setSelfDocLock({ cardId: 'card:default', locked: false }).locked, false);
+  // The clear: no version is current, the old ones stay listed, the next reflection starts from nothing.
+  const cleared = a.clearSelfDoc({ cardId: 'card:default' }), after = a.reflectionView().cards[0];
+  assert.deepEqual([cleared.cleared, after.doc, after.versions.map(item => item.text), after.clearedAt, after.locked], [true, null, ['MOCK 我好像对安静的东西更有耐心，也更愿意等', 'MOCK 我好像对安静的东西更有耐心'], clock.now, false]);
+  assert.throws(() => a.clearSelfDoc({ cardId: 'card:default' }), { code: 'CONFLICT' });
+  const fresh = night(task => { assert.deepEqual(task.doc, { text: '', locked: false }); return { doc: { text: 'MOCK 我重新想了想自己' }, docFrom: [ref(task, '耐心是怎么来的'), 'r1'] }; }).result;
+  assert.deepEqual([fresh.doc, a.reflectionView().cards[0].doc.text, items().find(item => item.kind === 'selfdoc' && item.status === 'active').previousId], ['written', 'MOCK 我重新想了想自己', undefined]);
+  // One item is deleted and nothing else: the want made beside it, the document made from it and the diary stay.
+  const wonder = items().find(item => item.text.includes('耐心是怎么来的')), before = items().length;
+  assert.throws(() => a.deleteSelfItem({ id: items().find(item => item.kind === 'selfdoc').id }), { code: 'CONFLICT' });
+  assert.throws(() => a.deleteSelfItem({ id: a.listMemory({ limit: 100 }).items.find(item => item.kind === 'digest').id }), { code: 'CONFLICT' });
+  assert.deepEqual([a.deleteSelfItem({ id: wonder.id }).deleted, items().length, a.listMemory({ limit: 100 }).diaries.length], [true, before - 1, 1]);
+  assert.throws(() => a.deleteSelfItem({ id: wonder.id }), { code: 'CONFLICT' });
+  // None of it is a forget: no pause was needed, no conversation retired, and the audit holds IDs only.
+  assert.deepEqual([a.worldStatus().paused, a.entity(DEFAULT_ENTITY_ID).memory_epoch, a.cleanupPending().length], [false, epoch, 0]);
+  for (const type of ['reflection.doc-locked', 'reflection.doc-cleared', 'reflection.item-deleted']) { assert.ok(audit(type)); assert.doesNotMatch(audit(type), /MOCK/); }
+  // The routes are the operator's: a page (GET) and three writes; a capability credential reaches none of them.
+  const tokens = { qq: 'q'.repeat(40), operator: 'o'.repeat(40) }, hash = token => createHash('sha256').update(token).digest('hex');
+  const app = createAuthorityServer({ authority: a, socketPath: path.join(root, 'api.sock'), credentials: [{ hash: hash(tokens.qq), role: 'capability', capabilityId: 'qq' }] });
+  const operator = createOperatorServer({ authority: a, socketPath: path.join(root, 'op.sock'), tokenHash: hash(tokens.operator), origins: [] });
+  await app.start(); await operator.start();
+  t.after(async () => { await operator.close(); await app.close(); });
+  const call = (socket, token, route, body) => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(root, socket), path: route, method: body === undefined ? 'GET' : 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); });
+    req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  assert.equal((await call('op.sock', tokens.operator, '/self/reflection')).value.cards[0].doc.text, 'MOCK 我重新想了想自己');
+  assert.equal((await call('op.sock', tokens.operator, '/self/doc/lock', { cardId: 'card:default', locked: true })).value.locked, true);
+  assert.equal((await call('op.sock', tokens.operator, '/self/doc/clear', { cardId: 'card:default' })).value.cleared, true);
+  assert.equal((await call('op.sock', tokens.operator, '/self/doc/clear', { cardId: 'card:default' })).status, 409);
+  assert.equal((await call('op.sock', tokens.operator, '/self/item/delete', { id: items().find(item => item.kind === 'want').id })).value.deleted, true);
+  assert.equal((await call('op.sock', tokens.operator, '/self/item/delete', { id: 'x', text: 'y' })).status, 400);
+  assert.equal((await call('op.sock', 'x'.repeat(40), '/self/reflection')).status, 401);
+  for (const route of ['/self/reflection', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/v1/self/reflection']) assert.notEqual((await call('api.sock', tokens.qq, route, {})).status, 200);
+});
+
 test('outcomes: a replayed commit, a changed retry, an answer out of shape (three give the night up), the spend tier, a changed persona card, a lapsed item removed after 30 days', t => {
   const { a, clock, chat, diary, wake, next, commit, night, items, state, audit } = fixture(t);
   chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲');
