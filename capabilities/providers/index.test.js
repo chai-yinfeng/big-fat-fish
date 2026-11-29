@@ -40,9 +40,9 @@ test('every declaration has the same closed shape', () => {
   }
 });
 
-test('metering as it is today: vision 12 and web 20 a day on the legacy counters, local speech only reported', () => {
+test('metering as it is today: vision 30 and web 40 a day on the legacy counters, local speech only reported', () => {
   const meter = Object.fromEntries(CAPABILITIES.map(item => [item.id, item.meter]));
-  assert.deepEqual([meter.vision.dailyLimit, meter.vision.legacyCounter, meter.web.dailyLimit, meter.web.legacyCounter], [12, 'visionCalls', 20, 'webCalls']);
+  assert.deepEqual([meter.vision.dailyLimit, meter.vision.legacyCounter, meter.web.dailyLimit, meter.web.legacyCounter], [30, 'visionCalls', 40, 'webCalls']);
   assert.deepEqual([meter.chat.spendCategory, meter.chat.stopTier, meter.consolidation.spendCategory, meter.consolidation.stopTier], ['conversation', 'exhausted', 'maintenance', 'restricted']);
   assert.deepEqual([meter.chat.dailyLimit, meter.consolidation.dailyLimit], [null, null]);
   assert.deepEqual([meter['speech-tts'].source, meter['speech-tts'].units, meter['speech-asr'].source, meter['speech-asr'].units], ['reported', ['chars', 'audioSeconds'], 'reported', ['audioSeconds']]);
@@ -54,8 +54,8 @@ test('companion_activity offers exactly the actions declared for it: watching a 
   const meter = Object.fromEntries(CAPABILITIES.map(item => [item.id, item.meter]));
   // A new video takes one of six daily slots of a local row; the summary's money is its own paid row, stopped at the restricted tier.
   assert.deepEqual([meter.video.kind, meter.video.source, meter.video.dailyLimit, meter['video-note'].spendCategory, meter['video-note'].stopTier, meter['video-note'].dailyLimit], ['local', 'reported', 6, 'activity', 'restricted', null]);
-  // A still is a paid gateway row of its own: six a day, the money in vision's category, stopped at the restricted tier; nothing the model calls.
-  assert.deepEqual([meter['video-frame'].kind, meter['video-frame'].source, meter['video-frame'].dailyLimit, meter['video-frame'].spendCategory, meter['video-frame'].stopTier], ['paid', 'gateway', 6, 'vision', 'restricted']);
+  // A still is a paid gateway row of its own: eighteen a day, the money in vision's category, stopped at the restricted tier; nothing the model calls.
+  assert.deepEqual([meter['video-frame'].kind, meter['video-frame'].source, meter['video-frame'].dailyLimit, meter['video-frame'].spendCategory, meter['video-frame'].stopTier], ['paid', 'gateway', 18, 'vision', 'restricted']);
   assert.equal(CAPABILITIES.find(item => item.id === 'video-frame').actions.some(action => action.model), false);
   // Nothing of a particular site is in the declaration: it only points at the operator's file.
   assert.equal(CAPABILITIES.find(item => item.id === 'video').operatorConfig, 'operator/providers/video.json');

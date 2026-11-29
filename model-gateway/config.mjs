@@ -17,7 +17,7 @@ export const KEYS = Object.freeze({
   budgets: { required: false, range: 'object { web?, vision? }, integers 0..1000', since: '0.10.0', keys: ['web', 'vision'] },
 });
 /** Defaults of the optional keys (usageFile's default depends on settingsFile, see KEYS). */
-export const defaults = Object.freeze({ budgets: Object.freeze({ web: 20, vision: 12 }) });
+export const defaults = Object.freeze({ budgets: Object.freeze({ web: 40, vision: 30 }) });
 
 const MAX_BYTES = 32768;
 const fail = (code, fields) => Object.assign(new Error(code), { code, ...(fields ? { fields } : {}) });
