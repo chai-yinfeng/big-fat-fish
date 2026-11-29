@@ -190,13 +190,15 @@ export function validWake(value) {
     && Array.isArray(value.log) && value.log.every(entry => ['wake', 'skip'].includes(entry?.type) && Number.isFinite(entry.at));
 }
 /** GET /self/reflection: what she keeps for herself, persona card by persona card: her items, her self document and
- * the versions it replaced, the owner's lock; and how the last nightly reflection went. */
+ * the versions it replaced, the owner's lock; how the last nightly reflection went; and what she read on her own. */
 export function validReflection(value) {
   const version = item => typeof item?.id === 'string' && typeof item.text === 'string';
   return Array.isArray(value?.cards) && value.cards.every(card => typeof card?.cardId === 'string' && typeof card.locked === 'boolean' && typeof card.current === 'boolean'
     && (card.doc === null || version(card.doc)) && Array.isArray(card.versions) && card.versions.every(version)
     && Array.isArray(card.items) && card.items.every(item => typeof item?.id === 'string' && ['wonder', 'want', 'view'].includes(item.kind) && typeof item.text === 'string' && typeof item.state === 'string'))
-    && Boolean(value.reflection) && typeof value.reflection === 'object' && Number.isFinite(value.reflection.skipped);
+    && Boolean(value.reflection) && typeof value.reflection === 'object' && Number.isFinite(value.reflection.skipped)
+    // What she read on her own (an Authority before it sends none).
+    && (value.activities === undefined || Array.isArray(value.activities) && value.activities.every(row => typeof row?.id === 'string' && Number.isFinite(row.at) && typeof row.status === 'string'));
 }
 /** What changed from one version of a text to the next, by character: the part that went and the part that came
  * (what the two share at both ends is left out). */

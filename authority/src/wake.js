@@ -53,6 +53,10 @@ export const REACH = Object.freeze({
   /** Messages one turn she starts may send (the bridge holds this one). */
   messagesPerTurn: 4,
 });
+/** What she does on her own in a wake-up (dreaming plan B, the web): she may search and read one page a search of
+ * that wake-up returned. Reads a Beijing day and a wake-up, searches a wake-up, the length of a query, and what is kept
+ * of a read (the host, a title, an excerpt: machine-cut outside content), the newest `kept` of them. */
+export const ACTIVITY = Object.freeze({ perDay: 5, readsPerWake: 1, searchesPerWake: 3, queryChars: 64, urlChars: 2048, titleChars: 80, excerptChars: 300, kept: 30 });
 export const LABEL = /p-[0-9a-f]{6}/g;
 
 export const beijingDay = at => new Date(at + BEIJING).toISOString().slice(0, 10);
@@ -134,6 +138,16 @@ export function refusedSelfText(value, max, { words = [], names = [] } = {}) {
 
 const REASON_WORDS = { schedule: '到点了', manual: '主人让你现在醒一次' };
 export const clip = (value, max) => { const chars = [...String(value)]; return chars.length > max ? chars.slice(0, max - 1).join('') + '…' : chars.join(''); };
+/** The host of a public web address (http or https), or null. */
+export function webHost(url) {
+  try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname ? parsed.hostname.slice(0, 120) : null; } catch { return null; }
+}
+/** A title or an excerpt of a page she read, as it is kept: on one line, cut to `max`, and dropped whole (the empty
+ * string) when the sensitive lexicon or a note delimiter or a long number is in it. Outside content: never evidence. */
+export function keptOutside(value, max) {
+  const text = clip(String(value ?? '').replace(/\s+/g, ' ').trim(), max);
+  return SENSITIVE.test(text) || UNSAFE_DIGEST.test(text) ? '' : text;
+}
 /** The soft facts about one person, as sentences. `stats`: { lastAt|null (either side), lines14, firstAt|null,
  * reachedAt|null, unanswered, reached7 }. Facts only: nothing here tells her what to do. */
 export function softFacts(stats, now) {
@@ -158,8 +172,9 @@ export function renderCard(card, now) {
  * words under the persona card now current); `cards`: rendered cards; `reachedToday`: people she reached out to today.
  * After those, when there are any (all of the same card, all her own): `essays` [{ text, at }], her newest notes;
  * `items` [{ ref, kind, text, sourceType, at }], what she has been thinking about, each under a short ref of this
- * wake-up; `doc`, how she sees herself. Facts and her own earlier words: nothing here asks her to do anything. */
-export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, essays = [], items = [], doc = null }) {
+ * wake-up; `doc`, how she sees herself; `doneToday`, how many pages she read on her own today (said only once she
+ * has). Facts and her own earlier words: nothing here asks her to do anything. */
+export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, essays = [], items = [], doc = null, doneToday = 0 }) {
   const days = at => `${Math.max(0, Math.floor((now - at) / DAY))} 天前`;
   return [
     `现在是 ${beijingClock(now)}（北京时间）。这次醒来是因为：${REASON_WORDS[reason] ?? REASON_WORDS.schedule}。`,
@@ -170,6 +185,7 @@ export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, 
     ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
     ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
     ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
+    ...(doneToday > 0 ? [`今天你自己做过 ${doneToday} 件事（每天最多 ${ACTIVITY.perDay} 件）。这只是事实，不是要求。`] : []),
   ].join('\n');
 }
 /** What stands where a message would be in the turn she starts in one person's conversation (the bridge passes it on

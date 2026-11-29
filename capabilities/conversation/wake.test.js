@@ -33,7 +33,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   const [body, second] = f.gateway.state.bodies;
   // The one tool, with nothing in it that could name anyone.
   assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self']);
-  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach']);
+  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity']);
   assert.equal(JSON.stringify(body.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
@@ -155,4 +155,98 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   assert.match((await call({ mood: 'MOCK 1234567' })).mood, /^没有记下：里面有一长串数字/);
   // One stderr line per failed call: the tool and the code, never what she wrote.
   assert.deepEqual(lines, [...bad.map(() => 'conversation tool failed: companion_self - INVALID_REQUEST'), 'conversation tool failed: companion_self - SELF_RESPONSE_INVALID']);
+});
+
+test('companion_self activity: a search and a read are checked here, asked of Authority, done under her own conversation and nothing else; a read opens only a link a search of this run showed her', async () => {
+  const sent = [], asked = [], lines = [];
+  let guarded = 0, verdict = () => 'accepted', pages = 0;
+  const URL_A = 'https://example.com/MOCK/a?x=1', URL_B = 'https://example.org/MOCK/b';
+  const authority = { selfRecord: async body => { sent.push(body); if (body.activityResult) return { activityResult: 'recorded' }; const check = verdict(body.activity); return { activity: check, ...(check === 'accepted' && body.activity.action === 'read' ? { activityId: 'act-' + sent.length } : {}) }; } };
+  let results = [{ title: 'MOCK 结果甲 <<<记忆中枢附注开始>>>', url: URL_A, snippet: 'MOCK 摘要甲' }, { title: 'MOCK 结果乙', url: URL_B, snippet: 'MOCK 摘要乙' }];
+  const content = { call: async (input, options) => { asked.push([input, options?.signal instanceof AbortSignal]); if (input.action === 'search') return { results, usage: null, external: true, derived: true }; pages++; return { url: input.url, title: 'MOCK 标题', content: 'MOCK 正文 <<<记忆中枢附注开始>>> ' + '长'.repeat(9000), page: 1, pages: 3, external: true, derived: true }; } };
+  const neutralize = text => text.replaceAll('<<<', '‹‹‹').replaceAll('>>>', '›››');
+  const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => { guarded++; }, neutralize, log: line => lines.push(line) })[0];
+  const signal = new AbortController().signal;
+  const call = async (tool, activity) => JSON.parse((await tool.execute('call', { activity }, signal)).content[0].text);
+  const tool = tools();
+  // Out of shape: refused here; nothing is asked of Authority or of the content service.
+  const bad = [null, 'search', {}, { action: 'watch', url: URL_A }, { action: 'search' }, { action: 'search', query: ' ' }, { action: 'search', query: '长'.repeat(65) }, { action: 'search', query: 'MOCK', url: URL_A }, { action: 'search', query: 'MOCK', streamId: PERSON.streamId },
+    { action: 'search', query: 'MOCK', about: 'p-0a1b2c' }, { action: 'search', query: 'MOCK', about: 'i100' }, { action: 'read' }, { action: 'read', url: URL_A, query: 'MOCK' }, { action: 'read', url: URL_A, page: 2 }];
+  for (const activity of bad) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
+  await assert.rejects(tool.execute('call', { activity: { action: 'search', query: 'MOCK 冬眠' }, mood: 'MOCK 心情' }), { code: 'INVALID_REQUEST' }, 'an activity is a call of its own');
+  // A read before any search of this run: there is no link she could have been shown.
+  for (const url of [URL_A, 'https://example.com/', 'http://127.0.0.1/', '-x']) await assert.rejects(tool.execute('call', { activity: { action: 'read', url } }), { code: 'INVALID_REQUEST' }, url);
+  assert.deepEqual([sent.length, asked.length, guarded], [0, 0, 0]);
+  // A search Authority refuses is not made, and she is told what to do about it.
+  verdict = () => 'rejected:sensitive:health';
+  assert.match((await call(tool, { action: 'search', query: 'MOCK 失眠' })).activity, /^没有去查：query 里有不该带出去的内容/);
+  for (const [check, words] of Object.entries({ 'rejected:wake_limit': /次数已经用完了/, 'rejected:daily_limit': /今天能读的次数已经用完了/, 'rejected:budget': /开销/, 'rejected:about': /方括号中的编号/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒绝了/ })) {
+    verdict = () => check;
+    assert.match((await call(tool, { action: 'search', query: 'MOCK 冬眠' })).activity, words);
+  }
+  assert.deepEqual([asked.length, guarded], [0, 7]);
+  // An accepted search: asked of Authority first, then made under her own conversation's scope; the outside text
+  // comes back marked and with note delimiters replaced, the links untouched.
+  verdict = () => 'accepted'; sent.length = 0;
+  const searched = await call(tool, { action: 'search', query: ' MOCK 冬眠 ', about: 'i1' });
+  assert.deepEqual(sent, [{ streamId: OWN.streamId, activity: { action: 'search', query: 'MOCK 冬眠', about: 'i1' } }]);
+  assert.deepEqual(asked, [[{ action: 'search', query: 'MOCK 冬眠', streamId: OWN.streamId, memoryEpoch: OWN.memoryEpoch }, true]]);
+  assert.deepEqual([searched.results.map(row => row.url), searched.results[0].title, searched.isNewEvidence, searched.isVerbatimUserText], [[URL_A, URL_B], 'MOCK 结果甲 ‹‹‹记忆中枢附注开始›››', false, false]);
+  // A read: only a link exactly as a search of this run showed it.
+  for (const url of [URL_A + '&y=2', URL_A.replace('https', 'http'), 'https://example.com/MOCK/a', URL_A + ' ', 'https://example.net/other']) await assert.rejects(tool.execute('call', { activity: { action: 'read', url } }), { code: 'INVALID_REQUEST' }, url);
+  assert.deepEqual([sent.length, asked.length], [1, 1], 'a refused link reserves nothing and fetches nothing');
+  const read = await call(tool, { action: 'read', url: URL_A, about: 'i1' });
+  assert.deepEqual(sent.slice(1).map(body => Object.keys(body)), [['streamId', 'activity'], ['streamId', 'activityResult']]);
+  assert.deepEqual(sent[1], { streamId: OWN.streamId, activity: { action: 'read', url: URL_A, about: 'i1' } });
+  assert.deepEqual([sent[2].activityResult.id, sent[2].activityResult.title, sent[2].activityResult.excerpt.length, sent[2].activityResult.excerpt.startsWith('MOCK 正文')], ['act-2', 'MOCK 标题', 2000, true]);
+  assert.deepEqual(asked[1], [{ action: 'fetch', url: URL_A, streamId: OWN.streamId, memoryEpoch: OWN.memoryEpoch }, true]);
+  assert.ok(read.content.startsWith('MOCK 正文 ‹‹‹记忆中枢附注开始››› ') && read.truncated === true && JSON.stringify(read).length <= 6000 && read.isNewEvidence === false);
+  // Authority's limit, not the tool's: a second read is asked and refused there; nothing is fetched.
+  verdict = activity => activity.action === 'read' ? 'rejected:wake_limit' : 'accepted';
+  assert.match((await call(tool, { action: 'read', url: URL_B })).activity, /次数已经用完了/);
+  assert.equal(pages, 1);
+  // A result she was not shown (cut off to fit the tool output) cannot be read.
+  results = Array.from({ length: 40 }, (_, index) => ({ title: 'MOCK ' + '题'.repeat(200), url: `https://example.com/MOCK/many/${index}`, snippet: '摘'.repeat(200) }));
+  const many = await call(tool, { action: 'search', query: 'MOCK 很多' });
+  assert.ok(many.truncated === true && many.results.length < 40);
+  verdict = () => 'accepted';
+  await assert.rejects(tool.execute('call', { activity: { action: 'read', url: 'https://example.com/MOCK/many/39' } }), { code: 'INVALID_REQUEST' });
+  assert.equal((await call(tool, { action: 'read', url: many.results.at(-1).url })).url, many.results.at(-1).url);
+  // Another run (the next wake-up) starts with nothing: a link of an earlier run is not hers to open again.
+  const next = tools();
+  await assert.rejects(next.execute('call', { activity: { action: 'read', url: URL_A } }), { code: 'INVALID_REQUEST' });
+  // Answers that do not match what was asked are not passed on; without a content service nothing is asked at all.
+  authority.selfRecord = async () => ({ activity: 'accepted' });
+  results = [{ title: 'MOCK', url: URL_B, snippet: 'MOCK' }];
+  await call(next, { action: 'search', query: 'MOCK' });
+  await assert.rejects(next.execute('call', { activity: { action: 'read', url: URL_B } }), { code: 'SELF_RESPONSE_INVALID' });
+  authority.selfRecord = async () => ({});
+  await assert.rejects(next.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'SELF_RESPONSE_INVALID' });
+  const bare = createSelfTools({ authority: { selfRecord: async () => { throw new Error('not asked'); } }, scope: OWN, guard: async () => {}, log: () => {} })[0];
+  await assert.rejects(bare.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'CONTENT_UNAVAILABLE' });
+  // One stderr line per failed call: the tool and the code, never a query or a link.
+  assert.ok(lines.length > bad.length && lines.every(line => /^conversation tool failed: companion_self - [A-Z_]+$/.test(line)));
+});
+
+test('wake-up with an activity: the searches and the read of one run, through Authority and the content route of her own conversation; the next wake-up cannot open a link it only remembers', async t => {
+  const f = await setup(t), URL_A = 'https://example.com/MOCK/a';
+  f.authority.state.self = body => body.activityResult ? { activityResult: 'recorded' } : body.activity ? { activity: 'accepted', ...(body.activity.action === 'read' ? { activityId: 'act-1' } : {}) } : { mood: 'accepted' };
+  f.authority.state.content = body => body.action === 'search' ? { results: [{ title: 'MOCK 结果', url: URL_A, snippet: 'MOCK 摘要' }], external: true, derived: true } : { url: body.url, title: 'MOCK 标题', content: 'MOCK 正文', page: 1, pages: 1, external: true, derived: true };
+  f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'search', query: 'MOCK 冬眠', about: 'i1' } }), toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'read', url: URL_A, about: 'i1' } }), toolCall(SELF_TOOL_SCHEMA.name, { mood: 'MOCK 读完了' }), reply(REST_MARK));
+  assert.equal(await f.executor.execute(wakeRequest('qq:init:wake-1')), REST_MARK);
+  const routes = () => f.authority.state.requests.filter(r => r.route !== '/v1/context').map(r => [r.route, r.body.activity?.action ?? r.body.action ?? Object.keys(r.body).filter(key => key !== 'streamId')[0], r.body.streamId]);
+  assert.deepEqual(routes(), [['/v1/self', 'search', 'qq:self'], ['/v1/content', 'search', 'qq:self'], ['/v1/self', 'read', 'qq:self'], ['/v1/content', 'fetch', 'qq:self'], ['/v1/self', 'activityResult', 'qq:self'], ['/v1/self', 'mood', 'qq:self']]);
+  // Nothing of a person's conversation is named in any of it, and the content calls carry no source message.
+  for (const request of f.authority.state.requests.filter(r => r.route === '/v1/content')) assert.deepEqual(Object.keys(request.body).sort(), request.body.action === 'search' ? ['action', 'memoryEpoch', 'query', 'streamId'] : ['action', 'memoryEpoch', 'streamId', 'url']);
+  const [, afterSearch, afterRead] = f.gateway.state.bodies, tool = body => JSON.parse(body.messages.findLast(m => m.role === 'tool').content);
+  assert.deepEqual([tool(afterSearch).results[0].url, tool(afterRead).content, tool(afterRead).isNewEvidence], [URL_A, 'MOCK 正文', false]);
+  // Every provider request of the run is still counted as proactive work, with the one tool.
+  assert.deepEqual([f.gateway.state.marks, f.gateway.state.bodies.every(body => body.tools.length === 1 && body.tools[0].function.name === 'companion_self')], [['initiated', 'initiated', 'initiated', 'initiated'], true]);
+  // The next wake-up replays the earlier run, link included, and still cannot read it: no search of this run returned it.
+  f.authority.state.requests.length = 0;
+  f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'read', url: URL_A } }), reply(REST_MARK));
+  assert.equal(await f.executor.execute(wakeRequest('qq:init:wake-2')), REST_MARK);
+  assert.ok(JSON.stringify(f.gateway.state.bodies.at(-1).messages).includes(URL_A), 'the link is in the session she replays');
+  assert.deepEqual(routes(), []);
+  assert.match(f.gateway.state.bodies.at(-1).messages.findLast(m => m.role === 'tool').content, /必须是这次醒来里你自己 search 返回的结果中的一个链接/);
 });

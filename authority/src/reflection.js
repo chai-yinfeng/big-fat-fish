@@ -40,7 +40,7 @@ function newest(rows, count, budget) {
   const kept = []; let used = 0;
   for (const row of [...rows].sort((a, b) => b.at - a.at)) {
     if (kept.length >= count) break;
-    const size = chars(row.text);
+    const size = chars(row.text) + chars(row.title ?? '');
     if (used + size > budget) continue;
     used += size; kept.push(row);
   }
@@ -104,7 +104,9 @@ export class ReflectionDomain extends InitiationDomain {
       };
     });
     const own = this.consolidationState()[e.id]?.reflection ?? {};
-    return { entityId: e.id, cards, reflection: { lastDay: own.lastDay ?? null, lastAt: own.lastAt ?? null, skipped: own.skipped ?? 0, last: own.last ?? null } };
+    return { entityId: e.id, cards, reflection: { lastDay: own.lastDay ?? null, lastAt: own.lastAt ?? null, skipped: own.skipped ?? 0, last: own.last ?? null },
+      // What she did on her own in her wake-ups (the web): host, kept title and excerpt, state. Outside content.
+      activities: this.selfActivities() };
   }
   /** One persona card's entry of the owner's settings is changed and saved; returns the entry. */
   #setCard(entityId, cardId, change) {
@@ -248,15 +250,6 @@ export class ReflectionDomain extends InitiationDomain {
       } });
     });
   }
-  /** What people wrote lately (their own lines, not forgotten) and the names known: nothing she keeps may repeat them. */
-  #guard(e, now) {
-    const words = this.store.db.prepare(`SELECT json_extract(o.body,'$.text') AS text FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id
-      WHERE s.entity_id=? AND o.forgotten=0 AND json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=? ORDER BY o.rowid DESC LIMIT ?`).all(e.id, now - REFLECTION.wordsDays * DAY, REFLECTION.wordsRows).map(row => row.text).filter(text => typeof text === 'string');
-    const cards = this.store.groups ? this.store.db.prepare('SELECT DISTINCT name FROM group_members').all().map(row => row.name) : [];
-    const facts = this.store.db.prepare("SELECT json_extract(body,'$.key') AS key,json_extract(body,'$.value') AS value FROM memory_items WHERE entity_id=? AND collection='facts' AND status='active'").all(e.id)
-      .filter(row => typeof row.key === 'string' && /名|称呼|昵称|name/i.test(row.key)).map(row => row.value);
-    return { words, names: [...cards, ...facts].filter(name => typeof name === 'string' && name !== '（群友）') };
-  }
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer `{add?,refresh?,drop?,doc?,docFrom?}`,
    * 'invalid' (unusable answer) or 'deferred' (the gateway's spend tier refused the call: the batch is returned).
    * An answer out of shape is unusable as a whole; inside a well-shaped one each entry is checked on its own and a
@@ -300,7 +293,7 @@ export class ReflectionDomain extends InitiationDomain {
         return { status: skipped ? 'skipped' : 'invalid' };
       }
       const counts = { added: 0, refreshed: 0, dropped: 0 }, rejected = {}, refuse = code => { rejected[code] = (rejected[code] ?? 0) + 1; };
-      const guard = this.#guard(e, now), stored = id => { const found = this.store.db.prepare('SELECT * FROM memory_items WHERE id=? AND entity_id=? AND person_id=?').get(id, e.id, SELF_PERSON); return found ? this.store.memory(found) : null; };
+      const guard = this.selfTextGuard(e.id, now), stored = id => { const found = this.store.db.prepare('SELECT * FROM memory_items WHERE id=? AND entity_id=? AND person_id=?').get(id, e.id, SELF_PERSON); return found ? this.store.memory(found) : null; };
       const update = (id, patch) => this.store.db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(this.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id).body), ...patch }), this.store.nextRevision(), id);
       // The items of this task as they are now (one may have been deleted or forgotten since it was handed out).
       const held = Object.fromEntries(Object.entries(task.refs).filter(([, ref]) => ref.t === 'item').map(([name, ref]) => [name, stored(ref.id)]));

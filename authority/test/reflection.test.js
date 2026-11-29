@@ -376,3 +376,26 @@ test('routes: the reflection calls need the maintenance credential; the operator
   assert.equal((await call('op.sock', tokens.operator, '/memory/reflection/trigger', {})).status, 404);
   assert.deepEqual((await call('op2.sock', tokens.operator, '/memory/reflection/trigger', {})).value.day, dayName(1));
 });
+
+test('a page she read on her own is material of the next reflection: a machine note under a ref, outside content; her view of it is tainted and follows the read', t => {
+  const { a, clock, chat, diary, night, items } = fixture(t);
+  chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲');
+  clock.now = at(1, 5);
+  diary('MOCK-私密第0天：今天想了想海。');
+  a.initiativeWake(); const { initiation } = a.initiationNext('qq', {});
+  const read = a.selfRecord('qq', { streamId: OWN, activity: { action: 'read', url: 'https://example.com/MOCK/sea' } });
+  a.selfRecord('qq', { streamId: OWN, activityResult: { id: read.activityId, title: 'MOCK 海的颜色', excerpt: 'MOCK 海为什么是蓝的：' + '水'.repeat(400) } });
+  // A read the executor never reported on is no material.
+  a.initiationAck('qq', { id: initiation.id, outcome: 'done' });
+  clock.now += HOUR; a.initiativeWake(); const later = a.initiationNext('qq', {}).initiation;
+  a.selfRecord('qq', { streamId: OWN, activity: { action: 'read', url: 'https://example.org/MOCK/lost' } });
+  a.initiationAck('qq', { id: later.id, outcome: 'done' });
+  const { task, result } = night(task => ({ add: [{ kind: 'view', text: 'MOCK 那篇讲海的文章说得很清楚', from: ['s1'] }, { kind: 'wonder', text: 'MOCK 想多了解海的颜色', source: 'web', from: ['s1'] }] }));
+  assert.deepEqual(task.seen.map(row => [row.ref, row.kind, row.title, [...row.note].length, row.note.startsWith('MOCK 海为什么是蓝的')]), [['s1', 'web', 'MOCK 海的颜色', 300, true]]);
+  assert.doesNotMatch(JSON.stringify(task), /example\.com|https?:/, 'no link and no host is handed to the model');
+  assert.deepEqual([result.added, result.rejected], [2, {}]);
+  assert.deepEqual(items().map(item => [item.kind, item.sourceType, item.taint, item.derivedFrom]).sort(), [['view', 'web', true, { diaries: [], memories: [], initiative: [read.activityId] }], ['wonder', 'web', true, { diaries: [], memories: [], initiative: [read.activityId] }]]);
+  // Outside content alone is never raised into her self document, however often it comes back.
+  const doc = night(task => ({ doc: { text: 'MOCK 我喜欢海' }, docFrom: ['s1'] })).result;
+  assert.deepEqual(doc.rejected, { doc_taint: 1 });
+});

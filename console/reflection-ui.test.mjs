@@ -192,3 +192,28 @@ test('strings of her page exist in both locales, for every kind, source, state a
     for (const key of wanted) assert.equal(typeof flat[key], 'string', `${locale} ${key}`);
   }
 });
+
+test('what she read on her own: listed on her card with the host and what was kept, never a link; the wake log counts her searches and reads', async () => {
+  const states = ['operator-test', '', world, {}, 'memory'];
+  states[SELF] = reflection({ activities: [{ id: 'a2', at: AT, kind: 'web', host: 'example.com', title: 'MOCK 海的颜色', excerpt: 'MOCK 海为什么是蓝的', status: 'done', cardId: 'card:default' }, { id: 'a1', at: AT - 3600000, kind: 'web', host: 'example.org', title: '', excerpt: '', status: 'started', cardId: 'card:default' }] });
+  const h = await harness(states, () => null);
+  const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), t = key => zh[key] || key;
+  const tables = h.nodes(h.section(h.render(t), zh['selfPanel.title'])).filter(node => node.type === 'table'), rows = tables.at(-1).children[1].children.map(row => row.children.slice(1).map(cell => squeezed(h.textOf(cell))));
+  assert.deepEqual(rows, [['example.com', 'MOCK 海的颜色 MOCK 海为什么是蓝的', '读完'], ['example.org', '没有留下内容', '没有回报读完']]);
+  assert.doesNotMatch(JSON.stringify(h.render()), /https?:/);
+  assert.equal(validReflection(reflection({ activities: [{ id: 'a1', at: 'x', status: 'done' }] })), false);
+  // An Authority before this sends no list: no heading at all; an empty list says so.
+  states[SELF] = reflection();
+  assert.ok(!squeezed(h.textOf(h.section(h.render(), 'selfPanel.title'))).includes('selfPanel.activities'));
+  states[SELF] = reflection({ activities: [] });
+  assert.ok(squeezed(h.textOf(h.section(h.render(), 'selfPanel.title'))).includes('selfPanel.activities selfPanel.noActivities'));
+  // The wake log.
+  states[TAB] = 'channels';
+  states[WAKE] = { wake: { enabled: true, times: ['10:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 1, moods: [], notes: [],
+    log: [{ id: 'w-1', type: 'wake', at: AT, endedAt: AT + 4000, reason: 'schedule', outcome: 'done', counts: { cards: 0, excluded: {} }, did: { search: 2, read: 1, activityRefused: 1, mood: 'accepted', rested: false }, reach: [], fuses: [] }] };
+  assert.ok(squeezed(h.textOf(h.section(h.render(t), zh['wake.title']))).includes('写了心情、查了 2、读了 1、查或读被拒 1'));
+  for (const locale of ['zh', 'en']) {
+    const flat = h.flattenDictionary(JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8')));
+    for (const key of ['wake.did.search', 'wake.did.read', 'wake.did.activityRefused', 'selfPanel.activities', 'selfPanel.noActivities', 'selfPanel.nothingKept', 'selfPanel.activityStatus.started', 'selfPanel.activityStatus.done', ...['time', 'host', 'kept', 'status'].map(key => `selfPanel.activityColumns.${key}`)]) assert.equal(typeof flat[key], 'string', `${locale} ${key}`);
+  }
+});

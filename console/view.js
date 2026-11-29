@@ -965,7 +965,9 @@ export function WorldConsole({ t, standalone = false }) {
     const tail = outcome => outcome.replace(/^[a-z]+:/, '');
     const ended = outcome => named(`wake.outcome.${outcome.replace(/:.*$/, '')}`, outcome) + (outcome.includes(':') ? `（${named(`wake.skip.${tail(outcome)}`, tail(outcome))}）` : '');
     const did = entry => entry.outcome !== 'done' ? ended(entry.outcome)
-      : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : []).join('、') || '—';
+      : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : [])
+        // What she did on her own (counts): searches, reads, and how many were not allowed.
+        .concat(['search', 'read', 'activityRefused'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`)).join('、') || '—';
     const input = entry => Number.isInteger(entry.counts?.cards) ? `${entry.counts.cards}${Object.keys(entry.counts.excluded ?? {}).length ? `（${t('wake.leftOut')} ${Object.entries(entry.counts.excluded).map(([reason, count]) => `${named(`wake.excluded.${reason}`, reason)} ×${count}`).join('、')}）` : ''}` : '—';
     // One person she named: the label, what the checks said (and why not), her reason as it was kept, what became of the request.
     const reached = (item, index) => {
@@ -1304,7 +1306,17 @@ export function WorldConsole({ t, standalone = false }) {
               h('td', { className: 'bff-mono' }, String(item.refreshCount ?? 0)),
               h('td', { style: { whiteSpace: 'nowrap' } }, lapse(item)),
               h('td', null, badge(named(`selfPanel.state.${item.state}`, item.state), ['active', 'open'].includes(item.state) ? 'ok' : '')),
-              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))))));
+              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))))))))),
+        // What she read on her own in her wake-ups: when, where (the host only), what was kept of it (machine-cut
+        // outside content) and whether the read was reported done.
+        Array.isArray(selfView.activities) ? h(React.Fragment, null, h('h3', null, t('selfPanel.activities')),
+          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table' }, h('table', null,
+            h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
+            h('tbody', null, ...selfView.activities.map(row => h('tr', { key: row.id },
+              h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
+              h('td', { className: 'bff-mono' }, String(row.host ?? '—')),
+              h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
+              h('td', null, badge(named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn')))))))) : null));
     return h(React.Fragment, null,
       h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryTitle')),
         button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' }),

@@ -121,3 +121,53 @@ test('through Authority: a source the conversation may use files the text under 
   // A page answer stays within what the content client takes.
   assert.ok(JSON.stringify(second).length < 65536);
 });
+
+test('her own conversation (bound to person:self) may search and read through the same route: the scope is hers, nothing is kept, and a person\'s kept page is not reachable from it', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-web-self-'));
+  const now = 1_800_000_000_000;
+  const core = new Authority({ file: path.join(root, 'core.sqlite'), clock: () => now, random: () => 0.5 });
+  const capabilityToken = 'synthetic-capability-credential-for-web', controlToken = 'synthetic-content-control-credential';
+  const tokenFile = path.join(root, 'cap.token'), controlFile = path.join(root, 'control.token');
+  fs.writeFileSync(tokenFile, capabilityToken, { mode: 0o600 }); fs.writeFileSync(controlFile, controlToken, { mode: 0o600 });
+  core.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+  core.bindActor({ capabilityId: 'qq', externalActorId: 'owner', personId: 'person:owner' });
+  core.bindStream({ capabilityId: 'qq', streamId: 'private', personId: 'person:owner', audience: 'private' });
+  core.observe('qq', { streamId: 'private', eventId: 'asked', actorId: 'owner', role: 'user', text: '读一下 ' + URL_, at: now });
+  // Her own conversation exists once she has woken: Authority binds it to the reserved person, who is nobody.
+  core.initiationSettings({ quietHours: { from: '00:00', to: '00:00' }, wake: { enabled: true } });
+  core.initiativeWake();
+  const { initiation } = core.initiationNext('qq', {});
+  assert.deepEqual([initiation.kind, initiation.streamId], ['wake', 'qq:self']);
+  const store = new ArtifactStore({ root: path.join(root, 'media') }), scopes = [], fetches = [];
+  const service = new MediaService({ store, workRoot: path.join(root, 'work'), speech: {},
+    search: async ({ query, count }) => ({ results: [{ title: 'MOCK 结果', url: URL_, snippet: 'MOCK ' + query }].slice(0, count), usage: null, external: true, derived: true, isNewEvidence: false }),
+    fetchPage: async ({ url }) => { fetches.push(url); return { url, title: 'MOCK', content: LONG, truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }; } });
+  const call = service.call.bind(service);
+  service.call = (scope, input) => { scopes.push([input.action, scope.personId, scope.audience, scope.streamId]); return call(scope, input); };
+  const controlSocket = path.join(root, 'content.sock'), socketPath = path.join(root, 'core.sock');
+  const content = createContentServer({ socketPath: controlSocket, tokenFile: controlFile, service, worldStatus: async () => core.worldStatus() });
+  const authority = createAuthorityServer({ authority: core, socketPath, credentials: [{ role: 'capability', capabilityId: 'qq', hash: createHash('sha256').update(capabilityToken).digest('hex') }], contentControl: createContentControlClient({ socketPath: controlSocket, tokenFile: controlFile }) });
+  t.after(async () => { await content.close(); await authority.close(); core.close(); fs.rmSync(root, { recursive: true }); });
+  await content.start(); await authority.start();
+  const client = new ContentClient({ socketPath, tokenFile }), own = { streamId: initiation.streamId, memoryEpoch: initiation.memoryEpoch }, person = { streamId: 'private', memoryEpoch: 0 };
+  // A person's conversation reads the page and keeps its text under the message that asked.
+  await client.call({ ...person, action: 'fetch', url: URL_, sourceEventId: 'asked' });
+  assert.equal(store.records().length, 1);
+  const found = await client.call({ ...own, action: 'search', query: 'MOCK 耐心' });
+  assert.deepEqual(found.results.map(row => row.url), [URL_]);
+  const read = await client.call({ ...own, action: 'fetch', url: URL_ });
+  assert.deepEqual([read.page, read.pages, read.external, read.isNewEvidence], [1, 3, true, false]);
+  assert.deepEqual(scopes.slice(1), [['search', 'person:self', 'private', 'qq:self'], ['fetch', 'person:self', 'private', 'qq:self']]);
+  // Nothing of her read is kept (there is no message to file it under), and the person's kept text is not hers to
+  // page through: a `page` from her conversation is a fetch of its own.
+  assert.deepEqual([store.records().length, store.list({ entityId: core.entity().id, streamId: 'qq:self', personId: 'person:self', audience: 'private' }, 'web').length], [1, 0]);
+  const paged = await client.call({ ...own, action: 'fetch', url: URL_, page: 2 });
+  assert.deepEqual([paged.page, paged.cached, fetches.length], [2, undefined, 3]);
+  // No message of her conversation can be a source, so a named one is dropped like any the conversation may not use.
+  await client.call({ ...own, action: 'fetch', url: URL_, sourceEventId: 'asked' });
+  assert.equal(store.records().length, 1);
+  // A retired epoch or a pause stops her conversation like any other.
+  await assert.rejects(client.call({ ...own, memoryEpoch: own.memoryEpoch + 1, action: 'search', query: 'MOCK' }));
+  core.setWorldPaused({ paused: true, expectedRevision: core.worldStatus().revision });
+  await assert.rejects(client.call({ ...own, action: 'search', query: 'MOCK' }));
+});

@@ -29,10 +29,10 @@ import { opaquePerson } from './context.js';
 import { roomProjection } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
-import { BRIEFING } from './self-items.js';
-import { REACH, SELF_PERSON, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, nextWake, refusedReason, refusedText, renderBriefing, renderCard, renderReachEvent, repeatsWords, selfStream, withoutLabels } from './wake.js';
+import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
+import { ACTIVITY, REACH, SELF_PERSON, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
 
-const MINUTE = 60000, BEIJING = 8 * 3600000;
+const MINUTE = 60000, BEIJING = 8 * 3600000, DAY = 24 * 3600000;
 /** The most the operator may set a high fuse to. */
 const FUSE_MAX = 1000;
 export const INITIATION = Object.freeze({
@@ -632,7 +632,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     own.lastWakeAt = now;
     return done({ id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs,
       briefing: renderBriefing({ now, reason, diary: diary && { day: diary.day, text: diary.text }, mood: mood && { text: mood.text, at: mood.at }, cards: cards.map(card => card.text), reachedToday,
-        essays, items: thoughts.map(({ id, ...shown }) => shown), doc: selfDoc?.text ?? null }) });
+        essays, items: thoughts.map(({ id, ...shown }) => shown), doc: selfDoc?.text ?? null, doneToday: own.activityDay?.day === beijingDay(now) ? own.activityDay.count : 0 }) });
   }
   /** A wake-up ends: one log entry. After one that ran, each person she named and Authority accepted is held against
    * the forced rules and the fuses once more, and a request to that person is registered (`state.items`; the caller
@@ -695,9 +695,30 @@ export class InitiationDomain extends OpenDiaryDomain {
    * in the reason the person's own label becomes "对方" and any other label "另一个人"; then the reason must pass
    * `refusedReason` (the sensitive lexicon and the categories of wake.js) and may not repeat a run of words any
    * candidate wrote lately (`sensitive:quote`). A refused entry is dropped whole: its reason is not kept anywhere.
-   * A later `reach` in the same wake-up replaces the earlier one. Nothing is registered until the wake-up ends. */
+   * A later `reach` in the same wake-up replaces the earlier one. Nothing is registered until the wake-up ends.
+   * `activity`: what she wants to do on her own now, asked before the executor does it: `{action:'search',query,about?}`
+   * or `{action:'read',url,about?}`. Answered `accepted` (a read also gets `activityId`) or `rejected:<reason>`: the
+   * spend tier refused her work today (`budget`), a fuse was hit today (`fuse`), `about` is not a ref of this wake-up's
+   * briefing (`about`), this wake-up has had its searches or its one read (`wake_limit`), today's reads are used up
+   * (`daily_limit`), or the query does not pass the filter of her own items (wake.js `refusedSelfText`: it leaves her
+   * space for a search provider, so it may carry nothing of a person). Authority cannot see where a link came from:
+   * that a read only opens a link a search of this wake-up returned is the executor's rule (tools.js). An item named
+   * by `about` is marked used and lives on from now. Of the query and the link nothing is kept but the link's host.
+   * `activityResult`: `{id,title?,excerpt?}`, the executor's report that the read `id` of this wake-up was done. The
+   * title (<=80) and an excerpt (<=300) are kept as machine-cut outside content, each dropped when the sensitive lexicon
+   * matches it; a `want` the read was about is done. `recorded`, or `rejected:unknown`. */
   selfRecord(capabilityId, input) {
-    closed(input, ['streamId', 'mood', 'note', 'reach'], ['streamId']); identifier(input.streamId);
+    closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'], ['streamId']); identifier(input.streamId);
+    if (input.activity !== undefined) {
+      closed(input.activity, ['action', 'query', 'url', 'about'], ['action']); enumeration(input.activity.action, ['search', 'read']);
+      const { action, query, url, about } = input.activity;
+      if (action === 'search' ? typeof query !== 'string' || query.length > 512 || url !== undefined : typeof url !== 'string' || url.length > ACTIVITY.urlChars || !webHost(url) || query !== undefined) fail('VALIDATION_ERROR', 'activity is {action:search,query} or {action:read,url}');
+      if (about !== undefined && (typeof about !== 'string' || !about || about.length > 8)) fail('VALIDATION_ERROR', 'about is a ref of the briefing');
+    }
+    if (input.activityResult !== undefined) {
+      closed(input.activityResult, ['id', 'title', 'excerpt'], ['id']); identifier(input.activityResult.id);
+      if (['title', 'excerpt'].some(key => input.activityResult[key] !== undefined && (typeof input.activityResult[key] !== 'string' || input.activityResult[key].length > 4000))) fail('VALIDATION_ERROR', 'title and excerpt are bounded strings');
+    }
     for (const key of ['mood', 'note']) if (input[key] !== undefined && typeof input[key] !== 'string') fail('VALIDATION_ERROR', `${key} must be a string`);
     if (input.reach !== undefined) {
       if (!Array.isArray(input.reach) || input.reach.length > REACH.perWake) fail('VALIDATION_ERROR', 'reach names at most two people');
@@ -728,9 +749,58 @@ export class InitiationDomain extends OpenDiaryDomain {
         });
         result.reach = out.reach.map(item => item.check); out.did.reach = out.reach.length;
       }
+      if (input.activity !== undefined) {
+        const { action, query, url, about } = input.activity, today = beijingDay(now), done = out.activity ||= { searches: 0, reads: 0 };
+        const day = own.activityDay?.day === today ? own.activityDay : { day: today, count: 0 };
+        // The item it is about: one of the refs this wake-up's briefing showed, and nothing else.
+        const aboutId = about === undefined ? null : Object.hasOwn(out.itemRefs ?? {}, about) ? out.itemRefs[about] : undefined;
+        const refused = own.deferredDay === today ? 'budget' : own.fuse?.day === today ? 'fuse' : aboutId === undefined ? 'about'
+          : action === 'search' ? (done.searches >= ACTIVITY.searchesPerWake ? 'wake_limit' : refusedSelfText(query, ACTIVITY.queryChars, this.selfTextGuard(out.entityId, now)))
+            : done.reads >= ACTIVITY.readsPerWake ? 'wake_limit' : day.count >= ACTIVITY.perDay ? 'daily_limit' : null;
+        result.activity = refused ? `rejected:${refused}` : 'accepted';
+        if (refused) out.did.activityRefused = (out.did.activityRefused ?? 0) + 1;
+        else {
+          if (action === 'search') out.did.search = ++done.searches;
+          else {
+            out.did.read = ++done.reads; day.count++; own.activityDay = day;
+            // Counted and listed from now on, whether or not the executor reports back: `started` until it does.
+            result.activityId = randomUUID();
+            own.activities = [...(own.activities ?? []), { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'web', ...(aboutId ? { about: aboutId } : {}), host: webHost(url), title: '', excerpt: '', status: 'started' }].slice(-ACTIVITY.kept);
+          }
+          if (aboutId) this.#useSelfItem(out.entityId, aboutId, now, false);
+        }
+      }
+      if (input.activityResult !== undefined) {
+        const record = (own.activities ?? []).find(item => item.id === input.activityResult.id && item.wakeId === out.id && item.status === 'started');
+        result.activityResult = record ? 'recorded' : 'rejected:unknown';
+        if (record) {
+          record.title = keptOutside(input.activityResult.title, ACTIVITY.titleChars); record.excerpt = keptOutside(input.activityResult.excerpt, ACTIVITY.excerptChars);
+          record.status = 'done'; record.doneAt = now;
+          if (record.about) this.#useSelfItem(out.entityId, record.about, now, true);
+        }
+      }
       this.#saveInitiative(own);
       return result;
     });
+  }
+  /** What people wrote lately (their own lines, not forgotten) and the names known: nothing she keeps for herself may
+   * repeat them, and neither may a query she sends out on her own (wake.js `refusedSelfText`). Not a route. */
+  selfTextGuard(entityId, now) {
+    const words = this.store.db.prepare(`SELECT json_extract(o.body,'$.text') AS text FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id
+      WHERE s.entity_id=? AND o.forgotten=0 AND json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=? ORDER BY o.rowid DESC LIMIT ?`).all(entityId, now - REFLECTION.wordsDays * DAY, REFLECTION.wordsRows).map(row => row.text).filter(text => typeof text === 'string');
+    const cards = this.store.groups ? this.store.db.prepare('SELECT DISTINCT name FROM group_members').all().map(row => row.name) : [];
+    const facts = this.store.db.prepare("SELECT json_extract(body,'$.key') AS key,json_extract(body,'$.value') AS value FROM memory_items WHERE entity_id=? AND collection='facts' AND status='active'").all(entityId)
+      .filter(row => typeof row.key === 'string' && /名|称呼|昵称|name/i.test(row.key)).map(row => row.value);
+    return { words, names: [...cards, ...facts].filter(name => typeof name === 'string' && name !== '（群友）') };
+  }
+  /** One of her own items (self-items.js) was what an activity of a wake-up was about: a live `wonder` or an open
+   * `want` is marked used and lives on from now; with `done`, a `want` is settled (what she wanted to do, she did). */
+  #useSelfItem(entityId, id, now, done) {
+    const row = this.store.db.prepare("SELECT body FROM memory_items WHERE id=? AND entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want') AND status='active'").get(id, entityId, SELF_PERSON);
+    const body = row ? JSON.parse(row.body) : null;
+    if (!body || !['active', 'open'].includes(selfItemState(body, now))) return;
+    const next = done && body.kind === 'want' ? { ...body, lastUsedAt: now, state: 'done', settledAt: now } : { ...body, lastUsedAt: now, expiresAt: now + SELF_ITEMS[body.kind].ttlMs };
+    this.store.db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify(next), this.store.nextRevision(), id);
   }
   /** For a forget (memory.js `forgetPreview`; not a route). `ids`: the memory items and diaries that are being
    * removed. A wake-up whose briefing showed one of them (`shownIds`) is affected, and what she made in it was made
@@ -739,19 +809,23 @@ export class InitiationDomain extends OpenDiaryDomain {
    * itself, so this holds after the log entry has been dropped. One hop: nothing here is followed further (memory.js
    * removes her own items made from the moods and notes named here).
    * Returns `{wakeIds,moodIds,noteIds,reasons,requestIds}` and changes nothing. A wake-up, mood or note of a release
-   * before `shownIds` is never affected; `selfRecords()` is what the owner is given a hint from. */
+   * before `shownIds` is never affected; `selfRecords()` is what the owner is given a hint from.
+   * What she read on her own goes the same way (`activityIds`, present only when there are any): a read made in an
+   * affected wake-up, and a read that was about one of her items now being removed. Left behind, its excerpt would be
+   * material of the next reflection and bring the forgotten topic back as a view. */
   forgetInitiative(ids) {
     const own = this.#initiative(), log = this.#wakeLog();
     const hit = list => Array.isArray(list) && list.some(id => ids.has(id));
     const affected = new Set([...log.filter(entry => entry.type === 'wake' && hit(entry.shownIds)).map(entry => entry.id), ...(own.out && hit(own.out.shownIds) ? [own.out.id] : [])]);
     const removed = key => (own[key] ?? []).filter(item => affected.has(item.wakeId) || hit(item.shownIds)).map(recordId);
-    return { wakeIds: [...affected], moodIds: removed('moods'), noteIds: removed('notes'), ...this.#blankReasons(own, log, this.#state(), affected, false) };
+    const activityIds = (own.activities ?? []).filter(item => affected.has(item.wakeId) || ids.has(item.about)).map(item => item.id);
+    return { wakeIds: [...affected], moodIds: removed('moods'), noteIds: removed('notes'), ...(activityIds.length ? { activityIds } : {}), ...this.#blankReasons(own, log, this.#state(), affected, false) };
   }
   /** The same, done: what `forgetInitiative` named is removed, inside the forget's transaction (memory.js `forgetApply`). */
   forgetInitiativeApply(found) {
     const own = this.#initiative(), log = this.#wakeLog(), state = this.#state();
     this.#blankReasons(own, log, state, new Set(found.wakeIds), true);
-    for (const [key, ids] of [['moods', new Set(found.moodIds)], ['notes', new Set(found.noteIds)]]) if (own[key]) own[key] = own[key].filter(item => !ids.has(recordId(item)));
+    for (const [key, ids] of [['moods', new Set(found.moodIds)], ['notes', new Set(found.noteIds)], ['activities', new Set(found.activityIds ?? [])]]) if (own[key]) own[key] = own[key].filter(item => !ids.has(recordId(item)));
     this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
   }
   /** Her reasons for reaching out, of the `affected` wake-ups: `{reasons,requestIds}`, how many there are and which
@@ -785,10 +859,17 @@ export class InitiationDomain extends OpenDiaryDomain {
     return result;
   }
   /** Read-only, for the nightly reflection (reflection.js; not a route): what she wrote down for herself under one
-   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`. */
+   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`; an activity is a page she read to the end of the
+   * read (`{id,kind,title,text,at}`, `text` the kept excerpt: machine-cut outside content) of which anything was kept. */
   selfMaterial(cardId) {
-    const own = this.#initiative(), of = key => (own[key] ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId).map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at }));
-    return { moods: of('moods'), notes: of('notes'), activities: [] };
+    const own = this.#initiative(), mine = key => (own[key] ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId), of = key => mine(key).map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at }));
+    return { moods: of('moods'), notes: of('notes'), activities: mine('activities').filter(item => item.status === 'done' && (item.title || item.excerpt)).map(item => ({ id: item.id, kind: item.kind, title: String(item.title ?? ''), text: String(item.excerpt ?? ''), at: item.at })) };
+  }
+  /** Read-only, for the operator's page (reflection.js `reflectionView`; not a route): what she did on her own,
+   * newest first: when, of which kind, the host, what was kept of it and how it stands (`started`: the executor never
+   * reported back; `done`). Never a full link, a query or what it was about. */
+  selfActivities() {
+    return [...(this.#initiative().activities ?? [])].reverse().map(item => ({ id: item.id, at: item.at, kind: item.kind, host: item.host ?? null, title: item.title ?? '', excerpt: item.excerpt ?? '', status: item.status, cardId: item.cardId ?? DEFAULT_CARD_ID }));
   }
   /** Her moods and notes as they stand: `[{kind:'mood'|'note',id,text}]`. For a forget's hint to the owner (which of
    * them may still speak of what is forgotten); not a route. */

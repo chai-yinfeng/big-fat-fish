@@ -561,7 +561,7 @@ export class MemoryDomain {
     // moods and notes go too, and what was made from them. One hop: a wake-up that only showed an item removed
     // from here on is not looked for again.
     const initiative=this.forgetInitiative(new Set([...memoryIds,...diaryIds]));
-    for(const id of [...initiative.moodIds,...initiative.noteIds])for(const r of fromInitiative.all(e.id,id))memoryIds.add(r.id);
+    for(const id of [...initiative.moodIds,...initiative.noteIds,...(initiative.activityIds??[])])for(const r of fromInitiative.all(e.id,id))memoryIds.add(r.id);
     expand();
     // A diary that holds more than what is being forgotten (it used other material too) is removed whole.
     const mixedDiaryIds=new Set([...diaryIds].filter(id=>this.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(id).some(source=>!memoryIds.has(source.memory_id))));
@@ -705,7 +705,7 @@ export class MemoryDomain {
       this.store.audit({
         type:'memory.forgotten',entityId:input.entityId,ids:preview.expandedIds,memoryEpoch:epoch,epochScope:preview.epochScope,revision:this.store.nextRevision(),at:this.now(),
         // Counts only, and only when something of her private time went along.
-        ...(preview.initiative.wakeIds.length?{initiative:{wakes:preview.initiative.wakeIds.length,moods:preview.initiative.moodIds.length,notes:preview.initiative.noteIds.length,reasons:preview.initiative.reasons,requests:preview.initiative.requestIds.length}}:{})
+        ...(preview.initiative.wakeIds.length||preview.initiative.activityIds?.length?{initiative:{wakes:preview.initiative.wakeIds.length,moods:preview.initiative.moodIds.length,notes:preview.initiative.noteIds.length,reasons:preview.initiative.reasons,requests:preview.initiative.requestIds.length,...(preview.initiative.activityIds?.length?{activities:preview.initiative.activityIds.length}:{})}}:{})
       });
       return{
         ...job,coreErased:true,externalCleanup:{

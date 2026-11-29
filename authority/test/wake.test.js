@@ -774,3 +774,115 @@ test('briefing text of her own blocks: a plain function of what it is given', ()
   const text = renderBriefing({ ...base, essays: [{ text: 'MOCK 随笔', at: now - 2 * DAY }], items: [{ ref: 'i1', kind: 'wonder', text: 'MOCK 想多了解海', sourceType: 'diary', at: now - 5 * DAY }], doc: 'MOCK 文档' });
   assert.ok(text.endsWith('现在没有可以去找的人。\n你最近的随笔：\n- （2 天前）"MOCK 随笔"\n最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n- [i1] MOCK 想多了解海（好奇 · 来自日记 · 5 天前）\n你对自己的认识："MOCK 文档"'));
 });
+
+test('what she does on her own in a wake-up: a search and one read are asked of Authority first; limits a wake-up and a day, the query filtered, only a host and a checked title and excerpt kept; what it was about lives on, a want is done', t => {
+  const { a, clock, say, view, settings, wakeNow, done } = fixture(t);
+  settings({ wake: { enabled: true } });
+  say(A, 'MOCK-A 我最近总是睡不着觉在想搬家的事');
+  const item = (id, kind, text, extra = {}) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false,
+    derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0, expiresAt: clock.now + DAY, state: kind === 'want' ? 'open' : 'active', via: 'reflection', revision: a.store.nextRevision(), ...extra }, clock.now, { importance: 0.5 }));
+  item('own-want', 'want', 'MOCK-ZIYOU 想找一篇讲冬眠的文章', { activity: 'web' });
+  item('own-wonder', 'wonder', 'MOCK-ZIYOU 想多了解爬行动物怎么过冬', { refreshedAt: clock.now - HOUR });
+  const body = id => JSON.parse(a.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id).body);
+  const act = activity => a.selfRecord('qq', { streamId: OWN, activity }), URL_ = 'https://example.com/MOCK/hibernation?x=1';
+  // Outside a wake-up nothing can be asked.
+  assert.throws(() => act({ action: 'search', query: 'MOCK 冬眠' }), { code: 'CONFLICT' });
+  const first = wakeNow();
+  assert.doesNotMatch(first.briefing, /今天你自己做过/);
+  assert.deepEqual(metadata(a, 'initiative').out.itemRefs, { i1: 'own-want', i2: 'own-wonder' });
+  for (const activity of [{}, { action: 'watch', url: URL_ }, { action: 'search' }, { action: 'search', query: 3 }, { action: 'search', query: 'MOCK', url: URL_ }, { action: 'read' }, { action: 'read', url: 'ftp://example.com/x' }, { action: 'read', url: 'not a link' },
+    { action: 'read', url: URL_, query: 'MOCK' }, { action: 'read', url: 'https://example.com/' + 'x'.repeat(2048) }, { action: 'search', query: 'MOCK', about: 7 }, { action: 'search', query: 'MOCK', streamId: stream(A) }, 'search'])
+    assert.throws(() => act(activity), { code: 'VALIDATION_ERROR' }, JSON.stringify(activity));
+  // The query leaves her space: it passes the filter of her own items or nothing is searched.
+  assert.deepEqual([{ action: 'search', query: ' ' }, { action: 'search', query: '长'.repeat(65) }, { action: 'search', query: 'MOCK 失眠怎么办' }, { action: 'search', query: `MOCK ${label(A)} 的事` }, { action: 'search', query: 'MOCK 总是睡不着觉在想搬家' },
+    { action: 'search', query: 'MOCK 冬眠', about: 'i9' }, { action: 'read', url: URL_, about: 'p-0a1b2c' }].map(activity => act(activity).activity),
+    ['rejected:empty', 'rejected:too_long', 'rejected:sensitive:health', 'rejected:sensitive:label', 'rejected:sensitive:quote', 'rejected:about', 'rejected:about']);
+  assert.deepEqual([metadata(a, 'initiative').out.did, metadata(a, 'initiative').activities], [{ activityRefused: 7 }, undefined]);
+  // Three searches a wake-up; one that is about an item marks it used and lets it live on.
+  clock.now += MINUTE;
+  assert.deepEqual(act({ action: 'search', query: 'MOCK 冬眠 文章', about: 'i2' }), { activity: 'accepted' });
+  assert.deepEqual([body('own-wonder').lastUsedAt, body('own-wonder').expiresAt, body('own-wonder').refreshCount, body('own-want').lastUsedAt], [clock.now, clock.now + 10 * DAY, 0, undefined]);
+  assert.deepEqual([act({ action: 'search', query: 'MOCK 冬眠 乌龟' }).activity, act({ action: 'search', query: 'MOCK 冬眠 蛇' }).activity, act({ action: 'search', query: 'MOCK 冬眠 熊' }).activity], ['accepted', 'accepted', 'rejected:wake_limit']);
+  // One read a wake-up: counted and listed from the moment it is allowed; only the host of the link is kept.
+  const read = act({ action: 'read', url: URL_, about: 'i1' });
+  assert.deepEqual([read.activity, typeof read.activityId, act({ action: 'read', url: URL_ }).activity], ['accepted', 'string', 'rejected:wake_limit']);
+  const started = metadata(a, 'initiative').activities;
+  assert.deepEqual(started, [{ id: read.activityId, at: clock.now, day: '2027-01-15', wakeId: first.id, cardId: 'card:default', kind: 'web', about: 'own-want', host: 'example.com', title: '', excerpt: '', status: 'started' }]);
+  assert.deepEqual([body('own-want').state, body('own-want').expiresAt], ['open', clock.now + 7 * DAY]);
+  assert.doesNotMatch(JSON.stringify(metadata(a, 'initiative')), /hibernation|MOCK 冬眠/, 'no query and no link is kept');
+  // The executor's report: title and excerpt are cut, put on one line and checked; the want it was about is done.
+  for (const activityResult of [{}, { id: read.activityId, title: 3 }, { id: read.activityId, excerpt: 'x'.repeat(4001) }, { id: read.activityId, url: URL_ }]) assert.throws(() => a.selfRecord('qq', { streamId: OWN, activityResult }), { code: 'VALIDATION_ERROR' });
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, activityResult: { id: 'no-such-read', title: 'MOCK' } }), { activityResult: 'rejected:unknown' });
+  clock.now += MINUTE;
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, activityResult: { id: read.activityId, title: 'MOCK 标题\n' + '长'.repeat(100), excerpt: 'MOCK 摘录  第一行\n第二行 ' + '长'.repeat(400) } }), { activityResult: 'recorded' });
+  const [kept] = metadata(a, 'initiative').activities;
+  assert.deepEqual([[...kept.title].length, kept.title.startsWith('MOCK 标题 长'), [...kept.excerpt].length, kept.excerpt.startsWith('MOCK 摘录 第一行 第二行 长'), kept.status, kept.doneAt], [80, true, 300, true, 'done', clock.now]);
+  assert.deepEqual([body('own-want').state, body('own-want').settledAt], ['done', clock.now]);
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, activityResult: { id: read.activityId, title: 'MOCK 再报一次' } }), { activityResult: 'rejected:unknown' }, 'reported once');
+  done(first.id);
+  const entry = view().log.find(item => item.id === first.id);
+  assert.deepEqual(entry.did, { activityRefused: 9, search: 3, read: 1, rested: false });
+  // What the operator's page and the nightly reflection get of it; a read that kept nothing is no material.
+  assert.deepEqual(a.selfActivities(), [{ id: read.activityId, at: kept.at, kind: 'web', host: 'example.com', title: kept.title, excerpt: kept.excerpt, status: 'done', cardId: 'card:default' }]);
+  assert.deepEqual(a.selfMaterial('card:default').activities, [{ id: read.activityId, kind: 'web', title: kept.title, text: kept.excerpt, at: kept.at }]);
+  assert.deepEqual(a.reflectionView().activities.map(row => [row.host, row.status]), [['example.com', 'done']]);
+  // The next briefing states the fact; her done want is no longer among what she has been thinking about.
+  clock.now += HOUR;
+  const second = wakeNow();
+  assert.ok(second.briefing.endsWith('今天你自己做过 1 件事（每天最多 5 件）。这只是事实，不是要求。'));
+  assert.deepEqual(metadata(a, 'initiative').out.itemRefs, { i1: 'own-wonder' });
+  // A sensitive title or excerpt is dropped whole; a read nobody reported on stays `started`.
+  const sensitive = act({ action: 'read', url: 'http://health.example.org/a' });
+  a.selfRecord('qq', { streamId: OWN, activityResult: { id: sensitive.activityId, title: 'MOCK 我的密码是多少', excerpt: 'MOCK 编号 12345678 的页面' } });
+  done(second.id);
+  assert.deepEqual(metadata(a, 'initiative').activities.at(-1), { id: sensitive.activityId, at: clock.now, day: '2027-01-15', wakeId: second.id, cardId: 'card:default', kind: 'web', host: 'health.example.org', title: '', excerpt: '', status: 'done', doneAt: clock.now });
+  assert.equal(a.selfMaterial('card:default').activities.length, 1);
+  // Five reads a Beijing day, whatever the number of wake-ups; the next day starts again.
+  const readIn = () => { clock.now += HOUR; const wake = wakeNow(), result = act({ action: 'read', url: URL_ }).activity; done(wake.id); return result; };
+  assert.deepEqual([readIn(), readIn(), readIn(), readIn()], ['accepted', 'accepted', 'accepted', 'rejected:daily_limit']);
+  assert.deepEqual([metadata(a, 'initiative').activityDay, metadata(a, 'initiative').activities.map(row => row.status)], [{ day: '2027-01-15', count: 5 }, ['done', 'done', 'started', 'started', 'started']]);
+  clock.now += DAY;
+  assert.equal(readIn(), 'accepted');
+  // The spend tier having refused her work today, or a fuse hit today, stops it as it stops everything she starts.
+  clock.now += HOUR;
+  const third = wakeNow(), own = metadata(a, 'initiative');
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...own, deferredDay: new Date(clock.now + 8 * HOUR).toISOString().slice(0, 10) }));
+  assert.equal(act({ action: 'search', query: 'MOCK 冬眠' }).activity, 'rejected:budget');
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...own, fuse: { day: new Date(clock.now + 8 * HOUR).toISOString().slice(0, 10), name: 'per_hour', at: clock.now } }));
+  assert.equal(act({ action: 'read', url: URL_ }).activity, 'rejected:fuse');
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(own));
+  // A paused world stops it like everything written in a wake-up.
+  a.setWorldPaused({ paused: true, expectedRevision: a.worldStatus().revision });
+  assert.throws(() => act({ action: 'search', query: 'MOCK 冬眠' }), { code: 'CONFLICT' });
+  a.setWorldPaused({ paused: false, expectedRevision: a.worldStatus().revision });
+  done(third.id);
+  // At most the newest 30 are kept.
+  const all = metadata(a, 'initiative');
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...all, activityDay: undefined, activities: Array.from({ length: 30 }, (_, index) => ({ ...all.activities[0], id: `old-${index}` })) }));
+  assert.equal(readIn(), 'accepted');
+  assert.deepEqual([metadata(a, 'initiative').activities.length, metadata(a, 'initiative').activities[0].id], [30, 'old-1']);
+});
+
+test('what she read on her own goes with a forget like what she wrote: a read of an affected wake-up, a read about an item that goes, and her view made from either', t => {
+  const { a, clock, say, propose, settings, wakeNow, done } = fixture(t);
+  settings({ wake: { enabled: true } });
+  const line = say(A, 'MOCK-A 我养了一只MOCK-乌龟');
+  assert.equal(propose(line, 'fact.report', { key: 'MOCK 宠物', value: 'MOCK 乌龟', quote: '养了一只' }).status, 'accepted');
+  const factId = a.listMemory({ limit: 100 }).items.find(item => item.key === 'MOCK 宠物').id;
+  const item = (id, kind, text, extra = {}) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false,
+    derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0, expiresAt: clock.now + 7 * DAY, state: kind === 'want' ? 'open' : 'active', via: 'reflection', revision: a.store.nextRevision(), ...extra }, clock.now, { importance: 0.5 }));
+  item('own-wonder', 'wonder', 'MOCK-ZIYOU 想多了解爬行动物怎么过冬', { sourceType: 'chat', derivedFrom: { diaries: [], memories: [factId], initiative: [] } });
+  const read = (url, about) => { const wake = wakeNow(), result = a.selfRecord('qq', { streamId: OWN, activity: { action: 'read', url, ...(about ? { about } : {}) } }); a.selfRecord('qq', { streamId: OWN, activityResult: { id: result.activityId, title: 'MOCK 页面', excerpt: 'MOCK 摘录' } }); done(wake.id); clock.now += HOUR; return result.activityId; };
+  // One read about the wonder, in a wake-up whose briefing showed it; her view of that page, as the reflection writes it.
+  const about = read('https://example.com/a', 'i1');
+  item('own-view', 'view', 'MOCK-ZIYOU 那篇讲过冬的文章写得很细', { sourceType: 'web', taint: true, derivedFrom: { diaries: [], memories: [], initiative: [about] } });
+  // Another read, of a wake-up that was shown nothing of anyone, and about nothing: it stays.
+  a.store.db.prepare("DELETE FROM memory_items WHERE id='own-wonder'").run();
+  const other = read('https://example.org/b');
+  item('own-wonder', 'wonder', 'MOCK-ZIYOU 想多了解爬行动物怎么过冬', { sourceType: 'chat', derivedFrom: { diaries: [], memories: [factId], initiative: [] } });
+  const preview = forget(a, [line]);
+  assert.deepEqual([preview.initiative.activityIds, preview.selfItemIds.sort()], [[about], ['own-view', 'own-wonder']]);
+  assert.deepEqual(metadata(a, 'initiative').activities.map(row => row.id), [other]);
+  assert.deepEqual(a.listMemory({ limit: 100 }).items.filter(row => row.personIsSelf).map(row => row.id), []);
+  assert.match(a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='memory.forgotten'").get().body, /"activities":1/);
+});
