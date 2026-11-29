@@ -765,6 +765,12 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     return result;
   }
+  /** Read-only, for the nightly reflection (reflection.js; not a route): what she wrote down for herself under one
+   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`. */
+  selfMaterial(cardId) {
+    const own = this.#initiative(), of = key => (own[key] ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId).map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at }));
+    return { moods: of('moods'), notes: of('notes'), activities: [] };
+  }
   /** Her moods and notes as they stand: `[{kind:'mood'|'note',id,text}]`. For a forget's hint to the owner (which of
    * them may still speak of what is forgotten); not a route. */
   selfRecords() {

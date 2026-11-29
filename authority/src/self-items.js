@@ -31,6 +31,22 @@ export const SELF_ITEMS = Object.freeze({
   /** Stored importance; they lapse by `expiresAt`, not by the retention half-life. */
   importance: 0.5,
 });
+/** The nightly reflection (reflection.js) that writes them. */
+export const REFLECTION = Object.freeze({
+  /** Its input, of the persona card now current: her newest private diaries, her moods and notes of the last
+   * `recentDays`, machine notes of what she read or watched in the last `seenDays` (and the newest learning notes),
+   * her live items, the persona. Counts, and characters of each kind together. */
+  diaries: 3, diaryChars: 1500, recentDays: 7, moods: 10, moodChars: 600, essays: 5, essayChars: 1200,
+  seenDays: 14, seen: 6, seenChars: 1500, learning: 3, items: 25, itemChars: 2000, personaChars: 1000,
+  /** One night's answer: new items (and of one kind), refreshed ones, dropped ones. */
+  add: 4, addPerKind: 2, refresh: 8, drop: 10,
+  /** The self document may change by this many characters (edit distance) a night. */
+  docDelta: 160,
+  /** What people wrote in this many days (at most this many lines) may not be repeated in an item. */
+  wordsDays: 14, wordsRows: 2000,
+  /** Unusable model answers for a night before that night is given up. */
+  maxInvalid: 3,
+});
 /** What an item is at `now`: a `want` is 'open', 'done' or 'expired'; a `wonder` or a `view` 'active' or 'expired'
  * (past its `expiresAt`); a `selfdoc` is always 'active' here (a replaced version is told by the row's status). */
 export function selfItemState(entry, now) {

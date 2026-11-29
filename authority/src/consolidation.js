@@ -122,8 +122,9 @@ export class ConsolidationDomain extends MemoryDomain {
    * A batch nobody spoke in (forgotten, too old, only her side) moves the cursor in `own` without a model call. */
   #pick(e, own, now) {
     let reason = 'idle';
-    // In the night hours one of the day's batches is kept for the diary of the day that just ended (diary.js).
-    const perDay = CONSOLIDATION.perDay - (beijingHour(now) < CONSOLIDATION.nightlyToHour && !((own.diary?.lastDay ?? '') >= beijingDay(now - DAY)) ? 1 : 0);
+    // In the night hours one of the day's batches is kept for the diary of the day that just ended (diary.js), and
+    // one for her reflection on it (reflection.js), each until it is done.
+    const perDay = CONSOLIDATION.perDay - (beijingHour(now) < CONSOLIDATION.nightlyToHour ? [own.diary, own.reflection].filter(done => !((done?.lastDay ?? '') >= beijingDay(now - DAY))).length : 0);
     // Private conversations first, whatever they have used today: a tight day's batches go to them before any group.
     const streams = this.#streams(e.id).map(stream => ({ stream, key: streamKey(stream.capabilityId, stream.streamId) }))
       .sort((a, b) => Boolean(a.stream.group) - Boolean(b.stream.group) || (own.streams[a.key]?.calls ?? 0) - (own.streams[b.key]?.calls ?? 0));
@@ -326,6 +327,8 @@ export class ConsolidationDomain extends MemoryDomain {
       // Her diary (diary.js): the last Beijing day that is done, when, and how many days were given up. `liveDay`
       // (staging and tests only): today while a `diaryTrigger` of the running day is not used up yet.
       diary: { lastDay: own?.diary?.lastDay ?? null, lastAt: own?.diary?.lastAt ?? null, skipped: own?.diary?.skipped ?? 0, liveDay: own?.diary?.liveDay === day ? day : null },
+      // Her nightly reflection (reflection.js): the same four fields.
+      reflection: { lastDay: own?.reflection?.lastDay ?? null, lastAt: own?.reflection?.lastAt ?? null, skipped: own?.reflection?.skipped ?? 0, liveDay: own?.reflection?.liveDay === day ? day : null },
       // What review() made of the facts and of the intents consolidation extracted, each by its own reason codes.
       extracted: reviewed('fact.report'), extractedIntents: reviewed('intent.note'),
       // Digests that still cover a forgotten observation (an older release forgot it without the cascade).

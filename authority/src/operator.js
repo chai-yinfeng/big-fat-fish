@@ -271,6 +271,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Staging and tests only (private configuration `operator.allowDiaryTrigger`; no prepare script of a release
         // writes it): the running day's diaries are written now instead of after the day has ended.
         value = authority.diaryTrigger(object(body, []));
+      } else if (req.url === '/memory/reflection/trigger' && allowDiaryTrigger === true) {
+        // Staging and tests only, under the same switch: the running day is reflected on now.
+        value = authority.reflectionTrigger(object(body, []));
       } else if (req.url === '/conversation/settings') {
         // Whether everyday chat thinks; runs she starts herself think regardless. Applies from the next run on.
         value = authority.setConversationSettings(object(body, ['chatThinking']));
