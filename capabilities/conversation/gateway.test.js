@@ -185,3 +185,36 @@ test('through the real model gateway: an initiated run is proactive spend, refus
   assert.equal(await run('r-1', { text: '你好' }), '好的');
   assert.equal(upstream, 3);
 });
+
+test('a person\'s spend tag goes with ordinary chat and a poke as a header and nowhere else; over their share the run fails with PERSON_SPEND_LIMIT', async t => {
+  const root = tempRoot(t);
+  const authority = await fakeAuthority(t, root);
+  const tag = 'MOCK-TAG-0123456789-ab';
+  authority.state.spendTag = tag;
+  const inference = tokenFile(root, 'inference.token'), sent = [];
+  let answer = () => new Response(reply('好的').map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  const socketPath = path.join(root, 'infer.sock');
+  const server = http.createServer((req, res) => {
+    let raw = ''; req.on('data', chunk => { raw += chunk; });
+    req.on('end', async () => { sent.push({ person: req.headers['x-companion-person'], body: raw }); const response = answer(); res.writeHead(response.status, Object.fromEntries(response.headers)); res.end(await response.text()); });
+  });
+  await new Promise(resolve => server.listen(socketPath, resolve)); t.after(() => new Promise(resolve => server.close(resolve)));
+  const { model, streamFn } = createGatewayStream({ socketPath, tokenFile: inference.file });
+  const sessions = path.join(root, 'sessions'), logged = [];
+  const executor = createConversationExecutor({ authority: new AuthorityClient(authority.config), store: new SessionStore(sessions), model, streamFn, log: line => logged.push(line) });
+  const run = (requestId, input) => executor.execute({ scope: { streamId: 'qq:1:private:2', memoryEpoch: 0 }, requestId, input, timeoutMs: 10000 });
+  await run('r-1', { text: '你好' });
+  await run('qq:poke:1', { text: 'MOCK-EVENT 戳一戳', initiated: true, light: true, poke: true });
+  await run('qq:init:1', { text: 'MOCK-EVENT', initiated: true });
+  await run('qq:init:2', { text: 'MOCK-EVENT', initiated: true, light: true });
+  assert.deepEqual(sent.map(item => item.person), [tag, tag, undefined, undefined]);
+  for (const item of sent) assert.doesNotMatch(item.body, new RegExp(tag));
+  for (const file of fs.readdirSync(sessions)) assert.doesNotMatch(fs.readFileSync(path.join(sessions, file), 'utf8'), new RegExp(tag));
+  // Something that is not a tag is not passed on.
+  authority.state.spendTag = 'person:qq:2';
+  await run('r-2', { text: '在吗' });
+  assert.equal(sent.at(-1).person, undefined);
+  answer = () => new Response(JSON.stringify({ ok: false, error: { code: 'PERSON_SPEND_LIMIT', message: 'x' } }), { status: 429, headers: { 'content-type': 'application/json' } });
+  await assert.rejects(run('r-3', { text: '还在吗' }), { code: 'PERSON_SPEND_LIMIT' });
+  assert.doesNotMatch(logged.join('\n'), new RegExp(tag));
+});

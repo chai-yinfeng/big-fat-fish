@@ -143,6 +143,13 @@ test('a poke with nothing said is a turn with no message of the person: she is t
   assert.deepEqual(f.logs, ['qq poke notice: keys=post_type,notice_type,sub_type,self_id,user_id,target_id,sender_id,time group=no target=self sender_id=user']);
 });
 
+test('a poke from a person over their share of the spend cap: nothing is sent, nobody is told', async t => {
+  const f = await fixture(t);
+  f.executor.reply = () => { throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); };
+  await f.answered(f.poke());
+  assert.deepEqual([f.requests.length, f.sends.length, f.records().map(r => r.status), f.bridge.state.budgetNotice], [1, 0, ['budget_person'], undefined]);
+});
+
 test(`she may answer a poke with ${DECLINE_MARK}: nothing is sent and nothing observed`, async t => {
   const f = await fixture(t);
   f.executor.reply = () => `${DECLINE_MARK}`;

@@ -760,7 +760,7 @@ export class QQBridge {
       end(pieces.length ? 'sent' : 'failed');
     } catch (error) {
       // The spend tier stops this kind of work first: recorded, no notice to the owner, nothing retried.
-      end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
+      end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
     } finally {
       if (report) { await this.tellDelivery(scope, requestId, report); await this.undelivered(cfg, stream, item, requestId, report, meant); }
     }
@@ -930,6 +930,8 @@ export class QQBridge {
       end(item.unobserved ? 'sent_unobserved' : 'sent');
     } catch (error) {
       if (error?.code === 'BUDGET_EXHAUSTED' && !sending && !item.receipts?.length) { await this.budgetExhausted(cfg, item); end(item.status); return; }
+      // This person's own share of the cap is used up: silence for them; the others are answered, so the owner is not told.
+      if (error?.code === 'PERSON_SPEND_LIMIT' && !sending && !item.receipts?.length) { end('budget_person'); return; }
       // The spend tier stopped vision/web (>= restricted): silence, like the daily cap, not an apology per image.
       const restricted = error?.code === 'CONTENT_SPEND_RESTRICTED' && !sending && !item.receipts?.length;
       end(restricted ? 'budget_restricted' : sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : 'failed');

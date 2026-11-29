@@ -179,6 +179,9 @@ export function createConversationExecutor({ authority, content, store, model, s
         note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, evidence, initiated, carried, wake }),
         memoryIds: [...context.memoryIds, ...continuationIds], personaRevision: context.personaRevision,
         chatThinking: context.chatThinking === true,
+        // Whose share of the spend cap this conversation counts under (none for the owner). Only for the gateway's
+        // request header: never part of the system text, the note or the stored session.
+        person: /^[A-Za-z0-9_-]{22}$/.test(context.scope?.spendTag ?? '') ? context.scope.spendTag : undefined,
       };
     }
     const persisted = store.load(sessionId);
@@ -200,7 +203,7 @@ export function createConversationExecutor({ authority, content, store, model, s
         // A group run has no tool: nothing is proposed, looked up or started from a group.
         tools: wake ? createSelfTools({ authority, scope, guard, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
       // The gateway's fixed error code (e.g. BUDGET_EXHAUSTED) is a side channel; the model never sees it.
-      streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}) }), sessionId, toolExecution: 'sequential',
+      streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },
       transformContext: async messages => {
         try { return fitActiveWindow(messages, limit); } catch (error) { failure = error.code; throw error; }
@@ -225,7 +228,8 @@ export function createConversationExecutor({ authority, content, store, model, s
     const last = added.at(-1);
     if (signal.aborted || last?.stopReason === 'aborted') throw fail(signal.reason?.code || 'EXECUTION_CANCELLED');
     if (failure) throw fail(failure);
-    if (gatewayFailure === 'BUDGET_EXHAUSTED') throw fail('BUDGET_EXHAUSTED');
+    // The day's cap, or this person's own share of it.
+    if (gatewayFailure === 'BUDGET_EXHAUSTED' || gatewayFailure === 'PERSON_SPEND_LIMIT') throw fail(gatewayFailure);
     if (last?.role !== 'assistant' || last.stopReason !== 'stop') throw fail('MODEL_UNAVAILABLE');
     let raw = last.content.filter(block => block.type === 'text').map(block => block.text).join('');
     // In her private wake-up nothing has to be said: after what she wrote down with the tool, no words are a rest.

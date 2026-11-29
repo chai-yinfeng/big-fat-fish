@@ -4,7 +4,7 @@ import path from 'node:path';
 import { CONTENT_ACTIONS } from '../providers/index.js';
 
 const fail = code => Object.assign(new Error(code), { code });
-export function unixJson({ socketPath, route, tokenFile, token, body, timeoutMs = 60000, maxBytes = 65536, signal }) {
+export function unixJson({ socketPath, route, tokenFile, token, body, timeoutMs = 60000, maxBytes = 65536, signal, headers = {} }) {
   if (!path.isAbsolute(socketPath)) return Promise.reject(fail('CONTENT_TRANSPORT_CONFIG'));
   const payload = Buffer.from(JSON.stringify(body));
   if (payload.length > 13 * 1024 * 1024) return Promise.reject(fail('CONTENT_REQUEST_LIMIT'));
@@ -13,7 +13,7 @@ export function unixJson({ socketPath, route, tokenFile, token, body, timeoutMs 
   return new Promise((resolve, reject) => {
     let finished = false;
     const rejectOnce = code => { if (!finished) { finished = true; reject(fail(code)); } };
-    const req = http.request({ socketPath, path: route, method: 'POST', agent: false, signal, headers: { authorization: 'Bearer ' + credential, 'content-type': 'application/json', 'content-length': payload.length } }, res => {
+    const req = http.request({ socketPath, path: route, method: 'POST', agent: false, signal, headers: { ...headers, authorization: 'Bearer ' + credential, 'content-type': 'application/json', 'content-length': payload.length } }, res => {
       let size = 0; const chunks = [];
       res.on('data', chunk => { size += chunk.length; if (size > maxBytes) { rejectOnce('CONTENT_RESPONSE_LIMIT'); res.destroy(); } else chunks.push(chunk); });
       res.on('error', () => rejectOnce('CONTENT_TRANSPORT_UNAVAILABLE'));
@@ -21,7 +21,7 @@ export function unixJson({ socketPath, route, tokenFile, token, body, timeoutMs 
         if (finished) return;
         try {
           const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (res.statusCode !== 200 || value.ok !== true || !Object.hasOwn(value, 'value')) { rejectOnce(res.statusCode === 429 ? (['SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED'].includes(value?.error?.code) ? 'CONTENT_SPEND_RESTRICTED' : 'CONTENT_BUDGET_EXHAUSTED') : res.statusCode === 403 ? 'CONTENT_FORBIDDEN' : 'CONTENT_OPERATION_UNAVAILABLE'); return; }
+          if (res.statusCode !== 200 || value.ok !== true || !Object.hasOwn(value, 'value')) { rejectOnce(res.statusCode === 429 ? (['SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED', 'PERSON_SPEND_LIMIT'].includes(value?.error?.code) ? 'CONTENT_SPEND_RESTRICTED' : 'CONTENT_BUDGET_EXHAUSTED') : res.statusCode === 403 ? 'CONTENT_FORBIDDEN' : 'CONTENT_OPERATION_UNAVAILABLE'); return; }
           finished = true; resolve(value.value);
         } catch { rejectOnce('CONTENT_RESPONSE_INVALID'); }
       });
@@ -47,10 +47,13 @@ export class ContentClient {
       maxBytes: input.action === 'asset' ? 13 * 1024 * 1024 : 65536, signal });
   }
 }
+/** The header that names whose call this is (the gateway's PERSON_HEADER): the `spendTag` of the scope Authority bound;
+ * none when the scope has none. */
+const forPerson = person => person ? { 'x-companion-person': person } : {};
 export function capabilityGateway({ socketPath, tokenFile }) {
-  const call = (route, body) => unixJson({ socketPath, tokenFile, route, body, maxBytes: 65536, timeoutMs: 90000 });
+  const call = (route, body, person) => unixJson({ socketPath, tokenFile, route, body, maxBytes: 65536, timeoutMs: 90000, headers: forPerson(person) });
   // A page read on the web is its whole text (the gateway's WEB_PAGE_CHARS), so its answer may be larger than the rest.
-  return { vision: body => call('/v1/vision/describe', body), search: body => call('/v1/web/search', body), fetchPage: body => unixJson({ socketPath, tokenFile, route: '/v1/web/fetch', body, maxBytes: 512 * 1024, timeoutMs: 90000 }),
+  return { vision: (body, person) => call('/v1/vision/describe', body, person), search: (body, person) => call('/v1/web/search', body, person), fetchPage: (body, person) => unixJson({ socketPath, tokenFile, route: '/v1/web/fetch', body, maxBytes: 512 * 1024, timeoutMs: 90000, headers: forPerson(person) }),
     // The gateway's usage ledger: how a local run ended (count, units, elapsed time; never text or audio).
     recordUsage: body => unixJson({ socketPath, tokenFile, route: '/v1/usage/record', body, maxBytes: 4096, timeoutMs: 5000 }),
     // One of today's slots of a local capability that has a daily limit; CONTENT_BUDGET_EXHAUSTED when none is left.
@@ -59,16 +62,16 @@ export function capabilityGateway({ socketPath, tokenFile }) {
     summarize: activityCompletion({ socketPath, tokenFile }),
     // A still of a shared video, looked at by the vision model: marked `purpose: 'frame'`, so it takes a slot of the
     // `video-frame` row instead of vision's. Only the video provider calls it; nothing a model sends reaches `purpose`.
-    describeFrame: ({ imageBase64, mime, question, signal }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal }) };
+    describeFrame: ({ imageBase64, mime, question, signal, person }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal, headers: forPerson(person) }) };
 }
 /** `({ messages, maxTokens, signal }) -> { content }` through the gateway's /v1/activity/completions. Rejects with
  * CONTENT_SPEND_RESTRICTED when the spend tier refused it (no provider call was made), else CONTENT_OPERATION_UNAVAILABLE. */
 export function activityCompletion({ socketPath, tokenFile }) {
-  return ({ messages, maxTokens, signal }) => new Promise((resolve, reject) => {
+  return ({ messages, maxTokens, signal, person }) => new Promise((resolve, reject) => {
     let token;
     try { token = fs.readFileSync(tokenFile, 'utf8').trim(); } catch { reject(fail('CONTENT_CREDENTIAL_UNAVAILABLE')); return; }
     const body = JSON.stringify({ model: 'deepseek', messages, max_tokens: maxTokens, stream: false });
-    const request = http.request({ socketPath, path: '/v1/activity/completions', method: 'POST', agent: false, signal, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, response => {
+    const request = http.request({ socketPath, path: '/v1/activity/completions', method: 'POST', agent: false, signal, headers: { ...forPerson(person), authorization: 'Bearer ' + token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, response => {
       let size = 0; const chunks = [];
       response.on('data', chunk => { size += chunk.length; if (size > 65536) response.destroy(fail('CONTENT_RESPONSE_LIMIT')); else chunks.push(chunk); });
       response.on('error', () => reject(fail('CONTENT_OPERATION_UNAVAILABLE')));
