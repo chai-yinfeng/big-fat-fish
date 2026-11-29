@@ -95,13 +95,14 @@ export class DiaryDomain extends ConsolidationDomain {
       .map((memory, index) => { const ref = 'd' + (index + 1); refs[ref] = memory.id; return { ref, ...digestRow(memory) }; });
     return { refs, digests };
   }
-  /** Her newest private diary written under one persona card, `{ day, text }` or null. Internal, for her private
-   * wake-up (her own conversation, which is nobody's): the second and last place a private diary is read back. */
+  /** Her newest private diary written under one persona card, `{ id, day, text }` or null. Internal, for her private
+   * wake-up (her own conversation, which is nobody's): the second and last place a private diary is read back. The
+   * ID is kept with the wake-up (what its briefing showed), never shown. */
   latestPrivateDiary(entityId, cardId) {
-    const row = this.store.db.prepare("SELECT body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? ORDER BY json_extract(body,'$.day') DESC,revision DESC LIMIT 1").get(entityId, DEFAULT_CARD_ID, cardId);
+    const row = this.store.db.prepare("SELECT id,body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? ORDER BY json_extract(body,'$.day') DESC,revision DESC LIMIT 1").get(entityId, DEFAULT_CARD_ID, cardId);
     if (!row) return null;
     const { day, text } = JSON.parse(row.body);
-    return typeof day === 'string' && typeof text === 'string' ? { day, text } : null;
+    return typeof day === 'string' && typeof text === 'string' ? { id: row.id, day, text } : null;
   }
   openDiaryState() {
     const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(OPEN_DIARY_KEY);

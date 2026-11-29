@@ -210,6 +210,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         '/memory/public': 'markMemoryPublic', '/diary/private': 'writePrivateDiary',
         // One of her intents, removed by the owner (not a forget; no pause needed).
         '/memory/intent/delete': 'deleteIntent',
+        // One of her moods or notes, removed by the owner (not a forget; no pause needed).
+        '/self/initiative/delete': 'deleteSelfRecord',
         '/diary/draft': 'savePublicDiaryDraft', '/diary/publish': 'publishDiary',
         // Who gets an open diary, and a new passcode for one of them (shown to the owner once).
         '/diary/open/listed': 'setOpenDiaryListed', '/diary/open/code': 'resetOpenDiaryCode',

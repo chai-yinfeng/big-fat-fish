@@ -533,7 +533,7 @@ export class MemoryDomain {
     // `wonder`, a self document from either), and every later version of a removed self-document version (it
     // carries that version's words on, so the document of that persona card is left empty).
     const selfDerived=field=>this.store.db.prepare(`SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom.${field}') j WHERE m.entity_id=? AND m.collection='notes' AND m.kind IN (${SELF_ITEM_KINDS_SQL}) AND j.value=?`),
-    fromDiary=selfDerived('diaries'),fromMemory=selfDerived('memories'),
+    fromDiary=selfDerived('diaries'),fromMemory=selfDerived('memories'),fromInitiative=selfDerived('initiative'),
     laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?");
     const expand=()=>{
       let changed=true;
@@ -556,6 +556,13 @@ export class MemoryDomain {
     for(const id of readerDiaryIds)diaryIds.add(id);
     // Her own items made from a diary that goes for that reason go as well (the hop above is not taken again).
     expand();
+    // Her private time (initiations.js `forgetInitiative`): a wake-up whose briefing showed something that goes
+    // loses the moods and notes she wrote in it and her reasons for reaching out; her own items made from those
+    // moods and notes go too, and what was made from them. One hop: a wake-up that only showed an item removed
+    // from here on is not looked for again.
+    const initiative=this.forgetInitiative(new Set([...memoryIds,...diaryIds]));
+    for(const id of [...initiative.moodIds,...initiative.noteIds])for(const r of fromInitiative.all(e.id,id))memoryIds.add(r.id);
+    expand();
     // A diary that holds more than what is being forgotten (it used other material too) is removed whole.
     const mixedDiaryIds=new Set([...diaryIds].filter(id=>this.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(id).some(source=>!memoryIds.has(source.memory_id))));
     for(const id of readerDiaryIds)mixedDiaryIds.add(id);
@@ -569,6 +576,14 @@ export class MemoryDomain {
       return forgotten.filter(token=>text.includes(token)).length>=Math.min(2,forgotten.length);
     }).slice(0,50).map(row=>row.id);
     const selfRows=[...memoryIds].map(id=>this.store.db.prepare(`SELECT id,kind,status FROM memory_items WHERE id=? AND person_id=? AND kind IN (${SELF_ITEM_KINDS_SQL})`).get(id,SELF_PERSON)).filter(Boolean);
+    // Her moods and notes that stay but may still speak of what is forgotten (the same hint as for the diaries):
+    // those written before a wake-up kept what its briefing showed are never removed above, only listed here.
+    const removedRecords=new Set([...initiative.moodIds,...initiative.noteIds]),
+    mentionInitiative=!forgotten.length?[]:this.selfRecords().filter(record=>{
+      if(removedRecords.has(record.id))return false;
+      const text=record.text.normalize('NFKC').toLowerCase();
+      return forgotten.filter(token=>text.includes(token)).length>=Math.min(2,forgotten.length);
+    }).slice(0,50).map(({kind,id})=>({kind,id}));
     const sourceEvents=[...sources].map(id=>this.store.db.prepare('SELECT capability_id AS capabilityId,stream_id AS streamId,event_id AS eventId FROM observations WHERE id=?').get(id));
     // Scope: a person-private memory could only have reached that person's own
     // conversations (and its source streams). Public/unowned material, or a
@@ -611,6 +626,12 @@ export class MemoryDomain {
       selfItemIds:selfRows.filter(row=>row.kind!=='selfdoc').map(row=>row.id),
       selfDocIds:selfRows.filter(row=>row.kind==='selfdoc').map(row=>row.id),
       selfDocCleared:selfRows.some(row=>row.kind==='selfdoc'&&row.status==='active'),
+      // What goes of her private time: the wake-ups whose briefing showed something removed, the moods and notes she
+      // wrote in them, how many of her reasons are blanked, the waiting requests that are closed (IDs and a count).
+      initiative,
+      // Moods and notes that stay but share retrieval tokens with the forgotten text (at most 50): for the owner to
+      // decide one by one (`deleteSelfRecord`).
+      mentionInitiative,
       sourceObservationIds:[...sources],
       sourceEvents,
       affectedStreams:(entityWide?allStreams:scoped).map(({capabilityId,streamId})=>({capabilityId,streamId})),
@@ -661,6 +682,8 @@ export class MemoryDomain {
         }),input.entityId,person);
       }
       this.store.db.prepare('DELETE FROM maintenance_tasks WHERE entity_id=?').run(input.entityId);
+      // Her private time: the moods, notes and reasons made after reading what is now gone (the same set the preview listed).
+      this.forgetInitiativeApply(preview.initiative);
       // Entity-wide: bump the entity epoch (every conversation restarts). Scoped:
       // bump only the affected streams, so other people's sessions survive.
       if(preview.epochScope==='entity')this.store.db.prepare('UPDATE entities SET memory_epoch=? WHERE id=?').run(preview.memoryEpoch+1,input.entityId);
@@ -680,7 +703,9 @@ export class MemoryDomain {
       };
       this.store.db.prepare('INSERT INTO cleanup_jobs(id,entity_id,epoch,status,body) VALUES(?,?,?,?,?)').run(id,input.entityId,epoch,'pending',JSON.stringify(job));
       this.store.audit({
-        type:'memory.forgotten',entityId:input.entityId,ids:preview.expandedIds,memoryEpoch:epoch,epochScope:preview.epochScope,revision:this.store.nextRevision(),at:this.now()
+        type:'memory.forgotten',entityId:input.entityId,ids:preview.expandedIds,memoryEpoch:epoch,epochScope:preview.epochScope,revision:this.store.nextRevision(),at:this.now(),
+        // Counts only, and only when something of her private time went along.
+        ...(preview.initiative.wakeIds.length?{initiative:{wakes:preview.initiative.wakeIds.length,moods:preview.initiative.moodIds.length,notes:preview.initiative.noteIds.length,reasons:preview.initiative.reasons,requests:preview.initiative.requestIds.length}}:{})
       });
       return{
         ...job,coreErased:true,externalCleanup:{
@@ -688,6 +713,19 @@ export class MemoryDomain {
         },complete:false
       };
     });
+  }
+  /** Removes her own items (self-items.js) made from one of her moods or notes (`derivedFrom.initiative`), and what
+   * was made from those items; returns their IDs. Inside the caller's transaction (initiations.js `deleteSelfRecord`). */
+  removeSelfItemsFrom(recordId){
+    const derived=field=>this.store.db.prepare(`SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom.${field}') j WHERE m.collection='notes' AND m.kind IN (${SELF_ITEM_KINDS_SQL}) AND j.value=?`),
+    fromMemory=derived('memories'),laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?"),
+    found=new Set(derived('initiative').all(recordId).map(row=>row.id));
+    for(let n=-1;n!==found.size;){
+      n=found.size;
+      for(const id of found)for(const row of [...fromMemory.all(id),...laterDoc.all(id)])found.add(row.id);
+    }
+    for(const id of found)this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(id);
+    return[...found];
   }
   cleanupPending(){
     return this.store.db.prepare("SELECT body FROM cleanup_jobs WHERE status='pending' ORDER BY rowid").all().map(r=>JSON.parse(r.body));

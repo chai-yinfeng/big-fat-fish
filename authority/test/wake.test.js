@@ -583,3 +583,138 @@ test('routes: the executor writes through /v1/self with its channel credential a
   // The mood is on no other operator listing and in no capability answer.
   assert.doesNotMatch(JSON.stringify([(await call('op.sock', tokens.operator, 'GET', '/initiative/log')).value, (await call('op.sock', tokens.operator, 'GET', '/world')).value, (await call('api.sock', tokens.qq, 'POST', '/v1/context', { streamId: stream(OWNER), query: '还行' })).value]), /MOCK 还行/);
 });
+
+// ---- Forgetting and her private time (dreaming plan B, block 3). ----
+/** One of her own items made from the given moods or notes, written the way the reflection will write one. */
+function ownItem(a, id, text, initiative) {
+  a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'wonder', text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false,
+    derivedFrom: { diaries: [], memories: [], initiative }, at: a.now(), refreshedAt: a.now(), refreshCount: 0, expiresAt: a.now() + 10 * DAY, state: 'active', via: 'reflection', revision: a.store.nextRevision() }, a.worldStatus().worldNow, { importance: 0.5 }));
+  return id;
+}
+const ownItems = a => a.store.db.prepare('SELECT id FROM memory_items WHERE person_id=? ORDER BY id').all(SELF_PERSON).map(row => row.id);
+const metadata = (a, key) => JSON.parse(a.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(key).value);
+const everything = a => a.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(({ name }) => JSON.stringify(a.store.db.prepare(`SELECT * FROM "${name}"`).all())).join('\n');
+function forget(a, ids) {
+  const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids });
+  a.setWorldPaused({ paused: true });
+  a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids, expectedMemoryEpoch: preview.memoryEpoch });
+  a.cleanupPending().forEach(job => a.cleanupComplete({ id: job.id, memoryEpoch: job.memoryEpoch, report: { sdkPurged: true, localSourcesPurged: true, platform: 'outside-control' } }));
+  a.setWorldPaused({ paused: false });
+  return preview;
+}
+
+test('what she writes in a wake-up is kept with what its briefing showed: forgetting any of that removes its moods and notes, blanks her reasons, closes the waiting request and takes her items made from them; one hop, and another wake-up keeps its own', t => {
+  const { a, clock, say, propose, chat, next, view, enable, wakeNow, done, reach } = fixture(t);
+  enable(A, B);
+  chat(B, 'MOCK-B 在学大提琴', 'MOCK-摘要乙 对方在学琴');
+  clock.now += HOUR;
+  const first = wakeNow();
+  a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 心情零 天气晴', note: 'MOCK 随笔零 云很低' }); done(first.id);
+  // A turns up after that wake-up: an intent and a digest of theirs are on the next briefing.
+  const line = say(A, '我周三要去MOCK-面试');
+  assert.equal(propose(line, 'intent.note', { text: 'MOCK-打算甲 问问面试', quote: '周三要去' }).status, 'accepted');
+  chat(A, 'MOCK-A 有点紧张', 'MOCK-摘要甲 对方周三面试有点紧张');
+  clock.now += HOUR;
+  const second = wakeNow();
+  assert.ok(second.briefing.includes('MOCK-打算甲 问问面试') && second.briefing.includes('MOCK-摘要甲'));
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 心情一 有点惦记', note: 'MOCK 随笔一 想到有人要去考场' }), { mood: 'accepted', note: 'accepted' });
+  assert.deepEqual(reach([A, 'MOCK 想问问那件事准备得怎么样']), ['accepted']);
+  done(second.id);
+  // Every mood and note has an ID of its own; the log keeps what the briefing showed as IDs, and so does each record.
+  const memory = a.listMemory({ limit: 100 }), of = (uid, kind) => memory.items.filter(item => item.personId === person(uid) && item.kind === kind).map(item => item.id);
+  const [moodOne, moodZero] = view().moods, [noteOne, noteZero] = view().notes, entry = view().log.find(item => item.id === second.id), request = entry.reach[0].initiationId;
+  assert.deepEqual([moodOne.text, moodZero.text, new Set([moodOne.id, moodZero.id, noteOne.id, noteZero.id]).size], ['MOCK 心情一 有点惦记', 'MOCK 心情零 天气晴', 4]);
+  assert.deepEqual([[...entry.shownIds].sort(), view().log.find(item => item.id === first.id).shownIds], [[...of(A, 'intent'), ...of(A, 'digest'), ...of(B, 'digest')].sort(), of(B, 'digest')]);
+  assert.deepEqual(metadata(a, 'initiative').moods.map(mood => [...mood.shownIds].sort()), [of(B, 'digest'), [...entry.shownIds].sort()]);
+  assert.doesNotMatch(second.briefing + JSON.stringify(view().moods), new RegExp([...entry.shownIds].join('|')));
+  // Her own items made from the moods; and a later mood whose briefing showed only such an item (one hop: it stays).
+  const fromOne = ownItem(a, 'own-1', 'MOCK-ZIYOU 甲条好奇', [moodOne.id]), fromZero = ownItem(a, 'own-0', 'MOCK-ZIYOU 乙条好奇', [moodZero.id]), fromNote = ownItem(a, 'own-2', 'MOCK-ZIYOU 丙条好奇', [noteOne.id]);
+  const own = metadata(a, 'initiative');
+  own.moods.push({ id: 'mood-later', text: 'MOCK 心情二 之后写的', at: clock.now, wakeId: 'w-later', cardId: 'card:default', shownIds: [fromOne] });
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(own));
+  const preview = forget(a, [line]);
+  assert.deepEqual(preview.initiative, { wakeIds: [second.id], moodIds: [moodOne.id], noteIds: [noteOne.id], reasons: 1, requestIds: [request] });
+  assert.deepEqual([[...preview.selfItemIds].sort(), preview.mentionInitiative], [[fromOne, fromNote].sort(), []]);
+  assert.deepEqual([view().moods.map(mood => mood.text).sort(), view().notes.map(note => note.text)], [['MOCK 心情二 之后写的', 'MOCK 心情零 天气晴'].sort(), ['MOCK 随笔零 云很低']]);
+  assert.deepEqual(ownItems(a), [fromZero]);
+  assert.deepEqual(view().log.find(item => item.id === second.id).reach, [{ person: label(A), check: 'accepted', reason: null, reasonErased: true, initiationId: request, outcome: 'dropped:forgotten' }]);
+  assert.deepEqual(a.initiationLog().items.filter(item => item.id === request).map(item => [item.status, item.outcome]), [['closed', 'dropped:forgotten']]);
+  // Nobody is reached out to, and nothing of it is left anywhere in the database.
+  assert.equal(next().initiation, null);
+  assert.doesNotMatch(everything(a), /心情一|随笔一|那件事准备得怎么样|甲条好奇|丙条好奇|面试/);
+  assert.match(everything(a), /心情零.*乙条好奇|乙条好奇.*心情零/s);
+  const audit = a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='memory.forgotten'").all().map(row => JSON.parse(row.body).initiative);
+  assert.deepEqual(audit, [{ wakes: 1, moods: 1, notes: 1, reasons: 1, requests: 1 }]);
+  // Forgetting something no briefing showed touches nothing of her private time.
+  const other = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [say(B, 'MOCK-B 另一句')] });
+  assert.deepEqual([other.initiative, other.mentionInitiative], [{ wakeIds: [], moodIds: [], noteIds: [], reasons: 0, requestIds: [] }, []]);
+});
+
+test('a wake-up that is still out when something it was shown is forgotten: what she wrote so far goes, and nobody is reached out to from it', t => {
+  const { a, clock, say, propose, view, enable, wakeNow, done, reach } = fixture(t);
+  const line = say(A, '我周三要去MOCK-面试');
+  assert.equal(propose(line, 'intent.note', { text: 'MOCK-打算甲 问问面试', quote: '周三要去' }).status, 'accepted');
+  clock.now += HOUR; enable(A);
+  const wake = wakeNow();
+  a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 心情一 有点惦记' });
+  assert.deepEqual(reach([A, 'MOCK 想问问那件事准备得怎么样']), ['accepted']);
+  const preview = forget(a, [line]);
+  assert.deepEqual([preview.initiative.wakeIds, preview.initiative.moodIds.length, preview.initiative.reasons, preview.initiative.requestIds], [[wake.id], 1, 1, []]);
+  assert.deepEqual(view().moods, []);
+  done(wake.id);
+  assert.deepEqual([view().log[0].reach, a.initiationLog().items], [[{ person: label(A), check: 'rejected:forgotten' }], []]);
+  assert.doesNotMatch(everything(a), /心情一|那件事准备得怎么样/);
+});
+
+test('moods and notes of a release before this (no ID, nothing kept of the briefing) are not removed by a forget: the owner is given a hint and removes them one by one, with her items made from them', async t => {
+  const { a, clock, say, propose, view } = fixture(t);
+  const put = (key, value) => a.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value));
+  const old = clock.now - HOUR;
+  put('initiative', { wake: { enabled: true }, moods: [{ text: 'MOCK 旧心情 那人周三要去面试', at: old, wakeId: 'w-old' }, { text: 'MOCK 旧心情 今天很安静', at: old + 1, wakeId: 'w-old' }], notes: [{ text: 'MOCK 旧随笔 面试那天是周三', at: old, wakeId: 'w-old' }] });
+  put('initiative.log', [{ id: 'w-old', type: 'wake', at: old, endedAt: old, reason: 'schedule', outcome: 'done', counts: {}, did: { mood: 'accepted', rested: false }, reach: [{ person: label(A), check: 'accepted', reason: 'MOCK 旧理由', initiationId: 'r-old', outcome: 'sent' }], fuses: [] }]);
+  // A closed request of a wake-up the log no longer holds still carries her reason: any forget blanks it.
+  put('initiations', { items: [{ id: 'r-gone', kind: 'proactive', source: 'reach', wakeId: 'w-gone', capabilityId: 'qq', streamId: stream(A), personId: person(A), entityId: DEFAULT_ENTITY_ID, status: 'closed', outcome: 'sent', createdAt: old, endedAt: old, reason: 'MOCK 更旧的理由' }] });
+  assert.deepEqual(view().moods.map(mood => mood.id), [`w-old:${old + 1}`, `w-old:${old}`]);
+  const line = say(A, '我周三要去MOCK-面试');
+  assert.equal(propose(line, 'intent.note', { text: 'MOCK-打算甲 问问面试', quote: '周三要去' }).status, 'accepted');
+  const made = ownItem(a, 'own-old', 'MOCK-ZIYOU 从旧心情来的', [`w-old:${old}`]);
+  const later = (() => { a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: 'own-want', kind: 'want', text: 'MOCK-ZIYOU 再从它来的', personId: SELF_PERSON, visibility: 'private', derivedFrom: { diaries: [], memories: [made], initiative: [] }, expiresAt: clock.now + DAY, state: 'open', revision: a.store.nextRevision() }, clock.now, { importance: 0.5 })); return 'own-want'; })();
+  const preview = forget(a, [line]);
+  assert.deepEqual([preview.initiative, preview.mentionInitiative], [{ wakeIds: [], moodIds: [], noteIds: [], reasons: 0, requestIds: [] }, [{ kind: 'mood', id: `w-old:${old}` }, { kind: 'note', id: `w-old:${old}` }]]);
+  assert.deepEqual([view().moods.length, view().notes.length, ownItems(a), view().log[0].reach[0].reason], [2, 1, [made, later].sort(), 'MOCK 旧理由']);
+  assert.deepEqual(metadata(a, 'initiations').items.map(item => [item.id, item.reason, item.reasonErased]), [['r-gone', undefined, true]]);
+  // The owner's delete: one record by kind and ID. Not a forget.
+  for (const input of [{ kind: 'diary', id: 'x' }, { kind: 'mood' }, { kind: 'mood', id: 'x', entityId: DEFAULT_ENTITY_ID }]) assert.throws(() => a.deleteSelfRecord(input), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => a.deleteSelfRecord({ kind: 'note', id: `w-old:${old + 1}` }), { code: 'CONFLICT' });
+  const epoch = a.context('qq', { streamId: stream(A) }).memoryEpoch;
+  const removed = a.deleteSelfRecord({ kind: 'mood', id: `w-old:${old}` });
+  assert.deepEqual([removed.deleted, [...removed.selfItemIds].sort(), view().moods.map(mood => mood.text), view().notes.length, ownItems(a), a.context('qq', { streamId: stream(A) }).memoryEpoch], [true, [made, later].sort(), ['MOCK 旧心情 今天很安静'], 1, [], epoch]);
+  assert.throws(() => a.deleteSelfRecord({ kind: 'mood', id: `w-old:${old}` }), { code: 'CONFLICT' });
+  const audit = a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='initiative.record-deleted'").all().map(row => row.body).join('\n');
+  assert.ok(audit.includes(made) && !/旧心情|ZIYOU/.test(audit));
+  // Over the operator socket, and only there.
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-wake-http-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const token = 'o'.repeat(40), operator = createOperatorServer({ authority: a, socketPath: path.join(root, 'op.sock'), tokenHash: createHash('sha256').update(token).digest('hex'), origins: [] });
+  await operator.start(); t.after(() => operator.close());
+  const call = (bearer, body) => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(root, 'op.sock'), path: '/self/initiative/delete', method: 'POST', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); });
+    req.on('error', reject); req.end(JSON.stringify(body));
+  });
+  assert.equal((await call('x'.repeat(40), { kind: 'note', id: `w-old:${old}` })).status, 401);
+  assert.deepEqual([(await call(token, { kind: 'note', id: `w-old:${old}` })).value.deleted, view().notes, (await call(token, { kind: 'note', id: `w-old:${old}` })).status], [true, [], 409]);
+});
+
+test('a mood that outlived the log entry of its wake-up still goes with what that briefing showed', t => {
+  const { a, clock, say, propose, view, enable, wakeNow, done } = fixture(t);
+  const line = say(A, '我周三要去MOCK-面试');
+  assert.equal(propose(line, 'intent.note', { text: 'MOCK-打算甲 问问面试', quote: '周三要去' }).status, 'accepted');
+  clock.now += HOUR; enable(A);
+  const wake = wakeNow();
+  a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 心情一 有点惦记' }); done(wake.id);
+  const [mood] = view().moods;
+  // The log keeps the newest 300 entries; the 30 moods may be older than that.
+  a.store.db.prepare("UPDATE metadata SET value='[]' WHERE key='initiative.log'").run();
+  const preview = forget(a, [line]);
+  assert.deepEqual([preview.initiative, view().moods], [{ wakeIds: [], moodIds: [mood.id], noteIds: [], reasons: 0, requestIds: [] }, []]);
+});
