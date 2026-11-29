@@ -93,7 +93,7 @@ test('with media: only the text of a reply is split; a voice reply and an attach
   // Failed synthesis falls back to one text message, as before.
   f.service.speech.synthesize = async () => { throw new Error('TTS_UNAVAILABLE'); };
   await f.bridge.receive(f.event(22, [{ type: 'text', data: { text: '请用语音再说一遍' } }]));
-  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), [long + '\n（本次语音合成未完成，已改用文字；没有发送残缺语音。）']); assert.deepEqual(gaps, []);
+  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), [long]); assert.deepEqual(gaps, []);
   f.executor.execute = async request => { const image = f.store.records().find(r => r.kind === 'image'); await f.content.call({ action: 'attach', streamId: 'qq:100:private:200', memoryEpoch: 0, requestId: request.requestId, ref: image.id }); return long; };
   await f.bridge.receive(f.event(23, [{ type: 'text', data: { text: '把这张图发回来' } }, { type: 'image', data: { file: 'trusted-image-reference' } }]));
   assert.deepEqual(f.sent.slice(2).map(p => p.message[0].type === 'text' ? p.message[0].data.text : p.message[0].type), [sentence(1), sentence(2), 'image']);
@@ -114,7 +114,7 @@ test('a voice reply is synthesized without bracketed asides and emoticons; the r
   f.executor.execute = async () => '（点头）';
   await f.bridge.receive(f.event(32, [{ type: 'text', data: { text: '请用语音回答我' } }]));
   assert.equal(spoken.length, 1);
-  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), ['（点头）\n（本次语音合成未完成，已改用文字；没有发送残缺语音。）']);
+  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), ['（点头）']);
   // The limit of 120 characters applies to what is synthesized.
   await assert.rejects(f.content.call({ action: 'synthesize', streamId: 'qq:100:private:200', memoryEpoch: 0, sourceEventId: f.observed[0].eventId, text: '好'.repeat(121) }), { code: 'MEDIA_SPEECH_INPUT' });
   await f.content.call({ action: 'synthesize', streamId: 'qq:100:private:200', memoryEpoch: 0, sourceEventId: f.observed[0].eventId, text: '好'.repeat(120) + '（笑）' });

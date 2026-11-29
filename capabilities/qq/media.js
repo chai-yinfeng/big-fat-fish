@@ -87,7 +87,8 @@ export class QQMedia {
     if (voiceRequested) {
       // Face markers are QQ's written presentation: not spoken. The reply text itself (and its record) keeps them.
       try { const audio = await this.call(scope, 'synthesize', { sourceEventId, text: withoutFaceMarkers(text), ...(voiceProfile === undefined ? {} : { voiceProfile }) }); parts.push({ type: 'audio', ref: audio.id, text }); }
-      catch { parts.push({ type: 'text', text: text + '\n（本次语音合成未完成，已改用文字；没有发送残缺语音。）', voiceFallback: true }); }
+      // Not made (synthesis failed, or too long to speak): her words go as they are; the delivery record says they went as text.
+      catch { parts.push({ type: 'text', text, voiceFallback: true }); }
     } else parts.push({ type: 'text', text });
     for (const p of pending.parts || []) if (['image', 'sticker'].includes(p.type) && typeof p.ref === 'string') parts.push(p);
     return parts;
