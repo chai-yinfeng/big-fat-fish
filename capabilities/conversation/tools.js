@@ -172,6 +172,7 @@ function reachTold(check) {
   const why = String(check).replace(/^rejected:/, '');
   if (why === 'not_candidate') return '没有记下：这个代号不在这次的小卡里，只能从这次的小卡里选人。';
   if (why === 'duplicate') return '没有记下：同一个人只用写一次。';
+  if (why === 'after_read') return '没有记下：这次醒来你读过网页以后，就不再带理由去找人了（外面的内容不带到别人那里）。这次不找。';
   if (why.startsWith('sensitive')) return '没有记下：理由里有不该带到对方那里的内容（健康、钱、感情私事、账号号码，或别人的原话）。可以换一个不带这些内容的理由再试一次，或者这次不找。';
   return `没有记下：${SELF_REFUSALS[why] ?? '被拒收。'}`;
 }

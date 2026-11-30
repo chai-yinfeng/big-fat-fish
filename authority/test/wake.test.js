@@ -863,6 +863,42 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   assert.deepEqual([metadata(a, 'initiative').activities.length, metadata(a, 'initiative').activities[0].id], [30, 'old-1']);
 });
 
+test('what she writes in a wake-up after a page she read in it is marked as such, and no reason to reach out is kept after it; what came before the read is not marked', t => {
+  const { a, clock, say, enable, wakeNow, done, reach, view } = fixture(t);
+  say(A, 'MOCK-A 随便聊聊'); clock.now += HOUR; enable(A);
+  const record = input => a.selfRecord('qq', { streamId: OWN, ...input });
+  const first = wakeNow();
+  // Before the read: a mood, a note and a reason, as always.
+  assert.deepEqual(record({ mood: 'MOCK 心情 读之前', note: 'MOCK 随笔 读之前' }), { mood: 'accepted', note: 'accepted' });
+  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['accepted']);
+  // A read asked for and not yet reported changes nothing: nothing of the page was put before her.
+  const read = record({ activity: { action: 'read', url: 'https://example.com/MOCK/page' } });
+  assert.equal(read.activity, 'accepted');
+  assert.deepEqual(record({ mood: 'MOCK 心情 读的时候' }), { mood: 'accepted' });
+  assert.deepEqual(record({ activityResult: { id: read.activityId, title: 'MOCK 页面', excerpt: 'MOCK 摘录' } }), { activityResult: 'recorded' });
+  // After it: a mood and a note are kept with the mark; a reason is refused with its own code, and replaces the earlier one.
+  assert.deepEqual(record({ mood: 'MOCK 心情 读之后', note: 'MOCK 随笔 读之后' }), { mood: 'accepted', note: 'accepted' });
+  assert.deepEqual(reach([A, 'MOCK 想聊聊天'], ['p-ffffff', 'MOCK 想聊']), ['rejected:after_read', 'rejected:not_candidate']);
+  done(first.id);
+  const own = () => metadata(a, 'initiative');
+  assert.deepEqual(own().moods.map(item => [item.text, item.afterRead]), [['MOCK 心情 读之前', undefined], ['MOCK 心情 读的时候', undefined], ['MOCK 心情 读之后', true]]);
+  assert.deepEqual(own().notes.map(item => [item.text, item.afterRead]), [['MOCK 随笔 读之前', undefined], ['MOCK 随笔 读之后', true]]);
+  const entry = view().log.find(item => item.id === first.id);
+  assert.deepEqual(entry.reach.map(item => item.check), ['rejected:after_read', 'rejected:not_candidate']);
+  assert.equal((a.store.db.prepare("SELECT value FROM metadata WHERE key='initiations'").get() ? metadata(a, 'initiations').items : []).filter(item => item.source === 'reach').length, 0, 'nobody is reached out to');
+  // What the nightly reflection reads: the marked ones are outside content; a mood of a release before the mark is not.
+  const material = a.selfMaterial('card:default');
+  assert.deepEqual(material.moods.map(item => [item.text, item.taint]), [['MOCK 心情 读之前', undefined], ['MOCK 心情 读的时候', undefined], ['MOCK 心情 读之后', true]]);
+  assert.deepEqual(material.notes.map(item => [item.text, item.taint]), [['MOCK 随笔 读之前', undefined], ['MOCK 随笔 读之后', true]]);
+  // The next wake-up starts unmarked.
+  clock.now += HOUR;
+  const second = wakeNow();
+  assert.deepEqual(record({ mood: 'MOCK 心情 下一次' }), { mood: 'accepted' });
+  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['accepted']);
+  done(second.id);
+  assert.equal(own().moods.at(-1).afterRead, undefined);
+});
+
 test('what she read on her own goes with a forget like what she wrote: a read of an affected wake-up, a read about an item that goes, and her view made from either', t => {
   const { a, clock, say, propose, settings, wakeNow, done } = fixture(t);
   settings({ wake: { enabled: true } });

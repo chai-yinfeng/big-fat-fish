@@ -144,7 +144,7 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   assert.equal(guarded, 1);
   // Nobody this time is a choice too; every refusal has its own words.
   assert.deepEqual(await call({ reach: [] }), { reach: '这次不找人。' });
-  for (const [check, words] of Object.entries({ 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:sensitive:quote': /不该带到对方那里/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
+  for (const [check, words] of Object.entries({ 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:after_read': /读过网页以后/, 'rejected:sensitive:quote': /不该带到对方那里/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
     answer = () => ({ reach: [check] });
     assert.match((await call({ reach: [one] })).reach[0], words);
   }

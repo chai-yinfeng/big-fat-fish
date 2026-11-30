@@ -399,3 +399,43 @@ test('a page she read on her own is material of the next reflection: a machine n
   const doc = night(task => ({ doc: { text: 'MOCK 我喜欢海' }, docFrom: ['s1'] })).result;
   assert.deepEqual(doc.rejected, { doc_taint: 1 });
 });
+
+test('what she wrote in a wake-up after a page she read in it is outside content to the reflection: an item made from it is tainted and no document is raised from it; what she wrote before the read is hers', t => {
+  const { a, clock, chat, diary, night, items, ref } = fixture(t);
+  chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲');
+  clock.now = at(1, 5);
+  diary('MOCK-私密第0天：今天想了想海。');
+  const record = input => a.selfRecord('qq', { streamId: OWN, ...input });
+  const readIn = (url, title, excerpt, before = {}, after = {}) => {
+    a.initiativeWake(); const { initiation } = a.initiationNext('qq', {});
+    if (Object.keys(before).length) assert.ok(Object.values(record(before)).every(value => value === 'accepted'));
+    const read = record({ activity: { action: 'read', url } });
+    assert.equal(record({ activityResult: { id: read.activityId, title, excerpt } }).activityResult, 'recorded');
+    clock.now += MINUTE;
+    if (Object.keys(after).length) assert.ok(Object.values(record(after)).every(value => value === 'accepted'));
+    a.initiationAck('qq', { id: initiation.id, outcome: 'done' });
+  };
+  readIn('https://example.com/MOCK/sea', 'MOCK 海的颜色', 'MOCK 海为什么是蓝的', { note: 'MOCK 随笔 读之前：我喜欢慢慢想事情' }, { mood: 'MOCK 心情 读完有点想去海边', note: 'MOCK 随笔 读之后：海原来是这样' });
+  const essay = (task, part) => task.essays.find(row => row.text.includes(part)).ref;
+  const { task, result } = night(task => ({ add: [
+    { kind: 'wonder', text: 'MOCK 想多了解海边的天气', source: 'self', from: [essay(task, '读之后'), task.moods[0].ref] },
+    { kind: 'wonder', text: 'MOCK 想多了解慢慢想事情', source: 'self', from: [essay(task, '读之前')] },
+  ] }));
+  assert.deepEqual([result.added, result.rejected], [2, {}]);
+  // The mark stays inside Authority: the model is shown the same rows as before.
+  assert.deepEqual(task.essays.map(row => Object.keys(row).sort()), [['ref', 'text', 'time'], ['ref', 'text', 'time']]);
+  assert.deepEqual(items().map(item => [item.text, item.taint]).sort(), [['MOCK 想多了解慢慢想事情', false], ['MOCK 想多了解海边的天气', true]]);
+  // No document from the essay written after the read, alone or with the mood of that wake-up.
+  const doc = (text, from) => night(task => ({ doc: { text }, docFrom: from(task) })).result;
+  assert.deepEqual(doc('MOCK 我好像喜欢海', task => [essay(task, '读之后')]).rejected, { doc_taint: 1 });
+  assert.deepEqual(doc('MOCK 我好像喜欢海', task => [essay(task, '读之后'), task.moods[0].ref]).rejected, { doc_taint: 1 });
+  // Nor from the item made of them once it has come back (refreshed from a later page).
+  clock.now += HOUR;
+  readIn('https://example.com/MOCK/sea2', 'MOCK 海边', 'MOCK 海边的天气');
+  const refreshed = night(task => ({ refresh: [{ ref: ref(task, '海边的天气'), from: [task.seen.find(row => row.title === 'MOCK 海边').ref] }] })).result;
+  assert.equal(refreshed.refreshed, 1);
+  assert.deepEqual(doc('MOCK 我好像喜欢海', task => [ref(task, '海边的天气')]).rejected, { doc_taint: 1 });
+  assert.deepEqual(items().filter(item => item.kind === 'selfdoc'), []);
+  // What she wrote before the read raises a document as always.
+  assert.equal(doc('MOCK 我喜欢慢慢想事情', task => [essay(task, '读之前')]).doc, 'written');
+});

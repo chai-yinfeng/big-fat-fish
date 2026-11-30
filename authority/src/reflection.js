@@ -189,8 +189,10 @@ export class ReflectionDomain extends InitiationDomain {
       .all(e.id, DEFAULT_CARD_ID, cardId, REFLECTION.diaries).map(row => { const body = JSON.parse(row.body); return { id: row.id, at: body.at ?? 0, day: body.day, text: anonymous(body.text ?? '') }; });
     const diaries = number('r', newest(written, REFLECTION.diaries, REFLECTION.diaryChars), 'diary', row => ({ day: row.day, text: row.text }));
     const recent = (rows, days) => rows.filter(row => row.at >= now - days * DAY && safe(row)).map(row => ({ ...row, text: anonymous(row.text) }));
-    const moods = number('m', newest(recent(own.moods, REFLECTION.recentDays), REFLECTION.moods, REFLECTION.moodChars), 'mood', row => ({ time: stamp(row.at), text: row.text }));
-    const essays = number('e', newest(recent(own.notes, REFLECTION.recentDays), REFLECTION.essays, REFLECTION.essayChars), 'essay', row => ({ time: stamp(row.at), text: row.text }));
+    // A mood or an essay she wrote after reading a page in that wake-up may carry outside content: tainted like it.
+    const marked = rows => rows.map(row => row.taint === true ? { ...row, extra: { taint: true } } : row);
+    const moods = number('m', newest(marked(recent(own.moods, REFLECTION.recentDays)), REFLECTION.moods, REFLECTION.moodChars), 'mood', row => ({ time: stamp(row.at), text: row.text }));
+    const essays = number('e', newest(marked(recent(own.notes, REFLECTION.recentDays)), REFLECTION.essays, REFLECTION.essayChars), 'essay', row => ({ time: stamp(row.at), text: row.text }));
     // What she read or watched herself: machine notes of outside content, so whatever comes of them alone is tainted.
     const learned = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id IS NULL AND collection='notes' AND kind='learning' AND status='active' ORDER BY revision DESC LIMIT ?").all(e.id, REFLECTION.learning)
       .map(row => this.store.memory(row)).map(item => ({ id: item.id, at: item.recordedAt ?? 0, text: String(item.text ?? ''), extra: { kind: 'learning', taint: true }, kind: 'learning', title: '' })).filter(safe);

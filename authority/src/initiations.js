@@ -692,6 +692,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    * this wake-up's briefing showed (`shownIds`, IDs only), so a forget of any of that removes it.
    * `reach`: at most two `{label,reason}`. Each is checked here and now, and she is told `accepted` or
    * `rejected:<reason>`: the label must be one of this wake-up's cards (`not_candidate`; twice the same, `duplicate`);
+   * once a page was read in this wake-up (its `activityResult` came), every reason is refused (`after_read`);
    * in the reason the person's own label becomes "对方" and any other label "另一个人"; then the reason must pass
    * `refusedReason` (the sensitive lexicon and the categories of wake.js) and may not repeat a run of words any
    * candidate wrote lately (`sensitive:quote`). A refused entry is dropped whole: its reason is not kept anywhere.
@@ -706,7 +707,9 @@ export class InitiationDomain extends OpenDiaryDomain {
    * by `about` is marked used and lives on from now. Of the query and the link nothing is kept but the link's host.
    * `activityResult`: `{id,title?,excerpt?}`, the executor's report that the read `id` of this wake-up was done. The
    * title (<=80) and an excerpt (<=300) are kept as machine-cut outside content, each dropped when the sensitive lexicon
-   * matches it; a `want` the read was about is done. `recorded`, or `rejected:unknown`. */
+   * matches it; a `want` the read was about is done. `recorded`, or `rejected:unknown`. From then on the wake-up is
+   * after a read: a mood or a note written in it is marked (`afterRead`), so the reflection treats it as outside
+   * content, and a `reach` is refused. */
   selfRecord(capabilityId, input) {
     closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'], ['streamId']); identifier(input.streamId);
     if (input.activity !== undefined) {
@@ -730,11 +733,14 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (!out || out.capabilityId !== capabilityId || out.streamId !== input.streamId) fail('CONFLICT', 'No wake-up is out for this conversation', 409);
       if (this.worldStatus().paused) fail('CONFLICT', 'World is paused', 409);
       const cardId = this.currentCardId(out.entityId), result = {};
+      // A page read in this wake-up was put before her: whatever she writes from now on in it may carry outside
+      // content. A report of a read in the same call counts as before what is written in it.
+      if (input.activityResult !== undefined) out.afterRead = true;
       for (const [key, list, max, kept] of [['mood', 'moods', WAKE.moodChars, WAKE.moods], ['note', 'notes', WAKE.noteChars, WAKE.notes]]) {
         if (input[key] === undefined) continue;
         const refused = refusedText(input[key], max);
         result[key] = out.did[key] = refused ? `rejected:${refused}` : 'accepted';
-        if (!refused) own[list] = [...(own[list] ?? []), { id: randomUUID(), text: input[key].trim(), at: now, wakeId: out.id, cardId, ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}) }].slice(-kept);
+        if (!refused) own[list] = [...(own[list] ?? []), { id: randomUUID(), text: input[key].trim(), at: now, wakeId: out.id, cardId, ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}), ...(out.afterRead ? { afterRead: true } : {}) }].slice(-kept);
       }
       if (input.reach !== undefined) {
         const candidates = out.candidates ?? {}, words = this.#words(out.entityId, Object.values(candidates), now), seen = new Set();
@@ -744,6 +750,8 @@ export class InitiationDomain extends OpenDiaryDomain {
           if (!personId) return { person, check: 'rejected:not_candidate' };
           if (seen.has(label)) return { person, check: 'rejected:duplicate' };
           seen.add(label);
+          // Written after a page she read: outside content is never carried into somebody else's conversation.
+          if (out.afterRead) return { person, ...(personId === OWNER ? { owner: true } : {}), check: 'rejected:after_read' };
           const kept = withoutLabels(reason, label), refused = refusedReason(kept) ?? (repeatsWords(kept, words) ? 'sensitive:quote' : null);
           return refused ? { person, ...(personId === OWNER ? { owner: true } : {}), check: `rejected:${refused}` } : { person, ...(personId === OWNER ? { owner: true } : {}), personId, check: 'accepted', reason: kept };
         });
@@ -859,10 +867,11 @@ export class InitiationDomain extends OpenDiaryDomain {
     return result;
   }
   /** Read-only, for the nightly reflection (reflection.js; not a route): what she wrote down for herself under one
-   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`; an activity is a page she read to the end of the
+   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`; a mood or a note written in a wake-up after a
+   * page she read in it has `taint: true` (one of a release before that mark has none); an activity is a page she read to the end of the
    * read (`{id,kind,title,text,at}`, `text` the kept excerpt: machine-cut outside content) of which anything was kept. */
   selfMaterial(cardId) {
-    const own = this.#initiative(), mine = key => (own[key] ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId), of = key => mine(key).map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at }));
+    const own = this.#initiative(), mine = key => (own[key] ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId), of = key => mine(key).map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at, ...(item.afterRead === true ? { taint: true } : {}) }));
     return { moods: of('moods'), notes: of('notes'), activities: mine('activities').filter(item => item.status === 'done' && (item.title || item.excerpt)).map(item => ({ id: item.id, kind: item.kind, title: String(item.title ?? ''), text: String(item.excerpt ?? ''), at: item.at })) };
   }
   /** Read-only, for the operator's page (reflection.js `reflectionView`; not a route): what she did on her own,
