@@ -199,7 +199,7 @@ test('what she read on her own: listed on her card with the host and what was ke
   const h = await harness(states, () => null);
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), t = key => zh[key] || key;
   const tables = h.nodes(h.section(h.render(t), zh['selfPanel.title'])).filter(node => node.type === 'table'), rows = tables.at(-1).children[1].children.map(row => row.children.slice(1).map(cell => squeezed(h.textOf(cell))));
-  assert.deepEqual(rows, [['example.com', 'MOCK 海的颜色 MOCK 海为什么是蓝的', '读完'], ['example.org', '没有留下内容', '没有回报读完']]);
+  assert.deepEqual(rows, [['example.com', 'MOCK 海的颜色 MOCK 海为什么是蓝的', '读完', '删除'], ['example.org', '没有留下内容', '没有回报读完', '删除']]);
   assert.doesNotMatch(JSON.stringify(h.render()), /https?:/);
   assert.equal(validReflection(reflection({ activities: [{ id: 'a1', at: 'x', status: 'done' }] })), false);
   // An Authority before this sends no list: no heading at all; an empty list says so.
@@ -216,4 +216,34 @@ test('what she read on her own: listed on her card with the host and what was ke
     const flat = h.flattenDictionary(JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8')));
     for (const key of ['wake.did.search', 'wake.did.read', 'wake.did.activityRefused', 'selfPanel.activities', 'selfPanel.noActivities', 'selfPanel.nothingKept', 'selfPanel.activityStatus.started', 'selfPanel.activityStatus.done', ...['time', 'host', 'kept', 'status'].map(key => `selfPanel.activityColumns.${key}`)]) assert.equal(typeof flat[key], 'string', `${locale} ${key}`);
   }
+});
+
+test('a page she read can be deleted from her card after a confirmation, with what was made from it; cancel sends nothing, and it is not a forget', async () => {
+  const states = ['operator-test', '', world, {}, 'memory'];
+  const activities = [{ id: 'act-1', at: AT, kind: 'web', host: 'example.com', title: 'MOCK 海的颜色', excerpt: 'MOCK 摘录', status: 'done', cardId: 'card:default' }, { id: 'act-2', at: AT - 5, kind: 'web', host: 'example.org', title: '', excerpt: '', status: 'started', cardId: 'card:default' }];
+  let view = reflection({ activities });
+  const h = await harness(states, (path, payload) => {
+    if (path === '/self/initiative/delete') { view = reflection({ activities: view.activities.filter(row => row.id !== payload.id), cards: [{ ...view.cards[0], items: view.cards[0].items.filter(entry => entry.id !== 'v1') }] }); return { kind: payload.kind, id: payload.id, deleted: true, selfItemIds: ['v1'] }; }
+    return view;
+  });
+  const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), en = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/en.json', import.meta.url), 'utf8')));
+  for (const key of ['selfPanel.confirm.activity', 'selfPanel.confirmWarning.activity', 'selfPanel.activityColumns.action']) assert.ok(zh[key] && en[key], key);
+  await h.press(h.section(h.render(), 'selfPanel.title'), 'selfPanel.read');
+  const card = () => h.section(h.render(), 'selfPanel.title'), deletes = () => h.nodes(card()).filter(node => node.type === 'button' && node.children.includes('selfPanel.delete'));
+  // One button per item (three) and one per page she read (two).
+  assert.equal(deletes().length, 5);
+  assert.ok(h.textOf(card()).includes('selfPanel.activityColumns.action'));
+  h.calls.length = 0;
+  h.press(card(), 'selfPanel.delete', 3);
+  for (const part of ['selfPanel.confirm.activity', 'example.com · MOCK 海的颜色', 'selfPanel.confirmWarning.activity']) assert.ok(JSON.stringify(h.dialog()).includes(part), part);
+  h.press(h.dialog(), 'cardsPanel.cancel');
+  assert.deepEqual([h.dialog(), h.calls.length], [undefined, 0]);
+  h.press(card(), 'selfPanel.delete', 3);
+  await h.press(h.dialog(), 'selfPanel.confirmDelete');
+  assert.deepEqual(h.calls, [['POST', '/self/initiative/delete', { kind: 'activity', id: 'act-1' }], ['GET', '/self/reflection', undefined]]);
+  assert.deepEqual([h.dialog(), states[SELF].activities.map(row => row.id), states[SELF].cards[0].items.length, states[NOTICE]], [undefined, ['act-2'], 2, 'saved']);
+  assert.ok(!h.calls.some(([, path]) => path.startsWith('/memory/forget') || path === '/world/pause'), 'not a forget');
+  // A page whose read was never reported done is named by its host alone.
+  h.press(card(), 'selfPanel.delete', 2);
+  assert.ok(JSON.stringify(h.dialog()).includes('"example.org"'));
 });

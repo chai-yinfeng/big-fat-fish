@@ -922,3 +922,27 @@ test('what she read on her own goes with a forget like what she wrote: a read of
   assert.deepEqual(a.listMemory({ limit: 100 }).items.filter(row => row.personIsSelf).map(row => row.id), []);
   assert.match(a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='memory.forgotten'").get().body, /"activities":1/);
 });
+
+test('the owner deletes one page she read: the record goes with her view made from it and what was made from that view; nothing else, and it is not a forget', async t => {
+  const { a, clock, settings, wakeNow, done } = fixture(t);
+  settings({ wake: { enabled: true } });
+  const item = (id, kind, text, extra = {}) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'web', taint: true,
+    derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0, expiresAt: clock.now + 7 * DAY, state: 'active', via: 'reflection', revision: a.store.nextRevision(), ...extra }, clock.now, { importance: 0.5 }));
+  const read = url => { const wake = wakeNow(), result = a.selfRecord('qq', { streamId: OWN, activity: { action: 'read', url } }); a.selfRecord('qq', { streamId: OWN, activityResult: { id: result.activityId, title: 'MOCK 页面', excerpt: 'MOCK 摘录' } }); done(wake.id); clock.now += HOUR; return result.activityId; };
+  const gone = read('https://example.com/a'), kept = read('https://example.org/b');
+  item('own-view', 'view', 'MOCK-ZIYOU 那一页讲得很细', { derivedFrom: { diaries: [], memories: [], initiative: [gone] } });
+  item('own-wonder', 'wonder', 'MOCK-ZIYOU 想再多看看', { derivedFrom: { diaries: [], memories: ['own-view'], initiative: [] } });
+  item('own-other', 'view', 'MOCK-ZIYOU 另一页也不错', { derivedFrom: { diaries: [], memories: [], initiative: [kept] } });
+  assert.throws(() => a.deleteSelfRecord({ kind: 'activity' }), { code: 'VALIDATION_ERROR' });
+  assert.throws(() => a.deleteSelfRecord({ kind: 'activity', id: 'no-such-read' }), { code: 'CONFLICT' });
+  const removed = a.deleteSelfRecord({ kind: 'activity', id: gone });
+  assert.deepEqual([removed.kind, removed.id, removed.deleted, [...removed.selfItemIds].sort()], ['activity', gone, true, ['own-view', 'own-wonder']]);
+  assert.deepEqual(a.selfActivities().map(row => row.id), [kept]);
+  assert.deepEqual(a.listMemory({ limit: 100 }).items.filter(row => row.personIsSelf).map(row => row.id), ['own-other']);
+  assert.equal(a.worldStatus().paused, false, 'not a forget: nothing is paused');
+  assert.throws(() => a.deleteSelfRecord({ kind: 'activity', id: gone }), { code: 'CONFLICT' });
+  // A mood or a note is not found under the activity kind, nor an activity under theirs.
+  assert.throws(() => a.deleteSelfRecord({ kind: 'mood', id: kept }), { code: 'CONFLICT' });
+  const audit = a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='initiative.record-deleted'").get().body;
+  assert.ok(audit.includes('"kind":"activity"') && audit.includes(gone) && !/MOCK|example/.test(audit));
+});

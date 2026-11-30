@@ -1023,9 +1023,9 @@ export function WorldConsole({ t, standalone = false }) {
     if (!validReflection(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
     setSelfView(value);
   }
-  // The owner removes one thing of hers: a mood or a note of a wake-up (`record`), one of her items (`item`), or the
-  // self document of a persona card (`doc`, which keeps its versions). One confirmation for all three; none is a
-  // forget. What is shown is read again afterwards, an open forget preview included.
+  // The owner removes one thing of hers: a mood or a note of a wake-up (`record`), a page she read on her own
+  // (`activity`, through the same route as a mood), one of her items (`item`), or the self document of a persona card
+  // (`doc`, which keeps its versions). One confirmation for all four; none is a forget. What is shown is read again afterwards, an open forget preview included.
   function selfConfirmDialog() {
     if (!selfConfirm) return null;
     const { type } = selfConfirm;
@@ -1033,6 +1033,7 @@ export function WorldConsole({ t, standalone = false }) {
       button('cardsPanel.cancel', () => setSelfConfirm(null), { className: 'bff-ghost', autoFocus: true, key: 'cancel' }),
       button('selfPanel.confirmDelete', () => run(async () => {
         if (type === 'record') await request('/self/initiative/delete', { kind: selfConfirm.kind, id: selfConfirm.id });
+        else if (type === 'activity') await request('/self/initiative/delete', { kind: 'activity', id: selfConfirm.id });
         else if (type === 'item') await request('/self/item/delete', { id: selfConfirm.id });
         else await request('/self/doc/clear', { cardId: selfConfirm.cardId });
         setSelfConfirm(null);
@@ -1311,12 +1312,13 @@ export function WorldConsole({ t, standalone = false }) {
         // outside content) and whether the read was reported done.
         Array.isArray(selfView.activities) ? h(React.Fragment, null, h('h3', null, t('selfPanel.activities')),
           !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table' }, h('table', null,
-            h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
+            h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
             h('tbody', null, ...selfView.activities.map(row => h('tr', { key: row.id },
               h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
               h('td', { className: 'bff-mono' }, String(row.host ?? '—')),
               h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
-              h('td', null, badge(named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn')))))))) : null));
+              h('td', null, badge(named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn')),
+              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))) : null));
     return h(React.Fragment, null,
       h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryTitle')),
         button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' }),

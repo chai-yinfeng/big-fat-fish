@@ -60,6 +60,8 @@ const OWNER = 'person:owner';
 /** The ID of a mood or a note. One written by a release before they had IDs is named by its wake-up and its time. */
 const recordId = item => item.id ?? `${item.wakeId}:${item.at}`;
 const RECORD_LISTS = Object.freeze({ mood: 'moods', note: 'notes' });
+/** What the owner may delete one by one: her moods and notes, and a page she read on her own (an activity record). */
+const DELETABLE_LISTS = Object.freeze({ ...RECORD_LISTS, activity: 'activities' });
 
 /** Is `at` inside the quiet hours (minutes of the Beijing day; a window may pass midnight; equal ends mean none)? */
 export function quietHours(at, { fromMinute, toMinute } = INITIATION.quiet) {
@@ -886,13 +888,14 @@ export class InitiationDomain extends OpenDiaryDomain {
     const own = this.#initiative();
     return Object.entries(RECORD_LISTS).flatMap(([kind, key]) => (own[key] ?? []).map(item => ({ kind, id: recordId(item), text: String(item.text ?? '') })));
   }
-  /** Operator only: removes one of her moods or notes (`{kind:'mood'|'note',id}`, the ID as `/initiative` lists it).
+  /** Operator only: removes one of her moods or notes (`{kind:'mood'|'note',id}`, the ID as `/initiative` lists it),
+   * or one page she read on her own (`{kind:'activity',id}`, the ID as `/self/reflection` lists it).
    * Not a forget: no pause, no conversation is retired, and whatever it was written after stays. Her own items made
    * from it (self-items.js `derivedFrom.initiative`) are removed with it, and what was made from those. */
   deleteSelfRecord(input) {
-    closed(input, ['kind', 'id']); enumeration(input.kind, Object.keys(RECORD_LISTS)); identifier(input.id);
+    closed(input, ['kind', 'id']); enumeration(input.kind, Object.keys(DELETABLE_LISTS)); identifier(input.id);
     return this.store.transaction(() => {
-      const own = this.#initiative(), key = RECORD_LISTS[input.kind], kept = (own[key] ?? []).filter(item => recordId(item) !== input.id);
+      const own = this.#initiative(), key = DELETABLE_LISTS[input.kind], kept = (own[key] ?? []).filter(item => recordId(item) !== input.id);
       // Already gone: the page is out of date.
       if (kept.length === (own[key] ?? []).length) fail('CONFLICT', 'Record not found', 409);
       own[key] = kept; this.#saveInitiative(own);
