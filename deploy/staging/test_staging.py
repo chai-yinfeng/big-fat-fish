@@ -311,10 +311,13 @@ class ConsolidationResetTests(unittest.TestCase):
             db.executemany('INSERT INTO memory_tokens VALUES(?,?)', [('mock', 'w1'), ('mock', 'f1')])
             state = {'e': {'since': 5, 'day': '2026-11-28', 'calls': 3, 'reflection': {'lastDay': '2026-11-28', 'lastAt': 9, 'issued': 't1', 'last': {'added': 2}}, 'streams': {}}}
             db.execute("INSERT INTO metadata VALUES('consolidation',?)", (json.dumps(state),))
+            # The owner's lock of her self document, as a replay that died before unlocking it would leave it.
+            db.execute("INSERT INTO metadata VALUES('reflection',?)", (json.dumps({'e': {'cards': {'card:default': {'locked': True, 'clearedAt': 9}}}}),))
             db.commit()
             sa.reset_consolidation(database)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
             self.assertNotIn('reflection', after['e'])
+            self.assertEqual(db.execute("SELECT key FROM metadata WHERE key='reflection'").fetchall(), [])
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
             self.assertEqual(db.execute('SELECT id FROM memory_items ORDER BY id').fetchall(), [('f1',), ('l1',), ('n1',)])
             self.assertEqual(db.execute('SELECT memory_id FROM memory_tokens').fetchall(), [('f1',)])
@@ -340,6 +343,43 @@ class ConsolidationResetTests(unittest.TestCase):
             self.assertEqual(sa.reset_consolidation(database), 2)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
             self.assertEqual(after['e']['streams'], {'qq\0MOCK-a': {'calls': 0, 'invalid': 0, 'lastObservationId': 'o1'}, 'qq\0' + group: {'calls': 0, 'invalid': 0, 'digests': 2, 'lastObservationId': 'o3'}})
+            db.close()
+
+
+class SegmentTests(unittest.TestCase):
+    def test_a_replay_runs_in_segments_in_file_order_and_only_those_with_a_scenario_asked_for(self):
+        data = {'scenarios': [{'id': 'S1'}, {'id': 'SR2', 'segment': 2}, {'id': 'S3', 'segment': 1}, {'id': 'SR5', 'segment': 2}]}
+        self.assertEqual(sa.scenario_segments(data), [['S1', 'S3'], ['SR2', 'SR5']])
+        self.assertEqual(sa.scenario_segments(data, ['SR5', 'S1']), [['S1'], ['SR5']])
+        self.assertEqual(sa.scenario_segments(data, ['SR2']), [['SR2']])
+        with self.assertRaisesRegex(RuntimeError, 'unknown scenario in --only: X9'):
+            sa.scenario_segments(data, ['S1', 'X9'])
+
+    def test_the_summary_of_several_segments_is_one_line(self):
+        self.assertEqual(sa.summed(['2/3 passed: S1 PASS, S2 FAIL, S3 PASS', '1/1 passed: SR2 PASS']), '3/4 passed: S1 PASS, S2 FAIL, S3 PASS, SR2 PASS')
+        self.assertEqual(sa.summed(['1/1 passed: S1 PASS']), '1/1 passed: S1 PASS')
+
+    def test_the_reset_before_each_segment_clears_the_day_of_spend_jobs_and_the_bridge_day_and_keeps_the_rest(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            for sub in ('operator', 'model-data', 'media-data/stickers', 'media-data/video-cache', 'qq-data', 'authority-data'):
+                (base / sub).mkdir(parents=True)
+            (base / 'operator/model-gateway.json').write_text(json.dumps({'settingsFile': str(base / 'model-data/settings.json')}))
+            (base / 'operator/qq-bridge.json').write_text(json.dumps({'stateFile': str(base / 'qq-data/dispatch.json')}))
+            for name in ('spend.json', 'spend-settings.json', 'usage-ledger.json', 'provider-jobs.json', 'settings.json', 'provider-keys.json'):
+                (base / 'model-data' / name).write_text('{}')
+            (base / 'media-data/jobs.json').write_text('{}')
+            (base / 'qq-data/dispatch.json').write_text(json.dumps({'budgetNotice': '2026-11-30', 'groupTurns': {}, 'seen': 3}))
+            db = sqlite3.connect(str(base / 'authority-data/authority.sqlite'))
+            db.executescript("CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL); INSERT INTO metadata VALUES('initiative','{}'),('persona','{}');")
+            db.close()
+            sa.reset_replay(base)
+            self.assertEqual(sorted(p.name for p in (base / 'model-data').iterdir()), ['provider-keys.json', 'settings.json'])
+            self.assertEqual(sorted(p.name for p in (base / 'media-data').iterdir()), [])
+            self.assertEqual(json.loads((base / 'qq-data/dispatch.json').read_text()), {'seen': 3})
+            db = sqlite3.connect(str(base / 'authority-data/authority.sqlite'))
+            self.assertEqual(db.execute('SELECT key FROM metadata').fetchall(), [('persona',)])
             db.close()
 
 
@@ -375,7 +415,7 @@ class InitiationReplayTests(unittest.TestCase):
         source = (HERE / 'staging-agent.py').read_text()
         self.assertIn("edit('content.json', lambda c: scenario_content_config(c, content_known, True))", source)
         # Taken out in the `finally` of the replay, before anything else (a rollback) can start an older release.
-        self.assertIn("        stop_fake_channel()\n        edit('content.json', lambda c: scenario_content_config(c, content_known, False))\n    lines = ", source)
+        self.assertIn("        stop_fake_channel()\n        edit('content.json', lambda c: scenario_content_config(c, content_known, False))\n    if failed:", source)
 
     def test_the_video_operator_file_names_only_the_mock_site_and_runs_the_stand_in_inside_bubblewrap(self):
         site = {'id': 'MOCK', 'patterns': ['^https://video\\.mock\\.invalid/v/(?<id>[A-Za-z0-9]+)$']}
@@ -467,10 +507,11 @@ class InitiationReplayTests(unittest.TestCase):
         self.assertEqual(sa.scenario_bridge_config(dict(config), "const pacing = pacingFrom(cfg.pacing);"), {**config, 'pacing': sa.SCENARIO_PACING})
         source = (HERE / 'staging-agent.py').read_text()
         self.assertIn("edit('qq-bridge.json', lambda c: scenario_bridge_config(c, bridge_known))", source)
-        self.assertIn("reset_initiations(BASE / 'authority-data/authority.sqlite')", source)
-        self.assertIn("(BASE / 'media-data/jobs.json').unlink(missing_ok=True)", source)
-        self.assertIn("(BASE / 'media-data/describe-cache.json').unlink(missing_ok=True)", source)
-        self.assertIn("shutil.rmtree(BASE / 'media-data/stickers')", source)
+        self.assertIn("reset_initiations(base / 'authority-data/authority.sqlite')", source)
+        self.assertIn("    reset_replay(BASE)\n", source)
+        self.assertIn("(base / 'media-data/jobs.json').unlink(missing_ok=True)", source)
+        self.assertIn("(base / 'media-data/describe-cache.json').unlink(missing_ok=True)", source)
+        self.assertIn("shutil.rmtree(base / 'media-data/stickers')", source)
 
 
 if __name__ == '__main__':

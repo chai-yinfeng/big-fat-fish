@@ -15,7 +15,11 @@ The scenarios in tools/scenarios.json are replayed against the upgraded release:
 OneBot (tools/fake-onebot.mjs) stands in for NapCat, and the release's own model gateway
 runs with a scripted upstream (tools/fake-model.mjs). A second, non-QQ channel
 (tools/fake-channel.mjs, the test-only MOCK channel) runs beside QQ with its own Authority
-credential and its own instance of the release's conversation executor.
+credential and its own instance of the release's conversation executor. The replay runs
+in segments (a scenario's `segment`, 1 when not given): before each, the world is reset as
+before any replay (services stopped, today's spend, batches and consolidation, diary and
+reflection markers, her wake-up state and the bridge's day), so a later segment does not find
+the day's 24 maintenance batches used up by the earlier one.
 
 Both directions are tested. After the upgrade has been smoked and has replayed the
 scenarios, tools/migration-drill.mjs drills a schema migration on a copy of the
@@ -444,7 +448,8 @@ def reset_consolidation(database):
     conversation starts the replay with nothing waiting (its cursor at its newest observation) and with
     today's batches unused; no day's diaries count as written (the diary markers go, the private one and each
     person's open one, so the day an earlier replay had written can be triggered again; her nightly reflection
-    restarts the same way, and her own items of earlier replays are removed). Digests, facts and
+    restarts the same way, her own items of earlier replays are removed, and so is the owner's lock of her self
+    document, which a replay that died between locking and unlocking would leave behind). Digests, facts and
     diaries already written stay, and so does the open diary's list. A group conversation (a shared one bound to its
     own scope key `group:<stream>`) restarts the same way: a group gets two batches a day like anybody, and without
     this the second replay of a day finds a group's batches used up by the first and writes no group digest.
@@ -476,6 +481,8 @@ def reset_consolidation(database):
                 count += 1
         db.execute("UPDATE metadata SET value=? WHERE key='consolidation'", (json.dumps(state),))
         db.execute("DELETE FROM maintenance_tasks WHERE mode IN ('consolidation','diary','diary.open','reflection')")
+        # The owner's settings of her reflection (the lock of a persona card's self document, when one was cleared).
+        db.execute("DELETE FROM metadata WHERE key='reflection'")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_items'").fetchone():
             own_items = "SELECT id FROM memory_items WHERE person_id='person:self' AND kind IN ('wonder','want','view','selfdoc')"
             db.execute('DELETE FROM memory_tokens WHERE memory_id IN (%s)' % own_items)
@@ -490,7 +497,8 @@ def reset_initiations(database):
     """Deterministic reruns of the initiation scenarios, while Authority is stopped: no request of an earlier
     replay is still open (one that was out when its replay died would hold the next ones back for minutes) and
     the quiet hours are the default again. Her private wake-up starts over as well (its switch off, no wake-up of an
-    earlier replay counted against the day, no fuse still hit, every person's switch and reach-out record, her moods, notes and wake log gone).
+    earlier replay counted against the day, no fuse still hit, every person's switch and reach-out record, her moods, notes and wake log gone,
+    and so are what she read on her own and its count of the day).
     Returns whether there was anything to remove."""
     if not Path(database).exists():
         return False
@@ -660,9 +668,61 @@ def prepare_mock_channel(release):
     return True
 
 
+def reset_replay(base):
+    """What a replay (and each segment of one) starts from, while the services are stopped: `base` is the world's
+    data root (the staging one, or the local replay test's). Also run by deploy/staging/scenarios.test.mjs."""
+    # Deterministic reruns: today's spend, the cap, the owner's once-a-day notice and consolidation start fresh,
+    # and with the spend meter the day's vision/web counts, the usage ledger and its limits (not its history).
+    model_data = Path(json.loads((base / 'operator/model-gateway.json').read_text())['settingsFile']).parent
+    for label in ('spend.json', 'spend-settings.json', 'capability-usage.json', 'usage-ledger.json', 'usage-limits.json'):
+        (model_data / label).unlink(missing_ok=True)
+    # The mock provider's jobs of earlier replays go with the reservations they held (provider keys stay).
+    (model_data / 'provider-jobs.json').unlink(missing_ok=True)
+    reset_consolidation(base / 'authority-data/authority.sqlite')
+    reset_initiations(base / 'authority-data/authority.sqlite')
+    # Background jobs of an earlier replay go with the initiation records that kept them from being told twice.
+    (base / 'media-data/jobs.json').unlink(missing_ok=True)
+    # What earlier replays' pictures were, and the stickers the owner had her keep: every replay starts without them.
+    (base / 'media-data/describe-cache.json').unlink(missing_ok=True)
+    if (base / 'media-data/stickers').is_dir() and not (base / 'media-data/stickers').is_symlink():
+        shutil.rmtree(base / 'media-data/stickers')
+    # Videos an earlier replay watched (their notes, and a site marked blocked): every replay starts without them.
+    if (base / 'media-data/video-cache').is_dir() and not (base / 'media-data/video-cache').is_symlink():
+        shutil.rmtree(base / 'media-data/video-cache')
+    dispatch = Path(json.loads((base / 'operator/qq-bridge.json').read_text())['stateFile'])
+    if dispatch.exists():
+        state = json.loads(dispatch.read_text())
+        # ... and each group's turns of the day (the bridge keeps them in the same file).
+        if [key for key in ('budgetNotice', 'groupTurns') if state.pop(key, None) is not None]:
+            dispatch.write_text(json.dumps(state) + '\n')
+
+
+def scenario_segments(data, only=None):
+    """The scenario IDs of each segment of a replay (a scenario's `segment`, 1 when not given), in file order, the
+    segments ascending, only those holding a scenario of `only` (scenarios.mjs `scenarioSegments`)."""
+    selected = [s for s in data['scenarios'] if not only or s['id'] in only]
+    unknown = sorted(set(only or ()) - {s['id'] for s in data['scenarios']})
+    if unknown:
+        raise RuntimeError('unknown scenario in --only: %s' % ','.join(unknown))
+    return [[s['id'] for s in selected if s.get('segment', 1) == number] for number in sorted({s.get('segment', 1) for s in selected})]
+
+
+def summed(lines):
+    """One summary line of several segments' lines ("<passed>/<total> passed: S1 PASS, ...")."""
+    passed = total = 0
+    results = []
+    for line in lines:
+        counts, rest = line.split(' passed: ', 1)
+        done, all_ = counts.split('/')
+        passed, total = passed + int(done), total + int(all_)
+        results.append(rest)
+    return '%d/%d passed: %s' % (passed, total, ', '.join(results))
+
+
 def scenarios(deployer, only=None):
-    """Replay tools/scenarios.json against the current release; returns the summary line."""
+    """Replay tools/scenarios.json against the current release, segment by segment; returns the summary line."""
     data = json.loads((TOOLS / 'scenarios.json').read_text())
+    segments = scenario_segments(data, only.split(',') if only else None)
     release = ROOT / 'src/companion/current'
     qq_config = json.loads((BASE / 'operator/qq-bridge.json').read_text())
     # The QQ unit loses its Unix-socket-only restriction below: it must dial the staging port, never NapCat's.
@@ -684,30 +744,31 @@ def scenarios(deployer, only=None):
         path = deployer.config.units / name
         path.write_text(scenario_unit(name, path.read_text()))
     deployer.system.systemctl('daemon-reload')
-    # Deterministic reruns: today's spend, the cap, the owner's once-a-day notice and consolidation start fresh,
-    # and with the spend meter the day's vision/web counts, the usage ledger and its limits (not its history).
-    model_data = Path(json.loads((BASE / 'operator/model-gateway.json').read_text())['settingsFile']).parent
-    for label in ('spend.json', 'spend-settings.json', 'capability-usage.json', 'usage-ledger.json', 'usage-limits.json'):
-        (model_data / label).unlink(missing_ok=True)
-    # The mock provider's jobs of earlier replays go with the reservations they held (provider keys stay).
-    (model_data / 'provider-jobs.json').unlink(missing_ok=True)
-    reset_consolidation(BASE / 'authority-data/authority.sqlite')
-    reset_initiations(BASE / 'authority-data/authority.sqlite')
-    # Background jobs of an earlier replay go with the initiation records that kept them from being told twice.
-    (BASE / 'media-data/jobs.json').unlink(missing_ok=True)
-    # What earlier replays' pictures were, and the stickers the owner had her keep: every replay starts without them.
-    (BASE / 'media-data/describe-cache.json').unlink(missing_ok=True)
-    if (BASE / 'media-data/stickers').is_dir() and not (BASE / 'media-data/stickers').is_symlink():
-        shutil.rmtree(BASE / 'media-data/stickers')
-    # Videos an earlier replay watched (their notes, and a site marked blocked): every replay starts without them.
-    if (BASE / 'media-data/video-cache').is_dir() and not (BASE / 'media-data/video-cache').is_symlink():
-        shutil.rmtree(BASE / 'media-data/video-cache')
-    dispatch = Path(qq_config['stateFile'])
-    if dispatch.exists():
-        state = json.loads(dispatch.read_text())
-        # ... and each group's turns of the day (the bridge keeps them in the same file).
-        if [key for key in ('budgetNotice', 'groupTurns') if state.pop(key, None) is not None]:
-            dispatch.write_text(json.dumps(state) + '\n')
+    lines, failed = [], False
+    try:
+        for ids in segments:
+            number = next(s.get('segment', 1) for s in data['scenarios'] if s['id'] == ids[0])
+            if len(segments) > 1:
+                print('  | segment %d: %s' % (number, ','.join(ids)), flush=True)
+            line, ok = replay_segment(deployer, data, names, release, second_channel, number, only)
+            lines.append(line)
+            failed = failed or not ok
+    finally:
+        scenario_video_config(release, False)
+        stop_fake_channel()
+        edit('content.json', lambda c: scenario_content_config(c, content_known, False))
+    if failed:
+        raise RuntimeError(summed(lines))
+    return summed(lines)
+
+
+def replay_segment(deployer, data, names, release, second_channel, segment, only):
+    """One segment of a replay (the scenarios of `segment` among `only`), on a world reset as before any replay: the
+    units stopped while it is reset, then started again. Returns (its summary line, whether it passed)."""
+    stop_fake_onebot()
+    stop_fake_channel()
+    deployer.stop_all(names)
+    reset_replay(BASE)
     SCENARIO.mkdir(mode=0o700, exist_ok=True)
     (SCENARIO / 'model-script.json').write_text('[]\n')
     (SCENARIO / 'model-requests.jsonl').write_text('')
@@ -742,7 +803,7 @@ def scenarios(deployer, only=None):
         command = [str(NODE), str(TOOLS / 'scenarios.mjs'), '--operator-port', str(OPERATOR_PORT), '--operator-token-file', str(BASE / 'operator/console.token'),
                    '--onebot-control', str(control), '--model-script', str(SCENARIO / 'model-script.json'), '--model-log', str(SCENARIO / 'model-requests.jsonl'),
                    '--scenarios', str(TOOLS / 'scenarios.json'),
-                   '--inference-socket', str(BASE / 'ipc/model/inference.sock'), '--inference-token-file', str(BASE / 'service-config/inference.token')] + (['--mock-control', str(mock_control)] if second_channel else []) + (['--room-port', str(ROOM_PORT)] if room_ready(release) else []) + (['--only', only] if only else [])
+                   '--inference-socket', str(BASE / 'ipc/model/inference.sock'), '--inference-token-file', str(BASE / 'service-config/inference.token')] + (['--mock-control', str(mock_control)] if second_channel else []) + (['--room-port', str(ROOM_PORT)] if room_ready(release) else []) + (['--only', only] if only else []) + ['--segment', str(segment)]
         result = subprocess.run(command, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800)
     finally:
         for process in (fake, mock):
@@ -753,18 +814,13 @@ def scenarios(deployer, only=None):
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.kill()
-        scenario_video_config(release, False)
-        stop_fake_channel()
-        edit('content.json', lambda c: scenario_content_config(c, content_known, False))
     lines = (result.stdout + result.stderr).strip().splitlines()
     for line in lines:
         print('  | ' + line[:600], flush=True)
     summary = next((json.loads(line[len('SCENARIOS '):]) for line in lines if line.startswith('SCENARIOS {')), None)
     if summary is None:
         raise RuntimeError('scenario runner exited %d without a summary' % result.returncode)
-    if result.returncode or summary['failed']:
-        raise RuntimeError(summary['line'])
-    return summary['line']
+    return summary['line'], not (result.returncode or summary['failed'])
 
 
 def usage_rows():

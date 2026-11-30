@@ -3,7 +3,8 @@
 // the fake OneBot (fake-onebot.mjs), the scripted model (fake-model.mjs) and the real operator
 // API of the staged release. No real QQ account, no provider key.
 //   node scenarios.mjs --operator-port 13082 --operator-token-file <file> --onebot-control <socket>
-//        --model-script <file> --model-log <file> --scenarios <scenarios.json> [--only S1,S3]
+//        --model-script <file> --model-log <file> --scenarios <scenarios.json> [--only S1,S3] [--segment N]
+//        (--segment: only the scenarios of that segment, see scenarioSegments; the caller resets the world before each)
 //        [--inference-socket <socket> --inference-token-file <file>]   (the staged gateway, for `gatewayCall` and `providerJob`)
 //        [--mock-control <socket>]   (the second, non-QQ channel: fake-channel.mjs, for the `mock*` steps)
 // A scenario is { id, title, model: [rules for fake-model.mjs], steps: [...], finally: [...] };
@@ -36,6 +37,7 @@ export function validateScenarios(data) {
   const ids = new Set();
   for (const scenario of data.scenarios) {
     if (!/^[A-Z][A-Z0-9-]{0,15}$/.test(scenario?.id ?? '') || ids.has(scenario.id) || typeof scenario.title !== 'string' || !Array.isArray(scenario.steps) || !scenario.steps.length) fail('invalid scenario ' + scenario?.id);
+    if (scenario.segment !== undefined && !(Number.isInteger(scenario.segment) && scenario.segment >= 1 && scenario.segment <= 9)) fail(`${scenario.id}: segment is a whole number from 1 to 9`);
     ids.add(scenario.id);
     for (const step of [...scenario.steps, ...(scenario.finally ?? [])]) {
       const keys = Object.keys(step ?? {});
@@ -46,6 +48,17 @@ export function validateScenarios(data) {
     }
   }
   return data;
+}
+
+/** The replay in segments: the IDs of each segment (`segment`, 1 when not given), in file order, the segments in
+ * ascending order, only those with a scenario in `only` (every ID of which must be known). Before each segment the
+ * staging agent resets the world as it does before a replay (deploy/staging/staging-agent.py `scenarios`): one replay
+ * uses up the day's maintenance batches, and a later segment starts with them unused. */
+export function scenarioSegments(data, only = null) {
+  const known = new Set(data.scenarios.map(scenario => scenario.id));
+  if (only && (!only.length || only.some(id => !known.has(id)))) fail('unknown scenario in --only');
+  const selected = data.scenarios.filter(scenario => !only || only.includes(scenario.id)), numbers = [...new Set(selected.map(scenario => scenario.segment ?? 1))].sort((a, b) => a - b);
+  return numbers.map(number => selected.filter(scenario => (scenario.segment ?? 1) === number).map(scenario => scenario.id));
 }
 
 /** Is `earlier` (message hashes of one request) a prefix of `later`? */
@@ -692,8 +705,10 @@ export const STEPS = {
   },
   /** The reflection requests the model was sent during this scenario (the fake model logs their whole input):
    * at least one (or exactly `count`) contains `contains`; each of those contains none of `absent`, no account
-   * number, no person or member label, and says what the reflection is for. */
-  async expectReflectionInput(run, ctx, { contains, absent, count }) {
+   * number, no person or member label, and says what the reflection is for. `afterMs`: looked at only after that
+   * long (a request that should not come). */
+  async expectReflectionInput(run, ctx, { contains, absent, count, afterMs = 0 }) {
+    await run.sleep(afterMs);
     const requests = run.modelLog(ctx).filter(entry => entry.reflection === true);
     if (!requests.every(entry => typeof entry.maintenance === 'string' && entry.stream === false)) fail('the model request log lacks the reflection input');
     const selected = requests.filter(entry => entry.maintenance.includes(contains));
@@ -705,6 +720,58 @@ export const STEPS = {
       if (/\b[pm]-[0-9a-f]{6}\b/.test(entry.maintenance)) fail('a reflection request names a person by label');
       if (!entry.system.startsWith('这是你自己的整理时间。')) fail('a reflection request does not say what the reflection is for');
     }
+  },
+  /** No reflection is due or under way any more (operator GET /memory/consolidation): the running Beijing day is
+   * reflected on now (as `triggerReflection` does), and this waits until that is done, whatever the model was asked or
+   * not. A night that ended and was never gone over (her reflection's marker is gone after the staging reset) would
+   * otherwise be taken up by the memory worker at any moment, in the middle of what a scenario writes. */
+  async settleReflection(run, _ctx, { timeoutMs = 90000 } = {}) {
+    await run.operator('POST', '/memory/reflection/trigger', {});
+    await run.poll(async () => { const { day, reflection } = await run.operator('GET', '/memory/consolidation'); return reflection.liveDay === null && reflection.lastDay === day; }, timeoutMs, 'her reflection did not settle on the running day');
+  },
+  /** None of her moods and notes on the operator's page (GET /initiative) contains `contains`. */
+  async expectNoSelfRecord(run, _ctx, { contains }) {
+    const page = await run.operator('GET', '/initiative'), found = [...page.moods, ...page.notes].find(item => item.text.includes(contains));
+    if (found) fail(`her page still shows ${JSON.stringify(found.text.slice(0, 60))}`);
+  },
+  /** The reflection asked for by `triggerReflection` is held back by the spend tier (operator GET
+   * /memory/consolidation): the gateway refused the call, the batch was given back (`paused: 'spend'`) and the day is
+   * still to be reflected on. */
+  async expectReflectionDeferred(run, _ctx, { timeoutMs = 60000 } = {}) {
+    await run.poll(async () => { const status = await run.operator('GET', '/memory/consolidation'); return status.paused === 'spend' && status.reflection.liveDay !== null; }, timeoutMs, 'the reflection was not held back by the spend tier');
+  },
+  /** Today's maintenance batches as the status card counts them (operator GET /memory/consolidation `calls`): noted,
+   * then `added` more and no further one for `holdMs`. */
+  async noteBatches(run, ctx) { ctx.batches = (await run.operator('GET', '/memory/consolidation')).calls; },
+  async expectBatches(run, ctx, { added, holdMs = 3000, timeoutMs = 60000 }) {
+    if (!Number.isInteger(ctx.batches)) fail('expectBatches: no noteBatches before it in this scenario');
+    const calls = async () => (await run.operator('GET', '/memory/consolidation')).calls;
+    await run.poll(async () => await calls() === ctx.batches + added, timeoutMs, `today's batches did not go from ${ctx.batches} to ${ctx.batches + added}`);
+    await run.sleep(holdMs);
+    const now = await calls();
+    if (now !== ctx.batches + added) fail(`today's batches went on to ${now}, expected ${ctx.batches + added}`);
+  },
+  /** The owner locks or unlocks the self document of the persona card now current (POST /self/doc/lock). */
+  async selfDocLock(run, _ctx, { locked }) {
+    const card = (await run.operator('GET', '/self/reflection')).cards.find(item => item.current);
+    const set = await run.operator('POST', '/self/doc/lock', { cardId: card.cardId, locked });
+    if (set.locked !== locked) fail(`the self document's lock is ${set.locked}, expected ${locked}`);
+  },
+  /** The owner empties that card's self document (POST /self/doc/clear): not a forget, the world keeps running. */
+  async selfDocClear(run) {
+    const card = (await run.operator('GET', '/self/reflection')).cards.find(item => item.current);
+    await run.operator('POST', '/self/doc/clear', { cardId: card.cardId });
+    if ((await run.operator('GET', '/world')).world.paused) fail('clearing the self document paused the world');
+  },
+  /** That card's self document: its current version contains `contains`, or there is none (`none`); `versions`: how
+   * many replaced versions are listed; `locked`: the owner's lock. The page names nobody. */
+  async expectSelfDoc(run, _ctx, { contains, none = false, versions, locked }) {
+    const page = await run.operator('GET', '/self/reflection'), card = page.cards.find(item => item.current);
+    if (none ? card.doc !== null : !card.doc?.text.includes(contains)) fail(`the self document is ${JSON.stringify(card.doc?.text ?? null)}, expected ${none ? 'none' : 'one containing ' + JSON.stringify(contains)}`);
+    if (versions !== undefined && card.versions.length !== versions) fail(`the self document has ${card.versions.length} earlier version(s), expected ${versions}`);
+    if (locked !== undefined && card.locked !== locked) fail(`the self document's lock is ${card.locked}, expected ${locked}`);
+    const text = JSON.stringify(page);
+    if (/derivedFrom|\b[pm]-[0-9a-f]{6}\b/.test(text) || Object.values(run.data.people).some(person => text.includes(person.qq))) fail('her page names somebody or shows what an item was made from');
   },
   /** What she read on her own, as the owner's page lists it (operator GET /self/reflection `activities`): exactly
    * `count` (default 1) of `host` in state `status`, each with a kept title containing `title` when given. The list
@@ -792,8 +859,11 @@ export const STEPS = {
   /** Forget the observation of `person` containing `source`, the way the console does: preview, pause, forget,
    * resume. The preview must list the digest derived from it; afterwards only that person's conversation has a
    * new memory epoch. The cleanup job is closed by the running services themselves (each forgets its own files and
-   * confirms to Authority); the runner only waits for that, as the owner would before resuming. */
-  async forget(run, _ctx, { person, source, diaries }) {
+   * confirms to Authority); the runner only waits for that, as the owner would before resuming.
+   * `self`: what of her own the preview must list as going along, as counts: `{ items, docs, moods, notes,
+   * activities }`, `docCleared` (her current self document is among them), and always her own conversation among the
+   * ones retired. */
+  async forget(run, _ctx, { person, source, diaries, self }) {
     let observation, digest;
     for (const item of await run.digests(person)) {
       const found = (await run.operator('GET', '/memory/sources?id=' + encodeURIComponent(item.id))).sources.find(row => row.text.includes(source));
@@ -804,6 +874,12 @@ export const STEPS = {
     if (!preview.digestIds?.includes(digest.id) || !preview.sourceObservationIds.includes(observation.id)) fail('the forget preview does not list the digest derived from the observation');
     // `diaries`: how many diaries the preview must list as removed along (each also holding other content).
     if (diaries !== undefined && (preview.diaryIds?.length !== diaries || preview.mixedDiaryIds?.length !== diaries)) fail(`the forget preview lists ${preview.diaryIds?.length} diaries (${preview.mixedDiaryIds?.length} with other content), expected ${diaries}`);
+    if (self !== undefined) {
+      const counted = { items: preview.selfItemIds?.length, docs: preview.selfDocIds?.length, moods: preview.initiative?.moodIds?.length, notes: preview.initiative?.noteIds?.length, activities: preview.initiative?.activityIds?.length ?? 0 };
+      for (const [key, wanted] of Object.entries(self)) if (key !== 'docCleared' && counted[key] !== wanted) fail(`the forget preview lists ${counted[key]} of her own ${key}, expected ${wanted}`);
+      if (self.docCleared !== undefined && preview.selfDocCleared !== self.docCleared) fail(`the forget preview says her self document is ${preview.selfDocCleared ? '' : 'not '}cleared, expected ${self.docCleared}`);
+      if (!preview.affectedStreams.some(stream => stream.streamId.endsWith(':self'))) fail('the forget does not retire her own conversation');
+    }
     const epochs = async () => new Map((await run.operator('GET', '/conversations')).map(row => [row.streamId, row.memoryEpoch]));
     const before = await epochs();
     await run.setPaused(true);
@@ -1423,7 +1499,12 @@ async function main(argv) {
     ...(args['mock-control'] ? { mock: (method, route, body) => request({ socketPath: args['mock-control'], method, path: route }, body) } : {}),
     ...(args['inference-socket'] && args['inference-token-file'] ? { gateway: gatewayCaller(args['inference-socket'], fs.readFileSync(args['inference-token-file'], 'utf8').trim()), gatewayAnswer: gatewayReader(args['inference-socket'], fs.readFileSync(args['inference-token-file'], 'utf8').trim()) } : {}),
   });
-  const summary = await runner.run(args.only ? args.only.split(',') : null);
+  const only = args.only ? args.only.split(',') : null;
+  if (args.segment !== undefined && !/^[1-9]$/.test(args.segment)) fail('refusing segment ' + args.segment);
+  scenarioSegments(runner.data, only);
+  const ids = args.segment === undefined ? only : runner.data.scenarios.filter(scenario => (scenario.segment ?? 1) === Number(args.segment) && (!only || only.includes(scenario.id))).map(scenario => scenario.id);
+  if (ids && !ids.length) fail('no scenario in segment ' + args.segment);
+  const summary = await runner.run(ids);
   console.log('SCENARIOS ' + JSON.stringify({ passed: summary.passed, failed: summary.failed, line: summaryLine(summary) }));
   return summary.failed ? 1 : 0;
 }

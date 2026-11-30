@@ -6,7 +6,7 @@
 // `node deploy/authority/stage-release.mjs --no-upload [--allow-unpublished]`.
 // --reset alone only wipes ~/companion-staging and its units on the host.
 // --scenarios [--only S1,S3] replays only the scenarios (scenarios.json) against the release
-// the last lifecycle left on the host.
+// the last lifecycle left on the host, segment by segment (staging-agent.py resets the world before each).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
