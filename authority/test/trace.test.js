@@ -338,3 +338,30 @@ test('operator GET /memory/trace is read-only, operator-only and validates its q
   assert.equal((await call('/memory/trace', { method: 'POST' })).status, 404, 'no write operation');
   assert.equal(a.contextTrace().recorded, 2, 'reading the trace records nothing');
 });
+
+test('the spend tag: a keyed hash of a person and the Beijing day for everyone but the owner; never in the injection trace', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-tag-')), file = path.join(root, 'world.sqlite');
+  // 12:00 Beijing.
+  let now = Date.parse('2026-11-29T04:00:00Z'), a = new Authority({ file, clock: () => now });
+  t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+  a.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:${OWNER}`, personId: 'person:owner' });
+  a.bindStream({ capabilityId: 'qq', streamId: `qq:${SELF}:private:${OWNER}`, personId: 'person:owner', audience: 'private' });
+  a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
+  const stream = uid => `qq:${SELF}:private:${uid}`;
+  const tag = uid => a.context('qq', { streamId: stream(uid), query: 'MOCK' }).scope.spendTag;
+  const content = uid => a.contentScope('qq', { streamId: stream(uid), memoryEpoch: 0 }).spendTag;
+  const first = tag(A);
+  assert.match(first, /^[A-Za-z0-9_-]{22}$/);
+  assert.deepEqual([tag(A), content(A), tag(OWNER), content(OWNER)], [first, first, undefined, undefined]);
+  assert.notEqual(tag(B), first);
+  assert.equal('spendTag' in a.context('qq', { streamId: stream(OWNER), query: 'MOCK' }).scope, false);
+  // Not the label the console shows for a person, and it is written nowhere beside that label.
+  assert.doesNotMatch(JSON.stringify(a.contextTrace()), new RegExp(first));
+  // The same through the rest of the Beijing day and a restart; another after midnight in Beijing.
+  now = Date.parse('2026-11-29T15:59:00Z');
+  a.close(); a = new Authority({ file, clock: () => now });
+  assert.equal(tag(A), first);
+  now = Date.parse('2026-11-29T16:01:00Z');
+  assert.notEqual(tag(A), first);
+});

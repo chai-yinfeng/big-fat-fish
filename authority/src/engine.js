@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Store, DEFAULT_ENTITY_ID } from './store.js';
 import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope, enumeration, fail, groupFlag, groupKey, groupScope, identifier, integer, jsonValue, resolveIdentity, text } from './identity.js';
 import { POLICIES, validatePayload, review } from './policies.js';
@@ -8,6 +8,7 @@ import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHA
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, initialLibrary } from './cards.js';
 import { ReflectionDomain } from './reflection.js';
+import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 export {
   DEFAULT_ENTITY_ID
@@ -18,6 +19,8 @@ export const MAX_ADMITTED_PEOPLE = 40;
 export const TRACE_LIMIT = 400;
 /** Most memory IDs one context() call may exclude. */
 export const MAX_CONTEXT_EXCLUDE = 256;
+/** Metadata key of the secret the per-person spend tags are made with (no schema change; never leaves Authority). */
+export const SPEND_TAG_KEY = 'spend.tagKey';
 /** Metadata key of the world's conversation settings (no schema change). */
 export const CONVERSATION_SETTINGS_KEY = 'conversation.settings';
 const OWNER = 'person:owner';
@@ -580,7 +583,7 @@ export class Authority extends ReflectionDomain {
       const source = this.store.db.prepare('SELECT body,forgotten FROM observations WHERE capability_id=? AND stream_id=? AND event_id=?').get(capabilityId, input.streamId, input.sourceEventId);
       if (!source || source.forgotten || !resolveIdentity(this.store, capabilityId, JSON.parse(source.body)).confirmed) fail('FORBIDDEN', 'Content source is unavailable', 403);
     }
-    return { ...scope, capabilityId, memoryEpoch, worldRevision: world.revision };
+    return { ...this.tagged(scope), capabilityId, memoryEpoch, worldRevision: world.revision };
   }
   observe(capabilityId,input){
     capability(this.store,capabilityId);
@@ -794,7 +797,8 @@ export class Authority extends ReflectionDomain {
       // Whether everyday chat thinks (the console's switch, off by default). The executor decides each run's thinking
       // with it; runs she starts herself think regardless.
       chatThinking:this.conversationSettings().chatThinking,
-      scope,
+      // With the tag the person's paid calls are counted under, when they have one (spendTag).
+      scope:this.tagged(scope),
       world:this.worldStatus()
     };
     // Injection trace: which entries this response carried, by ID and size only. No memory text, no
@@ -816,6 +820,20 @@ export class Authority extends ReflectionDomain {
   }
   /** The world's conversation settings: `chatThinking`, whether everyday chat thinks (off unless the operator turned
    * it on). Read by every context() call. */
+  /** `scope` with `spendTag` for the person of a private conversation other than the owner: what the model gateway
+   * counts their share of the day's spend cap under. A keyed hash of the person and the Beijing day, so the gateway can
+   * neither tell who it is nor link two days. None for the owner (exempt), her own conversation or a group. */
+  tagged(scope){
+    if(scope.audience!=='private'||scope.personId===OWNER||scope.personId===SELF_PERSON)return scope;
+    const read=()=>this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(SPEND_TAG_KEY);
+    let row=read();
+    if(!row){
+      this.store.db.prepare('INSERT OR IGNORE INTO metadata(key,value) VALUES(?,?)').run(SPEND_TAG_KEY,JSON.stringify(randomBytes(32).toString('base64url')));
+      row=read();
+    }
+    const spendTag=createHmac('sha256',JSON.parse(row.value)).update(`${beijingDay(this.now())}\u0000${scope.personId}`).digest().subarray(0,16).toString('base64url');
+    return{...scope,spendTag};
+  }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY);
     return{chatThinking:row?JSON.parse(row.value).chatThinking===true:false};

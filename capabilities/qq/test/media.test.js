@@ -64,22 +64,35 @@ test('explicit speech creates a record only after synthesis; authorized image at
   assert.deepEqual(await f.content.call({ action: 'pending', streamId: 'qq:100:private:200', memoryEpoch: 0, requestId: 'expired-reply' }), { parts: [] });
 });
 
-test('an image refused by the spend tier gets silence; any other attachment failure still gets the notice', async t => {
+test('a picture she cannot look at does not stop the turn: she is told she did not see it; any other attachment failure still gets the notice', async t => {
   const f = fixture(t); await f.bridge.connection(true);
-  const image = [{ type: 'image', data: { file: 'trusted-onebot-image-reference' } }], call = f.service.vision;
-  f.service.vision = async () => { throw Object.assign(new Error('CONTENT_SPEND_RESTRICTED'), { code: 'CONTENT_SPEND_RESTRICTED' }); };
-  await f.bridge.receive(f.event(11, image));
-  await f.bridge.receive(f.event(12, [{ type: 'text', data: { text: '看看这张' } }, ...image]));
-  assert.equal(f.sent.length, 0); assert.equal(f.executions.length, 0);
-  assert.deepEqual(Object.values(f.bridge.state.records).map(item => item.status), ['budget_restricted', 'budget_restricted']);
-  for (const code of ['CONTENT_BUDGET_EXHAUSTED', 'CONTENT_OPERATION_UNAVAILABLE']) {
+  const image = [{ type: 'image', data: { file: 'trusted-onebot-image-reference' } }], codes = ['CONTENT_SPEND_RESTRICTED', 'CONTENT_BUDGET_EXHAUSTED', 'CONTENT_OPERATION_UNAVAILABLE'];
+  for (const [index, code] of codes.entries()) {
     f.service.vision = async () => { throw Object.assign(new Error(code), { code }); };
-    await f.bridge.receive(f.event(code.length, image));
+    await f.bridge.receive(f.event(11 + index, [{ type: 'text', data: { text: '看看这张' } }, ...image]));
   }
-  assert.deepEqual(f.sent.map(item => item.message[0].data.text), Array(2).fill('这条附件暂时没有处理完成，我没有识别其内容。可以重试或改用文字。'));
-  f.service.vision = call;
-  await f.bridge.receive(f.event(15, image));
-  assert.equal(f.sent.at(-1).message[0].data.text, '我在。'); assert.equal(f.executions.length, 1);
+  await f.bridge.receive(f.event(14, image));
+  await f.bridge.receive(f.event(15, [{ type: 'image', data: { file: 'trusted-onebot-image-reference', emoji_id: 'fixture' } }]));
+  assert.deepEqual(f.sent.map(item => item.message[0].data.text), Array(5).fill('我在。'));
+  for (const { input } of f.executions) { assert.match(input.text, /这次没能看图，你没有看到它的内容。不要编造它的内容。/); assert.doesNotMatch(input.text, /机器描述|合成测试表情图/); }
+  assert.match(f.executions[0].input.text, /^看看这张/);
+  assert.match(f.executions[4].input.text, /表情包 media:[\w-]+：这次没能看图/);
+  f.service.speech.transcribe = async () => { throw new Error('ASR_UNAVAILABLE'); };
+  await f.bridge.receive(f.event(16, [{ type: 'record', data: { file: 'trusted-onebot-file-reference' } }]));
+  assert.equal(f.sent.at(-1).message[0].data.text, '这条附件暂时没有处理完成，我没有识别其内容。可以重试或改用文字。');
+  assert.equal(f.executions.length, 5);
+});
+
+test('a person over their share of the spend cap gets silence: no reply, no notice to the owner, no attachment notice', async t => {
+  const f = fixture(t); await f.bridge.connection(true);
+  const over = async () => { throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); };
+  f.executor.execute = over;
+  // Their picture is refused by the gateway as well (the content service says so as a spend refusal).
+  f.service.vision = async () => { throw Object.assign(new Error('CONTENT_SPEND_RESTRICTED'), { code: 'CONTENT_SPEND_RESTRICTED' }); };
+  await f.bridge.receive(f.event(41, [{ type: 'text', data: { text: '在吗' } }]));
+  await f.bridge.receive(f.event(42, [{ type: 'image', data: { file: 'trusted-onebot-image-reference' } }]));
+  assert.deepEqual([f.sent.length, Object.values(f.bridge.state.records).map(item => item.status), f.bridge.state.budgetNotice], [0, ['budget_person', 'budget_person'], undefined]);
+  assert.equal(f.observed.filter(item => item.role === 'user').length, 2);
 });
 
 test('with media: only the text of a reply is split; a voice reply and an attachment stay one message each', async t => {
@@ -92,7 +105,7 @@ test('with media: only the text of a reply is split; a voice reply and an attach
   // Failed synthesis falls back to one text message, as before.
   f.service.speech.synthesize = async () => { throw new Error('TTS_UNAVAILABLE'); };
   await f.bridge.receive(f.event(22, [{ type: 'text', data: { text: '请用语音再说一遍' } }]));
-  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), [long + '\n（本次语音合成未完成，已改用文字；没有发送残缺语音。）']); assert.deepEqual(gaps, []);
+  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), [long]); assert.deepEqual(gaps, []);
   f.executor.execute = async request => { const image = f.store.records().find(r => r.kind === 'image'); await f.content.call({ action: 'attach', streamId: 'qq:100:private:200', memoryEpoch: 0, requestId: request.requestId, ref: image.id }); return long; };
   await f.bridge.receive(f.event(23, [{ type: 'text', data: { text: '把这张图发回来' } }, { type: 'image', data: { file: 'trusted-image-reference' } }]));
   assert.deepEqual(f.sent.slice(2).map(p => p.message[0].type === 'text' ? p.message[0].data.text : p.message[0].type), [sentence(1), sentence(2), 'image']);
@@ -113,7 +126,7 @@ test('a voice reply is synthesized without bracketed asides and emoticons; the r
   f.executor.execute = async () => '（点头）';
   await f.bridge.receive(f.event(32, [{ type: 'text', data: { text: '请用语音回答我' } }]));
   assert.equal(spoken.length, 1);
-  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), ['（点头）\n（本次语音合成未完成，已改用文字；没有发送残缺语音。）']);
+  assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), ['（点头）']);
   // The limit of 120 characters applies to what is synthesized.
   await assert.rejects(f.content.call({ action: 'synthesize', streamId: 'qq:100:private:200', memoryEpoch: 0, sourceEventId: f.observed[0].eventId, text: '好'.repeat(121) }), { code: 'MEDIA_SPEECH_INPUT' });
   await f.content.call({ action: 'synthesize', streamId: 'qq:100:private:200', memoryEpoch: 0, sourceEventId: f.observed[0].eventId, text: '好'.repeat(120) + '（笑）' });

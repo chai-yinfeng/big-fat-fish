@@ -313,3 +313,14 @@ test('the control socket: /jobs answers its one credential only; a job is regist
   const plain = new MediaService({ store, workRoot: path.join(dir, 'work') });
   await assert.rejects(plain.call(scope(), { action: 'jobStart', capability: 'demo' }), { code: 'MEDIA_ACTION_DENIED' });
 });
+
+test('a job runs with the spend tag of the scope that registered it, and the tag is never written to the records', async t => {
+  const seen = [], runners = { demo: { title: 'MOCK', action: 'wait', priority: 'timely', deadlineMs: 60000, input: () => ({}), async run({ scope }) { seen.push(scope.spendTag); return { text: 'MOCK' }; } } };
+  const f = fixture(t, { runners }), tag = 'MOCK-TAG-0123456789-ab';
+  const made = await f.jobs.register(scope('MOCK-A', { spendTag: tag }), { capability: 'demo', input: {} });
+  await f.status(made.id, 'done');
+  const other = await f.jobs.register(scope('MOCK-B'), { capability: 'demo', input: {} });
+  await f.status(other.id, 'done');
+  assert.deepEqual(seen, [tag, undefined]);
+  assert.doesNotMatch(fs.readFileSync(f.file, 'utf8'), new RegExp(tag));
+});

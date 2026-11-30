@@ -98,3 +98,33 @@ test('local speech is reported to the usage ledger: count, units and time, never
     await assert.rejects(unavailable.transcribe({ inputFile: 'bad.wav' }), { code: 'SPEECH_AUDIO_LIMIT' });
   }
 });
+
+test('the scope\'s spend tag goes to the gateway with vision, web, activity and still calls; none without one', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-content-person-'));
+  const tokenFile = path.join(root, 'gateway.token'); fs.writeFileSync(tokenFile, 'synthetic-gateway-credential-for-media', { mode: 0o600 });
+  const seen = [], socketPath = path.join(root, 'gateway.sock');
+  const server = http.createServer((req, res) => {
+    req.resume(); seen.push([req.url, req.headers['x-companion-person']]);
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(JSON.stringify(req.url === '/v1/activity/completions' ? { choices: [{ message: { content: 'MOCK' } }] } : { ok: true, value: { description: 'MOCK', results: [], url: 'https://example.com/', title: 'MOCK', content: 'MOCK' } }));
+  });
+  await new Promise(resolve => server.listen(socketPath, resolve));
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); assert.equal(path.dirname(root), os.tmpdir()); assert.match(path.basename(root), /^fish-content-person-/); fs.rmSync(root, { recursive: true }); });
+  const gateway = capabilityGateway({ socketPath, tokenFile });
+  const service = new MediaService({ store: new ArtifactStore({ root: path.join(root, 'media') }), workRoot: path.join(root, 'work'), speech: {}, normalizeImage: async data => ({ data, mime: 'image/gif' }), vision: gateway.vision, search: gateway.search, fetchPage: gateway.fetchPage });
+  const scope = { entityId: 'entity:test', streamId: 'private', personId: 'person:friend', audience: 'private', memoryEpoch: 0 }, tag = 'MOCK-TAG-0123456789-ab';
+  for (const bound of [{ ...scope, spendTag: tag }, scope]) {
+    const artifact = await service.call(bound, { action: 'ingest', kind: 'image', sourceEventId: 'source', data: 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7' });
+    await service.call(bound, { action: 'describe', ref: artifact.id, question: 'MOCK?' });
+    await service.call(bound, { action: 'search', query: 'MOCK' });
+    await service.call(bound, { action: 'fetch', url: 'https://example.com/' });
+  }
+  await gateway.summarize({ messages: [], maxTokens: 10, person: tag });
+  await gateway.describeFrame({ imageBase64: 'AA==', mime: 'image/jpeg', question: 'MOCK', person: tag });
+  assert.deepEqual(seen.map(([, person]) => person), [tag, tag, tag, undefined, undefined, undefined, tag, tag]);
+  // Nothing of the tag is kept with what was stored.
+  for (const name of fs.readdirSync(path.join(root, 'media'), { recursive: true })) {
+    const file = path.join(root, 'media', name);
+    if (fs.statSync(file).isFile()) assert.ok(!fs.readFileSync(file).includes(tag), name);
+  }
+});

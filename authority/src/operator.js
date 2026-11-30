@@ -291,7 +291,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));
       } else if (req.url === '/spend/settings') {
-        object(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent']);
+        object(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent', 'personPercent']);
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
         value = await modelControl('/spend/settings', body, req.headers.authorization);
       } else if (req.url === '/usage/limits') {

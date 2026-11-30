@@ -172,20 +172,20 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
   }
 
   /** The model's summary of the sections, or null (refused by the spend tier, failed, or not the JSON asked for). */
-  async function summarized(meta, sections, stage, outer) {
+  async function summarized(meta, sections, stage, outer, person) {
     const requests = summaryRequests({ meta, sections });
     if (!requests.length) return null;
     try {
       return await stage('summary', VIDEO.summaryMs, async step => {
         const parts = [];
         for (const request of requests) {
-          const answer = parseSummary((await step.slice(signal => summarize({ messages: request.messages, maxTokens: VIDEO.summaryTokens, signal }))).content, request.numbers);
+          const answer = parseSummary((await step.slice(signal => summarize({ messages: request.messages, maxTokens: VIDEO.summaryTokens, signal, ...person }))).content, request.numbers);
           if (!answer) return null;
           parts.push(answer);
         }
         let overall = parts[0].summary;
         if (parts.length > 1) {
-          const merged = parseSummary((await step.slice(signal => summarize({ messages: mergeRequest(parts.map(part => part.summary)), maxTokens: 400, signal }))).content);
+          const merged = parseSummary((await step.slice(signal => summarize({ messages: mergeRequest(parts.map(part => part.summary)), maxTokens: 400, signal, ...person }))).content);
           if (!merged) return null;
           overall = merged.summary;
         }
@@ -197,6 +197,9 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
       return null;
     }
   }
+
+  /** Who a job's paid calls are counted under, when its scope says (jobs.js). */
+  const paidFor = scope => scope?.spendTag ? { person: scope.spendTag } : {};
 
   async function watch({ input, signal, stage, scope, source: asked }) {
     const configNow = config(), matched = configNow && matchSite(configNow, input.url);
@@ -243,7 +246,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
       // Too little voice: whatever the recognizer wrote is dropped, not kept "just in case".
       const timed = TIMED.includes(state), segments = timed ? heard.segments : [];
       const sections = sectionsOf({ durationMs: meta.durationMs, chapters: meta.chapters, segments }), pages = pagesOf(segments, written ? '平台字幕' : '机器转写');
-      const summary = timed ? await summarized(meta, sections, stage, signal) : null;
+      const summary = timed ? await summarized(meta, sections, stage, signal, paidFor(scope)) : null;
       const { id: _id, chapters: _chapters, ...described } = meta;
       let note = renderNote({ meta: described, source: state, engine: heard?.engine, sections, summary, pages: pages.length });
       // No usable voice: the picture is all there is to go on, so a few stills are looked at without being asked.
@@ -270,7 +273,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
    * in time order (empty when none could be looked at; `refusal` then says why: `daily_limit`, `spend_tier`).
    * At most `framesPerVideo` are looked at; they are cached with the video, so that is all one video ever costs.
    */
-  async function stills({ configNow, site, workDir, raw, info, meta, stage, cookies = false }) {
+  async function stills({ configNow, site, workDir, raw, info, meta, stage, cookies = false, person }) {
     const format = videoFormat(info, site), wanted = configNow.limits.framesPerVideo;
     if (!format) throw fail('unavailable');
     fs.writeFileSync(path.join(workDir, 'info.json'), raw, { mode: 0o600 });
@@ -300,7 +303,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
     await stage('look', VIDEO.lookMs, async step => {
       for (const still of kept.sort((a, b) => a.atMs - b.atMs)) {
         try {
-          const answer = await step.slice(signal => describeFrame({ imageBase64: still.image.toString('base64'), mime: 'image/jpeg', question: FRAME_QUESTION, signal }));
+          const answer = await step.slice(signal => describeFrame({ imageBase64: still.image.toString('base64'), mime: 'image/jpeg', question: FRAME_QUESTION, signal, ...person }));
           if (typeof answer?.description === 'string' && answer.description.trim()) frames.push({ atMs: still.atMs, text: answer.description.trim().slice(0, 400) });
         } catch (error) {
           if (error?.code === 'timeout') throw error;
@@ -314,7 +317,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
   }
 
   /** The `frames` job: stills of a video this conversation watched (its link from this share's own reference). */
-  async function frames({ input, signal, stage }) {
+  async function frames({ input, signal, stage, scope }) {
     const configNow = config(), matched = configNow && matchSite(configNow, input.url);
     if (!matched) throw fail('not_configured');
     const entry = cached(input.key);
@@ -330,7 +333,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
       const meta = metadataOf(info);
       // The link must still be the same video the note is about.
       if ((matched.key ?? (meta.id ? videoKey(matched.site.id, meta.id) : null)) !== input.key) throw fail('failed');
-      const looked = await stills({ configNow, site: matched.site, workDir, raw, info, meta, stage, cookies });
+      const looked = await stills({ configNow, site: matched.site, workDir, raw, info, meta, stage, cookies, person: paidFor(scope) });
       if (!looked.frames.length) throw fail(looked.refusal ?? 'failed');
       signal.throwIfAborted();
       const current = cached(input.key) ?? entry, next = { ...current, frames: looked.frames, note: mergeFrames(current.note, looked.frames) };

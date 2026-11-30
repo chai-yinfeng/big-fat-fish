@@ -136,3 +136,17 @@ test('channels page: one row per channel the API lists, with what its declaratio
   assert.equal(text.split('privateConversation').length - 1, 2);
   for (const raw of ['987654321', 'MOCK-SECOND-ACCOUNT']) assert.ok(!text.includes(raw), raw);
 });
+
+test('the spend card shows one person\'s share and how many have used it, and saves it with the tiers', async () => {
+  const states = ['operator-test', '', { ...world, spend: { ...spend, person: { percent: 40, over: 2 } } }, {}, 'overview'];
+  const { render, nodes, calls } = await harness(states, url => url.endsWith('/world') ? world : spend);
+  const tree = render();
+  assert.ok(JSON.stringify(tree).includes('spend.personOver 2') && JSON.stringify(tree).includes('spend.personHint'));
+  const input = nodes(tree).find(n => n.type === 'input' && n.props.name === 'personPercent');
+  assert.equal(input.props.value, '40');
+  input.props.onChange({ target: { value: '25' } });
+  nodes(render()).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
+  await new Promise(setImmediate);
+  assert.deepEqual(calls[0].payload, { dailyCapYuan: 5, reducedPercent: 60, restrictedPercent: 80, personPercent: 25 });
+  assert.throws(() => spendPayload({ dailyCapYuan: '5', reducedPercent: '60', restrictedPercent: '80', personPercent: '0' }), error => error.code === 'invalid_spend_settings');
+});

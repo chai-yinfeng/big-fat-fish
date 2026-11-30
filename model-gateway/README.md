@@ -110,7 +110,7 @@ has no TCP network access.
 
 The gateway meters money per Beijing day (Asia/Shanghai, independent of the host
 TZ) in three private files next to the settings file: `spend.json` (state),
-`spend-settings.json` (cap and tiers) and `model-pricing.json` (price table).
+`spend-settings.json` (cap, tiers and one person's share) and `model-pricing.json` (price table).
 
 - Prices: written on first start with DeepSeek's official table verified on
   2026-11-08 (api-docs.deepseek.com/zh-cn/quick_start/pricing): flash 0.04/2/8 CNY
@@ -137,9 +137,20 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   refused by the spend tier answers 429 `SPEND_RESTRICTED` (the daily call count stays
   `BUDGET_EXHAUSTED`); QQ then stays silent instead of sending the attachment notice. The cap includes
   the owner's own chats.
-- Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,thresholds,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,tokens:{requests,cacheHit,cacheMiss,output,reasoning}}`
+- One person's share (`personPercent`, default 40, 1–100; 100 is no limit of their own). A caller may name whose a call
+  is with the header `x-companion-person: <tag>`: a 22-character tag Authority derives for a friend's private
+  conversation (a keyed hash of the person and the Beijing day; the owner, groups and her own conversation have none).
+  It is read for ordinary chat (pokes included), `/v1/activity/completions`, vision and web; ignored for maintenance,
+  runs she starts herself and group turns; never sent to the provider. `spend.json` adds `byPerson: {tag: micro-yuan}`
+  (spent and held; at most 256 tags; emptied with the day). Once a tag has `personPercent` of the cap, its calls answer
+  429 `PERSON_SPEND_LIMIT` before the provider is contacted; the tiers are checked first. This is a fairness limit, not
+  a security boundary: the holders of the inference token may leave the tag out.
+  A release without this keeps a day's `byPerson` as it was and does not add to it, ignores `personPercent`, and drops
+  it from `spend-settings.json` when its spend settings are saved (the next upgrade then starts from 40).
+- Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,thresholds,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,person:{percent,over},tokens:{requests,cacheHit,cacheMiss,output,reasoning}}`
   (`tokens`: the day's reported chat/maintenance usage, observation only);
-  `POST /spend/settings {dailyCapYuan?,reducedPercent?,restrictedPercent?}` validates
+  (`person.over`: how many tags have used their share today; no tag is ever answered);
+  `POST /spend/settings {dailyCapYuan?,reducedPercent?,restrictedPercent?,personPercent?}` validates
   0.01 ≤ cap ≤ 1000 and 0 < reduced < restricted < 100, persists atomically and
   applies to the next reservation without restart or pause.
 
@@ -175,7 +186,7 @@ and a ledger that cannot be written never fails or delays one.
   `inputTokens` / `outputTokens`; speech: `chars`, `audioSeconds`), `costYuan`, `busyMs`.
 - A picture of `/v1/vision/describe` marked `purpose` takes a slot of its own row instead of vision's daily
   count: `sticker` (a first look at a sticker, 20 a day) or `frame` (a still of a shared video, row `video-frame`,
-  6 a day); the money stays in the `vision` spend category, so the restricted tier stops them like vision. Any
+  18 a day); the money stays in the `vision` spend category, so the restricted tier stops them like vision. Any
   other `purpose` is 400. The mark is set by the content service; the gateway does not tell the holders of the
   inference token apart (they share it). What keeps the model from setting it is the executor's tool layer: no
   model tool has a field that reaches `purpose`, and Authority's `/v1/content` passes none.

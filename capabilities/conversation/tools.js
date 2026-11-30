@@ -29,6 +29,8 @@ const payloadKeys = {
 };
 /** The payload fields a type cannot do without: all of them, except an intent's date. */
 const requiredKeys = type => payloadKeys[type].filter(key => !(type === 'intent.note' && key === 'due'));
+/** The most characters a payload field may have; a fact's value is held to Authority's own limit (policies.js). */
+const fieldChars = (type, key) => type === 'fact.report' && key === 'value' ? 1000 : 1200;
 /** After a submit the review usually resolves at once: the receipt is read this many times, this far apart. */
 const SETTLE_TRIES = 5, SETTLE_MS = 150;
 /** Authority's rejection reasons (authority/src/policies.js review) as what the model can do about them. */
@@ -260,8 +262,8 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
     if (!refs.has(args.ref)) throw Object.assign(new Error('UNOBSERVED_EVIDENCE: ref 必须是本轮附注“本轮可引用的聊天证据”里的 ref（也可用 action=evidence 查看）'), { code: 'UNOBSERVED_EVIDENCE' });
     if (!Object.hasOwn(payloadKeys, args.type)) throw invalid(`type 必须是 ${Object.keys(payloadKeys).join('、')} 之一`);
     closed(args.payload, payloadKeys[args.type], requiredKeys(args.type), `payload（${args.type}）`);
-    const bad = payloadKeys[args.type].find(key => Object.hasOwn(args.payload, key) && !string(args.payload[key], 1200));
-    if (bad) throw invalid(`payload.${bad} 必须是 1–1200 个字符的非空字符串`);
+    const bad = payloadKeys[args.type].find(key => Object.hasOwn(args.payload, key) && !string(args.payload[key], fieldChars(args.type, key)));
+    if (bad) throw invalid(`payload.${bad} 必须是 1–${fieldChars(args.type, bad)} 个字符的非空字符串`);
     if (args.type === 'intent.note' && Object.hasOwn(args.payload, 'due') && !/^\d{4}-\d{2}-\d{2}$/.test(args.payload.due)) throw invalid('intent.note 的 payload.due 必须是北京日期 YYYY-MM-DD（如 2026-11-25），没有具体日期就不填');
     if (args.type === 'appraisal.record' && !['gratitude', 'support', 'repair', 'boundary'].includes(args.payload.kind)) throw invalid('appraisal.record 的 payload.kind 必须是 gratitude、support、repair、boundary 之一');
     if (args.type === 'self.note' && !['outer', 'inner'].includes(args.payload.kind)) throw invalid('self.note 的 payload.kind 必须是 outer 或 inner');

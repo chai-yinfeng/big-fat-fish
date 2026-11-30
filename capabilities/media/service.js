@@ -78,7 +78,7 @@ async function webRead(scope, input) {
     const kept = keptPage(this.store, scope, input.url);
     if (kept) return webAnswer(kept, page, { usage: null, cached: true });
   }
-  const fetched = await this.fetchPage({ url: input.url });
+  const fetched = await this.fetchPage({ url: input.url }, scope.spendTag);
   if (!fetched || typeof fetched.content !== 'string') throw fail('MEDIA_UNAVAILABLE');
   const { content, usage, ...value } = fetched, entry = { url: input.url, value, pages: webPages(content) };
   if (source(input.sourceEventId)) {
@@ -145,7 +145,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     if (input.question !== undefined) {
       // A question of her own is asked every time and not remembered for others.
       const image = await this.normalizeImage(original.data);
-      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: input.question, detail: 'low' });
+      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: input.question, detail: 'low' }, scope.spendTag);
       if (typeof result.description !== 'string' || !result.description.trim() || result.description.length > 8000) throw fail('MEDIA_DESCRIPTION_INVALID');
       return { ...result, ref: keep(result.description).id, ...derived };
     }
@@ -159,7 +159,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
       let result;
       // A first look at a sticker counts in its own daily row (`purpose`), not in vision's. That row used up: not
       // looked at, and said so; nothing is made up.
-      try { result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: sticker ? STICKER_QUESTION : DEFAULT_QUESTION, detail: 'low', ...(sticker ? { purpose: 'sticker' } : {}) }); }
+      try { result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: sticker ? STICKER_QUESTION : DEFAULT_QUESTION, detail: 'low', ...(sticker ? { purpose: 'sticker' } : {}) }, scope.spendTag); }
       catch (error) { if (sticker && error?.code === 'CONTENT_BUDGET_EXHAUSTED') return { kind: 'sticker', unrecognized: true, ...derived }; throw error; }
       if (typeof result.description !== 'string' || !result.description.trim() || result.description.length > 8000) throw fail('MEDIA_DESCRIPTION_INVALID');
       const { description, tags } = sticker ? splitTags(result.description) : { description: result.description.trim(), tags: [] };
@@ -230,7 +230,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     if (!provider || typeof input.activity !== 'string') throw fail('MEDIA_ACTION_DENIED');
     return provider.call(scope, { activity: input.activity, input: input.input ?? {}, sourceEventId: input.sourceEventId, requestId: input.requestId });
   } },
-  search: { run(scope, input) { return this.search({ query: input.query, count: 3 }); } },
+  search: { run(scope, input) { return this.search({ query: input.query, count: 3 }, scope.spendTag); } },
   fetch: { run: webRead },
 });
 /** Declared but not implemented, or implemented but neither declared nor operator only: refuse to start, naming them. */

@@ -7,6 +7,9 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 const fail = code => Object.assign(new Error(code), { code });
 /** The gateway's request header for the chat completions of an initiated run (model-gateway/server.mjs INITIATED_HEADER). */
 const INITIATED_HEADER = 'x-companion-run';
+/** The gateway's request header naming whose ordinary chat a request is (server.mjs PERSON_HEADER): the opaque tag
+ * Authority gave for this conversation. */
+const PERSON_HEADER = 'x-companion-person';
 
 /** Fixed gateway model: the gateway rewrites `deepseek` to the configured real
  * model and forces thinking. Compat mirrors DeepSeek's chat-completions rules,
@@ -73,10 +76,11 @@ export function createGatewayStream({ socketPath, tokenFile }) {
   };
   // A run she starts herself: its requests carry a header the gateway counts as proactive work; body bytes are untouched.
   // A group run is marked the same way with its own value: the gateway counts it as group work.
-  const marked = (inner, value = 'initiated') => (input, init = {}) => { const headers = new Headers(init.headers); headers.set(INITIATED_HEADER, value); return inner(input, { ...init, headers }); };
+  const marked = (inner, value = 'initiated', name = INITIATED_HEADER) => (input, init = {}) => { const headers = new Headers(init.headers); headers.set(name, value); return inner(input, { ...init, headers }); };
   // No provider retries: a retried completion may be billed twice.
-  return { model, streamFn: (m, context, { gatewayFailure, initiated, group, ...options } = {}) => {
+  return { model, streamFn: (m, context, { gatewayFailure, initiated, group, person, ...options } = {}) => {
     const reported = typeof gatewayFailure === 'function' ? observed(gatewayFailure) : fetch;
-    return models.streamSimple(m, context, { ...options, apiKey: token(), fetch: initiated === true ? marked(reported) : group === true ? marked(reported, 'group') : reported, maxRetries: 0 });
+    const run = initiated === true ? marked(reported) : group === true ? marked(reported, 'group') : reported;
+    return models.streamSimple(m, context, { ...options, apiKey: token(), fetch: person ? marked(run, person, PERSON_HEADER) : run, maxRetries: 0 });
   } };
 }

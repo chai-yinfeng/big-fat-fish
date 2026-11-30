@@ -566,7 +566,7 @@ test('thinking per run: everyday chat and a poke follow the switch (off by defau
   // Switching thinking changes only the request's thinking parameters: the system message and the tools stay the same bytes.
   for (const body of bodies) assert.deepEqual([json(body.messages[0]), json(body.tools)], [json(bodies[0].messages[0]), json(bodies[0].tools)]);
   // Only a run she starts herself can be light; `light` is the channel's, never true on anything else.
-  for (const input of [{ text: 'x', light: true }, { text: 'x', initiated: true, light: false }, { text: 'x', event: 'y', light: true }]) {
+  for (const input of [{ text: 'x', light: true }, { text: 'x', initiated: true, light: false }, { text: 'x', initiated: true, poke: true }, { text: 'x', initiated: true, light: true, poke: false }, { text: 'x', event: 'y', light: true }]) {
     await assert.rejects(f.executor.execute({ scope, requestId: 'qq-light-bad', input, timeoutMs: 10000 }), { code: 'INVALID_EXECUTION_REQUEST' });
   }
   assert.deepEqual([thinkingFor({}), thinkingFor({ chatThinking: true }), thinkingFor({ initiated: true }), thinkingFor({ initiated: true, light: true }), thinkingFor({ initiated: true, light: true, chatThinking: true }), thinkingFor({ carried: true })], ['off', 'high', 'high', 'off', 'high', 'high']);

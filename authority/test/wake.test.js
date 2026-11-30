@@ -946,3 +946,14 @@ test('the owner deletes one page she read: the record goes with her view made fr
   const audit = a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='initiative.record-deleted'").get().body;
   assert.ok(audit.includes('"kind":"activity"') && audit.includes(gone) && !/MOCK|example/.test(audit));
 });
+
+test('her own conversation carries no spend tag: what she reads and searches in a wake-up is not counted as anybody\'s share', t => {
+  const { a, settings, wakeNow, done, say } = fixture(t);
+  say(A, 'MOCK-A 随便聊聊');
+  assert.match(a.contentScope('qq', { streamId: stream(A), memoryEpoch: 0 }).spendTag, /^[A-Za-z0-9_-]{22}$/);
+  settings({ wake: { enabled: true } });
+  const wake = wakeNow();
+  assert.equal('spendTag' in a.context('qq', { streamId: OWN, query: '' }).scope, false);
+  assert.equal('spendTag' in a.contentScope('qq', { streamId: OWN, memoryEpoch: wake.memoryEpoch }), false);
+  done(wake.id);
+});

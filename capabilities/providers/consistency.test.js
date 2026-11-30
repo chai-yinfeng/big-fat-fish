@@ -239,7 +239,7 @@ test('model gateway (server.mjs): purposes and default daily limits are read fro
   assert.doesNotMatch(server, /web: 20|vision: 12/, 'no hand-written default limit left');
   // The values the gateway had written by hand before it read the tables: the same, so nothing it decides changes.
   assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame' });
-  assert.deepEqual({ ...GATEWAY_DEFAULT_LIMITS }, { web: 20, vision: 12 });
+  assert.deepEqual({ ...GATEWAY_DEFAULT_LIMITS }, { web: 40, vision: 30 });
   // Every row the gateway counts itself is named in it as a literal.
   for (const item of CAPABILITIES.filter(item => item.meter.source === 'gateway')) assert.ok(server.includes(`'${item.id}'`), `${item.id}: counted by the gateway`);
 });

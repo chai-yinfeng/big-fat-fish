@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { createLocalSpeechRunner, OUTPUT_BYTES } from './runner.js';
-import { loadSpeechConfig, resolveVoice, trustedReference } from './config.js';
+import { loadSpeechConfig, resolveVoice, trustedReference, asrLimitSeconds } from './config.js';
 import { prepareSpeech } from '../../deploy/authority/prepare-speech.mjs';
 
 function wave(dataBytes = 640, rate = 16000) {
@@ -90,6 +90,8 @@ test('audio over 30 s needs the VAD model; maxAudioSeconds (<=600) caps it, and 
   write(configFile, { ...c, models, maxAudioSeconds: 30 }); assert.equal(loadSpeechConfig(configFile).models.vad, undefined);
   for (const bad of [{ ...c, maxAudioSeconds: 601 }, { ...c, models: { ...c.models, vad: { ...vad, engine: 'other' } } }, { ...c, models: { ...c.models, vad: { ...vad, file: 'relative.onnx' } } }]) { write(configFile, bad); assert.throws(() => loadSpeechConfig(configFile), { code: 'SPEECH_CONFIG' }); }
   write(configFile, { ...c, maxAudioSeconds: 600 }); assert.equal(loadSpeechConfig(configFile).maxAudioSeconds, 600);
+  // A file above the content service's limit loads as written; what is accepted is 120 s.
+  write(configFile, { ...c, models: { ...c.models, vad: { ...c.models.vad, file: c.sherpaModule } }, maxAudioSeconds: 600 }); assert.equal(asrLimitSeconds(loadSpeechConfig(configFile)), 120);
 });
 
 test('voice ids resolve only through operator config; usageScope is a label, not an audience gate', async t => {

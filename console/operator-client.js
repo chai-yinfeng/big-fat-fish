@@ -32,10 +32,11 @@ export function qqPayload(allowedCallerUID) {
   if (!/^[0-9]+$/.test(uid)) throw Object.assign(new Error('invalid_qq_uid'), { code: 'invalid_qq_uid' });
   return { allowedCallerUID: uid };
 }
-/** Daily cap (CNY) and tier percentages: 0 < reduced < restricted < 100 (exhausted is always 100%). */
+/** Daily cap (CNY) and tier percentages: 0 < reduced < restricted < 100 (exhausted is always 100%). One person's share
+ * of the cap (1–100) is sent only when the draft has it: a gateway that reports none takes no such setting. */
 export function spendPayload(draft) {
-  const value = { dailyCapYuan: Number(draft?.dailyCapYuan), reducedPercent: Number(draft?.reducedPercent), restrictedPercent: Number(draft?.restrictedPercent) };
-  if (!(value.dailyCapYuan >= 0.01 && value.dailyCapYuan <= 1000) || !(value.reducedPercent > 0 && value.reducedPercent < value.restrictedPercent && value.restrictedPercent < 100)) {
+  const value = { dailyCapYuan: Number(draft?.dailyCapYuan), reducedPercent: Number(draft?.reducedPercent), restrictedPercent: Number(draft?.restrictedPercent), ...(draft?.personPercent === undefined ? {} : { personPercent: Number(draft.personPercent) }) };
+  if (!(value.dailyCapYuan >= 0.01 && value.dailyCapYuan <= 1000) || !(value.reducedPercent > 0 && value.reducedPercent < value.restrictedPercent && value.restrictedPercent < 100) || value.personPercent !== undefined && !(value.personPercent >= 1 && value.personPercent <= 100)) {
     throw Object.assign(new Error('invalid_spend_settings'), { code: 'invalid_spend_settings' });
   }
   return value;
