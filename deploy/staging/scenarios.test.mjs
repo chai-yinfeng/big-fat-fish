@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import net from 'node:net';
 import http from 'node:http';
 import path from 'node:path';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { prepareModel } from '../authority/prepare-model.mjs';
@@ -13,7 +13,7 @@ import { prepareConversation } from '../authority/prepare-conversation.mjs';
 import { prepareMemory } from '../authority/prepare-memory.mjs';
 import { prepareContent } from '../authority/prepare-content.mjs';
 import { createFakeOneBot } from './fake-onebot.mjs';
-import { Runner, STEPS, validateScenarios, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
+import { Runner, STEPS, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
@@ -24,7 +24,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -630,6 +630,14 @@ test('cleanup steps: a message is forgotten up to the forget itself; the confirm
   assert.deepEqual(mockCalls, [['POST', '/executor', { running: false }]]);
 });
 
+// staging-agent.py `reset_replay` on a data root (argv[1]: the agent's file, argv[2]: the root), as staging runs it.
+const RESET_REPLAY = `import importlib.machinery, importlib.util, sys
+from pathlib import Path
+loader = importlib.machinery.SourceFileLoader('staging_agent', sys.argv[1])
+agent = importlib.util.module_from_spec(importlib.util.spec_from_loader('staging_agent', loader))
+loader.exec_module(agent)
+agent.reset_replay(Path(sys.argv[2]))`;
+
 // The real services of this checkout, as processes, on a throwaway data root: Authority, the model
 // gateway behind fake-model.mjs, the content service (no speech models and no image runtime, as in staging:
 // it serves the background jobs and the reply attachments), the conversation executor, the QQ bridge against
@@ -658,7 +666,7 @@ async function stack(t) {
   const onebotPort = await new Promise(resolve => { const probe = net.createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
   // The bridge asks for initiated runs every second here (production: every minute).
   // A burst is still merged, after a short wait; split replies go without pauses (production: capabilities/qq/pacing.js).
-  // No poke cooldown: the second replay below runs in the same bridge process (staging restarts it between replays).
+  // No poke cooldown (the bridge is restarted before every segment below, as staging does, so it is not needed for that).
   edit('qq-bridge.json', c => { c.onebotPort = onebotPort; c.initiationPollMs = 1000; c.pacing = { burstQuietMs: 500, burstMaxWaitMs: 1500, gapBaseMs: 0, gapPerLogMs: 0, gapJitterMs: 0, gapMinMs: 0, gapMaxMs: 0, firstMinMs: 0, firstMaxMs: 0, pokeCooldownMs: 0 }; });
   // No image runtime here either: the staging-only switch lets the fake OneBot's small PNGs through, as in staging.
   edit('content.json', c => { c.allowRawSmallPng = true; });
@@ -692,20 +700,36 @@ async function stack(t) {
   const output = [];
   const start = (...args) => { const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] }); for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => output.push(String(chunk))); children.push(child); };
   const ready = async file => { for (let i = 0; !fs.existsSync(file); i++) { if (i > 200) throw new Error('service did not start: ' + path.basename(file) + '\n' + output.join('')); await new Promise(resolve => setTimeout(resolve, 50)); } };
-  start(path.join(project, 'authority/src/main.js'), '--config', path.join(base, 'operator/authority.json'));
-  await ready(path.join(base, 'ipc/operator/operator.sock'));
-  start(path.join(project, 'deploy/staging/fake-model.mjs'), '--release', project, '--config', path.join(base, 'operator/model-gateway.json'), '--script', files.script, '--log', files.log);
-  await ready(path.join(base, 'ipc/model/inference.sock'));
-  start(path.join(project, 'capabilities/media/main.mjs'), '--config', path.join(base, 'operator/content.json'));
-  await ready(path.join(base, 'ipc/content/content.sock'));
-  start(path.join(project, 'capabilities/conversation/main.mjs'), '--config', path.join(base, 'operator/conversation.json'));
-  await ready(path.join(base, 'ipc/conversation/execute.sock'));
-  start(path.join(project, 'capabilities/qq/main.mjs'), '--config', path.join(base, 'operator/qq-bridge.json'));
-  await ready(path.join(base, 'ipc/qq-control/control.sock'));
-  start(path.join(project, 'capabilities/memory/main.mjs'), '--config', path.join(base, 'operator/memory-worker.json'));
-  start(path.join(project, 'deploy/staging/fake-channel.mjs'), '--release', project, '--control', files.mockControl, '--authority-socket', path.join(base, 'ipc/authority/authority.sock'), '--authority-token-file', path.join(base, 'mock-channel/capability.token'),
-    '--executor-config', path.join(base, 'mock-channel/conversation.json'), '--caller-token-file', path.join(base, 'mock-channel/caller.token'), '--poll-ms', '1000');
-  await ready(files.mockControl);
+  // The services, in the order they need each other.
+  const services = async () => {
+    start(path.join(project, 'authority/src/main.js'), '--config', path.join(base, 'operator/authority.json'));
+    await ready(path.join(base, 'ipc/operator/operator.sock'));
+    start(path.join(project, 'deploy/staging/fake-model.mjs'), '--release', project, '--config', path.join(base, 'operator/model-gateway.json'), '--script', files.script, '--log', files.log);
+    await ready(path.join(base, 'ipc/model/inference.sock'));
+    start(path.join(project, 'capabilities/media/main.mjs'), '--config', path.join(base, 'operator/content.json'));
+    await ready(path.join(base, 'ipc/content/content.sock'));
+    start(path.join(project, 'capabilities/conversation/main.mjs'), '--config', path.join(base, 'operator/conversation.json'));
+    await ready(path.join(base, 'ipc/conversation/execute.sock'));
+    start(path.join(project, 'capabilities/qq/main.mjs'), '--config', path.join(base, 'operator/qq-bridge.json'));
+    await ready(path.join(base, 'ipc/qq-control/control.sock'));
+    start(path.join(project, 'capabilities/memory/main.mjs'), '--config', path.join(base, 'operator/memory-worker.json'));
+    start(path.join(project, 'deploy/staging/fake-channel.mjs'), '--release', project, '--control', files.mockControl, '--authority-socket', path.join(base, 'ipc/authority/authority.sock'), '--authority-token-file', path.join(base, 'mock-channel/capability.token'),
+      '--executor-config', path.join(base, 'mock-channel/conversation.json'), '--caller-token-file', path.join(base, 'mock-channel/caller.token'), '--poll-ms', '1000');
+    await ready(files.mockControl);
+  };
+  await services();
+  // Between two segments of a replay, as staging does it (staging-agent.py `scenarios`): every service stopped, the
+  // world reset as before any replay (staging-agent.py `reset_replay`, run here as it is), every service started again.
+  const sockets = ['ipc/operator/operator.sock', 'ipc/authority/authority.sock', 'ipc/model/inference.sock', 'ipc/content/content.sock', 'ipc/conversation/execute.sock', 'ipc/qq-control/control.sock'].map(file => path.join(base, file));
+  const restart = async () => {
+    const running = children.splice(0);
+    for (const child of running) child.kill('SIGTERM');
+    await Promise.all(running.map(child => child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => child.once('exit', resolve))));
+    const reset = spawnSync('python3', ['-I', '-B', '-c', RESET_REPLAY, path.join(project, 'deploy/staging/staging-agent.py'), base], { encoding: 'utf8' });
+    if (reset.status !== 0) throw new Error('reset_replay failed: ' + reset.stderr);
+    for (const file of [...sockets, files.mockControl]) fs.rmSync(file, { force: true });
+    await services();
+  };
   // The room page's server (in this process), in real mode against the stack's Authority: D2 reads the notebook through it.
   const reading = { socketPath: path.join(base, 'ipc/authority/authority.sock'), credentialFile: path.join(base, 'room-config/room.token') };
   const room = createRoomServer({ live: authorityReader({ ...reading, cacheMs: 0 }), diary: authorityDiaryReader(reading) });
@@ -720,7 +744,7 @@ async function stack(t) {
   });
   // Silence windows are shortened here; staging waits the full time.
   const runner = input => new Runner({ ...roomCaller(room.address().port), data: input, modelScript: files.script, modelLog: files.log, operator: call(path.join(base, 'ipc/operator/operator.sock'), { authorization: 'Bearer ' + operatorToken }), onebot: call(files.control, {}), mock: call(files.mockControl, {}), gateway: gatewayCaller(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), gatewayAnswer: gatewayReader(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 1500))) });
-  return { runner, data, files, fake, base };
+  return { runner, data, files, fake, base, restart };
 }
 
 test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and a limit can be set to what is used', async () => {
@@ -1046,13 +1070,25 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 
 });
 
-// (79 scenarios and the second replay take about 13 minutes on their own, longer beside the rest of the suite.)
-test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 1800000 }, async t => {
-  const { runner, data, files, fake, base } = await stack(t);
-  const summary = await runner(data).run();
-  const ids = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
+// (85 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
+test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
+  const { runner, data, files, fake, base, restart } = await stack(t);
+  // In segments, as staging replays: before each segment after the first, every service is stopped, the world reset as
+  // before a replay and every service started again (one segment uses up the day's maintenance batches).
+  const replay = async ({ fresh }) => {
+    const results = [];
+    for (const [index, ids] of scenarioSegments(data).entries()) {
+      if (index || !fresh) await restart();
+      results.push(...(await runner(data).run(ids)).results);
+    }
+    return { passed: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length, results };
+  };
+  const summary = await replay({ fresh: true });
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
+  const ids = [...first, 'SR2', 'SR5', 'SR6'];
+  assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6']]);
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '79/79 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '85/85 passed: ' + ids.map(id => id + ' PASS').join(', '));
   // Nothing was ever delivered to a QQ number outside the scenario file.
   const numbers = new Set(Object.values(data.people).map(person => person.qq));
   assert.ok(fake.sent.every(message => numbers.has(message.user_id)));
@@ -1060,16 +1096,9 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   assert.ok(!fs.readFileSync(files.log, 'utf8').includes('MOCK-KEY'));
   assert.equal(JSON.parse(fs.readFileSync(path.join(base, 'model-data/spend-settings.json'), 'utf8')).dailyCapYuan, 5);
 
-  await t.test('a second replay on the same state passes too (staging replays again after the rollback round trip)', async () => {
-    // Without S2 and S3: the spend meter and the owner's once-a-day notice are only reset by the staging agent.
-    // Without M9-M13: so are the day's consolidation batches (two a conversation).
-    // Without D1 and D2: so are the diary markers (the day's diary, and a person's open diary of it, are written once).
-    // Without W1-W5: so is her wake-up state (W5 leaves a fuse hit for the rest of the day, by design).
-    // Without G6, G7, G12, G13: a group gets two consolidation batches a day too, and they share G6's digests.
-    // Without G14: it wakes her, and W5's fuse still stands. Without G15: the per-sender limit it uses up is kept in
-    // the bridge's memory, and this replay runs in the same bridge process (staging restarts it).
-    const again = ids.filter(id => !['S2', 'S3', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G6', 'G7', 'G12', 'G13', 'G14', 'G15', 'W1', 'W2', 'W3', 'W4', 'W5'].includes(id)), second = await runner(data).run(again);
-    assert.deepEqual(second.results.map(result => [result.id, result.ok, result.error]), again.map(id => [id, true, undefined]));
+  await t.test('a second full replay on the same state passes too (staging replays again after the rollback round trip)', async () => {
+    const second = await replay({ fresh: false });
+    assert.deepEqual(second.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
   });
 
   await t.test('a broken expectation fails the scenario and names the step', async () => {
@@ -1147,4 +1176,123 @@ test('group steps: groups are visibly fake and made of known people; `{member:GR
     state.rows[0].owner = true;
     assert.match((await scenario([{ expectGroupConversation: { group, bound: true } }])).error, /not listed as a group conversation that is nobody's/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('her own steps: what she read is listed by host and state with no link; an item of hers must be in the state given', async () => {
+  const data = shipped();
+  let page = { activities: [{ id: 'a1', at: 1, kind: 'web', host: 'example.com', title: 'MOCK-LONG-PAGE', excerpt: 'MOCK', status: 'done', cardId: 'card:default' }, { id: 'a2', at: 2, kind: 'web', host: 'example.org', title: '', excerpt: '', status: 'started', cardId: 'card:default' }] };
+  let memory = [{ id: 'w1', personIsSelf: true, kind: 'want', text: 'MOCK-自省 想找一篇文章', state: 'done', visibility: 'private', cardId: 'card:default', source: { machine: 'reflection' } }];
+  const run = new Runner({ data, operator: async (_method, route) => route === '/self/reflection' ? page : { items: memory }, sleep: async () => {} });
+  await STEPS.expectActivity(run, {}, { host: 'example.com', title: 'MOCK-LONG-PAGE' });
+  await STEPS.expectActivity(run, {}, { host: 'example.org', status: 'started' });
+  await assert.rejects(STEPS.expectActivity(run, {}, { host: 'example.org' }), /0 read\(s\) of example.org are done, expected 1/);
+  await assert.rejects(STEPS.expectActivity(run, {}, { host: 'example.com', title: '别的' }), /with a title containing "别的", expected 1/);
+  page = { activities: [{ ...page.activities[0], title: 'https://example.com/a' }] };
+  await assert.rejects(STEPS.expectActivity(run, {}, { host: 'example.com' }), /holds a link/);
+  page = {};
+  await assert.rejects(STEPS.expectActivity(run, {}, { host: 'example.com' }), /lists no activities/);
+  await STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', kind: 'want', state: 'done' });
+  await assert.rejects(STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', state: 'open' }), /is done, expected open/);
+  memory = [];
+  await STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', count: 0 });
+});
+
+test('her self document steps: the document of the card now current, its lock and clear; a mood that should be gone; batches counted from a noted point; a reflection held back by the spend tier; a reflection settled on the running day', async () => {
+  const data = shipped(), posted = [];
+  const card = { cardId: 'card:default', title: 'MOCK', current: true, locked: false, clearedAt: null, doc: { id: 'd1', text: 'MOCK-文档 我好像喜欢慢慢想' }, versions: [], items: [] };
+  let page = { entityId: 'entity:test', cards: [{ ...card, current: false, cardId: 'card:other', doc: null }, card], reflection: { lastDay: null, lastAt: null, skipped: 0, last: null }, activities: [] };
+  let status = { day: '2026-11-30', calls: 4, paused: null, reflection: { lastDay: '2026-11-29', liveDay: null } }, paused = false;
+  const moods = [{ text: 'MOCK-心情 想起海', at: 1 }], notes = [{ text: 'MOCK-随笔 窗外', at: 2 }];
+  const operator = async (method, route, body) => {
+    if (method === 'POST') { posted.push([route, body]); if (route === '/self/doc/lock') return { cardId: body.cardId, locked: body.locked }; return {}; }
+    return route === '/self/reflection' ? page : route === '/memory/consolidation' ? status : route === '/world' ? { world: { paused } } : route === '/initiative' ? { moods, notes } : { items: [] };
+  };
+  const run = new Runner({ data, operator, sleep: async () => {} });
+  await STEPS.expectSelfDoc(run, {}, { contains: '慢慢想', versions: 0, locked: false });
+  await assert.rejects(STEPS.expectSelfDoc(run, {}, { none: true }), /the self document is "MOCK-文档 我好像喜欢慢慢想", expected none/);
+  await assert.rejects(STEPS.expectSelfDoc(run, {}, { contains: '热闹' }), /expected one containing "热闹"/);
+  await assert.rejects(STEPS.expectSelfDoc(run, {}, { contains: '慢慢想', versions: 1 }), /0 earlier version\(s\), expected 1/);
+  await assert.rejects(STEPS.expectSelfDoc(run, {}, { contains: '慢慢想', locked: true }), /lock is false, expected true/);
+  page = { ...page, cards: [{ ...card, items: [{ id: 'x', derivedFrom: { diaries: ['d'] } }] }] };
+  await assert.rejects(STEPS.expectSelfDoc(run, {}, { contains: '慢慢想' }), /names somebody or shows what an item was made from/);
+  page = { ...page, cards: [{ ...card, doc: null, versions: [{ id: 'd1', text: 'MOCK-文档' }] }] };
+  await STEPS.expectSelfDoc(run, {}, { none: true, versions: 1 });
+  await STEPS.selfDocLock(run, {}, { locked: true });
+  await STEPS.selfDocClear(run);
+  assert.deepEqual(posted, [['/self/doc/lock', { cardId: 'card:default', locked: true }], ['/self/doc/clear', { cardId: 'card:default' }]]);
+  paused = true;
+  await assert.rejects(STEPS.selfDocClear(run), /clearing the self document paused the world/);
+  // A mood or a note that should be gone.
+  await STEPS.expectNoSelfRecord(run, {}, { contains: 'MOCK-心情 别的' });
+  await assert.rejects(STEPS.expectNoSelfRecord(run, {}, { contains: '想起海' }), /her page still shows "MOCK-心情 想起海"/);
+  await assert.rejects(STEPS.expectNoSelfRecord(run, {}, { contains: '窗外' }), /still shows/);
+  // Batches.
+  const ctx = {};
+  await assert.rejects(STEPS.expectBatches(run, ctx, { added: 1 }), /no noteBatches before it/);
+  await STEPS.noteBatches(run, ctx);
+  await assert.rejects(STEPS.expectBatches(run, ctx, { added: 1, timeoutMs: 0 }), /did not go from 4 to 5/);
+  status = { ...status, calls: 5 };
+  await STEPS.expectBatches(run, ctx, { added: 1 });
+  status = { ...status, calls: 6 };
+  await assert.rejects(STEPS.expectBatches(run, ctx, { added: 1, timeoutMs: 0 }), /did not go from 4 to 5/);
+  // Held back by the spend tier: paused for spend, and the day still open.
+  await assert.rejects(STEPS.expectReflectionDeferred(run, {}, { timeoutMs: 0 }), /was not held back by the spend tier/);
+  status = { ...status, paused: 'spend', reflection: { liveDay: null } };
+  await assert.rejects(STEPS.expectReflectionDeferred(run, {}, { timeoutMs: 0 }), /was not held back/);
+  status = { ...status, reflection: { liveDay: '2026-11-30' } };
+  await STEPS.expectReflectionDeferred(run, {});
+  // Settled: the running day asked for, and done (whatever came of it).
+  posted.length = 0;
+  status = { ...status, reflection: { lastDay: '2026-11-29', liveDay: '2026-11-30' } };
+  await assert.rejects(STEPS.settleReflection(run, {}, { timeoutMs: 0 }), /did not settle on the running day/);
+  assert.deepEqual(posted, [['/memory/reflection/trigger', {}]]);
+  status = { ...status, reflection: { lastDay: '2026-11-30', liveDay: null } };
+  await STEPS.settleReflection(run, {});
+});
+
+test('forget step: what of her own must go along is held against the preview by count, and her own conversation must be among the ones retired', async () => {
+  const data = shipped(), person = 'person:qq:' + data.people['MOCK-R'].qq, own = `qq:${data.bot.qq}:private:${data.people['MOCK-R'].qq}`;
+  const digest = { id: 'g1', kind: 'digest', status: 'active', summary: 'MOCK-DIGEST', entityId: 'entity:test' };
+  let preview = { memoryEpoch: 0, digestIds: ['g1'], sourceObservationIds: ['o1'], selfItemIds: ['s1', 's2'], selfDocIds: ['doc1'], selfDocCleared: true, initiative: { wakeIds: ['w1'], moodIds: ['m1', 'm2'], noteIds: [], reasons: 0, requestIds: [] },
+    affectedStreams: [{ capabilityId: 'qq', streamId: own }, { capabilityId: 'qq', streamId: 'qq:self' }] };
+  let epoch = 0, paused = false;
+  const operator = async (method, route) => {
+    if (route === '/people') return { people: [{ personId: person, label: 'p-0a1b2c' }] };
+    if (route.startsWith('/memory/sources')) return { sources: [{ id: 'o1', text: 'MOCK 想被忘掉的一句' }] };
+    if (route === '/memory/forget-preview') return preview;
+    if (route === '/memory/forget') { epoch = 1; return {}; }
+    if (route === '/conversations') return [{ streamId: own, memoryEpoch: epoch }];
+    if (route === '/memory/cleanup/status') return { jobs: [] };
+    if (route === '/world') return { world: { paused, revision: 1 } };
+    if (route === '/world/pause') { paused = !paused; return {}; }
+    if (route === '/qq') return { paused: false };
+    return { items: [digest], more: false };
+  };
+  const run = new Runner({ data, operator, sleep: async () => {} }), step = self => STEPS.forget(run, {}, { person: 'MOCK-R', source: '想被忘掉的一句', self });
+  await step({ items: 2, docs: 1, docCleared: true, moods: 2, notes: 0, activities: 0 });
+  epoch = 0;
+  await assert.rejects(step({ items: 3 }), /lists 2 of her own items, expected 3/);
+  await assert.rejects(step({ moods: 1 }), /lists 2 of her own moods, expected 1/);
+  await assert.rejects(step({ activities: 1 }), /lists 0 of her own activities, expected 1/);
+  await assert.rejects(step({ docCleared: false }), /says her self document is cleared, expected false/);
+  preview = { ...preview, affectedStreams: [{ capabilityId: 'qq', streamId: own }] };
+  await assert.rejects(step({ items: 2 }), /does not retire her own conversation/);
+});
+
+test('segments: a scenario names its segment (1 when not given); the replay runs the segments in order, each in file order, only those asked for', () => {
+  const data = shipped();
+  const ids = list => list.map(id => ({ id, title: id, steps: [{ pause: {} }] }));
+  data.scenarios = [...ids(['A1']), { ...ids(['B1'])[0], segment: 2 }, ...ids(['A2']), { ...ids(['B2'])[0], segment: 2 }, { ...ids(['C1'])[0], segment: 3 }];
+  validateScenarios(data);
+  assert.deepEqual(scenarioSegments(data), [['A1', 'A2'], ['B1', 'B2'], ['C1']]);
+  assert.deepEqual(scenarioSegments(data, ['B2', 'A1']), [['A1'], ['B2']]);
+  assert.deepEqual(scenarioSegments(data, ['C1']), [['C1']]);
+  assert.throws(() => scenarioSegments(data, ['A1', 'X9']), /unknown scenario in --only/);
+  for (const segment of [0, 10, 1.5, '2']) {
+    const bad = structuredClone(data); bad.scenarios[1].segment = segment;
+    assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
+  }
+  // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [82, 3]);
+  assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6']);
 });

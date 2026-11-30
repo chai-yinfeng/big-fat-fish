@@ -22,13 +22,15 @@ const SCHEMAS = {
   '/v1/initiations/next': ['busy'],
   '/v1/initiations/ack': ['id', 'outcome'],
   '/v1/initiations/carry': ['streamId'],
-  '/v1/self': ['streamId', 'mood', 'note', 'reach'],
+  '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'],
   '/v1/maintenance/batch': ['afterRevision', 'limit', 'mode'],
   '/v1/maintenance/diary': ['taskId', 'kind', 'text', 'sourceIds'],
   '/v1/maintenance/consolidation/next': [],
   '/v1/maintenance/consolidation/commit': ['taskId', 'outcome', 'digest', 'facts', 'intents'],
   '/v1/maintenance/diary/next': [],
   '/v1/maintenance/diary/commit': ['taskId', 'outcome', 'private', 'open', 'usedIds'],
+  '/v1/maintenance/reflection/next': [],
+  '/v1/maintenance/reflection/commit': ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'],
   '/v1/diary/code': ['streamId'],
   '/v1/cleanup/next': ['party'],
   '/v1/cleanup/ack': ['id', 'memoryEpoch', 'party', 'report'],
@@ -215,6 +217,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/consolidation/commit') { value = authority.consolidationCommit(grant.entityId, body); schedule(); }
         else if (route === '/v1/maintenance/diary/next') value = authority.diaryNext(grant.entityId, body);
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
+        else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
+        else if (route === '/v1/maintenance/reflection/commit') value = authority.reflectionCommit(grant.entityId, body);
         else value = route === '/v1/maintenance/batch' ? authority.maintenanceBatch(grant.entityId, body) : authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();

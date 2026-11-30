@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -182,6 +182,10 @@ export function WorldConsole({ t, standalone = false }) {
   const [groups, setGroups] = useState(null);
   const [groupConfirm, setGroupConfirm] = useState(null);
   const [groupNames, setGroupNames] = useState(null);
+  // What she keeps for herself (GET /self/reflection; read on request on the memory page) and the one thing of hers
+  // the owner is about to remove (appended, same reason).
+  const [selfView, setSelfView] = useState(null);
+  const [selfConfirm, setSelfConfirm] = useState(null);
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -211,6 +215,7 @@ export function WorldConsole({ t, standalone = false }) {
     if (stickerFileInput.current) stickerFileInput.current.value = '';
     stickerLoaded.current = new Set(); setStickers(null); setStickerImages({}); setStickerEdit(null); setStickerNew(STICKER_NEW); setStickerThreshold(''); setStickerShown(STICKER_PAGE);
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
+    setSelfView(null); setSelfConfirm(null);
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -374,7 +379,8 @@ export function WorldConsole({ t, standalone = false }) {
   const effectiveTheme = theme === 'system' ? (systemDark() ? 'dark' : 'light') : theme;
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   function go(key) {
-    if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setConsolidation(null); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); }
+    if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setConsolidation(null); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); }
+    setSelfConfirm(null);
     if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); setLimitDraft({}); }
     if (key !== 'persona') setCardConfirm(null);
     setTab(key); setDrawer(false);
@@ -950,18 +956,22 @@ export function WorldConsole({ t, standalone = false }) {
   // and the wake log: when and why she woke, how many cards she was given, what she did, whom she named, what the
   // checks said and whether anything went out. People appear as opaque labels.
   function wakeCard() {
+    const forget = (kind, item) => typeof item.id === 'string' ? button('selfPanel.delete', () => setSelfConfirm({ type: 'record', kind, id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null;
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
     const head = cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('sparkles')), h('h2', null, t('wake.title'))),
       button('refresh', () => run(() => loadWake()), { className: 'bff-ghost bff-sm', icon: 'refresh' }));
     if (!wake) return h('section', { className: 'bff-card' }, head, text('wake.hint'), text('wake.unavailable'));
     const { enabled, times, maxTimes = 2, jitterMinutes = 30 } = wake.wake, reach = wake.reach;
     const save = payload => run(async () => { await request('/initiative/settings', payload); await loadWake(); setNotice(t('saved')); });
-    const words = (list, empty) => !list.length ? text(empty) : h('div', { className: 'bff-table' }, h('table', null, h('tbody', null, ...list.map((item, index) => h('tr', { key: `${item.at}:${index}` },
-      h('td', { style: { whiteSpace: 'nowrap' } }, time(item.at)), h('td', null, item.text))))));
+    // (A mood or a note has an ID from Authority; one listed without it, by an older Authority, cannot be removed here.)
+    const words = (list, empty, kind) => !list.length ? text(empty) : h('div', { className: 'bff-table' }, h('table', null, h('tbody', null, ...list.map((item, index) => h('tr', { key: `${item.at}:${index}` },
+      h('td', { style: { whiteSpace: 'nowrap' } }, time(item.at)), h('td', null, item.text), h('td', null, forget(kind, item)))))));
     const tail = outcome => outcome.replace(/^[a-z]+:/, '');
     const ended = outcome => named(`wake.outcome.${outcome.replace(/:.*$/, '')}`, outcome) + (outcome.includes(':') ? `（${named(`wake.skip.${tail(outcome)}`, tail(outcome))}）` : '');
     const did = entry => entry.outcome !== 'done' ? ended(entry.outcome)
-      : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : []).join('、') || '—';
+      : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : [])
+        // What she did on her own (counts): searches, reads, and how many were not allowed.
+        .concat(['search', 'read', 'activityRefused'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`)).join('、') || '—';
     const input = entry => Number.isInteger(entry.counts?.cards) ? `${entry.counts.cards}${Object.keys(entry.counts.excluded ?? {}).length ? `（${t('wake.leftOut')} ${Object.entries(entry.counts.excluded).map(([reason, count]) => `${named(`wake.excluded.${reason}`, reason)} ×${count}`).join('、')}）` : ''}` : '—';
     // One person she named: the label, what the checks said (and why not), her reason as it was kept, what became of the request.
     const reached = (item, index) => {
@@ -998,8 +1008,8 @@ export function WorldConsole({ t, standalone = false }) {
           h('td', { className: 'bff-mono' }, item.person, item.owner ? ` ${t('wake.owner')}` : ''),
           h('td', null, h('input', { type: 'checkbox', 'aria-label': `${t('wake.person.allowed')} ${item.person}`, checked: item.enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ reach: { people: { [item.person]: next } } }); } })),
           h('td', null, day(item.lastAt)), h('td', null, day(item.reachedAt)), h('td', null, String(item.unanswered ?? 0)), h('td', null, String(item.reached7 ?? 0)), h('td', null, String(item.openIntents ?? 0))))))),
-      h('h3', null, t('wake.moods')), words(wake.moods, 'wake.noMoods'),
-      h('h3', null, t('wake.notes')), words(wake.notes, 'wake.noNotes'),
+      h('h3', null, t('wake.moods')), words(wake.moods, 'wake.noMoods', 'mood'),
+      h('h3', null, t('wake.notes')), words(wake.notes, 'wake.noNotes', 'note'),
       h('h3', null, t('wake.log')),
       !wake.log.length ? text('wake.noLog') : h('div', { className: 'bff-table' }, h('table', null,
         h('thead', null, h('tr', null, ...['time', 'reason', 'cards', 'did', 'reach'].map(key => h('th', { key, scope: 'col' }, t(`wake.columns.${key}`))))),
@@ -1007,7 +1017,35 @@ export function WorldConsole({ t, standalone = false }) {
           ? h('tr', { key: 'skip:' + entry.day }, h('td', { style: { whiteSpace: 'nowrap' } }, entry.day), h('td', { colSpan: 4 }, `${t('wake.skipped')}: ${Object.entries(entry.counts ?? {}).map(([reason, count]) => `${named(`wake.skip.${reason}`, reason)} ×${count}`).join('、')}`))
           : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
               // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
-              h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached))))))));
+              h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached))))))),
+      selfConfirmDialog());
+  }
+  // What she keeps for herself, read on request (the memory page): an Authority without the route answers 404 and
+  // the read fails like any other.
+  async function loadSelf() {
+    const value = await request('/self/reflection');
+    if (!validReflection(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+    setSelfView(value);
+  }
+  // The owner removes one thing of hers: a mood or a note of a wake-up (`record`), a page she read on her own
+  // (`activity`, through the same route as a mood), one of her items (`item`), or the self document of a persona card
+  // (`doc`, which keeps its versions). One confirmation for all four; none is a forget. What is shown is read again afterwards, an open forget preview included.
+  function selfConfirmDialog() {
+    if (!selfConfirm) return null;
+    const { type } = selfConfirm;
+    return dialog(t(`selfPanel.confirm.${type}`), [h('p', { key: 'text' }, h('strong', null, String(selfConfirm.text ?? ''))), h('p', { key: 'warning', className: 'bff-muted' }, t(`selfPanel.confirmWarning.${type}`))], [
+      button('cardsPanel.cancel', () => setSelfConfirm(null), { className: 'bff-ghost', autoFocus: true, key: 'cancel' }),
+      button('selfPanel.confirmDelete', () => run(async () => {
+        if (type === 'record') await request('/self/initiative/delete', { kind: selfConfirm.kind, id: selfConfirm.id });
+        else if (type === 'activity') await request('/self/initiative/delete', { kind: 'activity', id: selfConfirm.id });
+        else if (type === 'item') await request('/self/item/delete', { id: selfConfirm.id });
+        else await request('/self/doc/clear', { cardId: selfConfirm.cardId });
+        setSelfConfirm(null);
+        if (type === 'record') await loadWake();
+        if (selfView) await loadSelf();
+        if (forgetPreview) setForgetPreview(await request('/memory/forget-preview', { entityId: forgetPreview.entityId, ids: forgetPreview.ids }));
+        setNotice(t('saved'));
+      }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setSelfConfirm(null));
   }
   // Background jobs: the demonstration job is registered here, in the owner's own QQ conversation (the request names
   // nobody), and the list shows each job's state, result, why one was refused and how telling the person ended.
@@ -1140,14 +1178,16 @@ export function WorldConsole({ t, standalone = false }) {
   }
   function memories() {
     const mutate = (path, payload) => run(async () => { await request(path, payload); await loadMemory(); setNotice(t('saved')); });
-    const preview = id => button('memoryForgetPreview', () => run(async () => { setForgetPreview(await request('/memory/forget-preview', { entityId: memory.entityId, ids: [id] })); }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' });
+    // (Her moods and notes that may still speak of it are listed by ID: their words come from the wake-up page.)
+    const previewOf = async ids => { const value = await request('/memory/forget-preview', { entityId: memory.entityId, ids }); if (Array.isArray(value?.mentionInitiative) && value.mentionInitiative.length) await loadWake(); setForgetPreview(value); };
+    const preview = id => button('memoryForgetPreview', () => run(() => previewOf([id])), { className: 'bff-danger-ghost bff-sm', icon: 'trash' });
     // Read-only provenance: whose item it is (opaque label, as on the people page) and where it came from.
     // A group digest belongs to its group, which is nobody: it says so instead of a person's label.
-    const belongs = item => item.scope?.kind === 'group' ? badge(t('groups.conversation')) : item.personIsOwner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : item.personLabel ? h('code', null, item.personLabel) : badge(t('memoryPanel.unowned'));
+    const belongs = item => item.personIsSelf === true ? badge(t('selfPanel.hers'), 'primary') : item.scope?.kind === 'group' ? badge(t('groups.conversation')) : item.personIsOwner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : item.personLabel ? h('code', null, item.personLabel) : badge(t('memoryPanel.unowned'));
     const origin = item => {
       const role = ['user', 'assistant', 'external'].includes(item.source?.role) ? t(`memoryPanel.role.${item.source.role}`) : null;
       const proposal = /^(fact|experience|appraisal|learning|self|intent)\./.test(item.source?.proposal || '') ? t(`memoryPanel.proposal.${item.source.proposal.split('.')[0]}`) : null;
-      const machine = ['digest', 'extracted'].includes(item.source?.machine) ? t(`memoryPanel.machine.${item.source.machine}`) : null;
+      const machine = ['digest', 'extracted', 'reflection'].includes(item.source?.machine) ? t(`memoryPanel.machine.${item.source.machine}`) : null;
       const parts = [role, proposal, machine, typeof item.source?.channel === 'string' ? item.source.channel : null].filter(Boolean);
       return h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.source')}: ${parts.length ? parts.join(' · ') : t('memoryPanel.sourceUnknown')}`);
     };
@@ -1209,6 +1249,11 @@ export function WorldConsole({ t, standalone = false }) {
           }), { className: 'bff-ghost bff-sm', icon: 'refresh' }) : null)))))));
     const validConsolidation = value => value && Array.isArray(value.streams) && Array.isArray(value.staleDigestIds) && Number.isFinite(value.calls) && Number.isFinite(value.limits?.perDay) && Number.isFinite(value.limits?.perStreamPerDay);
     const refused = counts => Object.values(counts?.rejected || {}).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+    const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
+    // How her last reflection went: counts, what became of the self document, and why entries were refused (codes).
+    const reflected = last => !last ? '' : ` · ${t('selfPanel.last')} ${last.day ?? ''}: ${t('selfPanel.added')} ${last.added ?? 0} · ${t('selfPanel.refreshed')} ${last.refreshed ?? 0} · ${t('selfPanel.dropped')} ${last.dropped ?? 0}`
+      + (last.doc ? ` · ${t('selfPanel.doc')}: ${named(`selfPanel.rejected.${last.doc}`, last.doc)}` : '')
+      + (Object.keys(last.rejected ?? {}).length ? ` · ${t('consolidation.refused')}: ${Object.entries(last.rejected).map(([code, count]) => `${named(`selfPanel.rejected.${code}`, code)} ×${count}`).join('、')}` : '');
     const consolidationCard = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('consolidation.title')),
       button('consolidation.read', () => run(async () => { const value = await request('/memory/consolidation'); if (!validConsolidation(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' }); setConsolidation(value); }), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('consolidation.hint'),
@@ -1224,7 +1269,60 @@ export function WorldConsole({ t, standalone = false }) {
           h('tbody', null, ...consolidation.streams.map(row => h('tr', { key: row.stream },
             h('td', null, row.owner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : h('code', null, row.person)),
             ...[row.behind?.observations, row.waiting, row.calls, row.digests, row.skipped].map((value, index) => h('td', { key: index, className: 'bff-mono' }, String(value ?? 0))),
-            h('td', null, row.lastAt ? time(row.lastAt) : '—')))))) : null));
+            h('td', null, row.lastAt ? time(row.lastAt) : '—')))))) : null,
+        // Her nightly reflection shares these batches (an older Authority sends no `reflection`: no line).
+        consolidation.reflection ? h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.reflection')}: ${t('selfPanel.lastDay')} ${consolidation.reflection.lastDay ?? '—'} · ${t('selfPanel.skipped')} ${consolidation.reflection.skipped ?? 0}${reflected(consolidation.reflection.last)}`) : null));
+    // What she keeps for herself, persona card by persona card: her items (a curiosity, something she wants to do, a
+    // view), her self document with the versions it replaced, the owner's lock. Read on request, like the status above.
+    const lapse = item => item.state === 'done' || !Number.isFinite(item.expiresAt) ? '—' : time(item.expiresAt);
+    // Her self document goes into the persona editor as a draft (added to "identity"); nothing is saved until the owner saves there.
+    const raise = card => run(async () => {
+      const library = card.current ? null : cards ?? await loadCards(), base = card.current ? data.persona.value : library.cards.find(entry => entry.id === card.cardId)?.persona;
+      if (!base) throw Object.assign(new Error('revision_conflict'), { code: 'revision_conflict' });
+      const fresh = personaDraft(base);
+      setCardEdit(card.cardId); setCardMeta(null); setDraft({ ...fresh, identity: [fresh.identity, card.doc.text].filter(Boolean).join('\n') }); setPersonaPreview(null);
+      go('persona'); setNotice(t('selfPanel.raised'));
+    });
+    const selfCard = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('selfPanel.title')),
+      button('selfPanel.read', () => run(loadSelf), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
+      text('selfPanel.hint'),
+      selfView && h(React.Fragment, null,
+        h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.reflection')}: ${t('selfPanel.lastDay')} ${selfView.reflection.lastDay ?? '—'} · ${t('selfPanel.skipped')} ${selfView.reflection.skipped}${reflected(selfView.reflection.last)}`),
+        ...selfView.cards.map(card => h('div', { key: card.cardId, className: 'bff-stack-sm' },
+          h('div', { className: 'bff-actions' }, badge(`${t('diaryPanel.card')}: ${card.title || card.cardId}`), card.current ? badge(t('selfPanel.current'), 'primary') : null, card.locked ? badge(t('selfPanel.locked'), 'warn') : null),
+          h('h3', null, t('selfPanel.doc')),
+          card.doc ? h('p', { style: { whiteSpace: 'pre-wrap' } }, card.doc.text) : h('p', { className: 'bff-muted' }, t(Number.isFinite(card.clearedAt) ? 'selfPanel.docCleared' : 'selfPanel.docEmpty')),
+          h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', name: 'selfDocLocked', checked: card.locked, disabled: busy, onChange: event => { const locked = event.target.checked; void run(async () => { await request('/self/doc/lock', { cardId: card.cardId, locked }); await loadSelf(); setNotice(t('saved')); }); } }), h('span', null, t('selfPanel.lock'))),
+          card.doc ? h('div', { className: 'bff-actions' },
+            button('selfPanel.raise', () => raise(card), { className: 'bff-ghost bff-sm', icon: 'note' }),
+            button('selfPanel.clear', () => setSelfConfirm({ type: 'doc', cardId: card.cardId, text: card.doc.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })) : null,
+          // Each earlier version with what the next one changed in it (the part that went, the part that came).
+          card.versions.length ? h('details', null, h('summary', null, `${t('selfPanel.versions')} (${card.versions.length})`),
+            ...card.versions.map((version, index) => { const next = index === 0 ? card.doc : card.versions[index - 1], change = next ? textChange(version.text, next.text) : null;
+              return h('div', { key: version.id }, h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${Number.isFinite(version.at) ? time(version.at) : '—'}: ${version.text}`),
+                change && (change.removed || change.added) ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('selfPanel.changed')}: − ${change.removed || '—'} · + ${change.added || '—'}`) : null); })) : null,
+          h('h3', null, t('selfPanel.items')),
+          !card.items.length ? text('selfPanel.noItems') : h('div', { className: 'bff-table' }, h('table', null,
+            h('thead', null, h('tr', null, ...['kind', 'text', 'source', 'refreshed', 'lapses', 'state', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.columns.${key}`))))),
+            h('tbody', null, ...card.items.map(item => h('tr', { key: item.id },
+              h('td', null, named(`selfPanel.kind.${item.kind}`, item.kind)),
+              h('td', { style: { whiteSpace: 'pre-wrap' } }, item.text),
+              h('td', null, named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—')), item.taint ? h(React.Fragment, null, ' ', badge(t('selfPanel.taint'), 'warn')) : null),
+              h('td', { className: 'bff-mono' }, String(item.refreshCount ?? 0)),
+              h('td', { style: { whiteSpace: 'nowrap' } }, lapse(item)),
+              h('td', null, badge(named(`selfPanel.state.${item.state}`, item.state), ['active', 'open'].includes(item.state) ? 'ok' : '')),
+              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))))))))),
+        // What she read on her own in her wake-ups: when, where (the host only), what was kept of it (machine-cut
+        // outside content) and whether the read was reported done.
+        Array.isArray(selfView.activities) ? h(React.Fragment, null, h('h3', null, t('selfPanel.activities')),
+          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table' }, h('table', null,
+            h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
+            h('tbody', null, ...selfView.activities.map(row => h('tr', { key: row.id },
+              h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
+              h('td', { className: 'bff-mono' }, String(row.host ?? '—')),
+              h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
+              h('td', null, badge(named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn')),
+              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))) : null));
     return h(React.Fragment, null,
       h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryTitle')),
         button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' }),
@@ -1244,6 +1342,7 @@ export function WorldConsole({ t, standalone = false }) {
         memory && text('memoryPanel.hint'),
         memory && h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.shown')}: ${memory.items.length}`)),
       consolidationCard,
+      selfCard,
       openDiaryCard,
       memory && h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPanel.kindFilter') },
         ...['all', ...kinds].map(kind => h('button', { key: kind, type: 'button', name: 'memoryKind', className: `${shownKind === kind ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': shownKind === kind, onClick: () => pickKind(kind) }, kindLabel(kind)))),
@@ -1265,7 +1364,7 @@ export function WorldConsole({ t, standalone = false }) {
             button(item.pinned ? 'memoryUnpin' : 'memoryPin', () => mutate('/memory/retention', { entityId: memory.entityId, id: item.id, pinned: !item.pinned }), { className: 'bff-ghost bff-sm', icon: 'pin' }),
             item.source?.machine || looseQuote(item) ? readSources(item) : null,
             isIntent(item) ? button('memoryPanel.intentDelete', () => setIntentConfirm({ id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null,
-            item.visibility !== 'public' && item.kind !== 'inner' && item.kind !== 'digest' && !isIntent(item) && button('memoryPublicAuthorize', () => mutate('/memory/public', { entityId: memory.entityId, id: item.id }), { className: 'bff-ghost bff-sm', icon: 'shield' }),
+            item.visibility !== 'public' && item.kind !== 'inner' && item.kind !== 'digest' && !isIntent(item) && item.personIsSelf !== true && button('memoryPublicAuthorize', () => mutate('/memory/public', { entityId: memory.entityId, id: item.id }), { className: 'bff-ghost bff-sm', icon: 'shield' }),
             preview(item.id)))),
         ...diaryDays.map(day => h('article', { className: 'bff-card bff-memory', key: 'diary:' + day },
           h('h3', null, `${t('diaryPanel.day')} ${day}`),
@@ -1283,13 +1382,24 @@ export function WorldConsole({ t, standalone = false }) {
             preview(diary.id)))),
         memory.more === true && h('div', { className: 'bff-actions' }, button('memoryPanel.loadMore', () => run(loadMoreMemory), { className: 'bff-secondary bff-sm', icon: 'down' })),
         !memory.items.length && !memory.diaries.length && h('div', { className: 'bff-empty' }, icon('memory'), h('p', null, t('memoryEmpty')))),
-      forgetPreview && dialog(t('memoryForgetPreview'), [
+      selfConfirmDialog(),
+      forgetPreview && !selfConfirm && dialog(t('memoryForgetPreview'), [
         h('p', { key: 'count', className: 'bff-mono' }, `${t('memoryAffected')}: ${forgetPreview.expandedIds.length} · ${t('memorySources')}: ${forgetPreview.sourceObservationIds.length}${Array.isArray(forgetPreview.digestIds) && forgetPreview.digestIds.length ? ` · ${t('memoryPanel.digestsRemoved')}: ${forgetPreview.digestIds.length}` : ''}`),
         Array.isArray(forgetPreview.diaryIds) && forgetPreview.diaryIds.length ? h('p', { key: 'diaries', className: 'bff-mono' }, `${t('diaryPanel.forgetDiaries')}: ${forgetPreview.diaryIds.length} · ${t('diaryPanel.forgetMixed')}: ${Array.isArray(forgetPreview.mixedDiaryIds) ? forgetPreview.mixedDiaryIds.length : 0}`) : null,
         // Diaries that stay but may still speak of it: the owner decides one by one (a new preview with that diary added).
         Array.isArray(forgetPreview.mentionDiaryIds) && forgetPreview.mentionDiaryIds.length ? h('div', { key: 'mentions' }, h('p', { className: 'bff-muted' }, t('diaryPanel.forgetMentions')),
           ...forgetPreview.mentionDiaryIds.map(id => h('div', { key: id, className: 'bff-actions' }, h('span', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, diaryLine(id)),
             button('diaryPanel.forgetToo', () => run(async () => { setForgetPreview(await request('/memory/forget-preview', { entityId: forgetPreview.entityId, ids: [...forgetPreview.ids, id] })); }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))) : null,
+        // What goes of her own along with it: her items and versions of her self document made from it, and the moods,
+        // notes and reasons of the wake-ups whose briefing showed it (an older Authority sends none of these fields).
+        (forgetPreview.selfItemIds?.length || forgetPreview.selfDocIds?.length) ? h('p', { key: 'self', className: 'bff-mono' }, `${t('selfPanel.forgetItems')}: ${forgetPreview.selfItemIds?.length ?? 0} · ${t('selfPanel.forgetDocs')}: ${forgetPreview.selfDocIds?.length ?? 0}`) : null,
+        forgetPreview.selfDocCleared === true ? h('div', { key: 'selfdoc' }, alert('warn', t('selfPanel.forgetDocCleared'))) : null,
+        forgetPreview.initiative?.wakeIds?.length ? h('p', { key: 'initiative', className: 'bff-mono' }, `${t('selfPanel.forgetWakes')}: ${forgetPreview.initiative.wakeIds.length} · ${t('selfPanel.forgetMoods')}: ${forgetPreview.initiative.moodIds?.length ?? 0} · ${t('selfPanel.forgetNotes')}: ${forgetPreview.initiative.noteIds?.length ?? 0} · ${t('selfPanel.forgetReasons')}: ${forgetPreview.initiative.reasons ?? 0} · ${t('selfPanel.forgetRequests')}: ${forgetPreview.initiative.requestIds?.length ?? 0}`) : null,
+        // Her moods and notes that stay but may still speak of it: the owner removes them one by one (not a forget).
+        Array.isArray(forgetPreview.mentionInitiative) && forgetPreview.mentionInitiative.length ? h('div', { key: 'records' }, h('p', { className: 'bff-muted' }, t('selfPanel.forgetMentions')),
+          ...forgetPreview.mentionInitiative.map(record => { const words = (record.kind === 'mood' ? wake?.moods : wake?.notes)?.find(item => item.id === record.id)?.text ?? '';
+            return h('div', { key: `${record.kind}:${record.id}`, className: 'bff-actions' }, h('span', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${t(record.kind === 'mood' ? 'selfPanel.mood' : 'selfPanel.note')}: ${words.slice(0, 80) || '—'}`),
+              button('selfPanel.delete', () => setSelfConfirm({ type: 'record', kind: record.kind, id: record.id, text: words }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })); })) : null,
         h('p', { key: 'warning', className: 'bff-muted' }, t('memoryForgetWarning')), !data.world.paused && h('div', { key: 'pause' }, alert('warn', t('memoryPauseRequired')))], [
         button('discard', () => setForgetPreview(null), { className: 'bff-ghost', autoFocus: true, key: 'discard' }),
         button('memoryForgetConfirm', () => run(async () => {
@@ -1441,6 +1551,7 @@ export function WorldConsole({ t, standalone = false }) {
     if ((event.metaKey || event.ctrlKey) && key.toLowerCase() === 'k') { event.preventDefault(); setPalette(palette ? null : { query: '', index: 0 }); return; }
     if (key === 'Escape') {
       if (palette) setPalette(null);
+      else if (selfConfirm && !busy) setSelfConfirm(null);
       else if (forgetPreview && !busy) setForgetPreview(null);
       else if (confirmRemove !== false && !busy) setConfirmRemove(false);
       else if (cardConfirm && !busy) setCardConfirm(null);
@@ -1449,7 +1560,7 @@ export function WorldConsole({ t, standalone = false }) {
       return;
     }
     const target = event.target || {};
-    if (palette || forgetPreview || confirmRemove !== false || cardConfirm || intentConfirm || event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
+    if (palette || forgetPreview || selfConfirm || confirmRemove !== false || cardConfirm || intentConfirm || event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
     if (key.toLowerCase() === 'g') { gPressedAt.current = Date.now(); return; }
     if (Date.now() - gPressedAt.current < 1200) {
       gPressedAt.current = 0;

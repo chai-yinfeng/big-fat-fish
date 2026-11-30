@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
+import { SELF_PERSON } from '../src/identity.js';
+import { SELF_ITEMS, SELF_ITEM_KINDS, selfItemState } from '../src/self-items.js';
+import { refusedSelfText } from '../src/wake.js';
+
+// Visibly fake accounts: 12 digits starting with 9999.
+const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012';
+const G1 = `qq:${SELF}:group:999900009001`, OWN = 'qq:self';
+const stream = uid => `qq:${SELF}:private:${uid}`, actor = uid => `qq:${SELF}:user:${uid}`;
+const admit = uid => ({ uid, actorId: actor(uid), streamId: stream(uid) });
+const HOUR = 3600000, DAY = 24 * HOUR;
+// Midnight of a Beijing day; `at(day, hour)` is that hour of the Beijing day `day` days later.
+const DAY0 = 1_800_000_000_000 - 16 * HOUR, at = (day, hour = 12) => DAY0 + day * DAY + hour * HOUR;
+
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-self-items-'));
+  const clock = { now: at(0, 16) };
+  const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
+  t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
+  a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.bindActor({ capabilityId: 'qq', externalActorId: actor(OWNER), personId: 'person:owner' });
+  a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', audience: 'private' });
+  a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
+  a.bindActor({ capabilityId: 'reader', externalActorId: 'reader:author', personId: 'person:reader' });
+  a.bindStream({ capabilityId: 'reader', streamId: 'reader:mock', personId: 'person:reader', audience: 'private' });
+  // Her own conversation, as the first wake-up binds it.
+  a.store.db.prepare('INSERT INTO streams(capability_id,stream_id,person_id,audience,entity_id) VALUES(?,?,?,?,?)').run('qq', OWN, SELF_PERSON, 'private', DEFAULT_ENTITY_ID);
+  let seq = 0;
+  const say = (uid, text, { she = false } = {}) => a.observe('qq', { eventId: `e-${++seq}`, streamId: stream(uid), actorId: she ? 'qq:model' : actor(uid), role: she ? 'assistant' : 'user', text, at: clock.now }).observationId;
+  /** One exchange with `uid` now, rolled out of the window and consolidated into a digest. Returns the ID of the person's line. */
+  const chat = (uid, text, summary) => {
+    const line = say(uid, text); say(uid, 'MOCK-REPLY 嗯', { she: true }); clock.now += 1000;
+    a.context('qq', { streamId: stream(uid), query: 'MOCK', windowFromAt: clock.now });
+    const { task } = a.consolidationNext(DEFAULT_ENTITY_ID);
+    assert.equal(a.consolidationCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', digest: { summary }, facts: [] }).status, 'committed');
+    a.processPending();
+    return line;
+  };
+  /** The private diary of the day now due; returns its ID. */
+  const diary = text => {
+    const { task } = a.diaryNext(DEFAULT_ENTITY_ID);
+    assert.ok(task, 'a diary is due');
+    return a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text }, usedIds: [...task.digests, ...task.notes].map(row => row.ref) }).privateId;
+  };
+  /** One of her own items, written the way the reflection will write one (store.insertMemory under person:self). */
+  const item = (kind, text, { derivedFrom = {}, status = 'active', ...extra } = {}) => {
+    const id = `self-${++seq}`;
+    a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', {
+      id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'diary', taint: false,
+      derivedFrom: { diaries: [], memories: [], initiative: [], ...derivedFrom }, at: clock.now, refreshedAt: clock.now, refreshCount: 0,
+      ...(kind === 'selfdoc' ? {} : { expiresAt: clock.now + SELF_ITEMS[kind].ttlMs, state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
+    }, a.worldStatus().worldNow, { importance: SELF_ITEMS.importance, status }));
+    return id;
+  };
+  /** Everything a conversation can get at: the context (window reported, profile asked for), a search, a recall, a read of each ID. */
+  const reads = (capabilityId, streamId, query, ids = []) => {
+    const far = clock.now + 1, context = a.context(capabilityId, { streamId, query, profile: true, budgetChars: 16000, windowFromAt: far });
+    return JSON.stringify([context.text, context.profileText, context.continuationText, a.context(capabilityId, { streamId, budgetChars: 16000 }).text, a.memorySearch(capabilityId, { streamId, query, limit: 32, windowFromAt: far }),
+      a.memorySearch(capabilityId, { streamId, query: '', limit: 32 }), a.memoryRecall(capabilityId, { streamId, fromAt: 0, toAt: far, limit: 16, windowFromAt: far }).items, ids.map(id => a.memoryRead(capabilityId, { streamId, id, windowFromAt: far }).item)]);
+  };
+  const ids = () => a.store.db.prepare('SELECT id FROM memory_items WHERE person_id=? ORDER BY id').all(SELF_PERSON).map(row => row.id);
+  const forget = selected => {
+    const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: selected });
+    a.setWorldPaused({ paused: true });
+    const applied = a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: selected, expectedMemoryEpoch: preview.memoryEpoch });
+    a.cleanupPending().forEach(job => a.cleanupComplete({ id: job.id, memoryEpoch: job.memoryEpoch, report: { sdkPurged: true, localSourcesPurged: true, platform: 'outside-control' } }));
+    a.setWorldPaused({ paused: false });
+    return { preview, applied };
+  };
+  return { a, clock, say, chat, diary, item, reads, ids, forget };
+}
+
+test('her own items are read in no person\'s private conversation, no group and no learning capability: not in context, search, recall or read, not even one wrongly marked public', t => {
+  const { a, item, reads } = fixture(t);
+  a.enableGroup({ capabilityId: 'qq', streamId: G1 });
+  const own = { wonder: item('wonder', 'MOCK-ZIYOU 想多了解深海的鱼'), want: item('want', 'MOCK-ZIYOU 想找个讲深海的片子', { activity: 'video' }), view: item('view', 'MOCK-ZIYOU 那篇讲深海的文章写得很慢'), selfdoc: item('selfdoc', 'MOCK-ZIYOU 我好像对安静的东西更有耐心') };
+  const everywhere = () => [['qq', stream(A)], ['qq', stream(B)], ['qq', stream(OWNER)], ['qq', G1], ['reader', 'reader:mock']].map(([capabilityId, streamId]) => reads(capabilityId, streamId, 'MOCK-ZIYOU 深海 安静', Object.values(own))).join('\n');
+  assert.doesNotMatch(everywhere(), /ZIYOU|深海|self-\d/);
+  // Were one ever marked public (no route does it), it would still be nobody else's.
+  a.store.db.prepare("UPDATE memory_items SET visibility='public' WHERE person_id=?").run(SELF_PERSON);
+  assert.doesNotMatch(everywhere(), /ZIYOU|深海|self-\d/);
+});
+
+test('in her own conversation a view that has not lapsed is retrieved; wonder, want and the self document are in no retrieval', t => {
+  const { a, clock, item, reads } = fixture(t);
+  const wonder = item('wonder', 'MOCK-ZIYOU 好奇甲'), want = item('want', 'MOCK-ZIYOU 打算乙'), doc = item('selfdoc', 'MOCK-ZIYOU 文档丙'), old = item('selfdoc', 'MOCK-ZIYOU 旧文档', { status: 'superseded' });
+  const view = item('view', 'MOCK-ZIYOU 看法丁');
+  const seen = () => reads('qq', OWN, 'MOCK-ZIYOU 好奇甲 打算乙 文档丙 看法丁 旧文档', [wonder, want, doc, old, view]);
+  assert.match(seen(), /看法丁/);
+  assert.doesNotMatch(seen(), /好奇甲|打算乙|文档丙|旧文档/);
+  assert.equal(a.memoryRead('qq', { streamId: OWN, id: view }).item.text, 'MOCK-ZIYOU 看法丁');
+  // Past its time the view is no longer read either.
+  clock.now += SELF_ITEMS.view.ttlMs;
+  assert.doesNotMatch(seen(), /ZIYOU/);
+});
+
+test('none of her own items can be made public; the operator listing marks them as hers with their state; the old maintenance batch holds none', t => {
+  const { a, clock, item } = fixture(t);
+  const made = Object.fromEntries(SELF_ITEM_KINDS.map(kind => [kind, item(kind, `MOCK-ZIYOU ${kind}`)]));
+  for (const id of Object.values(made)) assert.throws(() => a.markMemoryPublic({ entityId: DEFAULT_ENTITY_ID, id }), { code: 'FORBIDDEN' });
+  const done = item('want', 'MOCK-ZIYOU 办完了', { state: 'done' });
+  clock.now += SELF_ITEMS.want.ttlMs;
+  const listed = Object.fromEntries(a.listMemory({ limit: 100 }).items.map(entry => [entry.id, entry]));
+  assert.deepEqual(Object.entries(made).map(([kind, id]) => [kind, listed[id].personIsSelf, listed[id].personIsOwner, listed[id].state, listed[id].source.machine, listed[id].source.proposal]),
+    [['wonder', true, false, 'active', 'reflection', null], ['want', true, false, 'expired', 'reflection', null], ['view', true, false, 'active', 'reflection', null], ['selfdoc', true, false, 'active', 'reflection', null]]);
+  assert.equal(listed[done].state, 'done');
+  assert.ok(a.listMemory({ limit: 100 }).items.every(entry => entry.visibility === 'private'));
+  assert.deepEqual(a.maintenanceBatch(DEFAULT_ENTITY_ID, { limit: 16 }).items, []);
+});
+
+test('plain functions: the state of an item, and the filter of a text she keeps for herself', () => {
+  assert.deepEqual([selfItemState({ kind: 'wonder', expiresAt: 10 }, 9), selfItemState({ kind: 'wonder', expiresAt: 10 }, 10), selfItemState({ kind: 'want', state: 'open', expiresAt: 10 }, 9), selfItemState({ kind: 'want', state: 'open', expiresAt: 10 }, 10),
+    selfItemState({ kind: 'want', state: 'done', expiresAt: 10 }, 99), selfItemState({ kind: 'selfdoc' }, 99)], ['active', 'expired', 'open', 'expired', 'done', 'active']);
+  const words = ['我上周末一个人去看了海边的日出'], names = ['MOCK阿树', '甲'];
+  const check = text => refusedSelfText(text, SELF_ITEMS.wonder.chars, { words, names });
+  assert.equal(check('MOCK 想多了解深海里的鱼怎么睡觉'), null);
+  assert.deepEqual([check('  '), check('字'.repeat(SELF_ITEMS.wonder.chars + 1)), check('MOCK 密码是 hunter2'), check('MOCK 一串 99990000')], ['empty', 'too_long', 'sensitive', 'unsafe_text']);
+  assert.deepEqual([check('MOCK 想知道失眠怎么办'), check('MOCK 想学学理财'), check('MOCK 想懂一点恋爱的事'), check('MOCK 想看看 www.example.invalid'), check('MOCK 有人说：天气不错')],
+    ['sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote']);
+  assert.deepEqual([check('MOCK 想问问 p-0a1b2c 的事'), check('MOCK 群里 m-0a1b2c 提过的书'), check('MOCK 一个人去看了海边的日出是什么感觉'), check('MOCK 想多了解mock阿树喜欢的书')], ['sensitive:label', 'sensitive:label', 'sensitive:quote', 'sensitive:name']);
+  // A one-character name is not looked for (it would refuse nearly everything).
+  assert.equal(check('MOCK 想知道甲骨文怎么读'), null);
+  assert.equal(refusedSelfText('MOCK 想多了解深海', SELF_ITEMS.wonder.chars), null);
+});
+
+test('forgetting a line removes, through its digest and the diary written from it, her own items made from that diary, the items made from those, and every later version of her self document', t => {
+  const { a, clock, chat, diary, item, ids, forget } = fixture(t);
+  const line = chat(A, '我周末去了MOCK-海边潜水', 'MOCK-摘要甲：对方说周末去潜水。');
+  chat(B, '我在学MOCK-大提琴', 'MOCK-摘要乙：对方说在学大提琴。');
+  clock.now = at(1, 5);
+  const day0 = diary('MOCK-私密第0天：两个人都聊了。');
+  // Day 1 has only B; its diary is written after reading day 0's (the one hop of a forget).
+  clock.now = at(1, 12); chat(B, 'MOCK-乙第1天', 'MOCK-摘要乙第1天'); clock.now = at(2, 5);
+  const day1 = diary('MOCK-私密第1天：接着昨天想。');
+  const wonder = item('wonder', 'MOCK-ZIYOU 想多了解潜水', { derivedFrom: { diaries: [day0] } });
+  const want = item('want', 'MOCK-ZIYOU 想找个讲潜水的片子', { derivedFrom: { memories: [wonder] } });
+  const fromReader = item('wonder', 'MOCK-ZIYOU 第1天日记里来的', { derivedFrom: { diaries: [day1] } });
+  const apart = item('wonder', 'MOCK-ZIYOU 无关的好奇'), apartView = item('view', 'MOCK-ZIYOU 无关的看法', { derivedFrom: { memories: ['no-such-memory'] } });
+  // The self document: v0 knew nothing of this, v1 was made from the wonder, v2 and v3 only follow it.
+  const v0 = item('selfdoc', 'MOCK-ZIYOU 文档零', { status: 'superseded' });
+  const v1 = item('selfdoc', 'MOCK-ZIYOU 文档一', { status: 'superseded', previousId: v0, derivedFrom: { memories: [wonder, v0] } });
+  const v2 = item('selfdoc', 'MOCK-ZIYOU 文档二', { status: 'superseded', previousId: v1 });
+  const v3 = item('selfdoc', 'MOCK-ZIYOU 文档三', { previousId: v2 });
+  const { preview, applied } = forget([line]);
+  assert.deepEqual([[...preview.selfItemIds].sort(), [...preview.selfDocIds].sort(), preview.selfDocCleared], [[wonder, want, fromReader].sort(), [v1, v2, v3].sort(), true]);
+  assert.ok([wonder, want, fromReader, v1, v2, v3].every(id => preview.memoryIds.includes(id) && preview.expandedIds.includes(id)));
+  assert.deepEqual([...preview.diaryIds].sort(), [day0, day1].sort());
+  // Her own conversation is retired with the person's.
+  assert.ok(preview.affectedStreams.some(entry => entry.streamId === OWN) && applied.affectedStreams.some(entry => entry.streamId === OWN));
+  assert.deepEqual(ids(), [apart, apartView, v0].sort());
+  assert.equal(a.store.db.prepare("SELECT COUNT(*) AS n FROM memory_tokens WHERE memory_id IN (SELECT value FROM json_each(?))").get(JSON.stringify([wonder, want, fromReader, v1, v2, v3])).n, 0);
+  // Nothing of the removed items is left in any column of any table.
+  const dump = a.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(({ name }) => JSON.stringify(a.store.db.prepare(`SELECT * FROM "${name}"`).all())).join('\n');
+  assert.doesNotMatch(dump, /潜水|文档[一二三]|第1天日记里来的/);
+  assert.match(dump, /无关的好奇/);
+});
+
+test('a forgotten memory takes her items made from it along; selecting one of her own items removes it and what was made from it, nothing else', t => {
+  const { a, item, ids, forget } = fixture(t);
+  const source = a.observe('reader', { eventId: 'r-1', streamId: 'reader:mock', actorId: 'reader:author', role: 'external', text: 'MOCK-外部资料原文', at: 1 }).observationId;
+  a.submit('reader', { proposalId: 'learn', observationId: source, type: 'learning.note', payload: { text: 'MOCK-学习笔记', quote: 'MOCK-外部资料原文' } }); a.processPending();
+  const learning = a.listMemory({ person: 'none' }).items[0].id;
+  const view = item('view', 'MOCK-ZIYOU 读后的看法', { sourceType: 'web', taint: true, derivedFrom: { memories: [learning] } });
+  const wonder = item('wonder', 'MOCK-ZIYOU 好奇'), want = item('want', 'MOCK-ZIYOU 打算', { derivedFrom: { memories: [wonder] } }), other = item('wonder', 'MOCK-ZIYOU 另一条');
+  // Only her own item: nothing of anybody goes, and without a current self-document version nothing is cleared.
+  const own = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [wonder] });
+  assert.deepEqual([[...own.memoryIds].sort(), own.diaryIds, own.sourceObservationIds, [...own.selfItemIds].sort(), own.selfDocIds, own.selfDocCleared, own.epochScope, own.affectedStreams.map(entry => entry.streamId)],
+    [[wonder, want].sort(), [], [], [wonder, want].sort(), [], false, 'streams', [OWN]]);
+  const { preview } = forget([learning]);
+  assert.deepEqual([preview.selfItemIds, preview.selfDocIds], [[view], []]);
+  assert.deepEqual(ids(), [wonder, want, other].sort());
+});

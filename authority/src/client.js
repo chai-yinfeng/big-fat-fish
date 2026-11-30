@@ -96,8 +96,9 @@ export class AuthorityClient {
    * `companion_self`): a mood, a note, and whom she wants to reach out to (`reach`: at most two `{label,reason}`). Each
    * text and each reach entry comes back `accepted` or `rejected:<reason>`. */
   async selfRecord(value) {
-    closed(value, ['streamId', 'mood', 'note', 'reach'], ['streamId']);
+    closed(value, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'], ['streamId']);
     if (!text(value.streamId) || ['mood', 'note'].some(key => value[key] !== undefined && typeof value[key] !== 'string')) throw fail('INVALID_REQUEST');
+    if (['activity', 'activityResult'].some(key => value[key] !== undefined && (value[key] === null || typeof value[key] !== 'object' || Array.isArray(value[key])))) throw fail('INVALID_REQUEST');
     if (value.reach !== undefined && (!Array.isArray(value.reach) || value.reach.length > 2 || value.reach.some(item => item === null || typeof item !== 'object' || typeof item.label !== 'string' || typeof item.reason !== 'string'))) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/self', value);
   }
@@ -154,6 +155,13 @@ export class AuthorityClient {
     closed(value, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/diary/commit', value);
+  }
+  /** Maintenance credential: the night Authority wants her reflection made for, or `task: null` with a reason. */
+  reflectionNext() { return this.#request('POST', '/v1/maintenance/reflection/next', {}); }
+  async reflectionCommit(value) {
+    closed(value, ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'], ['taskId', 'outcome']);
+    if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/maintenance/reflection/commit', value);
   }
   async #request(method, path, value, maxResponseBytes = this.#maxResponseBytes) {
     let body;

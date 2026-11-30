@@ -15,7 +15,9 @@
 // `scope` makes the first answer a companion_scope call with exactly these arguments (a search, read or recall);
 // the answer after its result is `reply`.
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
-// that tool, i.e. in her private wake-up); the answer after its result is `reply`.
+// that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
+// call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
+// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text.
 // Each logged request also records `tools` (the names of the tools it offered), `notes` (the memory-hub note of every user message, oldest first),
 // `turns` (the number of user messages) and `hashes` (one per message, system first), so a scenario can
 // compare whole requests without the log holding every request in full.
@@ -34,7 +36,7 @@
 // An open diary request (one person's digests of the day: the same JSON without `notes`) is answered the same
 // way from the rule's `diary.open`, as `{ open, usedIds }`, and logged with `openDiary: true` instead of `diary`.
 // A web search (the gateway's /v1/web/search) gets one fixed MOCK result and is logged with `search: true`
-// and the query as `userText`. A vision request is a non-streamed chat completion and is answered like one.
+// and the query as `userText`; a query containing "MOCK-自查" also gets the one page the fake web can be read from. A vision request is a non-streamed chat completion and is answered like one.
 // A release with provider adapters also gets the mock provider (fake-provider.mjs) and its capability row; its
 // upstream requests are logged with `provider: "mock"` and the method and path as `userText`.
 import fs from 'node:fs';
@@ -52,6 +54,13 @@ export const DEFAULT_DIARY = Object.freeze({ private: 'MOCK-DIARY 私密：没�
 export function consolidationRows(body, userText) {
   if (body?.stream === true) return null;
   try { const rows = JSON.parse(userText)?.messages; return Array.isArray(rows) && rows.every(row => Array.isArray(row) && row.length === 4 && row.every(cell => typeof cell === 'string')) ? rows : null; } catch { return null; }
+}
+/** The material rows of a reflection request of the memory worker (her diaries, moods, notes, what she read and her
+ * own items, each with a `ref`), or null for any other request. */
+export function reflectionRows(body, userText) {
+  if (body?.stream === true) return null;
+  const lists = ['diaries', 'moods', 'essays', 'seen', 'items'];
+  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && lists.every(key => Array.isArray(input[key])) ? lists.flatMap(key => input[key]).filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
 /** The material rows of a diary request (its digests and notes, each with a `ref`), or null for any other request. */
 export function diaryRows(body, userText) {
@@ -97,6 +106,22 @@ export function planReply(body, rules = []) {
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
     return { kind: 'text', consolidation: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify({ summary: scripted.summary, feeling: scripted.feeling ?? '', facts }) };
   }
+  // A reflection request is answered by the first rule that has `reflection` and whose `match` occurs in one of its
+  // rows: { match, reflection: { add?, refresh?, drop?, doc?, docFrom? } }, the answer as Authority takes it, where a
+  // ref written "@text" stands for the ref of the first row containing that text. Without such a rule the answer
+  // is `{}` (nothing kept). Logged with `reflection: true` and its user message as `maintenance`.
+  const reflected = reflectionRows(body, userText);
+  if (reflected) {
+    const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
+    const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.reflection && reflected.some(row => holds(row, item.match)))?.reflection ?? {};
+    const ref = value => typeof value === 'string' && value.startsWith('@') ? reflected.find(row => holds(row, value.slice(1)))?.ref ?? 'x999' : value, refs = list => Array.isArray(list) ? list.map(ref) : list;
+    const answer = {
+      ...(scripted.add ? { add: scripted.add.map(entry => ({ ...entry, from: refs(entry.from) })) } : {}), ...(scripted.refresh ? { refresh: scripted.refresh.map(entry => ({ ref: ref(entry.ref), from: refs(entry.from) })) } : {}),
+      ...(scripted.drop ? { drop: refs(scripted.drop) } : {}), ...(scripted.doc ? { doc: scripted.doc, docFrom: refs(scripted.docFrom) } : {}),
+    };
+    const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
+    return { kind: 'text', reflection: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
+  }
   const openMaterial = openDiaryRows(body, userText), material = openMaterial ?? diaryRows(body, userText);
   if (material) {
     const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
@@ -106,7 +131,7 @@ export function planReply(body, rules = []) {
     const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, usedIds: material.filter(row => !scripted || holds(row, scripted.match)).map(row => row.ref) };
     return { kind: 'text', ...(openMaterial ? { openDiary: true } : { diary: true }), maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }
-  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && userText.includes(item.match)) ?? {};
+  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && userText.includes(item.match)) ?? {};
   const usage = { ...DEFAULT_USAGE, ...rule.usage };
   usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   const users = messages.filter(message => message?.role === 'user');
@@ -120,7 +145,13 @@ export function planReply(body, rules = []) {
   if (base.stream && rule.scope && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_scope')) return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: rule.scope } };
   if (base.stream && rule.activity && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: rule.content } };
-  if (base.stream && rule.self && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_self')) return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: rule.self } };
+  const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self], answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
+  if (base.stream && answered < selfCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_self')) {
+    const args = selfCalls[answered], about = args.activity?.about;
+    // "@text": the ref of the briefing line that holds it ("- [i2] ...text..."); one that is nowhere stays as written.
+    const ref = typeof about === 'string' && about.startsWith('@') ? /^- \[(i\d+)\] /.exec(userText.split('\n').find(line => /^- \[i\d+\] /.test(line) && line.includes(about.slice(1))) ?? '')?.[1] ?? about : about;
+    return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: about === undefined ? args : { ...args, activity: { ...args.activity, about: ref } } } };
+  }
   if (base.stream && rule.propose && rule.activity && !rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1 && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && rule.propose && rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1) {
     return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: { action: 'propose', ref, type: rule.retry.type, payload: rule.retry.payload } } };
@@ -140,6 +171,8 @@ export function renderReply(plan) {
 
 /** The one page the fake web has: two pages of a read and longer than the 8000 characters the gateway once cut it to, its first and last lines marked. */
 export const MOCK_LONG_PAGE = Object.freeze({ url: 'https://example.com/MOCK-long-page', title: 'MOCK-LONG-PAGE', content: ['MOCK-LONG-PAGE-HEAD', ...Array.from({ length: 130 }, (_, n) => `MOCK-LONG-PAGE-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(40)), 'MOCK-LONG-PAGE-TAIL'].join('\n') });
+/** A search whose query contains this also finds that page (what she looks up on her own reads a link of her own search). */
+export const MOCK_SELF_QUERY = 'MOCK-自查';
 /** fetch stand-in. Every request is appended to `logFile`; anything but chat completions, web search and reading the
  * one fake page is refused. */
 export function createFakeUpstream({ scriptFile, logFile }) {
@@ -150,7 +183,7 @@ export function createFakeUpstream({ scriptFile, logFile }) {
     if (String(url) === 'https://api.deepseek.com/v1/tools/search') {
       const query = String(JSON.parse(options.body)?.query ?? '');
       fs.appendFileSync(logFile, JSON.stringify({ at: Date.now(), stream: false, search: true, userText: query }) + '\n', { mode: 0o600 });
-      return new Response(JSON.stringify({ results: [{ title: 'MOCK-SEARCH-RESULT', url: 'https://example.com/mock', snippet: 'MOCK-SEARCH-SNIPPET' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
+      return new Response(JSON.stringify({ results: [{ title: 'MOCK-SEARCH-RESULT', url: 'https://example.com/mock', snippet: 'MOCK-SEARCH-SNIPPET' }, ...(query.includes(MOCK_SELF_QUERY) ? [{ title: MOCK_LONG_PAGE.title, url: MOCK_LONG_PAGE.url, snippet: 'MOCK-LONG-PAGE-SNIPPET' }] : [])] }), { status: 200, headers: { 'content-type': 'application/json' } });
     }
     if (String(url) === 'https://api.deepseek.com/v1/tools/fetch') {
       let asked; try { asked = JSON.parse(options.body)?.url; } catch {}
@@ -162,7 +195,7 @@ export function createFakeUpstream({ scriptFile, logFile }) {
     const body = JSON.parse(options.body);
     let rules = []; try { rules = JSON.parse(fs.readFileSync(scriptFile, 'utf8')); } catch {}
     const plan = planReply(body, Array.isArray(rules) ? rules : []);
-    const entry = { at: Date.now(), stream: plan.stream, tools: Array.isArray(body.tools) ? body.tools.map(tool => tool?.function?.name ?? null) : [], userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool, ...(plan.afterTool ? { toolResult: plan.toolResult } : {}), ...(plan.consolidation ? { consolidation: true, maintenance: plan.maintenance } : {}), ...(plan.diary ? { diary: true, maintenance: plan.maintenance } : {}), ...(plan.openDiary ? { openDiary: true, maintenance: plan.maintenance } : {}), answer: plan.kind === 'tool' ? { tool: plan.call } : { text: plan.text }, usage: plan.usage };
+    const entry = { at: Date.now(), stream: plan.stream, tools: Array.isArray(body.tools) ? body.tools.map(tool => tool?.function?.name ?? null) : [], userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool, ...(plan.afterTool ? { toolResult: plan.toolResult } : {}), ...(plan.consolidation ? { consolidation: true, maintenance: plan.maintenance } : {}), ...(plan.diary ? { diary: true, maintenance: plan.maintenance } : {}), ...(plan.openDiary ? { openDiary: true, maintenance: plan.maintenance } : {}), ...(plan.reflection ? { reflection: true, maintenance: plan.maintenance } : {}), answer: plan.kind === 'tool' ? { tool: plan.call } : { text: plan.text }, usage: plan.usage };
     fs.appendFileSync(logFile, JSON.stringify(entry) + '\n', { mode: 0o600 });
     return new Response(renderReply(plan), { status: 200, headers: { 'content-type': plan.stream ? 'text/event-stream' : 'application/json' } });
   };

@@ -201,7 +201,7 @@ export function createConversationExecutor({ authority, content, store, model, s
       initialState: { systemPrompt: BASE_PROMPT, model, thinkingLevel: thinkingFor({ initiated, light: input.light === true, carried, chatThinking: prompt.chatThinking, wake }), messages: history,
         // Her private wake-up has its own one tool; the tools of a conversation with a person are not offered in it.
         // A group run has no tool: nothing is proposed, looked up or started from a group.
-        tools: wake ? createSelfTools({ authority, scope, guard, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
+        tools: wake ? createSelfTools({ authority, content, scope, guard, neutralize: neutralizeNoteMarkers, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
       // The gateway's fixed error code (e.g. BUDGET_EXHAUSTED) is a side channel; the model never sees it.
       streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },

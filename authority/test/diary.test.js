@@ -288,8 +288,10 @@ test('a diary call is one of the day\'s consolidation batches: counted when hand
   const kept = next().task;
   assert.equal(commit({ taskId: kept.taskId, outcome: 'ok', private: { text: 'MOCK-私密' }, usedIds: ['d1'] }).status, 'committed');
   assert.deepEqual([state().calls, a.consolidationStatus().diary.lastDay, a.consolidationStatus().diary.skipped], [CONSOLIDATION.perDay, dayName(0), 0]);
-  // By day the last batch is consolidation's again.
+  // By day the last batch is consolidation's again (at night one more is kept for her reflection, until that is done).
   const later = a.consolidationState(); later[DEFAULT_ENTITY_ID].calls = CONSOLIDATION.perDay - 1; a.saveConsolidationState(later);
+  assert.equal(a.consolidationNext(DEFAULT_ENTITY_ID).reason, 'budget');
+  clock.now = at(1, 12);
   assert.ok(a.consolidationNext(DEFAULT_ENTITY_ID).task);
 });
 

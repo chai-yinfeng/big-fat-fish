@@ -134,7 +134,7 @@ test('wake strings exist in both locales for every reason, outcome, check and re
     const { wake } = DICTIONARIES[locale];
     for (const [group, names] of Object.entries({ reason: ['schedule', 'manual'], outcome: ['failed', 'unknown', 'deferred', 'dropped'], check: ['accepted', 'rejected'], sent: ['waiting', 'sent', 'partial', 'declined', 'none'],
       excluded: ['reach_off', 'switch', 'boundary', 'recent', 'budget', 'fuse', 'target'],
-      rejected: ['not_candidate', 'duplicate', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote', 'wake_not_done', 'reach_off', 'switch', 'boundary', 'budget', 'fuse', 'target', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour'],
+      rejected: ['not_candidate', 'duplicate', 'after_read', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote', 'wake_not_done', 'reach_off', 'switch', 'boundary', 'budget', 'fuse', 'target', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour'],
       skip: ['off', 'paused', 'quiet_hours', 'budget', 'busy', 'missed', 'fuse', 'fuse:wakes_per_day', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour', 'fuse:messages_per_turn', 'target', 'expired', 'epoch', 'unsupported', 'person_spoke', 'reach_off', 'switch', 'boundary', 'fuse_messages'],
       person: ['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'] }))
       for (const key of names) assert.equal(typeof wake[group][key], 'string', `${locale} ${group}.${key}`);

@@ -7,7 +7,7 @@ import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, initialLibrary } from './cards.js';
-import { InitiationDomain } from './initiations.js';
+import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 export {
@@ -40,7 +40,7 @@ function channelId(capabilityId,value){
   if(typeof value!=='string'||value.length>128||!value.startsWith(capabilityId+':')||!/^[A-Za-z0-9:._-]+$/.test(value))fail('VALIDATION_ERROR','Invalid channel identifier');
   return value;
 }
-export class Authority extends InitiationDomain {
+export class Authority extends ReflectionDomain {
   constructor(options){
     super();
     closed(options,['file','clock','persona','initialPaused','migrations','contentService','random'],['file']);
