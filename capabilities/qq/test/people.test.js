@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { QQBridge, OWNER_BUDGET_NOTICE, beijingDay } from '../bridge.js';
+import { QQBridge, OWNER_BUDGET_NOTICE, PERSON_SHARE_NOTICE, beijingDay } from '../bridge.js';
 import { PACING } from '../pacing.js';
 
 // No burst wait (each message is its own turn unless they arrive together) and a fixed random source.
@@ -114,4 +114,34 @@ test('an admission names the account and, in QQ\'s own terms, the actor and the 
   const f = await fixture(t);
   await f.bridge.receive(f.event('300'));
   assert.deepEqual(f.admissions, [{ uid: '300', actorId: 'qq:100:user:300', streamId: 'qq:100:private:300' }]);
+});
+
+test('over their own share of the spend cap a friend gets one fixed line a Beijing day, kept across a restart and never resent when unknown; others and the owner are untouched', async t => {
+  const f = await fixture(t);
+  const over = new Set(['300', '400', '500']);
+  f.executor.reply = async request => { if (over.has(request.scope.streamId.split(':').at(-1))) throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); return 'hi'; };
+  const texts = () => f.sends.map(s => [s.user_id, s.message[0].data.text]);
+  // 2026-11-08T15:30Z is 23:30 in Beijing.
+  await f.bridge.receive(f.event('300'));
+  await f.bridge.receive(f.event('300'));
+  await f.bridge.receive(f.event('200', { sub_type: undefined }));
+  assert.deepEqual(texts(), [['300', PERSON_SHARE_NOTICE], ['200', 'hi']]);
+  assert.equal(f.bridge.state.budgetNotice, undefined);
+  // A restart reads the mark back from the state file.
+  f.bridge.state = JSON.parse(fs.readFileSync(f.bridge.stateFile, 'utf8'));
+  await f.bridge.receive(f.event('300'));
+  assert.equal(f.sends.length, 2);
+  // A send whose receipt is lost is not made again that day.
+  const call = f.bridge.onebot.call;
+  f.bridge.onebot = { call: async (action, args) => { if (action === 'send_private_msg') throw new Error('lost'); return call(action, args); } };
+  await f.bridge.receive(f.event('400'));
+  f.bridge.onebot = { call };
+  await f.bridge.receive(f.event('400'));
+  assert.deepEqual([f.sends.length, f.bridge.state.personNotices.streams['qq:100:private:400']], [2, 'unknown']);
+  // The next Beijing day, once more each.
+  f.setNow(Date.parse('2026-11-08T16:30:00Z'));
+  await f.bridge.receive(f.event('300'));
+  await f.bridge.receive(f.event('300'));
+  assert.deepEqual(texts().slice(2), [['300', PERSON_SHARE_NOTICE]]);
+  assert.equal(f.bridge.state.personNotices.day, '2026-11-09');
 });

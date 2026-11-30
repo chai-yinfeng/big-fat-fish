@@ -81,6 +81,8 @@ export const DIARY_CODE_QUOTED = '（日记口令）';
  * reply: recognized by the fixed opening of `diaryCodeReply`, on the whole text, before any cut. */
 export const isDiaryCodeReply = message => /^\s*你的日记口令是：/.test(typeof message === 'string' ? message : Array.isArray(message) ? message.map(segment => segment?.type === 'text' && typeof segment.data?.text === 'string' ? segment.data.text : '').join('') : '');
 export const OWNER_BUDGET_NOTICE = '提醒：今天的模型开销已经到达每日上限，大肥鱼今天先不再回复任何人，北京时间零点后自动恢复。可以在控制台查看今日开销或调整上限。';
+/** What a person whose own share of the day's spend cap is used up gets, once a Beijing day (no model call). */
+export const PERSON_SHARE_NOTICE = '今天先聊到这儿啦，明天再来找我吧～';
 export class QQBridge {
   /** faces: send her `[名字]` as small faces (only where the bridge sends without the content service); by default
    * what QQ's channel declaration says (`expression.faces`). pacing: see pacing.js. group: see group.js. random, setTimer, clearTimer: the
@@ -298,6 +300,23 @@ export class QQBridge {
       const messageId = String(sent.message_id); if (!/^-?\d{1,20}$/.test(messageId)) throw new Error('INVALID_SEND_RECEIPT');
       this.state.budgetNotice = { day, status: 'sent', messageId };
     } catch { this.state.budgetNotice = { day, status: 'unknown' }; }
+    this.save();
+  }
+  /** This person's own share of the day's spend cap is used up: they get PERSON_SHARE_NOTICE once a Beijing day, then
+   * silence; nobody else is told. Marked in the state file before sending, so a restart or a lost receipt never sends it
+   * twice that day. Never to the owner (exempt) and never in a group (group turns carry no share). */
+  async personShareUsed(cfg, observation, item, userId) {
+    item.status = 'budget_person';
+    const day = beijingDay(this.clock()), { streamId } = observation;
+    if (this.state.personNotices?.day !== day) this.state.personNotices = { day, streams: {} };
+    if (String(userId) === String(cfg.allowedCallerUID) || this.state.personNotices.streams[streamId] || !await this.current(cfg, observation, item).catch(() => false)) { this.save(); return; }
+    this.state.personNotices.streams[streamId] = 'sending'; this.save();
+    try {
+      const sent = await this.onebot.call('send_private_msg', { user_id: userId, message: [{ type: 'text', data: { text: PERSON_SHARE_NOTICE } }], auto_escape: true });
+      const messageId = String(sent.message_id); if (!/^-?\d{1,20}$/.test(messageId)) throw new Error('INVALID_SEND_RECEIPT');
+      this.state.personNotices.streams[streamId] = 'sent'; item.status = 'budget_person_notified';
+      await this.delivered(observation, item, { messageId, type: 'text', text: PERSON_SHARE_NOTICE });
+    } catch { if (this.state.personNotices.streams[streamId] === 'sending') this.state.personNotices.streams[streamId] = 'unknown'; }
     this.save();
   }
   async current(cfg, observation, item) {
@@ -759,6 +778,8 @@ export class QQBridge {
       // Nothing was left to say (only pieces that are never sent): nothing went out.
       end(pieces.length ? 'sent' : 'failed');
     } catch (error) {
+      // A poke from a person whose share is used up (only a poke carries a share here): the same once-a-day line.
+      if (error?.code === 'PERSON_SPEND_LIMIT' && !sending && !item.receipts?.length) { await this.personShareUsed(cfg, stream, item, userId); end(item.status); return; }
       // The spend tier stops this kind of work first: recorded, no notice to the owner, nothing retried.
       end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
     } finally {
@@ -930,8 +951,8 @@ export class QQBridge {
       end(item.unobserved ? 'sent_unobserved' : 'sent');
     } catch (error) {
       if (error?.code === 'BUDGET_EXHAUSTED' && !sending && !item.receipts?.length) { await this.budgetExhausted(cfg, item); end(item.status); return; }
-      // This person's own share of the cap is used up: silence for them; the others are answered, so the owner is not told.
-      if (error?.code === 'PERSON_SPEND_LIMIT' && !sending && !item.receipts?.length) { end('budget_person'); return; }
+      // This person's own share of the cap is used up: one fixed line a day, else silence; the owner is not told.
+      if (error?.code === 'PERSON_SPEND_LIMIT' && !sending && !item.receipts?.length) { await this.personShareUsed(cfg, observation, item, userId); end(item.status); return; }
       // The spend tier stopped vision/web (>= restricted): silence, like the daily cap, not an apology per image.
       const restricted = error?.code === 'CONTENT_SPEND_RESTRICTED' && !sending && !item.receipts?.length;
       end(restricted ? 'budget_restricted' : sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : 'failed');
