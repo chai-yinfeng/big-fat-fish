@@ -151,13 +151,13 @@ test('spend settings are validated and persisted', async t => {
   const dir = await directory(t);
   const files = { stateFile: path.join(dir, 's.json'), settingsFile: path.join(dir, 'ss.json'), pricingFile: path.join(dir, 'p.json') };
   const meter = createSpendMeter(files); await meter.start();
-  assert.deepEqual(meter.settings(), { dailyCapYuan: 5, reducedPercent: 60, restrictedPercent: 80 });
+  assert.deepEqual(meter.settings(), { dailyCapYuan: 5, reducedPercent: 60, restrictedPercent: 80, personPercent: 40 });
   for (const bad of [{ dailyCapYuan: 0 }, { dailyCapYuan: -1 }, { dailyCapYuan: '5' }, { reducedPercent: 0 }, { reducedPercent: 80 }, { restrictedPercent: 100 }, { reducedPercent: 90, restrictedPercent: 85 }, { other: 1 }])
     await assert.rejects(meter.updateSettings(bad), { code: 'INVALID_REQUEST' }, JSON.stringify(bad));
   assert.equal(validSpendSettings({ dailyCapYuan: 0.01, reducedPercent: 1, restrictedPercent: 99 }), true);
   await meter.updateSettings({ dailyCapYuan: 2.5, reducedPercent: 50, restrictedPercent: 70 });
   const again = createSpendMeter(files); await again.start();
-  assert.deepEqual(again.settings(), { dailyCapYuan: 2.5, reducedPercent: 50, restrictedPercent: 70 });
+  assert.deepEqual(again.settings(), { dailyCapYuan: 2.5, reducedPercent: 50, restrictedPercent: 70, personPercent: 40 });
   assert.equal((await fs.stat(files.settingsFile)).mode & 0o777, 0o600);
   // An unreadable price table falls back to peak prices at every hour.
   await fs.writeFile(files.pricingFile, '{"schema":1}', { mode: 0o600 });
@@ -246,4 +246,70 @@ test('statutory holidays are off-peak all day; make-up weekends and years withou
   now = BJ('10:00', '2026-11-12'); assert.equal(meter.status().window, 'offPeak', 'a date listed in the file still counts');
   now = BJ('10:00', '2026-11-13'); assert.equal(meter.status().window, 'peak');
   assert.deepEqual(JSON.parse(await fs.readFile(path.join(dir, 'model-pricing.json'), 'utf8')), old, 'the operator file is not rewritten');
+});
+
+test('a person\'s share: their tag is stopped at personPercent of the cap while others and untagged calls go on; it survives a restart and an older settings file', async t => {
+  const dir = await directory(t);
+  const files = { stateFile: path.join(dir, 's.json'), settingsFile: path.join(dir, 'ss.json'), pricingFile: path.join(dir, 'p.json') };
+  await fs.writeFile(files.settingsFile, JSON.stringify({ dailyCapYuan: 1, reducedPercent: 60, restrictedPercent: 80 }), { mode: 0o600 });
+  let now = BJ('10:00');
+  const meter = createSpendMeter({ ...files, clock: () => now }); await meter.start();
+  const ann = 'A'.repeat(22), bob = 'B'.repeat(22), spend = async (tag, micros, of = meter) => of.settle(await of.reserve('conversation', () => micros, tag), micros);
+  assert.equal(meter.settings().personPercent, 40);
+  await spend(ann, 390000);
+  // Held for a call in flight counts as well; once settled, only what was charged stays.
+  const held = await meter.reserve('conversation', () => 50000, ann);
+  await assert.rejects(meter.reserve('conversation', () => 1, ann), { code: 'PERSON_SPEND_LIMIT' });
+  await meter.settle(held, 0, { charge: false });
+  await spend(ann, 10000);
+  await assert.rejects(meter.reserve('vision', () => 1, ann), { code: 'PERSON_SPEND_LIMIT' });
+  await spend(bob, 1000); await spend(undefined, 1000); await spend('not a tag', 1000);
+  assert.deepEqual(meter.status().person, { percent: 40, over: 1 });
+  assert.deepEqual(JSON.parse(await fs.readFile(files.stateFile, 'utf8')).byPerson, { [ann]: 400000, [bob]: 1000 });
+  assert.doesNotMatch(JSON.stringify(meter.status()), new RegExp(ann));
+  const again = createSpendMeter({ ...files, clock: () => now }); await again.start();
+  await assert.rejects(again.reserve('conversation', () => 1, ann), { code: 'PERSON_SPEND_LIMIT' });
+  for (const bad of [0, 101, '40', null]) await assert.rejects(again.updateSettings({ personPercent: bad }), { code: 'INVALID_REQUEST' }, String(bad));
+  await again.updateSettings({ personPercent: 50 });
+  await spend(ann, 1000, again);
+  // The tiers come first: an exhausted cap is said as such to everybody.
+  await again.updateSettings({ dailyCapYuan: 0.01 });
+  await assert.rejects(again.reserve('conversation', () => 1, ann), { code: 'BUDGET_EXHAUSTED' });
+  await again.updateSettings({ dailyCapYuan: 1 });
+  // The next Beijing day starts every tag empty.
+  now += 86400000;
+  assert.deepEqual(again.status().person, { percent: 50, over: 0 });
+});
+
+test('gateway: the person header limits ordinary chat, vision, web and activity work only; it never goes to the provider', async t => {
+  const dir = await directory(t), infer = 'inference-token-for-test-000000000000', operator = 'operator-token-for-test-0000000000000', hash = value => createHash('sha256').update(value).digest('hex'), sent = [];
+  const gateway = createModelGateway({ settingsFile: path.join(dir, 'settings.json'), inferenceSocket: path.join(dir, 'infer.sock'), controlSocket: path.join(dir, 'control.sock'),
+    inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), worldStatus: async () => ({ paused: false }), clock: () => BJ('10:00'),
+    fetchImpl: async (url, options) => { sent.push(options.headers); return new Response(JSON.stringify(String(url).includes('tools') ? { results: [] } : { choices: [{ message: { content: 'MOCK' } }], usage: { prompt_tokens: 1000, completion_tokens: 1000 } })); } });
+  await fs.writeFile(path.join(dir, 'settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-key-not-a-real-secret' }), { mode: 0o600 });
+  await gateway.start(); t.after(async () => { await gateway.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const call = (route, body, headers = {}, token = infer, socket = 'infer.sock') => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(dir, socket), path: route, method: body === undefined ? 'GET' : 'POST', agent: false, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', ...headers } }, res => {
+      let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(raw) }));
+    });
+    req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  const tag = 'T'.repeat(22), person = { 'x-companion-person': tag }, chat = { model: 'deepseek', messages: [{ role: 'user', content: 'synthetic' }], stream: false };
+  // A share of the cap so small that one call uses it up.
+  assert.equal((await call('/spend/settings', { dailyCapYuan: 100, personPercent: 1 }, {}, operator, 'control.sock')).status, 200);
+  await call('/spend/settings', { dailyCapYuan: 0.5 }, {}, operator, 'control.sock');
+  assert.equal((await call('/v1/chat/completions', chat, person)).status, 200);
+  for (const [route, body] of [['/v1/chat/completions', chat], ['/v1/activity/completions', chat], ['/v1/web/search', { query: 'x' }]]) {
+    const refused = await call(route, body, person);
+    assert.deepEqual([route, refused.status, refused.json.error.code], [route, 429, 'PERSON_SPEND_LIMIT']);
+  }
+  assert.equal(sent.length, 1);
+  // Nobody else is: another tag, no tag, maintenance, a run she starts herself, a group turn.
+  assert.equal((await call('/v1/chat/completions', chat, { 'x-companion-person': 'U'.repeat(22) })).status, 200);
+  assert.equal((await call('/v1/chat/completions', chat)).status, 200);
+  assert.equal((await call('/v1/memory/completions', chat, person)).status, 200);
+  for (const run of ['initiated', 'group']) assert.equal((await call('/v1/chat/completions', chat, { ...person, 'x-companion-run': run })).status, 200, run);
+  for (const headers of sent) assert.deepEqual(Object.keys(headers).sort(), ['authorization', 'content-type']);
+  const status = (await call('/spend', undefined, {}, operator, 'control.sock')).json.value;
+  assert.deepEqual([status.person.percent, status.person.over >= 1], [1, true]);
 });

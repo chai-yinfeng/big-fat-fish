@@ -436,7 +436,9 @@ export function WorldConsole({ t, standalone = false }) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`;
     // Today's token totals; absent from a gateway that does not report them.
     const tokens = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
-    const current = { dailyCapYuan: String(spend.capYuan), reducedPercent: String(spend.thresholds.reducedPercent), restrictedPercent: String(spend.thresholds.restrictedPercent) };
+    // One person's share of the cap and how many have used theirs; absent from a gateway without it.
+    const person = Number.isFinite(spend.person?.percent) && Number.isFinite(spend.person?.over) ? spend.person : null;
+    const current = { dailyCapYuan: String(spend.capYuan), reducedPercent: String(spend.thresholds.reducedPercent), restrictedPercent: String(spend.thresholds.restrictedPercent), ...(person ? { personPercent: String(person.percent) } : {}) };
     const draftValue = spendDraft || current;
     return h('section', { className: 'bff-card' }, head,
       h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}`), h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan}`)),
@@ -450,10 +452,12 @@ export function WorldConsole({ t, standalone = false }) {
         h('dt', null, t(`spend.tokens.${key}`)), h('dd', { className: 'bff-mono' }, value)))),
       tokens && text('spend.tokens.hint'),
       text('spend.hint'),
+      person && h('p', { className: 'bff-small' }, `${t('spend.personOver')} ${person.over}`),
+      person && text('spend.personHint'),
       h('form', { onSubmit: event => { event.preventDefault(); void run(async () => {
         await request('/spend/settings', spendPayload(draftValue)); setSpendDraft(null); await load(); setNotice(t('saved'));
       }); } },
-      h('div', { className: 'bff-form-grid' }, ...[['dailyCapYuan', 0.01, 1000, 0.01], ['reducedPercent', 1, 98, 1], ['restrictedPercent', 2, 99, 1]].map(([key, min, max, step]) => h('label', { key },
+      h('div', { className: 'bff-form-grid' }, ...[['dailyCapYuan', 0.01, 1000, 0.01], ['reducedPercent', 1, 98, 1], ['restrictedPercent', 2, 99, 1], ...(person ? [['personPercent', 1, 100, 1]] : [])].map(([key, min, max, step]) => h('label', { key },
         h('span', null, t(`spend.${key}`)), h('input', { name: key, type: 'number', min, max, step, required: true, value: draftValue[key], disabled: busy, onChange: event => setSpendDraft({ ...draftValue, [key]: event.target.value }) })))),
       text('spend.settingsHint'),
       h('button', { type: 'submit', disabled: busy }, icon('save'), t('spend.save'))));

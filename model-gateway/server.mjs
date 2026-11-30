@@ -28,7 +28,11 @@ const ERRORS = {
   CANCELLED: [503, 'Model request cancelled'],
   BUDGET_EXHAUSTED: [429, 'The daily capability budget is exhausted'],
   SPEND_RESTRICTED: [429, 'The daily spend cap has stopped this capability'],
+  PERSON_SPEND_LIMIT: [429, 'This person has used their share of the daily spend cap'],
 };
+/** Request header naming the person a chat or capability call is made for, by the opaque tag Authority gave the caller
+ * (their share of the daily cap, spend.mjs). Absent or not a tag: nobody in particular. */
+export const PERSON_HEADER = 'x-companion-person';
 /** Request header by which the conversation executor marks the chat completions of an initiated run. */
 export const INITIATED_HEADER = 'x-companion-run';
 /** A picture's `purpose` -> the ledger row whose daily count it takes instead of vision's (its money stays `vision`'s). */
@@ -189,7 +193,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
   const ledger = createUsageLedger({ directory, capabilities, defaults: limits, clock, external: day => usage.day === day ? { vision: usage.visionCalls, web: usage.webCalls } : {} });
   // Provider adapters (model-gateway/providers/index.mjs): their keys, and submit / status / fetch for what they offer.
   const exits = createProviders({ directory, adapters: providers, capabilities, spend, ledger, world, fetchImpl, proxyFetch, clock, track(controller) { active.set(controller, 'provider'); return () => active.delete(controller); } });
-  const DENIED = { WORLD_PAUSED: 'paused', UNCONFIGURED: 'not_configured', SPEND_RESTRICTED: 'spend_tier' };
+  const DENIED = { WORLD_PAUSED: 'paused', UNCONFIGURED: 'not_configured', SPEND_RESTRICTED: 'spend_tier', PERSON_SPEND_LIMIT: 'spend_tier' };
   /** Runs one call of capability `id` and notes how it ended. `exhausted`: what BUDGET_EXHAUSTED means for this
    * capability. `run(note)` sets `note.costMicros` once the spend meter has charged, and `note.units` for what the
    * provider reported. The ledger only observes: it is written after the call and never fails or delays it. */
@@ -257,7 +261,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     return value;
   }
   function cancel() { for (const controller of active.keys()) controller.abort(); }
-  async function call(body, kind, res, category, note) {
+  async function call(body, kind, res, category, note, person) {
     const snapshot = settings;
     if (!snapshot.apiKey) throw failure('UNCONFIGURED');
     const controller = new AbortController();
@@ -273,7 +277,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     try {
       if (kind === 'inference' && (await world()).paused) throw failure('WORLD_PAUSED');
       if (controller.signal.aborted) throw failure('CANCELLED');
-      if (category) reservation = await spend.reserve(category, (pricing, at) => chatEstimate(pricing, snapshot.model, body, body.max_tokens, at));
+      if (category) reservation = await spend.reserve(category, (pricing, at) => chatEstimate(pricing, snapshot.model, body, body.max_tokens, at), person);
       const request = { ...body, model: snapshot.model, ...(category && body.stream ? { stream_options: { ...body.stream_options, include_usage: true } } : {}) };
       outcome = 'charge';
       const response = await fetchImpl(upstream, {
@@ -333,7 +337,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     const body = await bodyOf(req, 16384);
     if (req.url === '/cancel') { closed(body, []); cancel(); send(res, 200, { ok: true, value: { cancelled: true } }); return; }
     // Cap and tier changes apply to the next reservation; no restart or pause needed.
-    if (req.url === '/spend/settings') { closed(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent']); await spend.updateSettings(body); send(res, 200, { ok: true, value: spend.status() }); return; }
+    if (req.url === '/spend/settings') { closed(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent', 'personPercent']); await spend.updateSettings(body); send(res, 200, { ok: true, value: spend.status() }); return; }
     // A daily limit applies from the next call on, like the spend settings.
     if (req.url === '/usage/limits') { closed(body, ['limits']); await ledger.setLimits(body.limits); send(res, 200, { ok: true, value: await ledger.status() }); return; }
     // An adapter's key applies to its next call; unlike the chat model it needs no pause.
@@ -383,7 +387,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     let reservation, outcome = 'release';
     try {
       // The spend tier (not the daily call count below) refused: a distinct code, so channels can stay silent.
-      reservation = await spend.reserve(kind, pricing => pricing.perCall[kind] * 1e6).catch(error => { throw error.code === 'BUDGET_EXHAUSTED' ? failure('SPEND_RESTRICTED') : error; });
+      reservation = await spend.reserve(kind, pricing => pricing.perCall[kind] * 1e6, res.req.headers[PERSON_HEADER]).catch(error => { throw error.code === 'BUDGET_EXHAUSTED' ? failure('SPEND_RESTRICTED') : error; });
       // A failed or cancelled provider attempt still consumes its durable reservation.
       await reserve(slot);
       if (controller.signal.aborted) throw failure('CANCELLED');
@@ -510,7 +514,8 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       if (body.stream !== false || body.messages.length > 3 || body.messages.some(message => !object(message) || !['system', 'user'].includes(message.role) || typeof message.content !== 'string' || Object.keys(message).some(key => !['role', 'content'].includes(key))) || body.messages.reduce((sum, message) => sum + message.content.length, 0) > 8000) throw failure('INVALID_REQUEST');
       // Memory work (consolidation, diary) thinks; the caller cannot choose. Its answer may come back cut at the cap
       // (`finish_reason: length`): the worker then retries the same batch, it is not an invalid answer.
-      if (activity) await call({ ...body, max_tokens: Math.min(body.max_tokens ?? 600, ACTIVITY_MAX_TOKENS), thinking: { type: 'disabled' } }, 'inference', res, 'activity', note);
+      // An activity's model work is done for somebody; maintenance is nobody's.
+      if (activity) await call({ ...body, max_tokens: Math.min(body.max_tokens ?? 600, ACTIVITY_MAX_TOKENS), thinking: { type: 'disabled' } }, 'inference', res, 'activity', note, req.headers[PERSON_HEADER]);
       else await call({ ...body, max_tokens: Math.min(body.max_tokens ?? MAINTENANCE_MAX_TOKENS, MAINTENANCE_MAX_TOKENS), ...THINKING }, 'inference', res, 'maintenance', note);
     } else {
       // Chat thinks (high) unless the executor asked for `thinking: {type: 'disabled'}`: it decides per run (the console's
@@ -518,7 +523,8 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       // chooses thinking or its effort.
       const thinking = object(body.thinking) && body.thinking.type === 'disabled' ? { thinking: { type: 'disabled' } } : THINKING;
       const { reasoning_effort: _effort, ...rest } = body;
-      await call({ ...rest, max_tokens: Math.min(body.max_tokens ?? 4096, 4096), ...thinking }, 'inference', res, category, note);
+      // Only ordinary chat is the person's own: a run she starts herself and a group turn are nobody's.
+      await call({ ...rest, max_tokens: Math.min(body.max_tokens ?? 4096, 4096), ...thinking }, 'inference', res, category, note, category === 'conversation' ? req.headers[PERSON_HEADER] : undefined);
     }
   }
   // Requests still being handled; a handler outlives its response by its bookkeeping (settling spend, the usage ledger).

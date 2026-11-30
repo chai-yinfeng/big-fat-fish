@@ -8,7 +8,7 @@ export default {
     { name: 'read', mode: 'sync', model: { tool: 'companion_content', input: { url: { required: true }, page: { required: false } }, rules: ['scopeBound', 'worldGuard', 'sourceFromEvidenceIfAny', 'derivedNotEvidence'] }, content: { action: 'fetch', fields: ['url', 'page', 'sourceEventId'], source: 'optional' } },
   ],
   // Search and page reads share one daily count, still kept in capability-usage.json (`legacyCounter`).
-  meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: [], dailyLimit: 20, legacyCounter: 'webCalls', spendCategory: 'web', stopTier: 'restricted', perPerson: false },
+  meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: [], dailyLimit: 40, legacyCounter: 'webCalls', spendCategory: 'web', stopTier: 'restricted', perPerson: false },
   credentials: [
     { name: 'provider API key', location: 'model-data/settings.json', holder: 'model-gateway' },
     { name: 'inference token', location: 'service-config/inference.token', holder: 'companion-content' },

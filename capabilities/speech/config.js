@@ -16,6 +16,9 @@ export const SINGLE_PASS_SECONDS = 30;
 // Config ceiling: QQ voice is <=60 s; later video audio at 16 kHz PCM16 hits the
 // 16 MiB WAV ceiling at ~524 s, and 600 s decodes in ~2 min at RTF ~0.18 (< timeoutMs cap).
 export const MAX_AUDIO_SECONDS = 600;
+// The content service takes no audio longer than this (capabilities/media/service.js `wavDuration`). A configured value
+// above it still loads (an existing file must not stop the services); what is accepted is this much.
+export const CONTENT_AUDIO_SECONDS = 120;
 export const failure = code => Object.assign(new Error(code), { code });
 export const inside = (root, target) => target === root || target.startsWith(root + path.sep);
 const absolute = value => typeof value === 'string' && path.isAbsolute(value);
@@ -84,9 +87,9 @@ export function vadPresent(c) {
   if (!v || v.enabled === false) return false;
   try { const stat = fs.statSync(v.file); return stat.isFile() && stat.size > 0; } catch { return false; }
 }
-/** Longest accepted ASR input: maxAudioSeconds, but one Qwen3-ASR pass without a VAD. */
+/** Longest accepted ASR input: maxAudioSeconds up to CONTENT_AUDIO_SECONDS, but one Qwen3-ASR pass without a VAD. */
 export function asrLimitSeconds(c) {
-  return vadPresent(c) ? c.maxAudioSeconds : Math.min(c.maxAudioSeconds, SINGLE_PASS_SECONDS);
+  return Math.min(c.maxAudioSeconds, vadPresent(c) ? CONTENT_AUDIO_SECONDS : SINGLE_PASS_SECONDS);
 }
 /** Resolves a voice id only through operator config; never a caller path.
  * usageScope is a recorded label only: every current audience may use any voice. */

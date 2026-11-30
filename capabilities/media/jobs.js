@@ -87,6 +87,9 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
   if (!path.isAbsolute(file)) throw fail('MEDIA_JOB_CONFIG');
   let state = { schema: 1, jobs: [] }, current = null, working = false, closed = false, registering = Promise.resolve();
   const sleepers = new Set();
+  // Whose share of the spend cap a job's paid calls count under, by job ID. In memory only: a tag is never written
+  // beside the person it stands for, so a job that a restart runs again is counted under nobody.
+  const spendTags = new Map();
   const save = () => {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
     const temporary = file + '.tmp'; fs.writeFileSync(temporary, JSON.stringify(state) + '\n', { mode: 0o600 }); fs.renameSync(temporary, file);
@@ -118,6 +121,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
   function settle(job, status, { failureCode = null, result = null, worldRevision = null } = {}) {
     const now = clock();
     Object.assign(job, { status, failureCode, result, endedAt: now, progress: null });
+    spendTags.delete(job.id);
     if (FINISHED.includes(status)) { job.notice = { state: 'pending', at: now }; job.doneWorldRevision = worldRevision; job.expiresAt = now + JOBS.resultTtlMs; }
     else job.notice = { state: 'none', at: now };
     if (job.startedAt && metered(job.capability)) report({ capability: job.capability, outcome: status === 'done' ? 'ok' : 'failed', busyMs: Math.min(86400000, Math.max(0, now - job.startedAt)) });
@@ -171,7 +175,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       try { const now = await world(); if (!now || now.paused || now.revision !== revision) controller.abort(fail('paused')); } finally { checking = false; }
     }, worldCheckMs);
     try {
-      const result = await runner.run({ input: job.input, signal: controller.signal, scope: { ...job.scope }, source: { ...job.source }, stage: (name, timeoutMs, body) => stage(job, controller, name, timeoutMs, body) });
+      const result = await runner.run({ input: job.input, signal: controller.signal, scope: { ...job.scope, ...(spendTags.has(job.id) ? { spendTag: spendTags.get(job.id) } : {}) }, source: { ...job.source }, stage: (name, timeoutMs, body) => stage(job, controller, name, timeoutMs, body) });
       controller.signal.throwIfAborted();
       if (!text(result?.text, JOBS.resultChars)) throw fail('failed');
       settle(job, 'done', { result: { text: result.text }, worldRevision: (await world())?.revision ?? null });
@@ -238,6 +242,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
           try { await usage.reserve(capability); }
           catch (error) { if (error?.code === 'CONTENT_BUDGET_EXHAUSTED') return reject('daily_limit'); throw fail('MEDIA_JOB_UNAVAILABLE'); }
         }
+        if (scope.spendTag) spendTags.set(job.id, scope.spendTag);
         state.jobs.push(job); save(); kick();
         return brief(job);
       });

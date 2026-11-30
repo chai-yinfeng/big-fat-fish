@@ -87,8 +87,10 @@ test('an invalid call names the field and the expected shape', async () => {
   await assert.rejects(propose({ payload: { key: 'k', value: 'v' } }), /INVALID_REQUEST: payload（fact\.report） 缺少字段 quote；需要 key、value、quote/);
   await assert.rejects(propose({ payload: { ...fact, summary: 's' } }), /INVALID_REQUEST: payload（fact\.report） 有多余字段 summary；只接受 key、value、quote/);
   await assert.rejects(propose({ payload: 'text' }), /INVALID_REQUEST: payload（fact\.report） 必须是对象，字段：key、value、quote/);
-  await assert.rejects(propose({ payload: { ...fact, value: '' } }), /INVALID_REQUEST: payload\.value 必须是 1–1200 个字符的非空字符串/);
+  await assert.rejects(propose({ payload: { ...fact, value: '' } }), /INVALID_REQUEST: payload\.value 必须是 1–1000 个字符的非空字符串/);
   await assert.rejects(propose({ payload: { ...fact, quote: 'x'.repeat(1201) } }), /INVALID_REQUEST: payload\.quote 必须是/);
+  // A fact's value is held to what Authority takes; the call is refused here, not at the second gate.
+  await assert.rejects(propose({ payload: { ...fact, value: 'x'.repeat(1001) } }), /INVALID_REQUEST: payload\.value 必须是 1–1000/);
   await assert.rejects(propose({ type: 'appraisal.record', payload: { kind: 'outer', quote: 'q' } }), /INVALID_REQUEST: appraisal\.record 的 payload\.kind 必须是 gratitude、support、repair、boundary 之一/);
   await assert.rejects(propose({ type: 'self.note', payload: { text: 't', quote: 'q', kind: 'support' } }), /INVALID_REQUEST: self\.note 的 payload\.kind 必须是 outer 或 inner/);
   await assert.rejects(t.call({ action: 'receipt' }), /INVALID_REQUEST: receipt 缺少字段 id/);

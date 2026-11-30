@@ -31,5 +31,5 @@ test('model-gateway.json: values the gateway refuses, missing keys and unsafe fi
   await assert.rejects(load(target), { code: 'CONFIG_PERMISSIONS' });
   fs.chmodSync(target, 0o600); fs.writeFileSync(target, '{broken');
   await assert.rejects(load(target), { code: 'CONFIG_UNREADABLE' });
-  assert.deepEqual(defaults.budgets, { web: 20, vision: 12 });
+  assert.deepEqual(defaults.budgets, { web: 40, vision: 30 });
 });

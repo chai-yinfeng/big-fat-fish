@@ -80,7 +80,7 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   if (!object(scope) || Object.keys(scope).some(key => !['streamId', 'memoryEpoch'].includes(key)) || typeof scope.streamId !== 'string' || !scope.streamId || scope.streamId.length > 256 || !Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0) return false;
   if (typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,200}$/.test(requestId) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_EXECUTION_TIMEOUT_MS) return false;
-  if (!object(input) || Object.keys(input).some(key => !['text', 'queryText', 'mediaRefs', 'evidence', 'initiated', 'light', 'event', 'wake', 'group'].includes(key)) || input.group !== undefined && (input.group !== true || input.wake !== undefined || input.initiated !== undefined || input.event !== undefined) || input.wake !== undefined && (input.wake !== true || Object.keys(input).some(key => !['text', 'wake'].includes(key))) || input.initiated !== undefined && input.initiated !== true || input.light !== undefined && (input.light !== true || input.initiated !== true) || input.event !== undefined && (typeof input.event !== 'string' || !input.event || input.event.length > 4000 || input.initiated === true) || typeof input.text !== 'string' || !input.text || input.text.length > 24000) return false;
+  if (!object(input) || Object.keys(input).some(key => !['text', 'queryText', 'mediaRefs', 'evidence', 'initiated', 'light', 'poke', 'event', 'wake', 'group'].includes(key)) || input.group !== undefined && (input.group !== true || input.wake !== undefined || input.initiated !== undefined || input.event !== undefined) || input.wake !== undefined && (input.wake !== true || Object.keys(input).some(key => !['text', 'wake'].includes(key))) || input.initiated !== undefined && input.initiated !== true || input.light !== undefined && (input.light !== true || input.initiated !== true) || input.poke !== undefined && (input.poke !== true || input.light !== true) || input.event !== undefined && (typeof input.event !== 'string' || !input.event || input.event.length > 4000 || input.initiated === true) || typeof input.text !== 'string' || !input.text || input.text.length > 24000) return false;
   if (input.queryText !== undefined && (typeof input.queryText !== 'string' || !input.queryText || input.queryText.length > 512)) return false;
   if (input.mediaRefs !== undefined && (!Array.isArray(input.mediaRefs) || input.mediaRefs.length > 12 || input.mediaRefs.some(ref => !object(ref) || typeof ref.id !== 'string' || !ref.id || ref.id.length > 200 || typeof ref.kind !== 'string' || !ref.kind || ref.kind.length > 64))) return false;
   if (input.evidence !== undefined && (!Array.isArray(input.evidence) || input.evidence.length > 16 || input.evidence.some(item => !object(item) || Object.keys(item).some(key => !['ref', 'eventId', 'role'].includes(key)) || typeof item.ref !== 'string' || !item.ref || item.ref.length > 256 || typeof item.eventId !== 'string' || !item.eventId || item.eventId.length > 256 || !['user', 'assistant', 'external'].includes(item.role)))) return false;
@@ -110,8 +110,9 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
  * still extends the one before it; the system text and the tools are untouched.
  * Thinking is chosen per run (`thinkingFor`): everyday chat follows the world's switch (Authority context
  * `chatThinking`, off by default); a run she starts herself and a run carrying a background event think. A light
- * initiated run (`input.light`, a poke, set only by the channel) follows the switch. The system text and the tools are
- * the same either way. The model's reasoning stays in memory for the run's own tool loop and is never stored: the
+ * initiated run (`input.light`, set only by the channel) follows the switch. A poke (`input.poke`, only with `light`) is
+ * the person's doing: its provider requests are not marked, so the gateway counts and stops them like ordinary chat. The
+ * system text and the tools are the same either way. The model's reasoning stays in memory for the run's own tool loop and is never stored: the
  * session line keeps her text and tool calls only, so a later run replays them with empty `reasoning_content`.
  * Her private wake-up (`input.wake`, set only by the channel, with nothing but the briefing text) is a run in her own
  * conversation, which is nobody's: its own session file, its own stable system text (no channel part, no profile),
@@ -178,6 +179,9 @@ export function createConversationExecutor({ authority, content, store, model, s
         note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, evidence, initiated, carried, wake }),
         memoryIds: [...context.memoryIds, ...continuationIds], personaRevision: context.personaRevision,
         chatThinking: context.chatThinking === true,
+        // Whose share of the spend cap this conversation counts under (none for the owner). Only for the gateway's
+        // request header: never part of the system text, the note or the stored session.
+        person: /^[A-Za-z0-9_-]{22}$/.test(context.scope?.spendTag ?? '') ? context.scope.spendTag : undefined,
       };
     }
     const persisted = store.load(sessionId);
@@ -199,7 +203,7 @@ export function createConversationExecutor({ authority, content, store, model, s
         // A group run has no tool: nothing is proposed, looked up or started from a group.
         tools: wake ? createSelfTools({ authority, scope, guard, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
       // The gateway's fixed error code (e.g. BUDGET_EXHAUSTED) is a side channel; the model never sees it.
-      streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}) }), sessionId, toolExecution: 'sequential',
+      streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },
       transformContext: async messages => {
         try { return fitActiveWindow(messages, limit); } catch (error) { failure = error.code; throw error; }
@@ -224,7 +228,8 @@ export function createConversationExecutor({ authority, content, store, model, s
     const last = added.at(-1);
     if (signal.aborted || last?.stopReason === 'aborted') throw fail(signal.reason?.code || 'EXECUTION_CANCELLED');
     if (failure) throw fail(failure);
-    if (gatewayFailure === 'BUDGET_EXHAUSTED') throw fail('BUDGET_EXHAUSTED');
+    // The day's cap, or this person's own share of it.
+    if (gatewayFailure === 'BUDGET_EXHAUSTED' || gatewayFailure === 'PERSON_SPEND_LIMIT') throw fail(gatewayFailure);
     if (last?.role !== 'assistant' || last.stopReason !== 'stop') throw fail('MODEL_UNAVAILABLE');
     let raw = last.content.filter(block => block.type === 'text').map(block => block.text).join('');
     // In her private wake-up nothing has to be said: after what she wrote down with the tool, no words are a rest.

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { QQBridge } from '../bridge.js';
+import { QQBridge, PERSON_SHARE_NOTICE } from '../bridge.js';
 import { PACING } from '../pacing.js';
 import { messageFromOneBot, quotedText, quoteLine, replyProbeLines, pokeFromOneBot, pokeProbeLine, QUOTE_CHARS } from '../source.js';
 import { DECLINE_MARK } from '../../conversation/executor.js';
@@ -135,12 +135,23 @@ test('a poke with nothing said is a turn with no message of the person: she is t
   await f.answered(f.poke());
   assert.equal(f.requests.length, 1);
   // A light turn: the executor gives it thinking only when everyday chat has it (a run she starts herself has no `light`).
-  assert.deepEqual(f.requests[0].input, { text: '对方在 QQ 上戳了你一下（拍一拍），没有说话。', initiated: true, light: true });
+  assert.deepEqual(f.requests[0].input, { text: '对方在 QQ 上戳了你一下（拍一拍），没有说话。', initiated: true, light: true, poke: true });
   assert.deepEqual(f.requests[0].scope, { streamId: 'qq:100:private:200', memoryEpoch: 0 });
   assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['200', '干嘛呀']]);
   assert.deepEqual(f.observations.map(o => [o.role, o.text]), [['assistant', '干嘛呀']]);
   assert.deepEqual(f.records().map(r => r.status), ['sent']);
   assert.deepEqual(f.logs, ['qq poke notice: keys=post_type,notice_type,sub_type,self_id,user_id,target_id,sender_id,time group=no target=self sender_id=user']);
+});
+
+test('a poke from a person over their share of the spend cap gets the same once-a-day line as a message, never a second one', async t => {
+  const f = await fixture(t);
+  f.executor.reply = () => { throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); };
+  // A friend (201); the owner (200) is exempt and never gets it.
+  await f.answered(f.poke({ user_id: 201, sender_id: 201 }));
+  assert.deepEqual([f.requests.length, f.sends.map(send => [send.user_id, send.message[0].data.text]), f.records().map(r => r.status), f.bridge.state.budgetNotice], [1, [['201', PERSON_SHARE_NOTICE]], ['budget_person_notified'], undefined]);
+  await f.answered(f.say('在吗', 201));
+  await f.answered(f.poke());
+  assert.deepEqual([f.requests.length, f.sends.length, f.records().slice(-2).map(r => r.status)], [3, 1, ['budget_person', 'budget_person']]);
 });
 
 test(`she may answer a poke with ${DECLINE_MARK}: nothing is sent and nothing observed`, async t => {
