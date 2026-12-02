@@ -18,11 +18,11 @@ async function json(req, limit = 98304) {
 }
 
 /** Human control plane. Its socket/token are never mounted to the model worker. */
-export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, contentOperator, contentControl, contentJobs, contentStickers, assetsDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
+export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentControl, contentJobs, contentStickers, assetsDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
   if (!path.isAbsolute(socketPath) || !/^[a-f0-9]{64}$/.test(tokenHash) || !Array.isArray(origins)) throw new Error('Invalid operator configuration');
   const expected = Buffer.from(tokenHash, 'hex');
-  // Control sockets of channel bridges, by channel id (only the QQ bridge has one).
-  const channelControls = { ...(qqControl ? { qq: qqControl } : {}) };
+  // Control sockets of channel bridges, by channel id (the QQ bridge's and the WeChat bridge's).
+  const channelControls = { ...(qqControl ? { qq: qqControl } : {}), ...(wechatControl ? { wechat: wechatControl } : {}) };
   // Group chat (QQ only). A refusal to enable a group says which condition was not met (`reason`), nothing else.
   const refuse = reason => Object.assign(new Error('Group operation refused'), { statusCode: 409, code: 'CONFLICT', reason });
   const groupId = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -174,6 +174,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         respond(200, { ok: true, value: await modelControl('/providers', undefined, req.headers.authorization) }); return;
       }
       if (req.method === 'GET' && req.url === '/qq' && qqControl) { respond(200, { ok: true, value: await qqControl('/qq', undefined, req.headers.authorization) }); return; }
+      if (req.method === 'GET' && req.url === '/wechat' && wechatControl) { respond(200, { ok: true, value: await wechatControl('/wechat', undefined, req.headers.authorization) }); return; }
       if (req.method === 'GET' && req.url === '/runtime') {
         if (!contentOperator) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
         respond(200, { ok: true, value: await contentOperator('status', {}, { signal: contentAbort.signal }) }); return;
@@ -315,6 +316,16 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         authority.bindActor({ capabilityId: 'qq', externalActorId: `qq:${expectedSelfId}:user:${body.allowedCallerUID}`, personId: 'person:owner' });
         authority.bindStream({ capabilityId: 'qq', streamId: `qq:${expectedSelfId}:private:${body.allowedCallerUID}`, personId: 'person:owner', audience: 'private' });
         value = await qqControl('/qq', { expectedSelfId, allowedCallerUID: body.allowedCallerUID }, req.headers.authorization);
+      } else if (req.url === '/wechat') {
+        // The owner's own WeChat conversation, as on QQ: only while paused; the account is the remark code the owner has
+        // as a friend of her WeChat account (the channel declaration's shape). Bound to the owner here, then the bridge
+        // is told whose conversation is the owner's.
+        object(body, ['ownerAccount']);
+        if (!wechatControl) throw Object.assign(new Error('WeChat unavailable'), { statusCode: 503 });
+        if (!authority.worldStatus().paused || typeof body.ownerAccount !== 'string' || !new RegExp(channel('wechat').account, 'u').test(body.ownerAccount)) throw Object.assign(new Error('WeChat configuration requires pause'), { statusCode: 409 });
+        authority.bindActor({ capabilityId: 'wechat', externalActorId: `wechat:user:${body.ownerAccount}`, personId: 'person:owner' });
+        authority.bindStream({ capabilityId: 'wechat', streamId: `wechat:private:${body.ownerAccount}`, personId: 'person:owner', audience: 'private' });
+        value = await wechatControl('/wechat', { ownerAccount: body.ownerAccount }, req.headers.authorization);
       } else if (req.url === '/persona' || req.url === '/persona/preview') {
         object(body, req.url === '/persona' ? ['entityId', 'expectedRevision', 'patch'] : ['entityId', 'patch']);
         object(body.patch, Object.keys(DEFAULT_PERSONA));
