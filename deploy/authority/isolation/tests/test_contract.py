@@ -76,6 +76,26 @@ class ContractTests(unittest.TestCase):
         self.assertIn(mount, self.mounts(command))
         self.assertNotIn('room-config', ' '.join(command))
 
+    def test_persona_inbox_is_mounted_read_only_only_when_it_is_a_readable_directory(self):
+        inbox = self.root / 'persona-inbox'
+        mounts = lambda: self.mounts(launch.build_command('authority', *self.parameters, (), str(inbox)))
+        mount = ('--ro-bind', str(inbox), '/authority/persona-inbox')
+        self.assertNotIn(mount, mounts())
+        inbox.mkdir(mode=0o750)
+        self.assertIn(mount, mounts())
+        self.assertNotIn(('--bind', str(inbox), '/authority/persona-inbox'), mounts())
+        inbox.chmod(0o000)
+        try:
+            if os.geteuid() != 0:
+                self.assertNotIn(mount, mounts())
+        finally:
+            inbox.chmod(0o750)
+        inbox.rmdir()
+        (self.root / 'elsewhere').mkdir()
+        inbox.symlink_to(self.root / 'elsewhere')
+        self.assertNotIn('/authority/persona-inbox', mounts().__repr__())
+        self.assertEqual(launch.PERSONA_INBOX, '/srv/companion-persona-inbox')
+
     def test_lib64_symlink_only_when_host_has_usr_lib64(self):
         isdir = os.path.isdir
         for present in (True, False):

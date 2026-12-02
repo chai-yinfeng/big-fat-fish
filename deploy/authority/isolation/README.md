@@ -30,6 +30,7 @@ read-only `/usr` runtime tree also needs an operator secret audit.
 | `ipc/content/`, `authority-content/` | RO, only once content is prepared |
 | `operator/room-credential.json` | `/authority/room-credential.json`, RO file, only once `prepare-room.mjs` has run |
 | `room-config/room.token` | absent |
+| `/srv/companion-persona-inbox/` (not below `--base`; `--persona-inbox`) | `/authority/persona-inbox`, RO, only when it is a real directory this user can read (deploy/persona/README.md) |
 
 The Authority sees the read-only release at `/opt/companion/release` and the
 pinned runtime at `/opt/companion/runtime`. The authority JSON must use

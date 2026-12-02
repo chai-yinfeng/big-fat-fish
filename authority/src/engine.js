@@ -7,6 +7,7 @@ import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, initialLibrary } from './cards.js';
+import { INBOX_KEY } from './persona-inbox.js';
 import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
@@ -561,6 +562,23 @@ export class Authority extends ReflectionDomain {
       this.#saveCards(all);
       this.#setPersona(e,card.persona,{card:{from,to:card.id},reason:input.reason});
       return{changed:true,...this.#cardView(this.entity(e.id),library)};
+    });
+  }
+  /** The card bundle last imported from the persona inbox (persona-inbox.js): `{sha256, importedAt}`, or null. */
+  personaInboxImported(){
+    const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(INBOX_KEY);
+    return row?JSON.parse(row.value):null;
+  }
+  /** Operator only, after the console has written an inbox bundle through the card operations: remembers its sha256
+   * so the same file is not offered again. Changes no card and no persona. */
+  markPersonaInboxImported(input){
+    closed(input,['sha256'],['sha256']);
+    if(typeof input.sha256!=='string'||!/^[a-f0-9]{64}$/.test(input.sha256))fail('VALIDATION_ERROR','Invalid sha256',400,{field:'sha256',rule:'invalid'});
+    return this.store.transaction(()=>{
+      const value={sha256:input.sha256,importedAt:this.now()};
+      this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(INBOX_KEY,JSON.stringify(value));
+      this.store.audit({type:'persona.inbox.imported',sha256:value.sha256,revision:this.store.get('revision'),at:value.importedAt});
+      return value;
     });
   }
   /** Read-only: the persona block a patch would render into context, and the persona budget it must fit. */

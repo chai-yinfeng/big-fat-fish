@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -186,6 +186,9 @@ export function WorldConsole({ t, standalone = false }) {
   // the owner is about to remove (appended, same reason).
   const [selfView, setSelfView] = useState(null);
   const [selfConfirm, setSelfConfirm] = useState(null);
+  // The card bundle in the persona inbox (GET /persona/inbox; appended, same reason): null when the inbox is off,
+  // else what the route said plus, for a pending bundle, its plan against the library and the library's stamp.
+  const [cardInbox, setCardInbox] = useState(null);
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -215,7 +218,7 @@ export function WorldConsole({ t, standalone = false }) {
     if (stickerFileInput.current) stickerFileInput.current.value = '';
     stickerLoaded.current = new Set(); setStickers(null); setStickerImages({}); setStickerEdit(null); setStickerNew(STICKER_NEW); setStickerThreshold(''); setStickerShown(STICKER_PAGE);
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
-    setSelfView(null); setSelfConfirm(null);
+    setSelfView(null); setSelfConfirm(null); setCardInbox(null);
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -268,6 +271,16 @@ export function WorldConsole({ t, standalone = false }) {
     if (!validCards(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
     if (mounted.current && generation.current === current) { setCards(value); setCardConfirm(null); }
     return value;
+  }
+  // The persona inbox, previewed against `library` exactly like an uploaded bundle. Off, or unreadable for any reason
+  // (an older Authority has no such route), it simply is not shown: the library does not depend on it.
+  async function loadInbox(library, credential = token) {
+    const current = generation.current, value = await request('/persona/inbox', undefined, credential).catch(() => null);
+    if (!mounted.current || generation.current !== current) return;
+    if (!validInbox(value) || !value.enabled) { setCardInbox(null); return; }
+    let plan = null;
+    if (value.state === 'pending') { try { plan = cardSyncPlan(library, parseCardBundle(value.source)); } catch { plan = null; } }
+    setCardInbox({ ...value, plan, stamp: cardLibraryStamp(library) });
   }
   async function loadQQ(credential = token) {
     const current = generation.current;
@@ -351,7 +364,7 @@ export function WorldConsole({ t, standalone = false }) {
   useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (standalone && tab === 'runtime') await loadRuntime(token); }); }, [token]);
   useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadStickers(token); await loadInitiations(token); await loadJobs(token); await loadWake(token); await loadGroups(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
-  useEffect(() => { if (token && tab === 'persona') void run(() => loadCards(token)); }, [token, tab]);
+  useEffect(() => { if (token && tab === 'persona') void run(async () => loadInbox(await loadCards(token), token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'quota') void run(() => loadQuota(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); if (standalone) await loadRuntime(token); }); }, [tab]);
   // Shell effects: theme attribute, toast lifetime, scroll reset, global shortcuts.
@@ -385,7 +398,7 @@ export function WorldConsole({ t, standalone = false }) {
     if (key !== 'persona') setCardConfirm(null);
     setTab(key); setDrawer(false);
   }
-  const refreshAll = () => run(async () => { await load(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadCards(); });
+  const refreshAll = () => run(async () => { await load(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadInbox(await loadCards()); });
   function field(key, multiline = false) {
     return h('label', { key }, h('span', null, t(key)), h(multiline ? 'textarea' : 'input', {
       name: key, value: draft[key], disabled: busy, rows: multiline ? 3 : undefined, onChange: event => setDraft({ ...draft, [key]: event.target.value }),
@@ -674,7 +687,22 @@ export function WorldConsole({ t, standalone = false }) {
         h('button', { type: 'submit', disabled: busy || dirty || full || !cardNew.title.trim() }, icon('plus'), t('cardsPanel.create'))),
       h('div', { className: 'bff-stack' }, text('cardsPanel.syncHint'),
         h('div', { className: 'bff-actions' },
-          h('label', { className: 'bff-file-btn' }, icon('upload'), h('span', null, t('cardsPanel.syncImport')), h('input', { type: 'file', name: 'bundleFile', className: 'bff-sr-only', accept: 'application/json,.json', disabled: busy || dirty, onChange: event => { void chooseBundle(event); } })))));
+          h('label', { className: 'bff-file-btn' }, icon('upload'), h('span', null, t('cardsPanel.syncImport')), h('input', { type: 'file', name: 'bundleFile', className: 'bff-sr-only', accept: 'application/json,.json', disabled: busy || dirty, onChange: event => { void chooseBundle(event); } })))),
+      cardInbox && cardInboxBlock(dirty));
+  }
+  // The card bundle in the persona inbox (deploy/persona/README.md): where it came from, the file's time, the same
+  // preview as an uploaded bundle and one confirmation. Nothing is imported without it.
+  function cardInboxBlock(dirty) {
+    const inbox = cardInbox;
+    if (inbox.state === 'none') return null;
+    if (inbox.state === 'imported') return h('p', { className: 'bff-small bff-muted' }, t('cardsPanel.inboxImported').replace('{time}', time(inbox.importedAt)));
+    if (inbox.state !== 'pending' || !inbox.plan) return alert('warn', t('cardsPanel.inboxInvalid'));
+    return h('div', { className: 'bff-stack' },
+      h('h3', null, t('cardsPanel.inboxTitle')),
+      h('div', { className: 'bff-small bff-muted' }, `${t('cardsPanel.inboxSource')} · ${t('cardsPanel.inboxTime')} ${time(inbox.mtime)}`),
+      ...cardSyncBody(inbox.plan),
+      h('div', { className: 'bff-actions' },
+        button('cardsPanel.syncConfirm', () => applyCardSync({ ...inbox.plan, stamp: inbox.stamp }, inbox.sha256), { icon: 'check', disabled: busy || dirty || Boolean(inbox.plan.blocked) })));
   }
   // A card bundle: read and checked here, compared with the library by title, and shown for confirmation.
   async function chooseBundle(event) {
@@ -687,47 +715,63 @@ export function WorldConsole({ t, standalone = false }) {
       setCardSync({ ...plan, stamp: cardLibraryStamp(cards) });
     } catch { setCardSync(null); setError(t('cardsPanel.syncInvalid')); }
   }
-  // Writes the bundle card by card through the library operations, only if the library is still what was previewed.
-  function cardSyncConfirmation() {
-    const close = () => setCardSync(null), writes = cardSync.items.filter(item => item.action !== 'same');
-    const label = key => t(`errors.fields.${key}`);
-    const confirm = () => run(async () => {
-      const fresh = await loadCards();
-      if (cardLibraryStamp(fresh) !== cardSync.stamp) { setCardSync(null); setError(t('cardsPanel.syncStale')); return; }
-      let done = 0;
-      try {
-        for (const item of writes) {
-          if (item.action === 'create') {
-            const made = await request('/persona/cards', { title: item.card.title, tags: item.card.tags, summary: item.card.summary });
-            await request('/persona/cards/update', { id: made.id, patch: item.card.persona });
-          } else {
-            const patch = Object.fromEntries(item.changed.filter(key => Object.hasOwn(item.card.persona, key)).map(key => [key, item.card.persona[key]]));
-            await request('/persona/cards/update', { id: item.id, ...(item.changed.includes('tags') ? { tags: item.card.tags } : {}), ...(item.changed.includes('summary') ? { summary: item.card.summary } : {}),
-              ...(Object.keys(patch).length ? { patch } : {}), ...(item.current ? { expectedRevision: fresh.personaRevision } : {}) });
-          }
-          done++;
+  // Writes a previewed bundle card by card through the library operations, only if the library is still what was
+  // previewed. A bundle from the persona inbox (`inbox`: its sha256) must also still be the file there, is recorded
+  // as imported once every card is written (so it is not offered again), and may be confirmed with nothing to write.
+  const applyCardSync = (sync, inbox) => run(async () => {
+    const fresh = await loadCards(), writes = sync.items.filter(item => item.action !== 'same');
+    if (cardLibraryStamp(fresh) !== sync.stamp) { setCardSync(null); setError(t('cardsPanel.syncStale')); if (inbox) await loadInbox(fresh); return; }
+    if (inbox) {
+      const now = await request('/persona/inbox');
+      if (!validInbox(now) || now.state !== 'pending' || now.sha256 !== inbox) { setError(t('cardsPanel.inboxChanged')); await loadInbox(fresh); return; }
+    }
+    let done = 0, library = fresh;
+    try {
+      for (const item of writes) {
+        if (item.action === 'create') {
+          const made = await request('/persona/cards', { title: item.card.title, tags: item.card.tags, summary: item.card.summary });
+          await request('/persona/cards/update', { id: made.id, patch: item.card.persona });
+        } else {
+          const patch = Object.fromEntries(item.changed.filter(key => Object.hasOwn(item.card.persona, key)).map(key => [key, item.card.persona[key]]));
+          await request('/persona/cards/update', { id: item.id, ...(item.changed.includes('tags') ? { tags: item.card.tags } : {}), ...(item.changed.includes('summary') ? { summary: item.card.summary } : {}),
+            ...(Object.keys(patch).length ? { patch } : {}), ...(item.current ? { expectedRevision: fresh.personaRevision } : {}) });
         }
-      } finally {
-        setCardSync(null);
-        // The editor goes back to the current card: what it held may have just been rewritten.
-        await load(); await loadCards();
-        if (done < writes.length) setNotice(t('cardsPanel.syncPartial').replace('{done}', String(done)).replace('{total}', String(writes.length)));
+        done++;
       }
-      setNotice(t('cardsPanel.synced').replace('{count}', String(done)));
-    });
+    } finally {
+      setCardSync(null);
+      // The editor goes back to the current card: what it held may have just been rewritten.
+      await load(); library = await loadCards();
+      if (done < writes.length) {
+        setNotice(t('cardsPanel.syncPartial').replace('{done}', String(done)).replace('{total}', String(writes.length)));
+        if (inbox) await loadInbox(library);
+      }
+    }
+    if (inbox) {
+      try { await request('/persona/inbox/confirm', { sha256: inbox }); }
+      finally { await loadInbox(library); }
+    }
+    setNotice(t('cardsPanel.synced').replace('{count}', String(done)));
+  });
+  // What a bundle would do to the library, card by card: the same preview for an uploaded bundle and an inbox one.
+  function cardSyncBody(sync) {
+    const writes = sync.items.filter(item => item.action !== 'same'), label = key => t(`errors.fields.${key}`);
     const kind = { create: ['cardsPanel.syncCreate', 'primary'], update: ['cardsPanel.syncUpdate', 'warn'], same: ['cardsPanel.syncSame', ''] };
-    const body = [
-      ...cardSync.items.map(item => h('div', { key: item.title, className: 'bff-list-row' },
+    return [
+      ...sync.items.map(item => h('div', { key: item.title, className: 'bff-list-row' },
         h('div', { className: 'bff-grow' },
           h('div', { className: 'bff-row' }, h('strong', null, item.title), badge(t(kind[item.action][0]), kind[item.action][1]), item.current && item.action === 'update' ? badge(t('cardsPanel.current'), 'ok', icon('check')) : null),
           item.action === 'update' ? h('div', { className: 'bff-small bff-muted' }, `${t('cardsPanel.syncChanged')}: ${item.changed.map(label).join('、')}`) : null))),
-      cardSync.items.some(item => item.current && item.action === 'update') ? h('p', { key: 'current', className: 'bff-muted' }, t('cardsPanel.syncCurrent')) : null,
-      cardSync.blocked ? alert('danger', t(cardSync.blocked === 'full' ? 'cardsPanel.syncFull' : 'cardsPanel.syncDuplicate'), { key: 'blocked' }) : null,
-      !cardSync.blocked && !writes.length ? h('p', { key: 'nothing', className: 'bff-muted' }, t('cardsPanel.syncNothing')) : null,
+      sync.items.some(item => item.current && item.action === 'update') ? h('p', { key: 'current', className: 'bff-muted' }, t('cardsPanel.syncCurrent')) : null,
+      sync.blocked ? alert('danger', t(sync.blocked === 'full' ? 'cardsPanel.syncFull' : 'cardsPanel.syncDuplicate'), { key: 'blocked' }) : null,
+      !sync.blocked && !writes.length ? h('p', { key: 'nothing', className: 'bff-muted' }, t('cardsPanel.syncNothing')) : null,
       h('p', { key: 'keep', className: 'bff-small bff-muted' }, t('cardsPanel.syncKeeps'))].filter(Boolean);
-    return dialog(t('cardsPanel.syncTitle'), body, [
+  }
+  function cardSyncConfirmation() {
+    const close = () => setCardSync(null), writes = cardSync.items.filter(item => item.action !== 'same');
+    return dialog(t('cardsPanel.syncTitle'), cardSyncBody(cardSync), [
       button('cardsPanel.cancel', close, { className: 'bff-ghost', autoFocus: true, key: 'cancel' }),
-      button('cardsPanel.syncConfirm', confirm, { icon: 'check', key: 'confirm', disabled: busy || Boolean(cardSync.blocked) || !writes.length })], close);
+      button('cardsPanel.syncConfirm', () => applyCardSync(cardSync), { icon: 'check', key: 'confirm', disabled: busy || Boolean(cardSync.blocked) || !writes.length })], close);
   }
   function cardConfirmation() {
     const target = cards?.cards.find(card => card.id === cardConfirm.id), close = () => setCardConfirm(null);

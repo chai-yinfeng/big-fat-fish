@@ -16,7 +16,7 @@ export const KEYS = Object.freeze({
   capabilities: { required: true, range: 'array of { id, policy }', since: '0.10.0' },
   actors: { required: true, range: 'array', since: '0.10.0' },
   streams: { required: true, range: 'array', since: '0.10.0' },
-  operator: { required: true, range: 'object { socketPath, tokenHash (64 hex), origins: [], ... } (createOperatorServer options)', since: '0.10.0' },
+  operator: { required: true, range: 'object { socketPath, tokenHash (64 hex), origins: [], personaInboxDir? (absolute path, sandbox), ... } (createOperatorServer options)', since: '0.10.0' },
   persona: { required: false, range: 'object (Authority persona)', since: '0.10.0' },
   initialPaused: { required: false, range: 'boolean; default false', since: '0.10.0' },
   content: { required: false, range: 'object { socketPath, tokenFile } (content service client)', since: '0.10.0' },
@@ -40,6 +40,8 @@ export function validate(raw) {
   if (config.schemaVersion !== SCHEMA_VERSION || !absolute(config.databasePath) || !absolute(config.socketPath) || !['credentials', 'capabilities', 'actors', 'streams'].every(key => Array.isArray(config[key]))) throw fail('CONFIG_INVALID');
   // The same operator shape authority/src/operator.js createOperatorServer requires.
   if (!plain(config.operator) || !absolute(config.operator.socketPath) || !/^[a-f0-9]{64}$/.test(config.operator.tokenHash) || !Array.isArray(config.operator.origins)) throw fail('CONFIG_INVALID');
+  // The persona inbox (authority/src/persona-inbox.js): optional; absent, the console offers no inbox.
+  if (config.operator.personaInboxDir !== undefined && !absolute(config.operator.personaInboxDir)) throw fail('CONFIG_INVALID');
   // A test-only channel (capabilities/channels) is never served by accident: its capability or credential is
   // refused unless the private configuration also says `operator.allowTestChannels: true`. No prepare script of a
   // release writes that; the staging tools and the tests do. (An older release ignores the field.)

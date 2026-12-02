@@ -21,6 +21,53 @@
 
 脚本只读文件、写一个 JSON，不连接任何服务，也不需要令牌。
 
+## 待导入目录（agent 推送，主人一次确认）
+
+不用把文件传给主人再上传：开发者把卡包推到生产机上的**待导入目录**，控制台「人格」页的卡库下面就出现
+「有一个待导入卡包」，写着来源、文件时间，和上传时一样的预览（新建 / 更新 / 无变化、会改哪些字段）。
+主人点「确认导入」才写入，**从不自动导入**；写入走的是和上传完全相同的检查和卡库接口。
+
+- Authority 只读这个目录里固定名字的 `persona-cards.json`：先 `lstat`，必须是普通文件、不是链接、不超过 1 MB，
+  打开时不跟随链接并确认打开的就是 `lstat` 看到的那个文件；JSON 不合法、不是卡包都只显示「无法使用」。
+  它不写、不删、不移动目录里的任何东西（沙箱里也是只读挂载）。
+- 接口（operator 令牌，和卡库接口相同）：`GET /persona/inbox` 返回文件的 sha256、修改时间和原文（控制台用
+  上传导入的同一段代码校验、算预览）；确认时控制台先重读一次，sha256 和预览时不同就不写，提示「卡包被换过」；
+  全部写完后 `POST /persona/inbox/confirm {sha256}`，Authority 再读一次文件，sha256 一致才把它记进 metadata
+  （`personaInbox.imported`）。之后同一个文件不再显示为待导入，只显示「已导入于 …」；推一个新文件又会出现。
+- 没配置时（`authority.json` 里没有 `operator.personaInboxDir`）这个功能完全关闭，页面上不出现。
+
+### 主人一次性准备（生产机，需要 sudo）
+
+目录放在 `/srv/companion-persona-inbox`：Authority 以 `companion` 账号运行，数据根在
+`/home/companion/.local/share/companion-world-v1`（companion 私有，开发者的 SSH 账号进不去）；release 目录随
+每次部署切换；开发者的家目录 companion 不一定进得去。`/srv` 不属于任何一方，两边都能按组权限访问。
+属主是开发者的 SSH 账号（能写），组是 `companion`（只能读），`2750` 让新文件自动归 `companion` 组，其他人进不去。
+
+```sh
+# 以 ssh home-agent 登录的那个账号执行（$USER 就是推送用的开发者账号）：
+sudo install -d -o "$USER" -g companion -m 2750 /srv/companion-persona-inbox
+# 在 authority.json 里打开功能（只加 operator.personaInboxDir，可重复执行）：
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/prepare-persona-inbox.mjs'
+# 重启让 Authority 读到配置、并把目录只读挂进沙箱：
+sudo companion-deploy start
+```
+
+要求部署的是带这个功能的 release（`ops/prepare-persona-inbox.mjs` 存在）。`isolation/launch.py` 只在
+`/srv/companion-persona-inbox` 是真实目录（不是链接）且 companion 读得到时，才把它只读挂到沙箱里的
+`/authority/persona-inbox`；配置里写的就是这个沙箱路径。回退到旧 release 不用改配置：旧版本不认识这个键，忽略它。
+关掉：从 `authority.json` 删掉 `operator.personaInboxDir` 后重启；目录本身可以留着。
+
+### agent 日常推送（Mac）
+
+```sh
+node deploy/persona/build-cards.mjs notes/plans/persona-cards
+scp notes/plans/persona-cards/persona-cards.json home-agent:/srv/companion-persona-inbox/.persona-cards.json.part
+ssh home-agent 'chmod 0640 /srv/companion-persona-inbox/.persona-cards.json.part && mv -f /srv/companion-persona-inbox/.persona-cards.json.part /srv/companion-persona-inbox/persona-cards.json'
+```
+
+先传到临时名再 `mv`，Authority 不会读到写了一半的文件；`chmod 0640` 保证只有属主和 `companion` 组能读。
+推送只是放进目录，不导入；然后告诉主人去控制台「人格」页确认。
+
 ## 卡文件格式
 
 目录里每个 `*.md` 是一张卡；`README.md`、以 `_` 或 `.` 开头的文件不读。

@@ -26,11 +26,18 @@ test('authority.json: unknown top-level keys are ignored at startup with one lin
   assert.deepEqual(defaults, { initialPaused: false });
 });
 
+test('authority.json: operator.personaInboxDir is accepted, also by the strict preflight load', t => {
+  const value = { ...GOOD, operator: { ...GOOD.operator, personaInboxDir: '/authority/persona-inbox' } };
+  assert.deepEqual(load(file(t, value), { strict: true }), value);
+});
+
 test('authority.json: values Authority refuses and missing required keys are still refused', t => {
   for (const bad of [{ schemaVersion: 2 }, { databasePath: 'relative' }, { credentials: {} }, { operator: { ...GOOD.operator, tokenHash: 'x' } }, { operator: { ...GOOD.operator, origins: 'x' } }]) assert.throws(() => validate({ ...GOOD, ...bad }), { code: 'CONFIG_INVALID' }, JSON.stringify(bad));
   for (const key of Object.keys(KEYS).filter(key => KEYS[key].required)) { const c = { ...GOOD }; delete c[key]; assert.throws(() => validate(c), { code: 'CONFIG_INVALID' }, key); }
   assert.throws(() => validate({ ...GOOD, capabilities: [{ id: 'mock', policy: 'conversation.v1' }] }), { code: 'TEST_CHANNEL_CONFIGURED' });
   validate({ ...GOOD, capabilities: [{ id: 'mock', policy: 'conversation.v1' }], operator: { ...GOOD.operator, allowTestChannels: true } });
+  // The persona inbox is optional; when given it is an absolute (sandbox) path.
+  for (const dir of ['relative/inbox', '', 7]) assert.throws(() => validate({ ...GOOD, operator: { ...GOOD.operator, personaInboxDir: dir } }), { code: 'CONFIG_INVALID' }, String(dir));
   const target = file(t, GOOD);
   fs.chmodSync(target, 0o640);
   assert.throws(() => load(target), { code: 'CONFIG_PERMISSIONS' });
