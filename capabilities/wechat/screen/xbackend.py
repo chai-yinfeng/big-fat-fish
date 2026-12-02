@@ -1,0 +1,100 @@
+"""Everything that touches X lives behind XBackend, so tests can replace it.
+
+XdotoolBackend is the production implementation (xdotool + xclip + the
+Xvfb -fbdir frame buffer). It is not exercised by the unit tests and is
+未验证 until phase 1 runs it inside the container. Text for the clipboard
+goes through xclip's stdin, never argv, so it does not show up in ps.
+"""
+
+import os
+import subprocess
+
+import frame as fr
+from health import WindowInfo
+
+
+class XBackend:
+    def capture(self):
+        """Current screen as an (H, W, 3) uint8 array."""
+        raise NotImplementedError
+
+    def windows(self):
+        """Visible WeChat windows as [WindowInfo]."""
+        raise NotImplementedError
+
+    def process_alive(self):
+        raise NotImplementedError
+
+    def click(self, x, y):
+        raise NotImplementedError
+
+    def key(self, combo):
+        """xdotool key names: 'ctrl+v', 'ctrl+a', 'ctrl+f', 'Delete', 'Return', 'Escape', 'End'."""
+        raise NotImplementedError
+
+    def set_clipboard(self, text):
+        raise NotImplementedError
+
+    def scroll(self, x, y, direction, clicks):
+        """Mouse wheel at (x, y); direction 'up' or 'down'."""
+        raise NotImplementedError
+
+
+class XdotoolBackend(XBackend):
+    def __init__(self, display=':99', fb_path='/dev/shm/fb/Xvfb_screen0', proc_name='wechat'):
+        self.env = dict(os.environ, DISPLAY=display)
+        self.fb_path = fb_path
+        self.proc_name = proc_name
+
+    def _run(self, args):
+        try:
+            r = subprocess.run(args, env=self.env, capture_output=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return 1, b''
+        return r.returncode, r.stdout
+
+    def capture(self):
+        return fr.read_xwd(self.fb_path)
+
+    def process_alive(self):
+        rc, _ = self._run(['pgrep', '-x', self.proc_name])
+        return rc == 0
+
+    def windows(self):
+        rc, out = self._run(['xdotool', 'search', '--onlyvisible', '--class', 'wechat|weixin'])
+        ids = out.decode().split() if rc == 0 else []
+        wins = []
+        for wid in sorted(set(ids)):
+            rc, out = self._run(['xdotool', 'getwindowgeometry', '--shell', wid])
+            if rc != 0:
+                continue
+            vals = dict(line.split('=', 1) for line in out.decode().splitlines() if '=' in line)
+            try:
+                wins.append(WindowInfo(int(vals['X']), int(vals['Y']),
+                                       int(vals['WIDTH']), int(vals['HEIGHT'])))
+            except (KeyError, ValueError):
+                continue
+        return wins
+
+    def click(self, x, y):
+        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', '1'])
+
+    def key(self, combo):
+        self._run(['xdotool', 'key', '--clearmodifiers', combo])
+
+    def set_clipboard(self, text):
+        # xclip forks to own the selection; with captured stdout run() would
+        # wait for that child, so its output goes to /dev/null instead.
+        try:
+            r = subprocess.run(['xclip', '-selection', 'clipboard', '-i'], env=self.env,
+                               input=text.encode('utf-8'), stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            raise RuntimeError('xclip failed')
+        if r.returncode != 0:
+            raise RuntimeError('xclip failed')
+
+    def scroll(self, x, y, direction, clicks):
+        button = '4' if direction == 'up' else '5'
+        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)),
+                   'click', '--repeat', str(int(clicks)), button])

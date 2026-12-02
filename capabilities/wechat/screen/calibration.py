@@ -1,0 +1,138 @@
+"""All screen thresholds and coordinates in one place.
+
+EVERY value here is a guess for WeChat Linux 4.1.13.29, maximised in a
+1280x800x24 Xvfb, light theme, default font size. They are
+待第 1 阶段实测标定 (to be calibrated on the real screen in phase 1);
+nothing here has been measured yet. The synthetic tests draw their
+screens from these same numbers, so a passing test proves the logic,
+not the numbers.
+
+Coordinates are full-frame pixels; a box is (x0, y0, x1, y1), half-open.
+Colours are (R, G, B).
+"""
+
+CALIBRATION = {
+    'screen': {'width': 1280, 'height': 800},
+
+    # --- window information (xdotool), shared with notes/wechat-poc/probe.py ---
+    'windows': {
+        'min_side': 100,           # smaller windows (tray, helpers) are ignored
+        'main_min_w': 700,         # the logged-in main window
+        'main_min_h': 450,
+        'login_max_w': 600,        # the login window (QR / confirm on phone)
+        'login_max_h': 750,
+    },
+
+    # --- regions (dHash fingerprints and crops) ---
+    'regions': {
+        'nav': (0, 0, 64, 800),            # left navigation bar
+        'list': (64, 64, 310, 800),        # conversation list
+        'title_text': (330, 8, 900, 48),   # where the title text sits
+        'chat': (311, 57, 1280, 620),      # message area
+        'chat_bottom': (311, 432, 1280, 620),  # bottom third of the chat area
+        'input': (311, 621, 1280, 800),    # input box
+        'input_text': (330, 640, 1260, 770),
+        'banner': (64, 56, 310, 96),       # "network unavailable" banner above the list
+    },
+
+    # --- navigation bar "template" (pixel feature until a real template exists) ---
+    'nav': {
+        'color': (237, 237, 237),
+        'tolerance': 14,           # max |mean - color| per channel
+        'min_match_fraction': 0.80,  # share of nav pixels within tolerance of color
+    },
+
+    # --- conversation list ---
+    'list': {
+        'row_top': 64,
+        'row_height': 64,
+        'avatar': (76, 12, 116, 52),   # within a row: x0, y-offset0, x1, y-offset1
+        'row_click_x': 190,            # where to click to open a row
+    },
+
+    # --- unread badge (red round connected component) ---
+    'badge': {
+        'search': (96, 0, 140, 34),    # within a row, around the avatar's top-right corner
+        'red_min_r': 200, 'red_max_g': 110, 'red_max_b': 110,
+        'min_area': 60, 'max_area': 700,
+        'min_aspect': 0.7, 'max_aspect': 2.6,   # "99+" badges are pills
+        'min_fill': 0.55, 'max_fill': 0.98,     # area / bbox; a disc is ~0.785
+    },
+
+    # --- chat bubbles ---
+    'bubbles': {
+        'background': (245, 245, 245),
+        'bg_tolerance': 6,
+        'white': (255, 255, 255),
+        'green': (149, 236, 105),
+        'color_tolerance': 10,
+        'bubble_min_fraction': 0.45,   # share of a block in bubble colour to call it a bubble
+        'avatar_left': (327, 367),     # x range of the peer's avatar column (excluded)
+        'avatar_right': (1224, 1264),  # x range of our avatar column (excluded)
+        'content_left': 377,           # left bubbles start here
+        'content_right': 1214,         # right bubbles end here
+        'side_slack': 12,              # how close to content_left/right counts as touching
+        'band_gap': 6,                 # rows of background that separate two blocks
+        'min_block_h': 8,
+        'center_tolerance': 60,        # |block centre - chat centre| for a centred line
+        'center_max_w': 520,
+        'gray_max_saturation': 24,     # max(R,G,B) - min(R,G,B) for gray text
+        'gray_min': 110, 'gray_max': 210,
+        'image_min_fill': 0.92,        # non-bubble block: fill >= this is an image
+        'sticker_max_side': 180,       # sticker: no background, roughly square, small
+        'sticker_min_aspect': 0.6, 'sticker_max_aspect': 1.6,
+        'card_min_w': 230, 'card_max_w': 300, 'card_min_h': 80,
+        'card_thumb_min_fraction': 0.06,  # colourful pixels in the right 35% of a card
+        'text_pad': 4,                 # crop padding inside a bubble before OCR
+    },
+
+    # --- send status marker left of our newest bubble ---
+    'marker': {
+        'gap': 6,                      # px between marker zone and bubble
+        'width': 32,
+        'red_min_r': 200, 'red_max_g': 110, 'red_max_b': 110,
+        'error_min_px': 30,            # red pixels -> red exclamation -> failed
+        'spinner_min_px': 20,          # gray pixels -> spinner (still sending)
+    },
+
+    # --- login screens ---
+    'login': {
+        'dark_max': 40,                # "black" QR module
+        'light_min': 220,
+        'qr_min_side': 120,            # bbox of the dark pixels: a large square
+        'qr_max_aspect_skew': 0.25,    # |w/h - 1|
+        'qr_dark_min': 0.30, 'qr_dark_max': 0.70,   # dark share inside that square
+        'qr_min_transitions': 0.04,    # dark/light changes per horizontal pixel pair
+        'confirm_green': (7, 193, 96),  # the green "进入微信" button
+        'confirm_tolerance': 24,
+        'confirm_min_px': 1500,
+    },
+
+    # --- network banner ---
+    'banner': {
+        'color': (253, 236, 236),
+        'tolerance': 8,
+        'min_fraction': 0.35,
+    },
+
+    # --- loop / timings (seconds) ---
+    'timing': {
+        'tick': 1.0,
+        'force_rescan': 30.0,          # re-look for badges even if the list did not change
+        'heartbeat': 300.0,
+        'pace': 0.25,                  # base pause between X actions
+        'pace_jitter': 0.15,
+        'send_observe': 15.0,          # watch for our bubble at most this long
+        'send_clean_hold': 3.0,        # no spinner/exclamation for this long -> sent
+        'send_poll': 0.5,
+        'max_scroll_pages': 3,
+        'scroll_clicks': 5,
+    },
+
+    'dhash': {'size': 8, 'min_bits': 1},
+    'ocr': {'title_min_confidence': 0.80, 'readback_min_similarity': 0.90,
+            'send_match_min_similarity': 0.90},
+    'tail_length': 30,
+    'park_title': '文件传输助手',
+}
+
