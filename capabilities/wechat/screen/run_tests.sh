@@ -7,8 +7,10 @@
 set -eu
 cd "$(dirname "$0")"
 PY=${PYTHON:-python3}
+# Without numpy the tests cannot run at all: say SKIP plainly (not a pass) and
+# exit 0, so `node --run test` on a machine without numpy still runs the rest.
 if ! "$PY" -I -c 'import numpy' 2>/dev/null; then
-  echo "run_tests.sh: $PY has no numpy; see the comment at the top of this script" >&2
-  exit 2
+  echo "SKIP wxscreen tests: $PY has no numpy (0 tests run); see the comment at the top of this script"
+  exit 0
 fi
 exec "$PY" -I -m unittest discover "$@"
