@@ -1,0 +1,117 @@
+#!/usr/bin/env node
+// A fake screen driver for tests (and later staging): the DRIVER-API.md socket interface with no screen behind it.
+// Never part of a release. In-process use (tests):
+//   const driver = await startFakeDriver({ socketPath });
+//   driver.setState('QR_SHOWN')                     what GET /state answers
+//   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in)
+//   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
+//                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
+//                    gets the result chosen anew (nothing is typed again)
+//   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
+//   driver.calls      every POST /send it was asked (a repeated sendId too)
+//   await driver.close()
+// As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
+//   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
+//   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? }.
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export const STATES = ['LOGGED_IN', 'QR_SHOWN', 'CONFIRM_ON_PHONE', 'BANNER', 'POPUP', 'NO_WINDOW', 'UNKNOWN'];
+
+async function body(req) {
+  const chunks = []; for await (const chunk of req) chunks.push(chunk);
+  return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {};
+}
+const answer = (res, status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(value)); };
+
+/** `seq`: the last seq of an earlier life (a restarted driver continues from it). */
+export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.now() }) {
+  let state = 'LOGGED_IN', since = new Date(clock()).toISOString(), result = 'sent';
+  const events = [], sent = [], calls = [], results = new Map(), waiters = new Set();
+  const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
+  const driver = {
+    sent, calls, events,
+    get seq() { return seq; },
+    setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
+    /** One event as the driver would produce it; `seq`, `eventId` and `at` are filled in unless given. */
+    inject(event) {
+      const next = { ...event, seq: event.seq ?? ++seq };
+      seq = Math.max(seq, next.seq);
+      if (next.eventId === undefined) next.eventId = `wechat:${event.account}:${next.seq}`;
+      if (next.at === undefined) next.at = new Date(clock()).toISOString();
+      events.push(next); wake(); return next;
+    },
+    sendResult(value) { result = value; },
+  };
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, 'http://driver');
+      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: 'fake-0' });
+      if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq });
+      if (req.method === 'GET' && url.pathname === '/events') {
+        const after = Number(url.searchParams.get('after') ?? 0), wait = Number(url.searchParams.get('wait') ?? 0);
+        if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > 30) return answer(res, 400, { error: 'INVALID_REQUEST' });
+        const pending = () => events.filter(event => event.seq > after).slice(0, 100);
+        if (!pending().length && wait) await new Promise(resolve => { const timer = setTimeout(done, wait * 1000); function done() { clearTimeout(timer); waiters.delete(done); resolve(); } waiters.add(done); });
+        return answer(res, 200, { events: pending(), lastEventSeq: seq });
+      }
+      if (req.method === 'POST' && url.pathname === '/send') {
+        const request = await body(req);
+        if (typeof request.account !== 'string' || typeof request.text !== 'string' || !request.text || typeof request.sendId !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(request.sendId)) return answer(res, 400, { error: 'INVALID_REQUEST' });
+        calls.push(request);
+        // One attempt per sendId, ever: a repeated id gets the first result and nothing is typed. While that result is
+        // `in_progress`, asking again gets the result as it stands now (chosen anew), still without typing anything.
+        if (results.has(request.sendId)) {
+          const first = results.get(request.sendId);
+          if (first.reason === 'in_progress' && typeof result === 'function') {
+            const now = result(request), value = { sendId: request.sendId, ...(typeof now === 'string' ? { status: now } : now) };
+            results.set(request.sendId, value);
+            const typed = sent.find(item => item.sendId === request.sendId); if (typed) typed.status = value.status;
+            return answer(res, 200, value);
+          }
+          return answer(res, 200, first);
+        }
+        if (state !== 'LOGGED_IN') { const value = { sendId: request.sendId, status: 'failed', reason: 'not_logged_in' }; results.set(request.sendId, value); return answer(res, 200, value); }
+        const chosen = typeof result === 'function' ? result(request) : result;
+        // 'hang': the driver never answers (the bridge's call ends without a result).
+        if (chosen === 'hang') { results.set(request.sendId, { sendId: request.sendId, status: 'unknown' }); sent.push({ ...request, status: 'unknown' }); return; }
+        const value = { sendId: request.sendId, ...(typeof chosen === 'string' ? { status: chosen } : chosen) };
+        results.set(request.sendId, value);
+        if (value.status !== 'failed') sent.push({ account: request.account, text: request.text, sendId: request.sendId, status: value.status });
+        return answer(res, 200, value);
+      }
+      answer(res, 404, { error: 'NOT_FOUND' });
+    } catch { answer(res, 500, { error: 'FAILED' }); }
+  });
+  fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+  fs.rmSync(socketPath, { force: true });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(socketPath, resolve); });
+  fs.chmodSync(socketPath, 0o600);
+  driver.close = async () => { wake(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(socketPath, { force: true }); };
+  return driver;
+}
+
+if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  const args = Object.fromEntries(process.argv.slice(2).reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[index + 1]]], []));
+  process.umask(0o077);
+  (async () => {
+    if (!args.socket || !args.control || !path.isAbsolute(args.socket) || !path.isAbsolute(args.control)) throw new Error('FAKE_DRIVER_ARGS');
+    const driver = await startFakeDriver({ socketPath: args.socket, seq: Number(args.seq ?? 0) });
+    const control = http.createServer(async (req, res) => {
+      try {
+        if (req.method === 'GET' && req.url === '/sent') return answer(res, 200, { ok: true, value: { sent: driver.sent, calls: driver.calls, seq: driver.seq } });
+        const value = await body(req);
+        if (req.method === 'POST' && req.url === '/state') { driver.setState(value.state); return answer(res, 200, { ok: true, value: {} }); }
+        if (req.method === 'POST' && req.url === '/inject') return answer(res, 200, { ok: true, value: { event: driver.inject(value.event) } });
+        if (req.method === 'POST' && req.url === '/send-result' && ['sent', 'failed', 'unknown'].includes(value.status)) { driver.sendResult(value.reason ? { status: value.status, reason: value.reason } : value.status); return answer(res, 200, { ok: true, value: {} }); }
+        answer(res, 404, { ok: false });
+      } catch { answer(res, 400, { ok: false }); }
+    });
+    fs.rmSync(args.control, { force: true });
+    await new Promise(resolve => control.listen(args.control, resolve)); fs.chmodSync(args.control, 0o600);
+    process.stdout.write('fake wechat driver ready\n');
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { control.close(); void driver.close().then(() => process.exit(0)); });
+  })().catch(error => { process.stderr.write('fake wechat driver failed: ' + (error.code || error.message) + '\n'); process.exit(1); });
+}

@@ -1,0 +1,12 @@
+{
+  "authority": { "socketPath": "/home/companion/.local/share/companion-world-v1/ipc/authority/authority.sock", "tokenFile": "/home/companion/.local/share/companion-world-v1/wechat-worker/capability.token" },
+  "conversation": { "socketPath": "/home/companion/.local/share/companion-world-v1/ipc/conversation-wechat/execute.sock", "tokenFile": "/home/companion/.local/share/companion-world-v1/conversation-wechat-config/caller.token" },
+  "controlSocket": "/home/companion/.local/share/companion-world-v1/ipc/wechat-control/control.sock",
+  "driverSocket": "/home/companion/.local/share/companion-world-v1/wechat-runtime/driver.sock",
+  "operatorTokenHash": "0000000000000000000000000000000000000000000000000000000000000000",
+  "settingsFile": "/home/companion/.local/share/companion-world-v1/wechat-data/settings.json",
+  "stateFile": "/home/companion/.local/share/companion-world-v1/wechat-data/dispatch.json",
+  "initiationPollMs": 60000,
+  "sendHoldMs": 900000,
+  "pacing": { "burstQuietMs": 2500 }
+}

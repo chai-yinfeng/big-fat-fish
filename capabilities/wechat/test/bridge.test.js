@@ -1,0 +1,342 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fixture, OWNER } from './fixture.mjs';
+import { sendIdOf, STALE_EVENT_MS, IN_PROGRESS_ASKS } from '../bridge.js';
+import { FACTS, wechatRequestId } from '../source.js';
+import { channel } from '../../channels/index.js';
+
+const OCR_LINE = channel('wechat').turnPolicy.ocr;
+const rid = event => wechatRequestId({ streamId: 'wechat:private:' + event.account, eventId: event.eventId });
+
+test('a text message is observed as OCR read it, answered, and her reply goes out through the driver once and is observed as hers', async t => {
+  const f = await fixture(t);
+  f.executor.reply = () => '七点吧';
+  const at = f.now, event = f.say('Z01', '晚上几点吃饭', { ocrConfidence: 0.93 });
+  await f.exchange();
+  // The person is admitted in the channel's own terms; the owner is bound already and never admitted.
+  assert.deepEqual(f.admitted, [{ uid: 'Z01', actorId: 'wechat:user:Z01', streamId: 'wechat:private:Z01' }]);
+  assert.deepEqual(f.observations[0], { eventId: event.eventId, streamId: 'wechat:private:Z01', actorId: 'wechat:user:Z01', role: 'user', text: '晚上几点吃饭', at, origin: 'screen-ocr', confidence: 0.93 });
+  assert.equal(f.requests.length, 1);
+  const { scope, requestId, input } = f.requests[0];
+  assert.deepEqual(scope, { streamId: 'wechat:private:Z01', memoryEpoch: 0 });
+  assert.equal(requestId, rid(event));
+  assert.equal(input.text, `晚上几点吃饭\n${OCR_LINE}`);
+  assert.equal(input.queryText, '晚上几点吃饭');
+  assert.deepEqual(input.evidence, [{ ref: 'observation-1', eventId: event.eventId, role: 'user' }]);
+  const sendId = sendIdOf(requestId, 0);
+  assert.deepEqual(f.driver.sent, [{ account: 'Z01', text: '七点吧', sendId, status: 'sent' }]);
+  assert.deepEqual(f.observations[1], { eventId: 'wechat:sent:' + sendId, streamId: 'wechat:private:Z01', actorId: 'wechat:model', role: 'assistant', text: '七点吧', at: f.now });
+  assert.deepEqual(f.records().map(r => [r.status, r.receipts]), [['sent', [sendId]]]);
+  assert.deepEqual(f.bridge.state.sends[sendId].status, 'sent');
+  assert.deepEqual(f.delivered.map(d => d.delivery.parts), [[{ kind: 'text', status: 'sent', chars: 3 }]]);
+  // Nothing of the conversation is kept by the bridge: no text in its state file.
+  const stored = fs.readFileSync(path.join(f.dir, 'dispatch.json'), 'utf8');
+  assert.ok(!stored.includes('晚上') && !stored.includes('七点') && !stored.includes('Z01'));
+  // The owner's own message: no admission.
+  f.say(OWNER, '在吗'); await f.exchange();
+  assert.equal(f.admitted.length, 1);
+  assert.equal(f.requests.at(-1).scope.streamId, 'wechat:private:Z00');
+});
+
+test('messages in quick succession are each observed but answered once, in order', async t => {
+  const f = await fixture(t);
+  const events = [f.say('Z01', '在吗'), f.say('Z01', '跟你说个事'), f.say('Z01', '明天几点出发？')];
+  await f.exchange();
+  assert.equal(f.requests.length, 1); assert.equal(f.driver.sent.length, 1);
+  assert.equal(f.requests[0].input.text, `在吗\n跟你说个事\n明天几点出发？\n${OCR_LINE}`);
+  assert.deepEqual(f.requests[0].input.evidence.map(item => item.eventId), events.map(event => event.eventId));
+  assert.equal(f.requests[0].requestId, rid(events[2]));
+  assert.deepEqual(f.records().map(r => r.status), ['sent', 'sent', 'sent']);
+  assert.deepEqual(f.admitted.length, 1);
+});
+
+test('a conversation without a remark code, or an event of another shape, is never read: nothing is admitted, observed or answered', async t => {
+  const f = await fixture(t);
+  for (const account of ['妈妈', 'Z1', 'z01', 'Z001', 'Z01 妈妈', '', 'ZZ1']) f.say(account, '你好');
+  // An eventId that is not wechat:<account>:<seq>, an unknown kind, a text kind without text.
+  f.driver.inject({ account: 'Z02', kind: 'text', text: '你好', eventId: 'wechat:Z03:999' });
+  f.driver.inject({ account: 'Z02', kind: 'video' });
+  f.driver.inject({ account: 'Z02', kind: 'text', text: '   ' });
+  await f.exchange();
+  assert.deepEqual([f.admitted.length, f.observations.length, f.requests.length, f.driver.calls.length], [0, 0, 0, 0]);
+  // They are passed over all the same: the cursor is past them.
+  assert.equal(f.bridge.state.cursor, f.driver.seq);
+  assert.ok(f.logs.every(line => !line.includes('你好')));
+});
+
+test('nothing is read before the owner\'s conversation is configured, and configuring needs a pause and a remark code', async t => {
+  const f = await fixture(t, { configure: false });
+  f.say('Z01', '你好'); await f.exchange();
+  assert.deepEqual([f.observations.length, f.requests.length], [0, 0]);
+  await assert.rejects(f.bridge.configure({ ownerAccount: OWNER }), /NOT_READY/);
+  f.world.paused = true;
+  for (const ownerAccount of ['妈妈', 'Z1', undefined]) await assert.rejects(f.bridge.configure({ ownerAccount }), /NOT_READY/);
+  assert.deepEqual(await f.bridge.configure({ ownerAccount: OWNER }), { connected: true, loggedIn: true, driverState: 'LOGGED_IN', configured: true, paused: true });
+});
+
+test('a low-confidence read is marked as possibly misread in her input; an unknown confidence counts as low', async t => {
+  const f = await fixture(t);
+  f.say('Z01', '明天去公圆', { ocrConfidence: 0.42 }); f.say('Z01', '好吗', { ocrConfidence: undefined });
+  await f.exchange();
+  assert.deepEqual(f.observations.slice(0, 2).map(o => [o.text, o.origin, o.confidence]), [['明天去公圆', 'screen-ocr', 0.42], ['好吗', 'screen-ocr', undefined]]);
+  assert.equal(f.requests[0].input.text, `明天去公圆\n${FACTS.lowConfidence}\n好吗\n${FACTS.lowConfidence}\n${OCR_LINE}`);
+  // The observation itself is what was read: the mark is execution context only.
+  assert.ok(f.observations.every(o => !o.text.includes('可能识别错')));
+});
+
+test('pictures, voice, cards and stickers are not read: each is a fixed line, observed as a placeholder and answered', async t => {
+  const f = await fixture(t);
+  f.send('Z01', 'image'); f.send('Z01', 'voice', { voiceSeconds: 8 }); f.send('Z01', 'voice'); f.send('Z01', 'card'); f.send('Z01', 'sticker');
+  await f.exchange();
+  const lines = ['[对方发了一张图片，未读取]', '[对方发了一条 8 秒语音，未转写]', '[对方发了一条语音，未转写]', FACTS.card, FACTS.sticker];
+  assert.deepEqual(f.observations.slice(0, 5).map(o => [o.text, o.origin, o.confidence]), lines.map(line => [line, 'attachment', undefined]));
+  assert.equal(f.requests[0].input.text, [...lines, OCR_LINE].join('\n'));
+  assert.equal(f.requests[0].input.queryText, '');
+  assert.equal(f.requests[0].input.evidence.length, 5);
+});
+
+test('a gap, a message sent from the phone and a recall are channel facts: never observed, never evidence, told where they stand in the next turn', async t => {
+  const f = await fixture(t);
+  f.send('Z01', 'gap'); f.send('Z01', 'self_sent_elsewhere', { text: '我等会到' }); f.send('Z01', 'recall');
+  await f.exchange();
+  // Facts alone start no turn.
+  assert.deepEqual([f.observations.length, f.requests.length, f.driver.calls.length], [0, 0, 0]);
+  const said = f.say('Z01', '刚才说到哪了');
+  await f.exchange();
+  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests[0].input.text, [FACTS.gap, FACTS.self_sent_elsewhere, FACTS.recall, '刚才说到哪了', OCR_LINE].join('\n'));
+  // What was sent from the phone is nobody's words here: not in her input, not observed.
+  assert.ok(!f.requests[0].input.text.includes('我等会到') && f.observations.every(o => !o.text.includes('我等会到')));
+  assert.deepEqual(f.requests[0].input.evidence.map(item => item.eventId), [said.eventId]);
+  assert.deepEqual(f.observations.filter(o => o.role === 'user').map(o => o.eventId), [said.eventId]);
+  // Taken once: the next turn has none of them.
+  f.say('Z01', '好'); await f.exchange();
+  assert.equal(f.requests[1].input.text, `好\n${OCR_LINE}`);
+  // A fact of another conversation stays with that one.
+  f.send('Z02', 'gap'); f.say('Z01', '嗯'); await f.exchange();
+  assert.equal(f.requests[2].input.text, `嗯\n${OCR_LINE}`);
+});
+
+test('delivery: sent counts as delivered; failed means nothing went out; unknown is never said to be sent and never sent again', async t => {
+  const f = await fixture(t);
+  f.executor.reply = () => '好的';
+  f.driver.sendResult({ status: 'failed', reason: 'mismatch' });
+  const failed = f.say('Z01', '一');
+  await f.exchange();
+  const failedRecord = f.bridge.state.records[rid(failed)];
+  assert.equal(failedRecord.status, 'failed'); assert.equal(failedRecord.receipts, undefined);
+  assert.deepEqual(f.delivered.at(-1).delivery.parts, [{ kind: 'text', status: 'unsent', chars: 2 }]);
+  // Her words that did not go out are observed as hers with the delivery line, not as sent.
+  const undelivered = f.observations.at(-1);
+  assert.equal(undelivered.eventId, 'wechat:undelivered:' + rid(failed)); assert.ok(undelivered.text.startsWith('好的') && undelivered.text.includes('送达情况'), undelivered.text);
+  f.driver.sendResult('unknown');
+  const unknown = f.say('Z02', '二');
+  await f.exchange();
+  assert.equal(f.bridge.state.records[rid(unknown)].status, 'unknown');
+  assert.deepEqual(f.delivered.at(-1).delivery.parts, [{ kind: 'text', status: 'unknown', chars: 2 }]);
+  assert.equal(f.bridge.state.sends[sendIdOf(rid(unknown), 0)].status, 'unknown');
+  assert.ok(!f.observations.some(o => o.eventId === 'wechat:sent:' + sendIdOf(rid(unknown), 0)));
+  // A split reply: the first message goes, the second is unknown, the third is never handed over.
+  let n = 0; f.driver.sendResult(() => ++n === 1 ? 'sent' : 'unknown');
+  f.executor.reply = () => '第一句话写得比较长一些，好让它被切成好几条消息发出去，再多写几个字凑够长度。第二句话也写得比较长一些，好让它被切成好几条，再多写几个字凑够长度。第三句话同样写得比较长一些，好让它单独成为一条，再多写几个字凑够长度。';
+  const split = f.say('Z03', '三');
+  await f.exchange();
+  const record = f.bridge.state.records[rid(split)];
+  assert.equal(record.status, 'partial_unknown'); assert.equal(record.receipts.length, 1);
+  assert.deepEqual(f.delivered.at(-1).delivery.parts.map(part => part.status), ['sent', 'unknown', 'unsent']);
+  assert.equal(f.driver.calls.filter(call => call.account === 'Z03').length, 2);
+  // Every call had its own sendId, and none was ever asked twice.
+  assert.equal(new Set(f.driver.calls.map(call => call.sendId)).size, f.driver.calls.length);
+});
+
+test('a driver that goes away while a message is handed over leaves it unknown', async t => {
+  const f = await fixture(t);
+  f.driver.sendResult('hang');
+  const event = f.say('Z01', '在吗');
+  const turns = await f.poll(); await f.advance(8000);
+  for (let i = 0; i < 50 && !f.driver.calls.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  await f.driver.close();
+  await Promise.all(turns);
+  assert.equal(f.bridge.state.records[rid(event)].status, 'unknown');
+});
+
+test('a restart turns what was being sent into unknown and never sends it again; the cursor keeps old events from being taken twice', async t => {
+  const f = await fixture(t);
+  const event = f.say('Z01', '在吗');
+  const requestId = rid(event), sendId = sendIdOf(requestId, 0);
+  // As a crash would leave it: the record and the send written, the driver's answer never read.
+  f.bridge.state.records[requestId] = { status: 'sending', memoryEpoch: 0, entityId: 'entity:big-fat-fish', worldRevision: 2 };
+  f.bridge.state.sends[sendId] = { status: 'sending', at: f.now, chars: 2 };
+  f.bridge.state.records.other = { status: 'queued' };
+  f.bridge.save();
+  const restarted = f.make();
+  assert.deepEqual([restarted.state.records[requestId].status, restarted.state.sends[sendId].status, restarted.state.records.other.status], ['unknown', 'unknown', 'interrupted']);
+  // The same event read again (the cursor was not saved past it) is a known record: not answered, not sent.
+  await restarted.pollEvents(0); await f.advance(8000); await f.settle();
+  assert.deepEqual([f.requests.length, f.driver.calls.length], [0, 0]);
+  // And a send id with a record is never handed over again, whatever asks.
+  assert.equal(await restarted.sendOne({ account: 'Z01', text: '在吗', sendId }), 'unknown');
+  assert.equal(f.driver.calls.length, 0);
+  // A later bridge starts after the cursor: nothing old is read again.
+  const later = f.make();
+  assert.equal(later.state.cursor, f.driver.seq);
+});
+
+test('the first start reads only what comes after the driver\'s newest event; a driver whose counter went back is read from its newest', async t => {
+  const f = await fixture(t, { configure: false, startSeq: 40 });
+  f.world.paused = true; await f.bridge.configure({ ownerAccount: OWNER }); f.world.paused = false; f.world.revision++;
+  await f.exchange();
+  assert.equal(f.bridge.state.cursor, 40);
+  f.bridge.state.cursor = 90;
+  await f.poll();
+  assert.equal(f.bridge.state.cursor, 40);
+  assert.ok(f.logs.some(line => /seq went back/.test(line)));
+  f.say('Z01', '你好'); await f.exchange();
+  assert.equal(f.requests.length, 1);
+});
+
+test('a message the driver saw long ago (the bridge was down) is not answered', async t => {
+  const f = await fixture(t);
+  f.say('Z01', '早上好', { at: new Date(f.now - STALE_EVENT_MS - 1000).toISOString() });
+  await f.exchange();
+  assert.deepEqual([f.observations.length, f.requests.length], [0, 0]);
+});
+
+test('while the driver is not logged in nothing is sent: the reply waits, and goes once the login is back', async t => {
+  const f = await fixture(t);
+  f.driver.setState('QR_SHOWN'); await f.bridge.refreshState();
+  let waited = 0;
+  f.hooks.sleep = async ms => { if (ms === 5000 && ++waited === 3) f.driver.setState('LOGGED_IN'); };
+  f.say('Z01', '在吗');
+  await f.exchange();
+  assert.equal(waited, 3);
+  assert.equal(f.driver.sent.length, 1);
+  assert.equal(f.records()[0].status, 'sent');
+});
+
+test('a reply held longer than the hold is given up: its messages stay unsent and are never sent later', async t => {
+  const f = await fixture(t, { holdMs: 10000 });
+  f.driver.setState('NO_WINDOW'); await f.bridge.refreshState();
+  const event = f.say('Z01', '在吗');
+  await f.exchange();
+  assert.equal(f.bridge.state.records[rid(event)].status, 'held');
+  assert.deepEqual(f.delivered.at(-1).delivery.parts, [{ kind: 'text', status: 'unsent', chars: 1 }]);
+  f.driver.setState('LOGGED_IN'); await f.bridge.refreshState(); await f.settle();
+  assert.equal(f.driver.calls.length, 0);
+  // A driver that cannot be reached at all holds the same way.
+  await f.driver.close();
+  assert.equal(await f.bridge.waitForLogin(), false);
+});
+
+test('her choice to say nothing sends nothing; markers this channel cannot carry are taken out', async t => {
+  const f = await fixture(t);
+  f.executor.reply = () => '<不说>';
+  f.say('Z01', '嗯'); await f.exchange();
+  assert.deepEqual([f.records()[0].status, f.driver.calls.length], ['declined', 0]);
+  f.executor.reply = () => '晚安[表情:晚安]';
+  f.say('Z01', '睡了'); await f.exchange();
+  assert.deepEqual(f.driver.sent.map(s => s.text), ['晚安']);
+  assert.deepEqual(f.delivered.at(-1).delivery.parts, [{ kind: 'text', status: 'sent', chars: 2 }, { kind: 'sticker', status: 'unsent', reason: 'none', marker: '[表情:晚安]' }]);
+});
+
+test('a paused world or a changed memory epoch stops a turn before anything is sent', async t => {
+  const f = await fixture(t);
+  f.world.paused = true;
+  f.say('Z01', '在吗'); await f.exchange();
+  assert.deepEqual([f.records()[0].status, f.requests.length], ['paused', 0]);
+  f.world.paused = false;
+  let first = true;
+  f.executor.reply = () => { if (first) { first = false; f.setEpoch(1); } return '好'; };
+  f.say('Z01', '还在吗'); await f.exchange();
+  assert.equal(f.records()[1].status, 'paused'); assert.equal(f.driver.calls.length, 0);
+});
+
+test('runs she starts herself: to the owner, to a person Authority named, a notice; never to anyone else, completions dropped', async t => {
+  const f = await fixture(t);
+  const later = f.now + 600000;
+  f.executor.reply = request => request.input.initiated ? '在忙吗' : '好';
+  f.authority.initiations.push({ id: 'a1', kind: 'proactive', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: later });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.driver.sent.map(s => [s.account, s.text]), [['Z00', '在忙吗']]);
+  assert.deepEqual(f.acks, [{ id: 'a1', outcome: 'sent' }]);
+  assert.equal(f.requests[0].input.initiated, true);
+  // Reaching out to a person, with Authority's event block.
+  f.authority.initiations.push({ id: 'a2', kind: 'proactive', event: '[她想起了对方]', light: true, streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: later });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.driver.sent.at(-1).account, 'Z05'); assert.equal(f.requests.at(-1).input.text, '[她想起了对方]');
+  // The "try it on me" kind to anyone but the owner, a malformed target, a completion: dropped, nothing sent.
+  for (const [id, initiation] of [['b1', { kind: 'proactive', streamId: 'wechat:private:Z05' }], ['b2', { kind: 'proactive', streamId: 'qq:1:private:2' }], ['b3', { kind: 'completion', streamId: 'wechat:private:Z00', jobRef: 'job:00000000-0000-0000-0000-000000000000' }]]) {
+    f.authority.initiations.push({ id, memoryEpoch: 0, expiresAt: later, ...initiation });
+    await f.bridge.pollInitiations(); await f.settle();
+  }
+  assert.deepEqual(f.acks.slice(2), [{ id: 'b1', outcome: 'dropped:target' }, { id: 'b2', outcome: 'dropped:target' }, { id: 'b3', outcome: 'dropped:unsupported' }]);
+  // A notice goes to the owner as fixed text: no model, not observed.
+  const before = [f.requests.length, f.observations.length];
+  f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'fuse', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: later });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.match(f.driver.sent.at(-1).text, /^\[系统提醒\]/);
+  assert.deepEqual([f.requests.length, f.observations.length], before);
+  assert.deepEqual(f.acks.at(-1), { id: 'n1', outcome: 'sent' });
+  // Her wake-up runs in her own conversation and sends nothing.
+  const sent = f.driver.calls.length;
+  f.authority.initiations.push({ id: 'w1', kind: 'wake', streamId: 'wechat:self', memoryEpoch: 0, expiresAt: later, briefing: '醒来了' });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.requests.at(-1).input, { text: '醒来了', wake: true });
+  assert.equal(f.driver.calls.length, sent);
+  assert.deepEqual(f.acks.at(-1), { id: 'w1', outcome: 'done' });
+});
+
+test('forgetting turns the record of a forgotten message into a tombstone; the bridge asks for no cleanup jobs while the channel declares none', async t => {
+  const f = await fixture(t);
+  const event = f.say('Z01', '在吗'); await f.exchange();
+  assert.deepEqual(f.bridge.forgetDispatch({ sourceEvents: [{ streamId: 'wechat:private:Z01', eventId: event.eventId }, { streamId: 'wechat:private:Z09', eventId: 'wechat:Z09:1' }] }), { dispatchForgotten: 1 });
+  assert.deepEqual(f.bridge.state.records[rid(event)], { status: 'forgotten' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.dir, 'dispatch.json'), 'utf8')).records[rid(event)], { status: 'forgotten' });
+  assert.equal(channel('wechat').forget, null);
+  assert.deepEqual(await f.bridge.pollForget(), { completed: 0 });
+  // The same event again is a tombstone: nothing is answered.
+  f.bridge.state.cursor = 0; await f.exchange();
+  assert.equal(f.requests.length, 1);
+});
+
+test('a gap of the whole channel (account *) is told once to the next turn of each conversation, as nobody\'s words', async t => {
+  const f = await fixture(t);
+  const gap = f.driver.inject({ account: '*', kind: 'gap' });
+  assert.equal(gap.eventId, `wechat:*:${gap.seq}`);
+  await f.exchange();
+  assert.deepEqual([f.observations.length, f.requests.length, f.admitted.length], [0, 0, 0]);
+  f.say('Z01', '在吗'); await f.exchange();
+  f.say('Z02', '你好'); await f.exchange();
+  f.say('Z01', '还在吗'); await f.exchange();
+  assert.deepEqual(f.requests.map(r => r.input.text), [`${FACTS.gapAll}\n在吗\n${OCR_LINE}`, `${FACTS.gapAll}\n你好\n${OCR_LINE}`, `还在吗\n${OCR_LINE}`]);
+  // A gap long past says nothing to a conversation that starts now.
+  f.driver.inject({ account: '*', kind: 'gap' }); await f.exchange();
+  f.tick(STALE_EVENT_MS + 1000);
+  f.say('Z03', '嗨'); await f.exchange();
+  assert.equal(f.requests.at(-1).input.text, `嗨\n${OCR_LINE}`);
+  // '*' is a gap's only: anything else with it is not read.
+  f.driver.inject({ account: '*', kind: 'text', text: '谁' }); await f.exchange();
+  assert.equal(f.requests.length, 4);
+});
+
+test('a send the driver says is in progress is asked again with the same sendId (never a new one) until it is final, a few times at most', async t => {
+  const f = await fixture(t);
+  let asks = 0;
+  f.driver.sendResult(() => ++asks < 3 ? { status: 'unknown', reason: 'in_progress' } : 'sent');
+  const first = f.say('Z01', '在吗'); await f.exchange();
+  assert.equal(f.bridge.state.records[rid(first)].status, 'sent');
+  assert.equal(f.driver.calls.length, 3); assert.equal(new Set(f.driver.calls.map(call => call.sendId)).size, 1);
+  assert.equal(f.driver.sent.length, 1);
+  // Still in progress after every ask: unknown, and left so.
+  f.driver.sendResult(() => ({ status: 'unknown', reason: 'in_progress' }));
+  const second = f.say('Z02', '你好'); await f.exchange();
+  assert.equal(f.bridge.state.records[rid(second)].status, 'unknown');
+  const calls = f.driver.calls.filter(call => call.account === 'Z02');
+  assert.equal(calls.length, 1 + IN_PROGRESS_ASKS); assert.equal(new Set(calls.map(call => call.sendId)).size, 1);
+  // Any other unknown is not asked again.
+  f.driver.sendResult({ status: 'unknown', reason: 'window_lost' });
+  f.say('Z03', '嗨'); await f.exchange();
+  assert.equal(f.driver.calls.filter(call => call.account === 'Z03').length, 1);
+});
