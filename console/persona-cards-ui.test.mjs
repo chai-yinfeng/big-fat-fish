@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadConsole } from './test-harness.mjs';
-import { operatorRequest, personaDraft, validCards, cardTags, parseCardBundle, cardSyncPlan } from './operator-client.js';
+import { operatorRequest, personaDraft, validCards, cardTags, parseCardBundle, cardSyncPlan, validInbox } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const persona = name => ({ name, userCallName: '你', identity: 'MOCK-身份', traits: [], boundaries: [], speechStyle: 's', relationshipStage: 'new', principles: [], examples: [] });
@@ -259,4 +259,91 @@ test('card bundle: a library changed since the preview writes nothing; an unchan
   assert.ok(h.textOf(dialog()).includes('cardsPanel.syncFull') && confirmButton().props.disabled);
   await choose(h, '{"cards":[]}');
   assert.deepEqual([states[SYNC], states[ERROR], h.calls.length], [null, 'cardsPanel.syncInvalid', 0]);
+});
+
+// The persona inbox (GET /persona/inbox): hook position of what it holds in view.js.
+const INBOX = 58;
+const SHA = 'a'.repeat(64), OTHER = 'b'.repeat(64);
+const pending = (source, sha256 = SHA) => ({ enabled: true, state: 'pending', sha256, mtime: 1_800_000_000_000, source });
+const refresh = async h => { h.press(h.render(), 'refresh'); await settled(); };
+const inboxBlock = h => h.nodes(h.render()).find(node => node.type === 'div' && node.props.className === 'bff-stack' && h.textOf(node).includes('cardsPanel.inboxTitle') && !h.textOf(node).includes('cardsPanel.syncImport'));
+
+test('persona inbox: its routes, what a valid answer is, and nothing shown while the inbox is off or empty', async () => {
+  const seen = [];
+  const fetchImpl = async (url, options) => { seen.push(`${options.method} ${url.slice(url.indexOf('3082') + 4)}`); return { ok: true, status: 200, json: async () => ({ ok: true, value: {} }) }; };
+  await operatorRequest({ location, token: 'operator-test', path: '/persona/inbox', fetchImpl });
+  await operatorRequest({ location, token: 'operator-test', path: '/persona/inbox/confirm', payload: { sha256: SHA }, fetchImpl });
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/persona/inbox/confirm', fetchImpl }), /operator_post_required/);
+  assert.deepEqual(seen, ['GET /persona/inbox', 'POST /persona/inbox/confirm']);
+  for (const ok of [{ enabled: false }, { enabled: true, state: 'none' }, { enabled: true, state: 'invalid', reason: 'symlink' }, pending('{}'), { enabled: true, state: 'imported', sha256: SHA, mtime: 1, importedAt: 2 }]) assert.equal(validInbox(ok), true, JSON.stringify(ok));
+  for (const bad of [null, {}, { enabled: true }, { ...pending('{}'), sha256: 'x' }, { ...pending('{}'), source: undefined }, { enabled: true, state: 'imported', sha256: SHA, mtime: 1 }]) assert.equal(validInbox(bad), false, JSON.stringify(bad));
+  for (const answer of [{ enabled: false }, { enabled: true, state: 'none' }, { refused: { code: 'NOT_FOUND' } }]) {
+    const states = page();
+    const h = await harness(states, call => call.url === '/persona/inbox' ? answer : call.url === '/persona/cards' ? library('card:default') : call.url === '/world' ? worldOf('MOCK-甲', 3) : {});
+    await refresh(h);
+    assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /world', 'GET /persona/cards', 'GET /persona/inbox']);
+    assert.ok(!JSON.stringify(h.render()).includes('cardsPanel.inbox'), JSON.stringify(answer));
+    assert.equal(states[ERROR], '');
+  }
+});
+
+test('persona inbox: a pending bundle shows its source, time and the upload preview; confirming writes exactly as an upload does, then records its sha256', async () => {
+  const source = bundleOf([bundleCard('MOCK-默认卡', 'MOCK-甲改'), bundleCard('MOCK-新卡', 'MOCK-新', { tags: ['MOCK-新'] })]);
+  let inbox = pending(source);
+  const respond = call => call.url === '/persona/inbox' ? inbox : call.url === '/persona/inbox/confirm' ? (inbox = { enabled: true, state: 'imported', sha256: SHA, mtime: 1_800_000_000_000, importedAt: 1_800_000_000_500 }) : call.method === 'POST' && call.url === '/persona/cards' ? { ...library('card:default'), id: 'card:new' } : call.url === '/persona/cards' ? library('card:default') : call.url === '/world' ? worldOf('MOCK-甲改', 4) : {};
+  // The same bundle uploaded: the writes it makes.
+  const upload = await harness(page(), respond);
+  await choose(upload, source);
+  upload.press(upload.nodes(upload.render()).find(node => node.props.role === 'alertdialog'), 'cardsPanel.syncConfirm'); await settled();
+  const uploadWrites = upload.calls.filter(call => call.method === 'POST');
+  assert.equal(uploadWrites.length, 3);
+  // From the inbox.
+  const states = page();
+  const h = await harness(states, respond);
+  await refresh(h);
+  h.calls.length = 0;
+  const block = inboxBlock(h);
+  for (const shown of ['cardsPanel.inboxTitle', 'cardsPanel.inboxSource', 'cardsPanel.inboxTime', 'MOCK-默认卡', 'cardsPanel.syncUpdate', 'errors.fields.name', 'MOCK-新卡', 'cardsPanel.syncCreate', 'cardsPanel.syncCurrent', 'cardsPanel.syncKeeps']) assert.ok(h.textOf(block).includes(shown), shown);
+  assert.equal(h.calls.length, 0, 'nothing is written before the confirmation');
+  h.press(block, 'cardsPanel.syncConfirm'); await settled();
+  assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /persona/cards', 'GET /persona/inbox', 'POST /persona/cards/update', 'POST /persona/cards', 'POST /persona/cards/update', 'GET /world', 'GET /persona/cards', 'POST /persona/inbox/confirm', 'GET /persona/inbox']);
+  assert.deepEqual(plain(h.calls.filter(call => call.method === 'POST' && call.url.startsWith('/persona/cards'))), plain(uploadWrites));
+  assert.deepEqual(plain(h.calls[7].payload), { sha256: SHA });
+  // Imported: no longer offered, only when it was.
+  assert.equal(inboxBlock(h), undefined);
+  assert.ok(JSON.stringify(h.render()).includes('cardsPanel.inboxImported'));
+  assert.equal(states[ERROR], '');
+});
+
+test('persona inbox: a file replaced after the preview, or a library changed, writes nothing; an unusable file is named, not previewed', async () => {
+  const source = bundleOf([bundleCard('MOCK-乙卡', 'MOCK-乙改')]);
+  let inbox = pending(source), cardsAnswer = library('card:default');
+  const states = page();
+  const h = await harness(states, call => call.url === '/persona/inbox' ? inbox : call.url === '/persona/cards' ? cardsAnswer : call.url === '/world' ? worldOf('MOCK-甲', 3) : {});
+  await refresh(h);
+  // Replaced: a different sha256 on the second read.
+  inbox = pending(bundleOf([bundleCard('MOCK-乙卡', 'MOCK-别的')]), OTHER);
+  h.calls.length = 0;
+  h.press(inboxBlock(h), 'cardsPanel.syncConfirm'); await settled();
+  assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /persona/cards', 'GET /persona/inbox', 'GET /persona/inbox']);
+  assert.equal(states[ERROR], 'cardsPanel.inboxChanged');
+  assert.equal(states[INBOX].sha256, OTHER, 'the new file is previewed instead');
+  // The library changed since the preview.
+  cardsAnswer = { ...library('card:default'), cards: library('card:default').cards.map(card => card.id === 'card:b' ? { ...card, updatedAt: 9 } : card) };
+  h.calls.length = 0;
+  h.press(inboxBlock(h), 'cardsPanel.syncConfirm'); await settled();
+  assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /persona/cards', 'GET /persona/inbox']);
+  assert.equal(states[ERROR], 'cardsPanel.syncStale');
+  // Not a bundle (refused by the same check as an upload), or refused by Authority: a warning, no preview, no button.
+  for (const answer of [pending('{"cards":[]}'), { enabled: true, state: 'invalid', reason: 'too_large' }]) {
+    inbox = answer;
+    await refresh(h);
+    assert.equal(inboxBlock(h), undefined);
+    assert.ok(JSON.stringify(h.render()).includes('cardsPanel.inboxInvalid'));
+  }
+  // Unsaved edits in the editor hold the confirmation back, as for an upload.
+  inbox = pending(source); cardsAnswer = library('card:default');
+  await refresh(h);
+  states[DRAFT] = { ...states[DRAFT], name: 'MOCK-未保存' };
+  assert.equal(h.nodes(inboxBlock(h)).find(node => node.type === 'button' && node.children.includes('cardsPanel.syncConfirm')).props.disabled, true);
 });

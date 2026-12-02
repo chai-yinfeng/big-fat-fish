@@ -115,6 +115,7 @@ node deploy/qq/open-login.mjs        # NapCat WebUI 扫码登录（默认 home-a
 3082 独立世界控制台与 operator API
 4173 房间页面（companion-room.service，只读 room 凭据；对外只经主人配置的 tailscale serve，见 room/README.md“部署”）
 room 凭据：令牌 <数据根>/room-config/room.token，哈希 <数据根>/operator/room-credential.json（ops/prepare-room.mjs 生成，不在 authority.json 里）
+人格卡待导入目录：/srv/companion-persona-inbox（开发者账号:companion 2750，Authority 沙箱内只读 /authority/persona-inbox；见 deploy/persona/README.md）
 NapCat WebUI 6099 / OneBot WS 3001（部署后核查第 3 步用 ss 看它们是否在监听）
 ```
 

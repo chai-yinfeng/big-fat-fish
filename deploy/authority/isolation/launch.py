@@ -7,6 +7,8 @@ import platform
 import sys
 
 PREFIX = '/opt/companion'
+# The persona card inbox (deploy/persona/README.md): owned by the developer's SSH account, group companion, 2750.
+PERSONA_INBOX = '/srv/companion-persona-inbox'
 
 
 def node_arch(machine=None):
@@ -30,7 +32,7 @@ def existing(path, directory=True):
     return str(path)
 
 
-def build_command(role, base, release, runtime, ops, arguments=()):
+def build_command(role, base, release, runtime, ops, arguments=(), persona_inbox=PERSONA_INBOX):
     """Build an allowlisted mount tree; no ambient HOME, /run, /etc or host /proc."""
     if role != 'authority':
         raise ValueError('unknown role')
@@ -66,6 +68,11 @@ def build_command(role, base, release, runtime, ops, arguments=()):
     # The room page's credential hash (ops/prepare-room.mjs): its own file, so an older release never sees it.
     if Path(base + '/operator/room-credential.json').is_file():
         args += ['--ro-bind', existing(base + '/operator/room-credential.json', False), '/authority/room-credential.json']
+    # The persona card inbox, read only, once the owner has made it (a real directory this user can read). Authority
+    # reads it only when authority.json names it (operator.personaInboxDir = /authority/persona-inbox).
+    inbox = Path(persona_inbox)
+    if not inbox.is_symlink() and inbox.is_dir() and os.access(inbox, os.R_OK | os.X_OK):
+        args += ['--ro-bind', str(inbox), '/authority/persona-inbox']
     command = [NODE, PREFIX + '/release/authority/src/main.js', '--config', '/authority/config.json']
     for key, value in env.items():
         args += ['--setenv', key, value]
@@ -79,6 +86,7 @@ def main():
     parser.add_argument('--release', default=str(home / 'src/companion/current'))
     parser.add_argument('--runtime', default=str(home / '.local/opt/companion'))
     parser.add_argument('--ops', default=str(home / 'src/companion/current/ops'))
+    parser.add_argument('--persona-inbox', default=PERSONA_INBOX)
     parser.add_argument('role', choices=['authority'])
     parser.add_argument('arguments', nargs=argparse.REMAINDER)
     options = parser.parse_args()
@@ -86,7 +94,7 @@ def main():
     if arguments[:1] == ['--']:
         arguments = arguments[1:]
     try:
-        command = build_command(options.role, options.base, options.release, options.runtime, options.ops, arguments)
+        command = build_command(options.role, options.base, options.release, options.runtime, options.ops, arguments, options.persona_inbox)
         # Do not carry arbitrary inherited host handles into the sandbox.
         os.closerange(3, 1048576)
         os.execve(command[0], command, {'PATH': '/usr/bin:/bin'})
