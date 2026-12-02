@@ -26,7 +26,7 @@ test('operator UI uses its separate credential and real world/persona operations
   const first = await call('GET', '/world');
   assert.equal(first.cors, 'http://127.0.0.1:3081');
   assert.equal(first.body.value.world.paused, true);
-  assert.deepEqual(first.body.value.channels.map(channel => channel.id), ['qq']);
+  assert.deepEqual(first.body.value.channels.map(channel => channel.id), ['qq', 'wechat']);
   assert.equal(first.body.value.channels[0].status, 'not_configured');
   assert.equal((await call('POST', '/world/pause', { paused: false })).body.value.paused, false);
   assert.equal(resumed, 1);
