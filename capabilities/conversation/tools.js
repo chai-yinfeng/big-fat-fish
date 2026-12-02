@@ -29,8 +29,8 @@ const payloadKeys = {
 };
 /** The payload fields a type cannot do without: all of them, except an intent's date. */
 const requiredKeys = type => payloadKeys[type].filter(key => !(type === 'intent.note' && key === 'due'));
-/** The most characters a payload field may have; a fact's value is held to Authority's own limit (policies.js). */
-const fieldChars = (type, key) => type === 'fact.report' && key === 'value' ? 1000 : 1200;
+/** The most characters a payload field may have; where Authority's own limit is lower (policies.js, intents.js) the tool holds to it: a fact's key 128 and value 1000, an intent's text 500. */
+const fieldChars = (type, key) => type === 'fact.report' && key === 'key' ? 128 : type === 'fact.report' && key === 'value' ? 1000 : type === 'intent.note' && key === 'text' ? 500 : 1200;
 /** After a submit the review usually resolves at once: the receipt is read this many times, this far apart. */
 const SETTLE_TRIES = 5, SETTLE_MS = 150;
 /** Authority's rejection reasons (authority/src/policies.js review) as what the model can do about them. */
@@ -73,7 +73,7 @@ export const SCOPE_TOOL_SCHEMA = {
       payload: {
         type: 'object', additionalProperties: false,
         properties: {
-          quote: { type: 'string', description: 'The source: copy the words of the evidence message as closely as you can; each field ≤1200 characters.' },
+          quote: { type: 'string', description: 'The source: copy the words of the evidence message as closely as you can; each field ≤1200 characters (fact.report key ≤128, value ≤1000; intent.note text ≤500).' },
           key: { type: 'string' }, value: { type: 'string' }, summary: { type: 'string' }, text: { type: 'string' }, due: { type: 'string' },
           kind: { type: 'string', enum: ['gratitude', 'support', 'repair', 'boundary', 'outer', 'inner'] },
         },
