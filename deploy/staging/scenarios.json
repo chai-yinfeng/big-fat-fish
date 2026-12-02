@@ -807,6 +807,18 @@
             "absent": "阳台看了很久"
           }
         }
+      ],
+      "finally": [
+        {
+          "wake": {
+            "enabled": false
+          }
+        },
+        {
+          "quietHours": {
+            "window": "default"
+          }
+        }
       ]
     },
     {
