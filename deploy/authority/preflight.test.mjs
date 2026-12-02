@@ -256,6 +256,25 @@ test('the staging-only diary trigger in authority.json is warned about, not refu
   assert.deepEqual([codes(result.failures), result.warnings.filter(row => row.code === 'DIARY_TRIGGER_ENABLED')], [[], [{ label: 'authority.json', code: 'DIARY_TRIGGER_ENABLED', field: 'operator.allowDiaryTrigger' }]]);
 });
 
+test('the persona inbox: prepare-persona-inbox only adds operator.personaInboxDir, privately, once; preflight accepts it and refuses a relative one', async t => {
+  const { preparePersonaInbox, SANDBOX_INBOX } = await import('./prepare-persona-inbox.mjs');
+  const w = world(t), file = path.join(w.base, 'operator/authority.json');
+  const before = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(before.operator.personaInboxDir, undefined);
+  assert.deepEqual(preparePersonaInbox(w.base), { prepared: true, changed: true, authorityRestartRequired: true });
+  const after = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.deepEqual(after, { ...before, operator: { ...before.operator, personaInboxDir: SANDBOX_INBOX } });
+  assert.equal(SANDBOX_INBOX, '/authority/persona-inbox');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.ok(!fs.existsSync(file + '.tmp'));
+  const text = fs.readFileSync(file, 'utf8');
+  assert.deepEqual(preparePersonaInbox(w.base), { prepared: true, changed: false, authorityRestartRequired: false });
+  assert.equal(fs.readFileSync(file, 'utf8'), text);
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), []);
+  w.edit('authority.json', c => { c.operator.personaInboxDir = 'persona-inbox'; });
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), ['authority.json CONFIG_INVALID']);
+});
+
 test('the room credential: prepare-room writes its own two private files and leaves authority.json alone; preflight checks the pair', async t => {
   const { prepareRoom } = await import('./prepare-room.mjs');
   const w = world(t), hashFile = path.join(w.base, 'operator/room-credential.json'), tokenFile = path.join(w.base, 'room-config/room.token');

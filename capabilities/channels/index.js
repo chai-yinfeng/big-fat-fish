@@ -26,13 +26,14 @@
 //
 // Adding a channel = one directory with a manifest, plus one import line here.
 import qq from './qq/manifest.js';
+import wechat from './wechat/manifest.js';
 import mock from './mock/manifest.js';
 
 const frozen = value => { if (value && typeof value === 'object') { Object.values(value).forEach(frozen); Object.freeze(value); } return value; };
 /** Longest channel part of the system message. */
 export const CHANNEL_PROMPT_CHARS = 600;
 /** Every declared channel. */
-export const CHANNELS = frozen([qq, mock]);
+export const CHANNELS = frozen([qq, wechat, mock]);
 /** The declaration of one channel, or null. */
 export const channel = id => CHANNELS.find(item => item.id === id) ?? null;
 /** The channel's part of the system message ('' for an unknown channel or one without any). */

@@ -24,8 +24,9 @@ export class AuthorityClient {
   }
   health() { return this.#request('GET', '/v1/health'); }
   async observe(value) {
-    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
-    if (value.origin !== undefined && value.origin !== 'attachment') throw fail('INVALID_REQUEST');
+    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
+    if (value.origin !== undefined && !['attachment', 'screen-ocr'].includes(value.origin)) throw fail('INVALID_REQUEST');
+    if (value.confidence !== undefined && (value.origin !== 'screen-ocr' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1))) throw fail('INVALID_REQUEST');
     if (![value.eventId, value.streamId, value.actorId].every(v => text(v)) || !['user', 'assistant', 'external'].includes(value.role) || !text(value.text, 16000) || !Number.isSafeInteger(value.at) || value.at < 0) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/observations', value);
   }

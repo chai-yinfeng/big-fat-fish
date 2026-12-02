@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_PERSONA } from './persona.js';
+import { readInbox } from './persona-inbox.js';
 import { SELF_PERSON } from './identity.js';
 import { CHANNELS, channel } from '../../capabilities/channels/index.js';
 
@@ -18,11 +19,12 @@ async function json(req, limit = 98304) {
 }
 
 /** Human control plane. Its socket/token are never mounted to the model worker. */
-export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, contentOperator, contentControl, contentJobs, contentStickers, assetsDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
+export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentControl, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
   if (!path.isAbsolute(socketPath) || !/^[a-f0-9]{64}$/.test(tokenHash) || !Array.isArray(origins)) throw new Error('Invalid operator configuration');
+  if (personaInboxDir !== undefined && (typeof personaInboxDir !== 'string' || !path.isAbsolute(personaInboxDir))) throw new Error('Invalid operator configuration');
   const expected = Buffer.from(tokenHash, 'hex');
-  // Control sockets of channel bridges, by channel id (only the QQ bridge has one).
-  const channelControls = { ...(qqControl ? { qq: qqControl } : {}) };
+  // Control sockets of channel bridges, by channel id (the QQ bridge's and the WeChat bridge's).
+  const channelControls = { ...(qqControl ? { qq: qqControl } : {}), ...(wechatControl ? { wechat: wechatControl } : {}) };
   // Group chat (QQ only). A refusal to enable a group says which condition was not met (`reason`), nothing else.
   const refuse = reason => Object.assign(new Error('Group operation refused'), { statusCode: 409, code: 'CONFLICT', reason });
   const groupId = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -133,6 +135,16 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       }
       // The persona card library: every card with its persona, and which one is current.
       if (req.method === 'GET' && req.url === '/persona/cards') { respond(200, { ok: true, value: authority.listPersonaCards() }); return; }
+      // The persona inbox (persona-inbox.js), only when `operator.personaInboxDir` is configured: the bundle waiting
+      // there (its text, for the console to check and preview like an uploaded one), or that it was imported already.
+      if (req.method === 'GET' && req.url === '/persona/inbox') {
+        if (!personaInboxDir) { respond(200, { ok: true, value: { enabled: false } }); return; }
+        const file = readInbox(personaInboxDir), imported = authority.personaInboxImported();
+        const value = file.state !== 'ready' ? { enabled: true, ...file }
+          : imported?.sha256 === file.sha256 ? { enabled: true, state: 'imported', sha256: file.sha256, mtime: file.mtime, importedAt: imported.importedAt }
+            : { enabled: true, state: 'pending', sha256: file.sha256, mtime: file.mtime, source: file.source };
+        respond(200, { ok: true, value }); return;
+      }
       // Group chat: her groups on QQ with their switches (see groupListing).
       if (req.method === 'GET' && req.url === '/groups') { respond(200, { ok: true, value: await groupListing(req.headers.authorization) }); return; }
       if (req.method === 'GET' && req.url === '/conversations') { respond(200, { ok: true, value: authority.listConversations() }); return; }
@@ -174,6 +186,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         respond(200, { ok: true, value: await modelControl('/providers', undefined, req.headers.authorization) }); return;
       }
       if (req.method === 'GET' && req.url === '/qq' && qqControl) { respond(200, { ok: true, value: await qqControl('/qq', undefined, req.headers.authorization) }); return; }
+      if (req.method === 'GET' && req.url === '/wechat' && wechatControl) { respond(200, { ok: true, value: await wechatControl('/wechat', undefined, req.headers.authorization) }); return; }
       if (req.method === 'GET' && req.url === '/runtime') {
         if (!contentOperator) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
         respond(200, { ok: true, value: await contentOperator('status', {}, { signal: contentAbort.signal }) }); return;
@@ -315,6 +328,16 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         authority.bindActor({ capabilityId: 'qq', externalActorId: `qq:${expectedSelfId}:user:${body.allowedCallerUID}`, personId: 'person:owner' });
         authority.bindStream({ capabilityId: 'qq', streamId: `qq:${expectedSelfId}:private:${body.allowedCallerUID}`, personId: 'person:owner', audience: 'private' });
         value = await qqControl('/qq', { expectedSelfId, allowedCallerUID: body.allowedCallerUID }, req.headers.authorization);
+      } else if (req.url === '/wechat') {
+        // The owner's own WeChat conversation, as on QQ: only while paused; the account is the remark code the owner has
+        // as a friend of her WeChat account (the channel declaration's shape). Bound to the owner here, then the bridge
+        // is told whose conversation is the owner's.
+        object(body, ['ownerAccount']);
+        if (!wechatControl) throw Object.assign(new Error('WeChat unavailable'), { statusCode: 503 });
+        if (!authority.worldStatus().paused || typeof body.ownerAccount !== 'string' || !new RegExp(channel('wechat').account, 'u').test(body.ownerAccount)) throw Object.assign(new Error('WeChat configuration requires pause'), { statusCode: 409 });
+        authority.bindActor({ capabilityId: 'wechat', externalActorId: `wechat:user:${body.ownerAccount}`, personId: 'person:owner' });
+        authority.bindStream({ capabilityId: 'wechat', streamId: `wechat:private:${body.ownerAccount}`, personId: 'person:owner', audience: 'private' });
+        value = await wechatControl('/wechat', { ownerAccount: body.ownerAccount }, req.headers.authorization);
       } else if (req.url === '/persona' || req.url === '/persona/preview') {
         object(body, req.url === '/persona' ? ['entityId', 'expectedRevision', 'patch'] : ['entityId', 'patch']);
         object(body.patch, Object.keys(DEFAULT_PERSONA));
@@ -329,6 +352,13 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         value = authority.activatePersonaCard({ ...object(body, ['entityId', 'id', 'expectedRevision']), reason: 'Explicit world console card switch' });
       } else if (req.url === '/persona/cards/delete') {
         value = authority.deletePersonaCard(object(body, ['entityId', 'id']));
+      } else if (req.url === '/persona/inbox/confirm' && personaInboxDir) {
+        // After the console wrote the previewed bundle: the file is read again and must still be the one previewed
+        // (same sha256), or nothing is recorded and the console shows the new file.
+        object(body, ['sha256']);
+        const file = readInbox(personaInboxDir);
+        if (file.state !== 'ready' || file.sha256 !== body.sha256) throw Object.assign(new Error('Inbox changed'), { statusCode: 409, code: 'CONFLICT', reason: 'inbox_changed' });
+        value = authority.markPersonaInboxImported({ sha256: body.sha256 });
       } else { respond(404, { ok: false, error: { code: 'NOT_FOUND', message: 'Unknown console operation' } }); return; }
       respond(200, { ok: true, value });
     } catch (error) {

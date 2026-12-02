@@ -1,0 +1,61 @@
+import { createHash } from 'node:crypto';
+import { channel } from '../channels/index.js';
+
+/** A remark code: the account of a WeChat conversation (channel declaration `account`). */
+export const ACCOUNT = new RegExp(channel('wechat').account, 'u');
+export const actorOf = account => `wechat:user:${account}`, streamOf = account => `wechat:private:${account}`;
+/** Below this OCR confidence a message is marked "may be misread" in her input. */
+export const LOW_CONFIDENCE = 0.8;
+/** Longest message text taken from the driver. */
+export const MAX_TEXT_CHARS = 4000;
+const KINDS = ['text', 'image', 'voice', 'card', 'sticker', 'recall', 'self_sent_elsewhere', 'gap'];
+/** Kinds that are messages of the person (observed, answered); the rest are channel facts only. */
+const MESSAGES = ['text', 'image', 'voice', 'card', 'sticker'];
+
+/** Fixed lines (channel facts): what she is told in place of what was not read. Never anybody's words. */
+export const FACTS = Object.freeze({
+  image: '[对方发了一张图片，未读取]',
+  voice: seconds => Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? `[对方发了一条 ${seconds} 秒语音，未转写]` : '[对方发了一条语音，未转写]',
+  card: '[对方发了一张卡片（链接、名片或小程序），未读取]',
+  sticker: '[对方发了一个表情，未读取]',
+  recall: '[渠道事实：对方撤回了一条消息。]',
+  self_sent_elsewhere: '[渠道事实：有人在手机上用你的微信号发了一条消息。那不是你说的，也不是对方说的。]',
+  gap: '[渠道事实：屏幕识别可能漏读了对方的一些消息。]',
+  // A gap of the whole channel (account '*': the driver restarted with events it had not handed over): whose is unknown.
+  gapAll: '[渠道事实：屏幕识别可能漏读了一些消息，不知道是谁的。]',
+  lowConfidence: '[渠道事实：上面这条是屏幕识别读出的，把握不大，可能识别错。]',
+});
+
+const digest = value => createHash('sha256').update(value).digest('hex');
+/** Stable dedupe key of one message (an opaque hash: the record keeps no account or text). */
+export function wechatRequestId({ streamId, eventId }) {
+  if (typeof streamId !== 'string' || typeof eventId !== 'string') throw Object.assign(new Error('WECHAT_INPUT_UNTRUSTED'), { code: 'WECHAT_INPUT_UNTRUSTED' });
+  return `wechat-message-${digest(`${streamId}\0${eventId}`)}`;
+}
+
+/** One driver event (DRIVER-API.md `GET /events`) as the bridge takes it, or null when it is not one it takes:
+ *   { seq, account, kind, at, message: { observation, line, queryText, chars } }   a message of the person
+ *   { seq, account, kind, at, fact: line }                                          a channel fact only
+ *   { seq, account: '*', kind: 'gap', at, fact: line, channelWide: true }           a gap of the whole channel
+ * `observation` is what Authority keeps: a text as OCR read it (origin screen-ocr, with its confidence), anything else
+ * as its fixed line (origin attachment, like a platform placeholder). `line` is what her input says for it. */
+export function eventFromDriver(event, { now = Date.now() } = {}) {
+  if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
+  const { seq, account, kind } = event;
+  if (!Number.isSafeInteger(seq) || seq < 1 || typeof account !== 'string' || !(ACCOUNT.test(account) || account === '*' && kind === 'gap') || !KINDS.includes(kind) || event.eventId !== `wechat:${account}:${seq}`) return null;
+  const parsed = typeof event.at === 'string' ? Date.parse(event.at) : NaN, at = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : now;
+  const head = { seq, account, kind, at };
+  if (account === '*') return { ...head, fact: FACTS.gapAll, channelWide: true };
+  if (!MESSAGES.includes(kind)) return { ...head, fact: FACTS[kind] };
+  const base = { eventId: event.eventId, streamId: streamOf(account), actorId: actorOf(account), role: 'user', at };
+  if (kind === 'text') {
+    const text = typeof event.text === 'string' ? event.text.replace(/\r\n?/g, '\n').trim() : '';
+    if (!text || text.length > MAX_TEXT_CHARS) return null;
+    const confidence = typeof event.ocrConfidence === 'number' && event.ocrConfidence >= 0 && event.ocrConfidence <= 1 ? event.ocrConfidence : null;
+    // Unknown confidence counts as low: she is told it may be misread.
+    const low = confidence === null || confidence < LOW_CONFIDENCE;
+    return { ...head, message: { observation: { ...base, text, origin: 'screen-ocr', ...(confidence === null ? {} : { confidence }) }, line: low ? `${text}\n${FACTS.lowConfidence}` : text, queryText: text, chars: [...text].length, low } };
+  }
+  const line = kind === 'voice' ? FACTS.voice(event.voiceSeconds) : FACTS[kind];
+  return { ...head, message: { observation: { ...base, text: line, origin: 'attachment' }, line, queryText: '', chars: 0, low: false } };
+}

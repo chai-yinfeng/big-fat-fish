@@ -1,0 +1,64 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import http from 'node:http';
+import net from 'node:net';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { AuthorityClient } from '../../authority/src/client.js';
+import { ConversationPort } from '../conversation/index.js';
+import { createConversationClient } from '../conversation/client.js';
+import { WeChatBridge, STATE_POLL_MS } from './bridge.js';
+import { DriverClient } from './driver-client.js';
+import { pacingFrom } from '../qq/pacing.js';
+import { load, defaults } from './config.js';
+
+// The WeChat bridge: node capabilities/wechat/main.mjs --config <operator/wechat-bridge.json>. It holds the `wechat`
+// capability credential (config `authority`) and a conversation executor's caller credential (config `conversation`),
+// reads and sends through the screen driver's socket (config `driverSocket`), and answers the operator on its own
+// control socket (config `controlSocket`; bearer = the console token, checked against `operatorTokenHash`).
+process.umask(0o077);
+async function main() {
+  if (process.argv.length !== 4 || process.argv[2] !== '--config') throw new Error('WECHAT_CONFIG');
+  const cfg = load(path.resolve(process.argv[3]));
+  const authority = new AuthorityClient(cfg.authority), port = new ConversationPort(authority);
+  const driver = new DriverClient({ socketPath: cfg.driverSocket });
+  const executor = createConversationClient(cfg.conversation);
+  const bridge = new WeChatBridge({ authority, port, driver, executor, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingFrom(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs });
+  const expected = Buffer.from(cfg.operatorTokenHash, 'hex');
+  const server = http.createServer(async (req, res) => {
+    const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); };
+    try {
+      const match = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(req.headers.authorization || '');
+      if (!match || !timingSafeEqual(createHash('sha256').update(match[1]).digest(), expected)) { send(401, { ok: false }); return; }
+      if (req.method === 'GET' && req.url === '/wechat') { send(200, { ok: true, value: await bridge.status() }); return; }
+      if (req.method === 'GET' && req.url === '/wechat/people') { send(200, { ok: true, value: bridge.peopleStatus() }); return; }
+      if (req.method !== 'POST' || req.url !== '/wechat') { send(404, { ok: false }); return; }
+      let raw = '';
+      for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > 4096) throw new Error('WECHAT_BODY'); }
+      const body = JSON.parse(raw);
+      if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(key => key !== 'ownerAccount')) throw new Error('WECHAT_BODY');
+      send(200, { ok: true, value: await bridge.configure(body) });
+    } catch { send(409, { ok: false, error: { code: 'CONFLICT', message: 'Pause the world and give the owner\'s remark code (Z00..Z99) before configuring' } }); }
+  });
+  server.requestTimeout = 10000;
+  fs.mkdirSync(path.dirname(cfg.controlSocket), { recursive: true, mode: 0o700 });
+  if (fs.existsSync(cfg.controlSocket)) {
+    if (!fs.lstatSync(cfg.controlSocket).isSocket() || fs.realpathSync(cfg.controlSocket) !== cfg.controlSocket) throw new Error('WECHAT_SOCKET');
+    await new Promise((resolve, reject) => { const socket = net.connect(cfg.controlSocket); socket.once('connect', () => { socket.destroy(); reject(new Error('WECHAT_ALREADY_RUNNING')); }); socket.once('error', error => { if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) { reject(error); return; } fs.unlinkSync(cfg.controlSocket); resolve(); }); });
+  }
+  await new Promise(resolve => server.listen(cfg.controlSocket, resolve)); fs.chmodSync(cfg.controlSocket, 0o600);
+  let stopping = false;
+  // The driver's events: one long poll after another; a failed round (driver down) waits a few seconds.
+  const events = (async () => {
+    while (!stopping) {
+      try { await bridge.pollEvents(); } catch { await new Promise(resolve => setTimeout(resolve, 3000)); }
+    }
+  })();
+  void bridge.refreshState();
+  const stateTimer = setInterval(() => { void bridge.refreshState(); }, STATE_POLL_MS); stateTimer.unref();
+  void bridge.pollForget();
+  const initiationTimer = setInterval(() => { void bridge.pollForget(); void bridge.pollInitiations(); }, cfg.initiationPollMs ?? defaults.initiationPollMs); initiationTimer.unref();
+  const stop = () => { if (stopping) return; stopping = true; clearInterval(stateTimer); clearInterval(initiationTimer); server.closeIdleConnections(); server.close(); void events.finally(() => process.exit(0)); };
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop);
+  process.stdout.write('WeChat private transport ready (owner and remark-coded friends); waiting for the driver and the owner\'s configuration.\n');
+}
+main().catch(() => { process.stderr.write('WeChat transport failed; inspect private configuration.\n'); process.exitCode = 1; });

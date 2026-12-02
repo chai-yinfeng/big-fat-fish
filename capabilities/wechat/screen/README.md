@@ -1,0 +1,112 @@
+# wxscreen：微信屏幕驱动（骨架）
+
+wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
+
+当前状态：**骨架**。各模块的逻辑都用合成画面、假 OCR、假 X 测过；没有在真实微信上运行过。`calibration.py` 里的阈值和坐标都还没实测。OCR 引擎留到第 1 阶段接入，现在运行会使用 `UnavailableOcr`：只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`。
+
+## 结构
+
+| 文件 | 作用 |
+|---|---|
+| `calibration.py` | 全部阈值、坐标、颜色和时序，**待第 1 阶段实测标定** |
+| `config.py` | 运行配置（路径、socket、密钥位置），可用 JSON 覆盖，`VERSION` |
+| `frame.py` | 把 XWD 帧缓冲转成 numpy；裁剪、dHash 区域指纹、连通域；只能写进 tmpfs 的缩略图 |
+| `health.py` | 状态分类（窗口信息加像素特征，不做 OCR）；`HealthTracker` 持久化 since |
+| `badges.py` | 会话列表里的红色圆形未读角标；角标数字走 OCR |
+| `bubbles.py` | 聊天区分块：左白（对方）、右绿（本号）、居中灰（系统行或时间）；图片、表情、卡片、语音；发送标记（转圈或红色感叹号） |
+| `attribution.py` | 标题必须整串匹配 `^Z\d{2}`，后面可以跟空格和称呼，否则判为 unattributed |
+| `dedup.py` | 尾巴对齐、翻页缝合、gap；HMAC（密钥文件必须是 0600）；`OwnSends` 识别本桥发出的气泡 |
+| `nav.py` | 打开列表行、按备注码搜索、切回停车会话、读输入框 |
+| `sender.py` | 发送状态机和 `SendLedger`（sendId 幂等） |
+| `events.py` | 事件缓冲；seq 单调递增并持久化 |
+| `server.py` | Unix socket 上的 HTTP/1.1 + JSON |
+| `loop.py` | 单线程主循环 `Driver`，以及 `main()` |
+| `xbackend.py` | `XBackend` 接口，生产实现是 `XdotoolBackend`（尚未验证） |
+| `ocr.py` | `OcrEngine` 接口；第 1 阶段前只有 `UnavailableOcr` |
+| `log.py` | 日志字段白名单 |
+| `store.py` | 原子写 JSON（0600 + fsync） |
+| `main.py` | 入口，适配 `python3 -I` |
+| `tests/` | unittest；`tests/synth.py` 用 numpy 画假微信，并提供假 OCR 和假时钟 |
+
+## 接口（与桥共用，Unix socket 上的 HTTP/1.1 + JSON）
+
+- `GET /state` → `{state, since, lastEventSeq}`。`state` 取 `LOGGED_IN | QR_SHOWN | CONFIRM_ON_PHONE | BANNER | POPUP | NO_WINDOW | UNKNOWN`；`since` 是 ISO UTC 时间。
+- `GET /events?after=<seq>&wait=<秒, ≤30>` → `{events:[{seq, eventId:'wechat:<account>:<seq>', account, kind, text?, voiceSeconds?, ocrConfidence?, at}], lastEventSeq}`。这是长轮询；`kind` 取 `text | image | voice | card | sticker | recall | self_sent_elsewhere | gap`。
+- `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`。
+- `GET /health` → `{ok:true, version}`。
+
+接口约定之外的几处行为（桥要知道）：
+- **seq** 写进 `state_dir/seq.json`，重启后接着增长。事件正文只放在内存里，不落盘。桥用 `after` 确认过的最大 seq 也一起持久化。重启时如果上次还有没确认的事件，会先补发一条 `kind:'gap'`，`account` 为 `'*'`（eventId 是 `wechat:*:<seq>`），表示这些事件可能已经丢失。
+- **gap**（按账号）：对不齐、无法确认中间有没有漏消息时发出。对不齐时，如果知道角标数，会在 gap 之后按角标数补报最后几条；不知道就只报 gap。
+- **self_sent_elsewhere**：右侧出现了本桥没发过的气泡，说明有人在手机上用小号发了话。这类事件**不带正文**，只报类型。
+- 非文字消息（`image`、`sticker`、`card`）只报类型。`voice` 带 `voiceSeconds`，不转写。
+- `text` 是机器 OCR 的结果，属于派生内容，要附带 `ocrConfidence`；桥必须把它标注为屏幕识别，不能当成原话。
+- `/send` 的 `reason` 取值：`not_logged_in`、`ocr_unavailable`、`attribution`、`input_not_empty`、`readback_mismatch`、`exclamation`、`rejected`、`timeout`、`state_lost`、`interrupted_before_enter`、`in_progress`（等待超过 90 s 时返回 unknown，之后再用同一个 sendId 调用，会得到最终结果）、`error_<类型>`。
+- 参数校验：`account` 必须匹配 `^Z\d{2}$`；`text` 去掉首尾空白后不能为空，长度 ≤ 2000；`sendId` 必须匹配 `^[A-Za-z0-9:_.-]{1,128}$`。不合格返回 400。
+
+## 发送语义
+
+1. 同一个 sendId 只尝试一次。`sends.json` 只记录 status、reason、时间、长度和 HMAC，不存正文。
+2. 前置检查：状态必须是 `LOGGED_IN`；按备注码搜索并打开会话后，标题必须正好归属到这个账号；输入框必须为空，不为空就清空一次再确认。
+3. 剪贴板粘贴，然后 OCR 回读输入框，相似度低于 0.9 就清空，判 `failed`。
+4. 落盘 `unknown`（fsync）之后再按 Enter。
+5. 最多观察 15 s。出现红色感叹号或"拒收"系统行，判 `failed`；新的右侧气泡文字相似度 ≥ 0.9 且连续 3 s 没有标记，判 `sent`；其余情况一律判 `unknown`。
+6. 重启时，还处于 `attempting` 的记录（没按过 Enter）改成 `failed/interrupted_before_enter`；`unknown` 保持不变。永不重发。
+
+## calibration 中待实测的值（第 1 阶段）
+
+`calibration.py` 里的每一项都是猜测值，下面列的是最关键的：
+- `regions.*`：导航栏、会话列表、标题文字、聊天区、输入框、网络横幅的坐标（1280x800，窗口最大化）。
+- `nav.color` 和 `nav.tolerance`：左侧导航栏的颜色特征。现在用来代替"导航栏模板"，以后可能换成真正的模板。
+- `list.row_top`、`list.row_height`、`list.avatar`、`list.row_click_x`：会话列表的行高和行内各元素位置。
+- `badge.*`：红色阈值、面积、宽高比、填充率、搜索框位置（头像右上角）。
+- `bubbles.background`、`white`、`green` 和各容差：聊天背景色和左右气泡的颜色。
+- `bubbles.avatar_left`、`avatar_right`、`content_left`、`content_right`、`side_slack`：两侧头像列和气泡起止位置。
+- `bubbles.band_gap`、`min_block_h`、`center_*`、`gray_*`：气泡分块和居中灰字的参数。
+- `bubbles.image_min_fill`、`sticker_*`、`card_*`：图片、表情、卡片的形状特征。
+- `marker.*`：转圈和红色感叹号的位置与像素阈值。要在断网时实拍。
+- `login.*`：二维码方阵特征、"进入微信"按钮的绿色和面积。
+- `banner.*`：网络不可用横幅的颜色和占比。
+- `windows.*`：主窗口和登录窗的尺寸阈值（与 notes 里的 probe.py 相同）。
+- `timing.*`：节奏、观察时长、翻页参数（`scroll_clicks` 表示滚轮一次翻过多少）。
+- `ocr.*`：标题置信度下限、回读相似度、送达匹配相似度。
+
+## 第 1 阶段要在真机上确认的行为
+
+- 未读角标是否只统计对方的消息（不含本号消息、撤回和系统行）。`dedup.align` 是按这个假设写的。
+- 停车在「文件传输助手」时，其它会话来消息是否一定出角标。
+- 在会话里按 Ctrl+F 搜索备注码、按 Enter，是否打开第一个联系人结果。
+- 剪贴板粘贴（xclip + Ctrl+V）中文是否可用；输入框的 OCR 回读是否可靠。
+- 时间分隔线的文字格式（`bubbles._TIME`）和撤回提示的文字。
+- 同一气泡两次 OCR 的结果是否稳定。结果不稳定时，HMAC 对不上，会被报成 gap。
+- 鼠标滚轮每次翻多少；翻页缝合在重复句很多时可能有歧义（目前取最长重叠，并用角标数核对）。
+- `XdotoolBackend` 整体，包括窗口探测、点击坐标和 xclip。
+
+## 隐私
+
+- 日志只有一行 JSON，字段限于白名单：时间、状态、类型、长度、HMAC、耗时、置信度，外加固定的事件名、reason/status 代码、计数和 seq。其它字段，以及看起来不像标识符的字符串，都会被丢弃。
+- 落盘的只有 `state_dir` 下的计数器、状态、尾巴（HMAC）、发送记录（长度 + HMAC）和心跳，文件权限都是 0600。
+- 截图只在状态变为 `QR_SHOWN` 或 `CONFIRM_ON_PHONE` 时保存一张降分辨率的 PNG，而且只写进 `shot_dir`：写之前读 `/proc/mounts`，确认 `shot_dir` 在 tmpfs 上，否则拒绝写入。超过 `shot_ttl`（24 h）的截图在心跳时删除。
+- HMAC 密钥文件必须是 0600，长度 ≥ 16 字节；不满足就拒绝启动。
+- 仓库里没有截图，也没有真实的聊天文字；测试画面全部由 numpy 生成。
+
+## 运行测试
+
+```sh
+cd capabilities/wechat/screen
+python3 -I -m unittest discover          # 需要 Python ≥ 3.12 + numpy
+# 或者
+PYTHON=/path/to/venv/bin/python ./run_tests.sh
+```
+
+venv 建在仓库外面，比如 `python3 -m venv /tmp/wxscreen-venv && /tmp/wxscreen-venv/bin/pip install -r requirements.txt`。
+
+## 在容器里运行（第 1 阶段，尚未做过）
+
+1. 镜像加装 numpy：`pip install -r requirements.txt`，在 home-agent 上走 tuna 镜像；也可以用 Ubuntu 24.04 的 `python3-numpy`，但版本不同，需要另外验证。把本目录复制到 `/opt/wxscreen/`。
+2. 准备 HMAC 密钥文件，放在主机 0600 的位置，挂成 `/run/secrets/wxscreen.hmac`，属主是容器里的 `wx` 用户。
+3. 卷：`state_dir`（默认 `/state/wxscreen`）放在持久卷上；`/run/wxscreen` 必须是 tmpfs（socket 和截图都在这里）。
+4. 以 `wx` 身份运行（需要能访问 `DISPLAY=:99` 和 `/dev/shm/fb/Xvfb_screen0`）：
+   `python3 -I /opt/wxscreen/main.py --config /etc/wxscreen.json`
+   config 里的键见 `config.DEFAULTS`，未知的键直接报错。
+5. 桥通过 socket 访问驱动。socket 的权限由 `socket_mode` 控制，默认 0600。如果桥在容器外运行，socket 目录要挂出来，并核对 rootless 下的 uid 映射。

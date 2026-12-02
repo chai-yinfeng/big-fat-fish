@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { CHANNELS, CHANNEL_PROMPT_CHARS, channel, channelPrompt } from './index.js';
 
 test('the registry lists every declared channel once, as frozen dependency-free data of one closed shape', () => {
-  assert.deepEqual(CHANNELS.map(item => item.id), ['qq', 'mock']);
+  assert.deepEqual(CHANNELS.map(item => item.id), ['qq', 'wechat', 'mock']);
   const directories = fs.readdirSync(fileURLToPath(new URL('./', import.meta.url)), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
   assert.deepEqual(directories, CHANNELS.map(item => item.id).sort());
   for (const id of directories) assert.doesNotMatch(fs.readFileSync(fileURLToPath(new URL(`./${id}/manifest.js`, import.meta.url)), 'utf8'), /^\s*import\s|require\(/m, `${id}: a declaration imports nothing`);
@@ -31,9 +31,9 @@ test('the registry lists every declared channel once, as frozen dependency-free 
 
 test('lookups: a declared channel by id, null and an empty prompt for anything else; only the mock channel is test-only', () => {
   assert.equal(channel('qq').title, 'QQ');
-  assert.deepEqual([channel('wechat'), channel(undefined), channelPrompt('wechat'), channelPrompt(undefined), channelPrompt(null)], [null, null, '', '', '']);
+  assert.deepEqual([channel('line'), channel(undefined), channelPrompt('line'), channelPrompt(undefined), channelPrompt(null)], [null, null, '', '', '']);
   assert.equal(channelPrompt('qq'), channel('qq').prompt);
   assert.deepEqual(CHANNELS.filter(item => item.testOnly).map(item => item.id), ['mock']);
-  assert.deepEqual([channel('qq').receipts, channel('mock').receipts], ['reliable', 'unreliable']);
+  assert.deepEqual([channel('qq').receipts, channel('wechat').receipts, channel('mock').receipts], ['reliable', 'unreliable', 'unreliable']);
   assert.ok(new RegExp(channel('qq').account, 'u').test('999900000011') && !new RegExp(channel('qq').account, 'u').test('0123'));
 });

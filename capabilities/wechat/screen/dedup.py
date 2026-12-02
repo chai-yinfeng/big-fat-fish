@@ -1,0 +1,171 @@
+"""Cross-scroll de-duplication (plan §2.2 step 7).
+
+WeChat shows no message ids. Each account keeps a "tail": its last 30
+entries (side, kind, HMAC(normalised text)). The visible messages are
+aligned against the tail by the longest "tail suffix == visible prefix";
+everything after the overlap is new.
+
+- Repeated identical messages ("好", "好") are ambiguous; when the unread
+  badge count is known, the overlap that yields exactly that many new
+  left-side (peer) messages wins.
+- When the visible screen does not reach back to the tail (or yields fewer
+  new items than the badge says), the caller scrolls up and stitches the
+  pages by their overlap; when that is impossible the result is a gap:
+  report it, never guess.
+- Right-side entries that this driver did not send are reported as
+  self_sent_elsewhere (someone used the account from the phone).
+
+Only HMACs are stored. The key comes from a 0600 file.
+"""
+
+import hashlib
+import hmac
+import os
+import stat
+import threading
+import time
+import unicodedata
+from dataclasses import dataclass
+
+import store
+
+MIN_KEY_BYTES = 16
+
+
+def load_hmac_key(path):
+    st = os.stat(path)
+    if not stat.S_ISREG(st.st_mode):
+        raise ValueError('HMAC key is not a regular file')
+    if st.st_mode & 0o077:
+        raise PermissionError('HMAC key file must be mode 0600 (no group/other access)')
+    with open(path, 'rb') as f:
+        key = f.read().strip()
+    if len(key) < MIN_KEY_BYTES:
+        raise ValueError('HMAC key too short (need >= %d bytes)' % MIN_KEY_BYTES)
+    return key
+
+
+def normalize(text):
+    text = unicodedata.normalize('NFKC', text or '')
+    return ''.join(text.split())
+
+
+class Hasher:
+    def __init__(self, key):
+        self._key = key
+
+    def digest(self, text):
+        return hmac.new(self._key, normalize(text).encode('utf-8'), hashlib.sha256).hexdigest()[:32]
+
+    def entry(self, item):
+        """(side, kind, hmac) for a bubbles.Item."""
+        if item.kind == 'voice':
+            payload = 'voice:%s' % item.voice_seconds
+        elif item.kind in ('text', 'recall', 'system'):
+            payload = item.text
+        else:
+            payload = ''
+        return (item.side, item.kind, self.digest(payload))
+
+
+@dataclass(frozen=True)
+class Alignment:
+    start: int          # index into visible where new items begin
+    gap: bool = False
+    need_more: bool = False
+    baseline: bool = False
+
+
+def align(tail, visible, badge=None, can_scroll=False):
+    """badge: the unread count, which counts the peer's (left) messages
+    only; our own right-side bubbles and centred lines never raise it."""
+    tail = [tuple(e) for e in tail]
+    visible = [tuple(e) for e in visible]
+    n, m = len(tail), len(visible)
+    lefts = [i for i, e in enumerate(visible) if e[0] == 'left']
+
+    def new_lefts(k):
+        return sum(1 for i in lefts if i >= k)
+
+    def from_badge():
+        return lefts[-badge] if 0 < badge <= len(lefts) else (m if badge == 0 else 0)
+
+    if n == 0:
+        if badge is None:
+            return Alignment(m, baseline=True)          # nothing to compare with
+        if badge <= len(lefts):
+            return Alignment(from_badge())
+        if can_scroll:
+            return Alignment(0, need_more=True)
+        return Alignment(0, gap=True)
+    cands = [k for k in range(min(n, m), 0, -1) if tail[n - k:] == visible[:k]]
+    if badge is not None:
+        for k in cands:
+            if new_lefts(k) == badge:
+                return Alignment(k)
+    if cands and (badge is None or new_lefts(cands[0]) >= badge):
+        return Alignment(cands[0])
+    if can_scroll:
+        return Alignment(cands[0] if cands else 0, need_more=True)
+    if badge is not None:
+        return Alignment(from_badge(), gap=True)
+    return Alignment(m, gap=True)
+
+
+def stitch(upper, lower, key=lambda x: x):
+    """Merge an upper (older) page onto a lower page by their longest
+    overlap (upper suffix == lower prefix). Returns (merged, overlap);
+    overlap 0 means the pages could not be joined."""
+    ku, kl = [key(x) for x in upper], [key(x) for x in lower]
+    for k in range(min(len(ku), len(kl)), 0, -1):
+        if ku[len(ku) - k:] == kl[:k]:
+            return list(upper) + list(lower[k:]), k
+    return list(lower), 0
+
+
+class Tails:
+    """Per-account tails, persisted (HMACs only)."""
+
+    def __init__(self, path, length=30):
+        self.path = path
+        self.length = length
+        raw = store.read_json(path, {})
+        self.tails = {a: [tuple(e) for e in t] for a, t in raw.items()}
+
+    def get(self, account):
+        return list(self.tails.get(account, []))
+
+    def set(self, account, entries):
+        self.tails[account] = [tuple(e) for e in entries][-self.length:]
+        store.write_json(self.path, {a: [list(e) for e in t] for a, t in self.tails.items()})
+
+
+class OwnSends:
+    """HMACs of texts this driver typed, so their right-side bubbles are not
+    reported as self_sent_elsewhere. Entries expire after ttl seconds."""
+
+    def __init__(self, path, ttl=24 * 3600, clock=time.time):
+        self.path = path
+        self.ttl = ttl
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.items = [tuple(e) for e in store.read_json(path, [])]
+
+    def _save(self):
+        now = self.clock()
+        self.items = [e for e in self.items if now - e[2] <= self.ttl]
+        store.write_json(self.path, [list(e) for e in self.items])
+
+    def add(self, account, digest):
+        with self.lock:
+            self.items.append((account, digest, self.clock()))
+            self._save()
+
+    def consume(self, account, digest):
+        with self.lock:
+            for i, e in enumerate(self.items):
+                if e[0] == account and e[1] == digest:
+                    del self.items[i]
+                    self._save()
+                    return True
+            return False
