@@ -1,0 +1,33 @@
+"""Runtime configuration (paths, not screen thresholds; those are in
+calibration.py). A JSON file may override any default; unknown keys are an
+error so a typo cannot silently fall back to a default path."""
+
+import json
+
+VERSION = '0.1.0'
+
+DEFAULTS = {
+    'socket_path': '/run/wxscreen/wxscreen.sock',
+    'socket_mode': 0o600,
+    'state_dir': '/state/wxscreen',          # durable: seq, tails (HMAC), send ledger
+    'shot_dir': '/run/wxscreen/shots',       # must be tmpfs; anything else is refused
+    'shot_ttl': 24 * 3600,
+    'shot_width': 640,
+    'fb_path': '/dev/shm/fb/Xvfb_screen0',
+    'display': ':99',
+    'hmac_key_path': '/run/secrets/wxscreen.hmac',   # 0600, >= 16 bytes
+    'ocr_engine': 'none',                    # phase 1 adds a real engine
+    'known_accounts': None,                  # optional list like ["Z01", "Z02"]
+}
+
+
+def load(path=None):
+    cfg = dict(DEFAULTS)
+    if path:
+        with open(path) as f:
+            override = json.load(f)
+        unknown = set(override) - set(DEFAULTS)
+        if unknown:
+            raise ValueError('unknown config keys: %s' % ', '.join(sorted(unknown)))
+        cfg.update(override)
+    return cfg

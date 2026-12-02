@@ -1,0 +1,149 @@
+import json
+import os
+import threading
+import time
+import unittest
+
+import health
+from health import WindowInfo
+from sender import SendLedger, similarity
+from tests.synth import FakeClock, left, make_driver, temp_dir
+
+TEXT = 'T0001 收到，测试回复'
+
+
+def do_send(driver, account, text, send_id):
+    """driver.send blocks until the loop thread runs the job: call it from a
+    helper thread and run one tick here, as the real main loop would."""
+    out = {}
+    t = threading.Thread(target=lambda: out.update(r=driver.send(account, text, send_id)))
+    t.start()
+    deadline = time.time() + 5
+    while driver.queue.empty() and t.is_alive() and time.time() < deadline:
+        time.sleep(0.001)
+    if t.is_alive():
+        driver.tick()
+    t.join(5)
+    return out['r']
+
+
+class SenderTest(unittest.TestCase):
+    def setUp(self):
+        self.driver, self.s, self.clock, self.logs = make_driver(self)
+        self.s.add_chat('Z01 妈妈', [left('在吗')])
+        self.driver.tick()
+        self.assertEqual(self.driver.tracker.snapshot()[0], health.LOGGED_IN)
+
+    def sends_file(self):
+        with open(os.path.join(self.driver.cfg['state_dir'], 'sends.json')) as f:
+            return f.read()
+
+    def test_sent(self):
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual(r, {'sendId': 's1', 'status': 'sent'})
+        self.assertEqual(self.s.enter_count, 1)
+        self.assertEqual(self.s.chats['Z01 妈妈'][-1].text, TEXT)
+        self.assertEqual(self.s.current, self.driver.cal['park_title'])   # parked again
+        self.assertNotIn('收到', self.sends_file())
+        self.assertNotIn('收到', self.logs.stream.getvalue())
+        rec = self.logs.evts('send')[0]
+        self.assertEqual((rec['status'], rec['len']), ('sent', len(TEXT)))
+
+    def test_unknown_is_persisted_before_enter(self):
+        seen = {}
+        self.s.on_enter = lambda s: seen.update(rec=json.loads(self.sends_file())['s1'])
+        do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual(seen['rec']['status'], 'unknown')
+
+    def test_red_exclamation_is_failed(self):
+        self.s.send_outcome = 'error'
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual((r['status'], r['reason']), ('failed', 'exclamation'))
+
+    def test_spinner_or_nothing_is_unknown(self):
+        self.s.send_outcome = 'spinner'
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual((r['status'], r['reason']), ('unknown', 'timeout'))
+        self.s.send_outcome = 'vanish'
+        r = do_send(self.driver, 'Z01', TEXT + '2', 's2')
+        self.assertEqual((r['status'], r['reason']), ('unknown', 'timeout'))
+        self.assertEqual(self.s.enter_count, 2)
+
+    def test_state_lost_after_enter_is_unknown(self):
+        def crash(s):
+            s.alive = False
+        self.s.on_enter = crash
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual((r['status'], r['reason']), ('unknown', 'state_lost'))
+
+    def test_same_send_id_is_never_retried(self):
+        self.s.send_outcome = 'spinner'
+        first = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.s.send_outcome = 'ok'
+        again = self.driver.send('Z01', TEXT, 's1')     # answered without the loop
+        self.assertEqual(again, first)
+        self.assertEqual(self.s.enter_count, 1)
+        # and across a restart with the same state directory
+        d2, _, _, _ = make_driver(self, screen=self.s, state_dir=self.driver.cfg['state_dir'])
+        self.assertEqual(d2.send('Z01', TEXT, 's1'), first)
+        self.assertEqual(self.s.enter_count, 1)
+
+    def test_readback_mismatch_clears_and_fails(self):
+        self.s.garble_paste = True
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual((r['status'], r['reason']), ('failed', 'readback_mismatch'))
+        self.assertEqual((self.s.enter_count, self.s.input), (0, ''))
+
+    def test_leftover_input_is_cleared_first(self):
+        self.s.input = '上次没发完的字'
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual(r['status'], 'sent')
+        self.assertEqual(self.s.chats['Z01 妈妈'][-1].text, TEXT)
+
+    def test_wrong_or_missing_chat_fails_before_typing(self):
+        r = do_send(self.driver, 'Z05', TEXT, 's1')
+        self.assertEqual((r['status'], r['reason']), ('failed', 'attribution'))
+        self.assertEqual((self.s.enter_count, self.s.input), (0, ''))
+
+    def test_not_logged_in_refuses(self):
+        self.s.wins, self.s.mode = [WindowInfo(500, 200, 280, 380)], 'qr'
+        self.driver.tick()
+        self.assertEqual(self.driver.tracker.snapshot()[0], health.QR_SHOWN)
+        r = self.driver.send('Z01', TEXT, 's1')
+        self.assertEqual(r, {'sendId': 's1', 'status': 'failed', 'reason': 'not_logged_in'})
+        self.assertEqual(self.s.enter_count, 0)
+        self.assertEqual(len(self.logs.evts('shot')), 1)     # one state-change shot
+
+    def test_queued_send_refused_if_state_drops_before_loop_runs_it(self):
+        out = {}
+        t = threading.Thread(target=lambda: out.update(r=self.driver.send('Z01', TEXT, 's1')))
+        t.start()
+        while self.driver.queue.empty():
+            time.sleep(0.001)
+        self.s.alive = False
+        self.driver.tick()
+        t.join(5)
+        self.assertEqual(out['r']['reason'], 'not_logged_in')
+        self.assertEqual(self.s.enter_count, 0)
+
+
+class LedgerTest(unittest.TestCase):
+    def test_attempting_becomes_failed_on_restart_but_unknown_stays(self):
+        path = os.path.join(temp_dir(self), 'sends.json')
+        led = SendLedger(path, FakeClock())
+        led.claim('a', 3, 'ab' * 8)
+        led.claim('b', 3, 'cd' * 8)
+        led.set('b', 'unknown', 'pending')
+        led2 = SendLedger(path, FakeClock())
+        self.assertEqual(led2.get('a')['status'], 'failed')
+        self.assertEqual(led2.get('a')['reason'], 'interrupted_before_enter')
+        self.assertEqual(led2.get('b')['status'], 'unknown')
+        self.assertFalse(led2.claim('a', 3, 'x'))
+
+    def test_similarity(self):
+        self.assertEqual(similarity('你 好', '你好'), 1.0)
+        self.assertLess(similarity('你好呀今天', '乱乱'), 0.9)
+
+
+if __name__ == '__main__':
+    unittest.main()

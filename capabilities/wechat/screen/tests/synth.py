@@ -1,0 +1,428 @@
+"""Synthetic WeChat screens for tests. Nothing here is a real screenshot or
+real chat text: frames are drawn with numpy from calibration.CALIBRATION,
+and FakeOcr returns the strings the renderer placed at each box."""
+
+import copy
+import hashlib
+import math
+import os
+import struct
+import tempfile
+
+import numpy as np
+
+from calibration import CALIBRATION
+from health import WindowInfo
+from xbackend import XBackend
+
+BG = (245, 245, 245)
+LIST_BG = (232, 232, 232)
+INK = (40, 40, 40)
+GRAY_TEXT = (150, 150, 150)
+RED = (250, 81, 81)
+AVATAR = (180, 180, 180)
+
+
+def cal_copy(**timing):
+    cal = copy.deepcopy(CALIBRATION)
+    cal['timing'].update(timing)
+    return cal
+
+
+def write_xwd(arr, msb=False, bpp=32, pad=0):
+    """Encode an (H, W, 3) array as XWD bytes (TrueColor)."""
+    h, w = arr.shape[:2]
+    bypp = bpp // 8
+    bpl = w * bypp + pad
+    header_size = 100 + 8   # header plus a window name
+    order = '>' if msb else '<'
+    head = struct.pack(order + '25I', header_size, 7, 2, 24, w, h, 0,
+                       1 if msb else 0, 32, 1 if msb else 0, 32, bpp, bpl, 4,
+                       0xFF0000, 0x00FF00, 0x0000FF, 8, 256, 0, w, h, 0, 0, 0)
+    a = arr.astype(np.uint32)
+    value = (a[:, :, 0] << 16) | (a[:, :, 1] << 8) | a[:, :, 2]
+    rows = np.zeros((h, bpl), dtype=np.uint8)
+    for i in range(bypp):
+        shift = 8 * (bypp - 1 - i) if msb else 8 * i
+        rows[:, i:w * bypp:bypp] = (value >> shift) & 0xFF
+    return head + b'Xvfb\x00\x00\x00\x00' + rows.tobytes()
+
+
+def make_key_file(directory, mode=0o600, key=b'k' * 32):
+    path = os.path.join(directory, 'hmac.secret')
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'wb') as f:
+        f.write(key)
+    os.chmod(path, mode)
+    return path
+
+
+def _seed(text):
+    return int.from_bytes(hashlib.sha256(text.encode('utf-8')).digest()[:4], 'big')
+
+
+def fill(img, box, color):
+    x0, y0, x1, y1 = box
+    img[max(0, y0):max(0, y1), max(0, x0):max(0, x1)] = color
+
+
+def disc(img, cx, cy, r, color, ring=0):
+    h, w = img.shape[:2]
+    ys, xs = np.ogrid[:h, :w]
+    d = (xs - cx) ** 2 + (ys - cy) ** 2
+    m = d <= r * r
+    if ring:
+        m &= d >= (r - ring) ** 2
+    img[m] = color
+
+
+class Msg:
+    def __init__(self, side, kind, text='', seconds=None, status='ok'):
+        self.side, self.kind, self.text, self.seconds, self.status = side, kind, text, seconds, status
+
+
+def left(text):
+    return Msg('left', 'text', text)
+
+
+def right(text, status='ok'):
+    return Msg('right', 'text', text, status=status)
+
+
+def system(text):
+    return Msg('center', 'system', text)
+
+
+class FakeWeChat(XBackend):
+    """A tiny WeChat: list, title, chat, input; driven by XBackend calls."""
+
+    def __init__(self, cal=CALIBRATION):
+        self.cal = cal
+        self.chats = {cal['park_title']: []}
+        self.order = [cal['park_title']]
+        self.unread = {}
+        self.current = cal['park_title']
+        self.scroll_off = 0
+        self.input = ''
+        self.clipboard = ''
+        self.search = None
+        self.select_all = False
+        self.alive = True
+        self.wins = [WindowInfo(0, 0, 1280, 800)]
+        self.mode = 'main'           # main | qr | confirm | banner
+        self.send_outcome = 'ok'     # ok | spinner | error | vanish
+        self.garble_paste = False
+        self.enter_count = 0
+        self.on_enter = None
+        self.registry = {}
+        self._frames = []
+
+    # ----- test helpers -----
+    def add_chat(self, title, msgs=(), unread=0):
+        self.chats[title] = list(msgs)
+        if title not in self.order:
+            self.order.append(title)
+        self.unread[title] = unread
+
+    def incoming(self, title, *msgs):
+        self.chats.setdefault(title, []).extend(msgs)
+        n = sum(1 for m in msgs if m.side == 'left')   # assumed: only peer messages count
+        if title != self.current:
+            self.unread[title] = self.unread.get(title, 0) + n
+        if title in self.order:
+            self.order.remove(title)
+        self.order.insert(0, title)
+
+    # ----- XBackend -----
+    def process_alive(self):
+        return self.alive
+
+    def windows(self):
+        return list(self.wins)
+
+    def set_clipboard(self, text):
+        self.clipboard = text
+
+    def click(self, x, y):
+        lx0, ly0, lx1, ly1 = self.cal['regions']['list']
+        ix0, iy0, ix1, iy1 = self.cal['regions']['input']
+        if lx0 <= x < lx1 and ly0 <= y < ly1:
+            row = (y - self.cal['list']['row_top']) // self.cal['list']['row_height']
+            if 0 <= row < len(self.order):
+                self._open(self.order[row])
+        elif ix0 <= x < ix1 and iy0 <= y < iy1:
+            self.search = None
+
+    def key(self, combo):
+        if combo == 'ctrl+f':
+            self.search = ''
+        elif combo == 'ctrl+v':
+            if self.search is not None:
+                self.search = self.clipboard
+            else:
+                text = self.clipboard
+                if self.garble_paste:
+                    text = '乱' * max(1, len(text) // 2)
+                self.input += text
+        elif combo == 'ctrl+a':
+            self.select_all = True
+            return
+        elif combo == 'Delete':
+            if self.select_all:
+                self.input = ''
+        elif combo == 'End':
+            self.scroll_off = 0
+        elif combo == 'Return':
+            if self.search is not None:
+                q, self.search = self.search, None
+                for t in self.order + [t for t in self.chats if t not in self.order]:
+                    if q and t.startswith(q):
+                        self._open(t)
+                        break
+            elif self.input:
+                self.enter_count += 1
+                text, self.input = self.input, ''
+                if self.send_outcome != 'vanish':
+                    self.chats[self.current].append(right(text, self.send_outcome))
+                if self.on_enter:
+                    self.on_enter(self)
+        self.select_all = False
+
+    def scroll(self, x, y, direction, clicks):
+        n = len(self.chats.get(self.current, []))
+        if direction == 'up':
+            self.scroll_off = min(max(0, n - 1), self.scroll_off + clicks)
+        else:
+            self.scroll_off = max(0, self.scroll_off - clicks)
+
+    def _open(self, title):
+        self.current = title
+        self.unread[title] = 0
+        self.scroll_off = 0
+
+    # ----- rendering -----
+    def capture(self):
+        img = np.zeros((800, 1280, 3), dtype=np.uint8)
+        img[:] = BG
+        reg = []
+        if self.mode in ('qr', 'confirm'):
+            self._render_login(img, reg)
+        else:
+            self._render_main(img, reg)
+        self.registry[id(img)] = reg
+        self._frames.append(img)
+        if len(self._frames) > 16:
+            old = self._frames.pop(0)
+            self.registry.pop(id(old), None)
+        return img
+
+    def _text(self, img, reg, box, text, color=INK, conf=0.97):
+        """Draw text-like bars that depend on the text, and register it."""
+        x0, y0, x1, y1 = box
+        rng = np.random.default_rng(_seed(text))
+        x = x0
+        while x < x1 - 2:
+            seg = int(rng.integers(3, 12))
+            fill(img, (x, y0, min(x1, x + seg), y1), color)
+            x += seg + int(rng.integers(2, 5))
+        reg.append(((x0 + x1) / 2.0, (y0 + y1) / 2.0, text, conf))
+
+    def _render_login(self, img, reg):
+        win = self.wins[0]
+        box = (win.x, win.y, win.x + win.w, win.y + win.h)
+        fill(img, box, (255, 255, 255))
+        if self.mode == 'qr':
+            rng = np.random.default_rng(7)
+            cells = rng.integers(0, 2, size=(25, 25))
+            qx, qy = win.x + 40, win.y + 60
+            for i in range(25):
+                for j in range(25):
+                    if cells[i, j]:
+                        fill(img, (qx + j * 8, qy + i * 8, qx + j * 8 + 8, qy + i * 8 + 8), (0, 0, 0))
+        else:
+            fill(img, (win.x + 40, win.y + 260, win.x + 240, win.y + 300), self.cal['login']['confirm_green'])
+
+    def _render_main(self, img, reg):
+        cal = self.cal
+        fill(img, cal['regions']['nav'], cal['nav']['color'])
+        fill(img, cal['regions']['list'], LIST_BG)
+        if self.mode == 'banner':
+            fill(img, cal['regions']['banner'], cal['banner']['color'])
+        lc = cal['list']
+        for i, title in enumerate(self.order):
+            top = lc['row_top'] + i * lc['row_height']
+            if top + lc['row_height'] > cal['regions']['list'][3]:
+                break
+            ax0, ay0, ax1, ay1 = lc['avatar']
+            fill(img, (ax0, top + ay0, ax1, top + ay1), AVATAR)
+            self._text(img, reg, (130, top + 18, 230, top + 30), title)
+            n = self.unread.get(title, 0)
+            if n:
+                disc(img, 118, top + 14, 9, RED)
+                reg.append((118.0, top + 14.0, str(n) if n < 100 else '99+', 0.99))
+        tx0, ty0, tx1, ty1 = cal['regions']['title_text']
+        self._text(img, reg, (tx0, ty0 + 12, tx0 + 16 * max(1, len(self.current)), ty1 - 12), self.current)
+        self._render_chat(img, reg)
+        ix0, iy0, ix1, iy1 = cal['regions']['input']
+        fill(img, (ix0, iy0, ix1, iy1), (255, 255, 255))
+        if self.input:
+            x0, y0, _, _ = cal['regions']['input_text']
+            self._text(img, reg, (x0 + 4, y0 + 8, x0 + 4 + 14 * min(60, len(self.input)), y0 + 20), self.input)
+
+    def _render_chat(self, img, reg):
+        cal, bc = self.cal, self.cal['bubbles']
+        cx0, cy0, cx1, cy1 = cal['regions']['chat']
+        msgs = self.chats.get(self.current, [])
+        msgs = msgs[:len(msgs) - self.scroll_off] if self.scroll_off else msgs
+        chat = np.zeros((cy1 - cy0, cx1 - cx0, 3), dtype=np.uint8)
+        chat[:] = bc['background']
+        sub_reg = []
+        y = chat.shape[0] - 10
+        centre = (cx1 - cx0) // 2
+        for m in reversed(msgs):
+            h, w = self._size(m)
+            y0 = y - h
+            if m.side == 'left':
+                x0 = bc['content_left'] - cx0
+                fill(chat, (bc['avatar_left'][0] - cx0, y0, bc['avatar_left'][1] - cx0, y0 + 40), AVATAR)
+            elif m.side == 'right':
+                x0 = bc['content_right'] - cx0 - w
+                fill(chat, (bc['avatar_right'][0] - cx0, y0, bc['avatar_right'][1] - cx0, y0 + 40), AVATAR)
+            else:
+                x0 = centre - w // 2
+            if y0 < 0:   # cut by the top edge: draw the visible stub only
+                fill(chat, (x0, 0, x0 + w, y0 + h), bc['white'] if m.side == 'left' else (200, 120, 60))
+                break
+            self._draw_msg(chat, sub_reg, m, x0, y0, w, h)
+            y = y0 - 14
+            if y < 0:
+                break
+        img[cy0:cy1, cx0:cx1] = chat
+        for cx, cy, text, conf in sub_reg:
+            if 0 <= cy < chat.shape[0]:
+                reg.append((cx + cx0, cy + cy0, text, conf))
+
+    def _size(self, m):
+        if m.kind in ('text', 'voice'):
+            text = m.text if m.kind == 'text' else '%d″' % m.seconds
+            lines = max(1, math.ceil(len(text) / 18))
+            w = 40 + 14 * min(len(text), 18) if m.kind == 'text' else 80 + 4 * m.seconds
+            return 16 + 20 * lines, w
+        if m.kind == 'system':
+            return 16, 12 * len(m.text) + 8
+        if m.kind == 'image':
+            return 90, 120
+        if m.kind == 'sticker':
+            return 100, 100
+        if m.kind == 'card':
+            return 100, 260
+        raise ValueError(m.kind)
+
+    def _draw_msg(self, chat, reg, m, x0, y0, w, h):
+        bc = self.cal['bubbles']
+        if m.kind in ('text', 'voice'):
+            colour = bc['green'] if m.side == 'right' else bc['white']
+            fill(chat, (x0, y0, x0 + w, y0 + h), colour)
+            text = m.text if m.kind == 'text' else '%d″' % m.seconds
+            lines = max(1, math.ceil(len(text) / 18))
+            for i in range(lines):
+                part = text[i * 18:(i + 1) * 18]
+                self._text(chat, [], (x0 + 12, y0 + 10 + 20 * i, x0 + 12 + 14 * len(part), y0 + 18 + 20 * i), part)
+            reg.append((x0 + w / 2.0, y0 + h / 2.0, text, 0.97))
+            if m.side == 'right' and m.status in ('spinner', 'error'):
+                mx = x0 - self.cal['marker']['gap'] - 16
+                if m.status == 'error':
+                    disc(chat, mx, y0 + h // 2, 10, RED)
+                else:
+                    disc(chat, mx, y0 + h // 2, 10, (130, 130, 130), ring=3)
+        elif m.kind == 'system':
+            self._text(chat, [], (x0 + 4, y0 + 3, x0 + w - 4, y0 + h - 3), m.text, GRAY_TEXT)
+            reg.append((x0 + w / 2.0, y0 + h / 2.0, m.text, 0.95))
+        elif m.kind == 'image':
+            rng = np.random.default_rng(_seed(m.text or 'img'))
+            chat[y0:y0 + h, x0:x0 + w] = rng.integers(0, 255, size=(h, w, 3))
+            chat[y0:y0 + h, x0:x0 + w, 0] = 200   # keep it colourful
+        elif m.kind == 'sticker':
+            disc(chat, x0 + w // 2, y0 + h // 2, w // 2, (255, 160, 40))
+        elif m.kind == 'card':
+            fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
+            self._text(chat, [], (x0 + 12, y0 + 14, x0 + 150, y0 + 26), m.text or 'card')
+            fill(chat, (x0 + w - 72, y0 + 20, x0 + w - 12, y0 + 80), (60, 120, 220))
+
+
+class FakeOcr:
+    """Returns the registered strings whose centre lies inside the box."""
+
+    def __init__(self, screen, confidence=None):
+        self.screen = screen
+        self.confidence = confidence
+        self.calls = 0
+
+    def read(self, frame, box):
+        from ocr import OcrResult
+        self.calls += 1
+        x0, y0, x1, y1 = box
+        hits = [(cy, cx, t, c) for cx, cy, t, c in self.screen.registry.get(id(frame), [])
+                if x0 <= cx < x1 and y0 <= cy < y1]
+        hits.sort()
+        if not hits:
+            return OcrResult('', 1.0)
+        conf = self.confidence if self.confidence is not None else min(h[3] for h in hits)
+        return OcrResult(''.join(h[2] for h in hits), conf)
+
+
+class FakeClock:
+    def __init__(self, t=1_800_000_000.0):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+    def sleep(self, d):
+        self.t += max(0.0, d)
+
+
+def temp_dir(test):
+    d = tempfile.TemporaryDirectory()
+    test.addCleanup(d.cleanup)
+    return d.name
+
+
+class LogBuffer:
+    """Collects log records (already sanitised) for assertions."""
+
+    def __init__(self):
+        import io
+        from log import Log
+        self.stream = io.StringIO()
+        self.log = Log(self.stream)
+
+    def records(self):
+        import json
+        return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+
+    def evts(self, name):
+        return [r for r in self.records() if r.get('evt') == name]
+
+
+def make_config(tmp, state_dir=None):
+    import config
+    cfg = dict(config.DEFAULTS)
+    cfg.update(state_dir=state_dir or os.path.join(tmp, 'state'),
+               shot_dir=os.path.join(tmp, 'shots'),
+               hmac_key_path=make_key_file(tmp),
+               socket_path=os.path.join(tmp, 's.sock'))
+    return cfg
+
+
+def make_driver(test, screen=None, cal=None, state_dir=None, ocr=None):
+    from loop import Driver
+    cal = cal or cal_copy()
+    screen = screen or FakeWeChat(cal)
+    cfg = make_config(temp_dir(test), state_dir)
+    clock = FakeClock()
+    logs = LogBuffer()
+    driver = Driver(cfg, screen, ocr or FakeOcr(screen), cal, logs.log,
+                    clock=clock, mono=clock, sleep=clock.sleep,
+                    tmpfs_check=lambda p: True)
+    return driver, screen, clock, logs

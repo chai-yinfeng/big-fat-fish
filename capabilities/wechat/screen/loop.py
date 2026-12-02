@@ -1,0 +1,322 @@
+"""wxscreen main loop: one thread does every screen action.
+
+Each tick:
+  1. classify health from windows + pixels; outside LOGGED_IN nothing is
+     received or sent (queued sends are refused as failed/not_logged_in)
+  2. run queued sends one at a time (each send then reads that chat, so
+     messages it marked read are not lost, and parks again)
+  3. when the list fingerprint changed (or every force_rescan seconds):
+     find unread badges; for each: open the row, check the title code,
+     read the visible messages, align with the tail, emit events, park
+  4. heartbeat every 5 minutes (state, since, last receive/send time)
+
+The HTTP server runs in its own threads and only touches the event store,
+the ledger and the send queue.
+"""
+
+import argparse
+import os
+import queue
+import signal
+import sys
+import threading
+import time
+
+import badges as bd
+import bubbles
+import config
+import dedup
+import frame as fr
+import health
+import store
+from calibration import CALIBRATION
+from events import EventStore, iso
+from log import Log
+from nav import Navigator
+from ocr import OcrUnavailable, UnavailableOcr, load_engine
+from sender import SendLedger, Sender, result_of
+
+EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
+SEND_WAIT = 90.0
+
+
+class _Job:
+    def __init__(self, account, text, send_id):
+        self.account, self.text, self.send_id = account, text, send_id
+        self.done = threading.Event()
+        self.result = None
+
+
+class Driver:
+    def __init__(self, cfg, backend, ocr, cal=CALIBRATION, log=None,
+                 clock=time.time, mono=time.monotonic, sleep=time.sleep,
+                 tmpfs_check=fr.is_tmpfs):
+        self.cfg, self.cal, self.x, self.ocr = cfg, cal, backend, ocr
+        self.log = log or Log()
+        self.clock, self.mono, self.sleep = clock, mono, sleep
+        self.tmpfs_check = tmpfs_check
+        sd = cfg['state_dir']
+        os.makedirs(sd, mode=0o700, exist_ok=True)
+        hasher = dedup.Hasher(dedup.load_hmac_key(cfg['hmac_key_path']))
+        self.hasher = hasher
+        self.events = EventStore(sd, self.log, clock)
+        self.tracker = health.HealthTracker(sd, self.log, clock)
+        self.tails = dedup.Tails(os.path.join(sd, 'tails.json'), cal['tail_length'])
+        self.own = dedup.OwnSends(os.path.join(sd, 'own_sends.json'), clock=clock)
+        self.ledger = SendLedger(os.path.join(sd, 'sends.json'), clock)
+        known = set(cfg['known_accounts']) if cfg.get('known_accounts') else None
+        self.nav = Navigator(backend, ocr, cal, sleep, known=known)
+        self.sender = Sender(backend, ocr, self.nav, cal, self.ledger, self.own, hasher,
+                             self.check_state, self.log, clock=mono, sleep=sleep)
+        self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
+        self.ocr_ready = not isinstance(ocr, UnavailableOcr)
+        self.queue = queue.Queue()
+        self.inflight = {}
+        self.inflight_lock = threading.Lock()
+        self.last_scan = None
+        self.last_heartbeat = None
+        self.last_recv = None
+        self.last_send = None
+        self.stop = threading.Event()
+
+    # ---------- API used by server.py (other threads) ----------
+
+    def health(self):
+        return {'ok': True, 'version': config.VERSION}
+
+    def state(self):
+        st, since = self.tracker.snapshot()
+        return {'state': st, 'since': iso(since), 'lastEventSeq': self.events.last_seq()}
+
+    def events_since(self, after, wait):
+        evs, last = self.events.since(after, wait)
+        return {'events': evs, 'lastEventSeq': last}
+
+    def send(self, account, text, send_id):
+        with self.inflight_lock:
+            job = self.inflight.get(send_id)       # a duplicate of a running send waits for it
+        if job is None:
+            rec = self.ledger.get(send_id)
+            if rec:
+                return result_of(send_id, rec)
+            if self.tracker.snapshot()[0] != health.LOGGED_IN:
+                return self.sender.refuse(send_id, text, 'not_logged_in')
+            if not self.ocr_ready:
+                return self.sender.refuse(send_id, text, 'ocr_unavailable')
+            with self.inflight_lock:
+                job = self.inflight.get(send_id)
+                if job is None:
+                    job = self.inflight[send_id] = _Job(account, text, send_id)
+                    self.queue.put(job)
+        if job.done.wait(SEND_WAIT):
+            return job.result
+        rec = self.ledger.get(send_id)
+        return result_of(send_id, rec) if rec else {'sendId': send_id, 'status': 'unknown',
+                                                     'reason': 'in_progress'}
+
+    # ---------- screen side (main thread only) ----------
+
+    def check_state(self):
+        state, _ = self._classify()
+        return state
+
+    def _classify(self):
+        try:
+            img = self.x.capture()
+        except (OSError, ValueError):
+            img = None
+        alive = self.x.process_alive()
+        wins = self.x.windows() if alive else []
+        state = health.classify(alive, wins, img, self.cal)
+        prev = self.tracker.update(state)
+        if prev is not None and state in (health.QR_SHOWN, health.CONFIRM_ON_PHONE) and img is not None:
+            path = fr.save_thumbnail(img, self.cfg['shot_dir'], self.cfg['shot_width'],
+                                     self.clock(), self.tmpfs_check)
+            self.log('shot', state=state, status='saved' if path else 'refused_not_tmpfs')
+        return state, img
+
+    def tick(self):
+        state, img = self._classify()
+        self._run_sends(state)
+        # Without OCR a chat cannot be attributed, and opening it would mark
+        # its messages read, so nothing is opened at all.
+        if state == health.LOGGED_IN and img is not None and self.ocr_ready:
+            self._scan(img)
+        self._heartbeat(state)
+
+    def _run_sends(self, state):
+        while True:
+            try:
+                job = self.queue.get_nowait()
+            except queue.Empty:
+                return
+            if state != health.LOGGED_IN:
+                job.result = self.sender.refuse(job.send_id, job.text, 'not_logged_in')
+            else:
+                job.result, opened = self.sender.send(job.account, job.text, job.send_id)
+                self.last_send = self.clock()
+                if opened:
+                    try:
+                        self.read_conversation(job.account, None)
+                    except OcrUnavailable:
+                        pass
+                self.nav.park()
+                state = self.check_state()
+            with self.inflight_lock:
+                self.inflight.pop(job.send_id, None)
+            job.done.set()
+
+    def _scan(self, img):
+        now = self.mono()
+        # One small fingerprint per row's badge corner: a badge appearing in a
+        # single row barely moves a fingerprint of the whole list.
+        changed = False
+        for row, box in bd.search_boxes(self.cal):
+            changed = self.watcher.changed('badge:%d' % row, img, box) or changed
+        due = self.last_scan is None or now - self.last_scan >= self.cal['timing']['force_rescan']
+        if not (changed or due):
+            return
+        self.last_scan = now
+        found = bd.find_badges(img, self.cal)
+        if not found:
+            return
+        # One chat per tick: opening and parking can reorder the list, so
+        # the remaining badges are found again on a fresh frame next tick.
+        b = found[0]
+        count = bd.read_count(img, b, self.ocr)
+        self.nav.open_row(b.row)
+        try:
+            att = self.nav.attribution(self.x.capture())
+            if not att.ok:
+                self.log('unattributed', reason=att.reason)
+            else:
+                self.read_conversation(att.account, count)
+        finally:
+            self.nav.park()
+            self.last_scan = None     # look again on the next tick
+
+    def _visible(self):
+        items = bubbles.read_items(self.x.capture(), self.ocr, self.cal)
+        return [(self.hasher.entry(i), i) for i in items]
+
+    def read_conversation(self, account, badge):
+        """Align what is on screen with the account's tail and emit events."""
+        tail = self.tails.get(account)
+        pairs = self._visible()
+        key = lambda p: p[0]
+        pages = 0
+        max_pages = self.cal['timing']['max_scroll_pages']
+        a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=pages < max_pages)
+        while a.need_more:
+            self.nav.scroll_chat('up')
+            pages += 1
+            upper = self._visible()
+            merged, overlap = dedup.stitch(upper, pairs, key)
+            if overlap == 0 or len(merged) == len(pairs):
+                a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=False)
+                break
+            pairs = merged
+            a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=pages < max_pages)
+        for _ in range(pages + 1 if pages else 0):
+            self.nav.scroll_chat('down')     # back to the newest messages
+        if a.baseline:
+            self.log('baseline', count=len(pairs))
+        if a.gap:
+            self.events.append(account, 'gap')
+            self.log('gap', count=len(pairs) - a.start)
+        for entry, item in pairs[a.start:]:
+            self._emit(account, entry, item)
+        visible = [p[0] for p in pairs]
+        self.tails.set(account, visible if (a.gap or a.baseline or not tail) else tail + visible[a.start:])
+        if len(pairs) > a.start:
+            self.last_recv = self.clock()
+
+    def _emit(self, account, entry, item):
+        if item.side == bubbles.RIGHT:
+            if not self.own.consume(account, entry[2]):
+                self.events.append(account, 'self_sent_elsewhere')
+            return
+        if item.kind == 'recall':
+            self.events.append(account, 'recall', ocrConfidence=item.conf)
+        elif item.side == bubbles.LEFT and item.kind in EMIT_LEFT:
+            fields = {}
+            if item.kind == 'text':
+                fields = {'text': item.text, 'ocrConfidence': item.conf}
+            elif item.kind == 'voice':
+                fields = {'voiceSeconds': item.voice_seconds, 'ocrConfidence': item.conf}
+            self.events.append(account, item.kind, **fields)
+        else:
+            self.log('not_emitted', kind=item.kind)
+
+    def _heartbeat(self, state):
+        now = self.mono()
+        if self.last_heartbeat is not None and now - self.last_heartbeat < self.cal['timing']['heartbeat']:
+            return
+        self.last_heartbeat = now
+        st, since = self.tracker.snapshot()
+        store.write_json(os.path.join(self.cfg['state_dir'], 'heartbeat.json'), {
+            'at': iso(self.clock()), 'state': st, 'since': iso(since),
+            'lastRecv': iso(self.last_recv) if self.last_recv else None,
+            'lastSend': iso(self.last_send) if self.last_send else None,
+        })
+        fr.prune_shots(self.cfg['shot_dir'], self.cfg['shot_ttl'], self.clock())
+        self.log('heartbeat', state=st)
+
+    def run(self):
+        tick = self.cal['timing']['tick']
+        while not self.stop.is_set():
+            t0 = self.mono()
+            try:
+                self.tick()
+            except Exception as e:   # the loop must not die; log the type only
+                self.log('tick_error', reason=type(e).__name__)
+            self.stop.wait(max(0.0, tick - (self.mono() - t0)))
+
+
+class Api:
+    """Adapter between server.py and the Driver."""
+
+    def __init__(self, driver):
+        self.d = driver
+
+    def health(self):
+        return self.d.health()
+
+    def state(self):
+        return self.d.state()
+
+    def events(self, after, wait):
+        return self.d.events_since(after, wait)
+
+    def send(self, account, text, send_id):
+        return self.d.send(account, text, send_id)
+
+
+def main(argv=None):
+    import server
+    from xbackend import XdotoolBackend
+    p = argparse.ArgumentParser(prog='wxscreen')
+    p.add_argument('--config', help='JSON file overriding config.DEFAULTS')
+    args = p.parse_args(argv)
+    cfg = config.load(args.config)
+    backend = XdotoolBackend(cfg['display'], cfg['fb_path'])
+    driver = Driver(cfg, backend, load_engine(cfg['ocr_engine']))
+    os.makedirs(os.path.dirname(cfg['socket_path']), mode=0o700, exist_ok=True)
+    srv = server.serve_in_thread(cfg['socket_path'], Api(driver), cfg['socket_mode'])
+    signal.signal(signal.SIGTERM, lambda *_: driver.stop.set())
+    signal.signal(signal.SIGINT, lambda *_: driver.stop.set())
+    driver.log('start', status=config.VERSION.replace('.', '_'))
+    try:
+        driver.run()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        try:
+            os.unlink(cfg['socket_path'])
+        except OSError:
+            pass
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
