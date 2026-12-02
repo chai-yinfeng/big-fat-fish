@@ -6,7 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { CONTENT_ACTIONS, CONTENT_FIELDS } from '../../capabilities/providers/index.js';
 
 const SCHEMAS = {
-  '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin'],
+  '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
   '/v1/proposals': ['proposalId', 'observationId', 'type', 'payload'],
   '/v1/context': ['streamId', 'query', 'budgetChars', 'exclude', 'profile', 'windowFromAt'],
   '/v1/admin/capabilities': ['id', 'policy'],

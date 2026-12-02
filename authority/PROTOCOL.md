@@ -76,6 +76,8 @@ The actions, the fields each one takes and which of them must carry a source mes
 
 Pure attachment observations carry optional `origin:'attachment'`, with a platform placeholder rather than fabricated authored text. Conversation memory proposals from that placeholder are rejected as `authored_text_required`; ASR/OCR/captions remain explicitly derived execution context, not verified human quotes. Existing text observations omit origin and retain their old canonical shape and behavior. Explicit authored confirmation can provide new ordinary evidence.
 
+A channel that has no platform text and reads messages off a screen (WeChat) marks such an observation `origin:'screen-ocr'` with optional `confidence` (a number in 0..1, only with that origin): the text is what OCR read of the person's typed message, which may hold misread characters. Authority keeps both with the observation; memory policy treats it like ordinary text for now (whether a low-confidence read may become memory evidence is not decided yet).
+
 The product media store binds files to entity/person/stream/audience and original event IDs. Default cache retention is seven real days (physical cache retention, not personality/world-time decay). Explicit forgetting traverses file derivatives by original source events. The content service removes the selected media plus disposable speech scratch inside its own running process when Authority hands it a cleanup job (see "Operator API and forgetting"), preserving unrelated assets and the authorized synthetic voice reference. QQ/client/provider caches outside this store are not claimed erased.
 
 ## MEMORY_BATCH_V1: private maintenance role
