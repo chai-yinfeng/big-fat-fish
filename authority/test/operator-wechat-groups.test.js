@@ -9,10 +9,11 @@ import { Authority } from '../src/engine.js';
 import { createOperatorServer } from '../src/operator.js';
 import { groupKey } from '../src/identity.js';
 import { opaqueMember } from '../src/context.js';
-import { groupCode, groupStream, memberActor } from '../../capabilities/wechat/group.js';
-
-// Visibly fake titles; the codes are the WeChat bridge's (capabilities/wechat/group.js).
-const G1 = groupCode('MOCK-家人群'), G2 = groupCode('MOCK-大群'), G3 = groupCode('MOCK-不知多大的群');
+// Visibly fake titles with made-up codes of the WeChat bridge's shape (capabilities/wechat/group.js: 16 hex digits;
+// not imported here: a release carries the authority tests but not capabilities/wechat).
+const G1 = '00000000000000a1', G2 = '00000000000000a2', G3 = '00000000000000a3';
+const groupStream = code => `wechat:group:${code}`, memberActor = (code, n) => `wechat:member:${code}:${String(n).padStart(16, '0')}`;
+const groupCode = () => '00000000000000ff';
 
 async function fixture(t, { qq = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'operator-wechat-groups-')), token = 'operator'.repeat(6);
@@ -52,7 +53,7 @@ test('WeChat groups in the operator\'s list: by the bridge\'s opaque code and ti
   // The bridge's own credential lists it, with the names she answers to.
   assert.deepEqual(authority.groupsFor('wechat').groups, [{ streamId }]);
   // A member is reported speaking (no roster on this screen): their label is Authority's opaque one; their line is recorded.
-  const actorId = memberActor(G1, 'MOCK-小明');
+  const actorId = memberActor(G1, 1);
   assert.deepEqual(authority.syncGroupMembers('wechat', { streamId, complete: false, members: [{ actorId, name: 'MOCK-小明' }] }).labels, { [actorId]: opaqueMember('wechat', streamId, actorId) });
   authority.observe('wechat', { eventId: `wechat:group:${G1}:5`, streamId, actorId, role: 'user', text: 'MOCK-群里一句', at: 5 });
   assert.equal(authority.context('wechat', { streamId, query: '', budgetChars: 1 }).group, true);
