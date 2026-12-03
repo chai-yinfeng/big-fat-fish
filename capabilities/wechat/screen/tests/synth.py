@@ -152,6 +152,7 @@ class FakeWeChat(XBackend):
         self.mode = 'main'           # main | qr | confirm | banner
         self.send_outcome = 'ok'     # ok | spinner | error | vanish
         self.garble_paste = False
+        self.emoji_pictures = False  # draw [名称] in the input box and in our sent bubble as pictures
         self.enter_count = 0
         self.on_enter = None
         self.registry = {}
@@ -224,7 +225,9 @@ class FakeWeChat(XBackend):
                 self.enter_count += 1
                 text, self.input = self.input, ''
                 if self.send_outcome != 'vanish':
-                    self.chats[self.current].append(right(text, self.send_outcome))
+                    msg = right(text, self.send_outcome)
+                    msg.emoji = self.emoji_pictures and bool(EMOJI_TOKEN.search(text))
+                    self.chats[self.current].append(msg)
                 if self.on_enter:
                     self.on_enter(self)
         self.select_all = False
@@ -308,7 +311,17 @@ class FakeWeChat(XBackend):
         fill(img, (ix0, iy0, ix1, iy1), (255, 255, 255))
         if self.input:
             x0, y0, _, _ = cal['regions']['input_text']
-            self._text(img, reg, (x0 + 4, y0 + 8, x0 + 4 + 14 * min(60, len(self.input)), y0 + 20), self.input)
+            if self.emoji_pictures and EMOJI_TOKEN.search(self.input):
+                x = x0 + 4
+                for is_emoji, t in Msg('right', 'text', self.input).tokens():
+                    if is_emoji:
+                        img[y0 + 4:y0 + 4 + EMOJI_SIDE, x + 2:x + 2 + EMOJI_SIDE] = emoji_pattern(t)
+                        x += EMOJI_SIDE + 4
+                    else:
+                        self._text(img, reg, (x, y0 + 8, x + 14 * len(t), y0 + 20), t)
+                        x += 14 * len(t)
+            else:
+                self._text(img, reg, (x0 + 4, y0 + 8, x0 + 4 + 14 * min(60, len(self.input)), y0 + 20), self.input)
 
     def _render_chat(self, img, reg):
         cal, bc = self.cal, self.cal['bubbles']

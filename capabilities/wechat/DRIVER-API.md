@@ -20,7 +20,7 @@ do its job (see "What the driver keeps").
 ## `GET /state`
 
 ```json
-{ "state": "LOGGED_IN", "since": "2026-12-02T08:00:00.000Z", "lastEventSeq": 41 }
+{ "state": "LOGGED_IN", "since": "2026-12-02T08:00:00.000Z", "lastEventSeq": 41, "groups": [] }
 ```
 
 - `state`: one of `LOGGED_IN` (the chat window is up and usable), `QR_SHOWN` (the login QR code is on screen),
@@ -28,6 +28,8 @@ do its job (see "What the driver keeps").
   `POPUP` (a dialog is open), `NO_WINDOW` (no WeChat window), `UNKNOWN` (the screen is not recognized).
 - `since`: ISO 8601 time the driver entered this state.
 - `lastEventSeq`: the `seq` of the newest event the driver has produced (0 when none yet).
+- `groups`: the group chats the driver has opened and read since it started (see "Addendum: group chats"); `[]`
+  when none. A consumer that does not know the field ignores it.
 
 The bridge sends only while the state is `LOGGED_IN`. In any other state it holds what it means to send: nothing is
 dropped and nothing is sent until the state is `LOGGED_IN` again (or the bridge gives the turn up, see the bridge).
@@ -134,11 +136,14 @@ driver knows the group only by its title and a member only by the nickname shown
 - **Account**: `'group:' + title`, the title without the count suffix, NFKC-normalised and trimmed (1..64 characters,
   no control characters). Example: title `家人群(5)` → account `group:家人群`, eventId `wechat:group:家人群:<seq>`.
   A renamed group is a new account.
-- **Events** from a group carry, besides the usual fields, `group: { title, speaker, mentionsSelf, memberCount? }`:
+- **Events** from a group carry, besides the usual fields, `group: { title, speaker, mentionsSelf, system, memberCount? }`:
   - `title`: the group name (the account without `group:`); `memberCount`: the count in the title, when it was read.
   - `speaker`: the nickname read above the message (OCR, NFKC, trimmed), or `null` when there was none to read (no
     nickname line; the group's "显示群成员昵称" must stay on). Only a person's message (`text`, `image`, `voice`,
     `card`, `sticker`) has a speaker; `recall`, `gap` and `self_sent_elsewhere` in a group have `speaker: null`.
+  - `system`: `true` when the event comes from a centred system line of the group rather than a member's bubble
+    (today only `recall`: "X撤回了一条消息"); such an event never has a speaker, and any name in the line stays
+    unread. `false` on every other group event. Other system lines ("X加入了群聊", renames) produce no event.
   - `mentionsSelf`: the text contains `@<one of our group nicknames>` (driver config `self_nicknames`; compared
     ignoring whitespace and full/half width). `@所有人` never counts. Only a `text` can be `true`.
   - **A nickname is not an identity.** It is whatever the member chose (or the owner's remark for them), it is read
@@ -149,7 +154,12 @@ driver knows the group only by its title and a member only by the nickname shown
   checks that the window title is exactly that group (`failed` with reason `attribution` otherwise) and then does
   what it does for a private chat: paste, read back, Enter, and `sent` only once its own (right) bubble with that
   text has appeared and settled. Idempotence by `sendId` is the same.
-- `/state` does not list groups (yet).
+- **`/state` `groups`**: one entry per group the driver has opened and read since it started (in memory only; a
+  restart starts the list empty), sorted by title:
+  `{ "account": "group:家人群", "title": "家人群", "lastSeen": "2026-12-02T08:01:12Z", "memberCount": 5 }`.
+  `lastSeen` is when the driver last read that chat (after a badge or after a send to it); `memberCount` is the count
+  its title showed then, left out when it was not read. A group is listed only once seen: nothing here says a group
+  exists that the driver has not opened.
 
 ## What the driver keeps
 

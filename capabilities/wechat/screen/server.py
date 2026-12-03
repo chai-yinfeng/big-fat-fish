@@ -1,6 +1,6 @@
 """HTTP/1.1 + JSON on a Unix domain socket.
 
-  GET  /state                      -> {state, since, lastEventSeq}
+  GET  /state                      -> {state, since, lastEventSeq, groups}
   GET  /events?after=<seq>&wait=<s> (wait <= 30, long poll)
                                    -> {events: [...], lastEventSeq}
   POST /send {account, text, sendId} -> {sendId, status, reason?}
