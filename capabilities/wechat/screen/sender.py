@@ -4,6 +4,7 @@
             to exactly that account, input box empty (cleared once if not)
   paste:    clipboard + ctrl+v (no IME, no xdotool type)
   readback: OCR the input box; similarity < 0.9 -> clear it, failed
+            (small emoji [名称] are wildcards on both sides, see similarity)
   commit:   persist 'unknown' (fsync) BEFORE pressing Enter
   observe:  up to 15 s for a new right bubble with the same text
             red exclamation / "拒收" line          -> failed
@@ -20,6 +21,7 @@ import threading
 import time
 
 import bubbles
+import emoji
 import health
 import store
 from dedup import normalize
@@ -31,7 +33,10 @@ REJECT_MARK = '拒收'
 
 
 def similarity(a, b):
-    a, b = normalize(a), normalize(b)
+    """Each [名称] token counts as one wildcard character on both sides:
+    the screen shows a small emoji as a picture, read back as [名称] only
+    when a template knows it ([表情] otherwise). The rest must match."""
+    a, b = normalize(emoji.wildcard(a)), normalize(emoji.wildcard(b))
     if not a and not b:
         return 1.0
     return difflib.SequenceMatcher(None, a, b).ratio()
@@ -99,7 +104,7 @@ def result_of(send_id, rec):
 
 class Sender:
     def __init__(self, backend, ocr, nav, cal, ledger, own_sends, hasher,
-                 check_state, log, clock=time.monotonic, sleep=time.sleep):
+                 check_state, log, clock=time.monotonic, sleep=time.sleep, templates=None):
         self.x = backend
         self.ocr = ocr
         self.nav = nav
@@ -111,6 +116,7 @@ class Sender:
         self.log = log
         self.clock = clock
         self.sleep = sleep
+        self.templates = templates if templates is not None else emoji.Templates()
 
     def send(self, account, text, send_id):
         """Returns (result dict, opened) where opened says the chat for
@@ -170,7 +176,8 @@ class Sender:
         self.x.key('ctrl+v')
         self.nav.pause(2)
         img = self.x.capture()
-        read = self.nav.input_text(img).text
+        read = bubbles.read_text_box(img, self.cal['regions']['input_text'],
+                                     self.cal['bubbles']['white'], self.ocr, self.cal, self.templates)
         if similarity(read, text) < self.cal['ocr']['readback_min_similarity']:
             self.nav.clear_input()
             return FAILED, 'readback_mismatch'
@@ -182,7 +189,7 @@ class Sender:
 
         # Commit point: durable 'unknown' first, then the key press.
         self.ledger.set(send_id, UNKNOWN, 'pending')
-        self.own.add(account, digest)
+        self.own.add(account, own_digest(self.hasher, text))
         st['entered'] = True
         self.x.key('Return')
         return self._observe(text, before)
@@ -203,8 +210,9 @@ class Sender:
             if idx is None:
                 continue
             mine = blocks[idx]
-            res = self.ocr.read(img, bubbles.inner(mine.box, self.cal['bubbles']['text_pad']))
-            if similarity(res.text, text) < self.cal['ocr']['send_match_min_similarity']:
+            seen = bubbles.read_text_box(img, bubbles.inner(mine.box, self.cal['bubbles']['text_pad']),
+                                         self.cal['bubbles']['green'], self.ocr, self.cal, self.templates)
+            if similarity(seen, text) < self.cal['ocr']['send_match_min_similarity']:
                 clean_since = None
                 continue
             for b in blocks[idx + 1:]:
@@ -222,6 +230,13 @@ class Sender:
             if now - clean_since >= t['send_clean_hold']:
                 return SENT, None
         return UNKNOWN, 'timeout'
+
+
+def own_digest(hasher, text):
+    """What OwnSends keeps for a text we typed and compares with our own
+    bubble's reading: emoji tokens as wildcards (a text without one hashes
+    as before)."""
+    return hasher.digest(emoji.wildcard(text))
 
 
 def _signature(blocks):

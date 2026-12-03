@@ -36,7 +36,7 @@ from events import EventStore, iso
 from log import Log
 from nav import Navigator
 from ocr import OcrUnavailable, UnavailableOcr, load_engine
-from sender import SendLedger, Sender, result_of
+from sender import SendLedger, Sender, own_digest, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
 SEND_WAIT = 90.0
@@ -68,11 +68,11 @@ class Driver:
         self.ledger = SendLedger(os.path.join(sd, 'sends.json'), clock)
         known = set(cfg['known_accounts']) if cfg.get('known_accounts') else None
         self.nav = Navigator(backend, ocr, cal, sleep, known=known)
+        self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.sender = Sender(backend, ocr, self.nav, cal, self.ledger, self.own, hasher,
-                             self.check_state, self.log, clock=mono, sleep=sleep)
+                             self.check_state, self.log, clock=mono, sleep=sleep, templates=self.emoji)
         self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
         self.ocr_ready = not isinstance(ocr, UnavailableOcr)
-        self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.queue = queue.Queue()
         self.inflight = {}
         self.inflight_lock = threading.Lock()
@@ -251,7 +251,8 @@ class Driver:
 
     def _emit(self, account, entry, item):
         if item.side == bubbles.RIGHT:
-            if not self.own.consume(account, entry[2]):
+            digest = own_digest(self.hasher, item.text) if item.kind == 'text' else entry[2]
+            if not self.own.consume(account, digest):
                 self.events.append(account, 'self_sent_elsewhere', **self._group(account))
             return
         if item.kind == 'recall':

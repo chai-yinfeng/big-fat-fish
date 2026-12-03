@@ -15,6 +15,7 @@ calibration 'emoji' (待第 1 阶段实测标定).
 """
 
 import os
+import re
 import unicodedata
 
 import numpy as np
@@ -22,7 +23,17 @@ import numpy as np
 import frame as fr
 
 PLACEHOLDER = '[表情]'
+TOKEN = re.compile(r'\[[^\[\]]{1,8}\]')
+WILD = '\ufffc'
 DEFAULT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'emoji')
+
+
+def wildcard(text):
+    """The text (NFKC) with every [名称] token replaced by one wildcard
+    character, so '[微笑]', '[表情]' and an emoji the templates do not know
+    all compare equal, while the count and place of the emoji and the rest
+    of the text still count."""
+    return TOKEN.sub(WILD, unicodedata.normalize('NFKC', text or ''))
 
 
 def _saturation(img):
