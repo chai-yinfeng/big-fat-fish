@@ -91,9 +91,10 @@ def emoji_pattern(name):
 
 
 class Msg:
-    def __init__(self, side, kind, text='', seconds=None, status='ok', emoji=False):
+    def __init__(self, side, kind, text='', seconds=None, status='ok', emoji=False, speaker=None):
         self.side, self.kind, self.text, self.seconds, self.status = side, kind, text, seconds, status
         self.emoji = emoji     # draw [名称] tokens in text as small pictures (one line)
+        self.speaker = speaker  # group chats: the nickname line drawn above a left message
 
     def tokens(self):
         """[(is_emoji, text_or_name)] of an emoji message."""
@@ -118,6 +119,14 @@ def right(text, status='ok'):
 
 def with_emoji(side, text):
     return Msg(side, 'text', text, emoji=True)
+
+
+def said(speaker, text='', kind='text', **kw):
+    """A left message in a group, with its sender's nickname above it."""
+    return Msg('left', kind, text, speaker=speaker, **kw)
+
+
+SPEAKER_H = 12
 
 
 def system(text):
@@ -147,6 +156,7 @@ class FakeWeChat(XBackend):
         self.on_enter = None
         self.registry = {}
         self._frames = []
+        self.speaker_gap = 3         # rows between a nickname line and its message
 
     # ----- test helpers -----
     def add_chat(self, title, msgs=(), unread=0):
@@ -312,7 +322,8 @@ class FakeWeChat(XBackend):
         centre = (cx1 - cx0) // 2
         for m in reversed(msgs):
             h, w = self._size(m)
-            y0 = y - h
+            extra = SPEAKER_H + self.speaker_gap if (m.speaker and m.side == 'left') else 0
+            y0 = y - h - extra
             if m.side == 'left':
                 x0 = bc['content_left'] - cx0
                 fill(chat, (bc['avatar_left'][0] - cx0, y0, bc['avatar_left'][1] - cx0, y0 + 40), AVATAR)
@@ -322,9 +333,12 @@ class FakeWeChat(XBackend):
             else:
                 x0 = centre - w // 2
             if y0 < 0:   # cut by the top edge: draw the visible stub only
-                fill(chat, (x0, 0, x0 + w, y0 + h), bc['white'] if m.side == 'left' else (200, 120, 60))
+                fill(chat, (x0, 0, x0 + w, y0 + extra + h), bc['white'] if m.side == 'left' else (200, 120, 60))
                 break
-            self._draw_msg(chat, sub_reg, m, x0, y0, w, h)
+            if extra:
+                self._text(chat, sub_reg, (x0, y0, x0 + 12 * len(m.speaker), y0 + SPEAKER_H),
+                           m.speaker, GRAY_TEXT)
+            self._draw_msg(chat, sub_reg, m, x0, y0 + extra, w, h)
             y = y0 - 14
             if y < 0:
                 break

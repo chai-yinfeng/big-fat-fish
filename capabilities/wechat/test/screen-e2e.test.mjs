@@ -101,3 +101,22 @@ test('the Python driver: a new message becomes a text event, a send shows a righ
   // The driver never writes message text into its log.
   assert.ok(!stderr().includes('合成'), 'no message text in the driver log');
 });
+
+test('the Python driver in a group: the event names the group, the speaker and an @ of us; a send to the group is sent', { skip: SKIP }, async t => {
+  const { client, command, dump, stderr } = await startDriver(t, { self_nicknames: ['合成小鱼'] });
+  command({ op: 'add_chat', title: '合成家人群(4)', msgs: [{ speaker: '合成甲', text: '很早以前' }] });
+  command({ op: 'incoming', title: '合成家人群(4)', msgs: [{ speaker: '合成乙', text: '@合成小鱼 晚上来吗' }] });
+  const { events: [event] } = await nextEvents(client, 0);
+  assert.equal(event.account, 'group:合成家人群');
+  assert.equal(event.eventId, 'wechat:group:合成家人群:1');
+  assert.equal(event.kind, 'text');
+  assert.equal(event.text, '@合成小鱼 晚上来吗');
+  assert.deepEqual(event.group, { title: '合成家人群', speaker: '合成乙', mentionsSelf: true, memberCount: 4 });
+
+  const sendId = 'e2e-group-000000001';
+  assert.deepEqual(await client.send({ account: 'group:合成家人群', text: '合成回复来的', sendId }), { sendId, status: 'sent' });
+  const chat = await dump('合成家人群(4)');
+  assert.deepEqual(chat.msgs.at(-1), { side: 'right', kind: 'text', text: '合成回复来的' });
+  assert.equal(chat.enterCount, 1);
+  assert.ok(!stderr().includes('合成'), 'no title, nickname or text in the driver log');
+});

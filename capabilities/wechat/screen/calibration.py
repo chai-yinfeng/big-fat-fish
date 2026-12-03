@@ -97,6 +97,15 @@ CALIBRATION = {
         'row_gap': 3,                  # ink rows closer than this are one text line
     },
 
+    # --- group chats ---
+    'group': {
+        # window title of a group: "群名(人数)"; full-width brackets too
+        'title': r'^(.+?)\s*[(（](\d{1,4})[)）]$',
+        'speaker_max_h': 20,           # the nickname line above a left message
+        'speaker_gap': 2,              # background rows between nickname and message
+        'speaker_max_gap': 12,         # when they are separate bands: at most this far apart
+    },
+
     # --- send status marker left of our newest bubble ---
     'marker': {
         'gap': 6,                      # px between marker zone and bubble

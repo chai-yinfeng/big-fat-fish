@@ -14,7 +14,8 @@ thread at the start of the next tick):
   {"op": "dump", "title": "Z01 妈妈"}   -> stdout: {"op":"dump","title":…,"msgs":[…],"enterCount":n}
 
 A message is {side: left|right|center (default left), kind (default text),
-text, seconds, status}. Everything on this screen is synthetic test data;
+text, seconds, status, speaker}; a chat titled "名字(人数)" is a group and its
+left messages carry a speaker (nickname line). Everything on this screen is synthetic test data;
 stdin closing stops the process, so it never outlives its test.
 """
 
@@ -34,7 +35,7 @@ FAST = {'tick': 0.05, 'pace': 0.005, 'pace_jitter': 0.0, 'send_clean_hold': 0.3,
 
 def _msg(d):
     return Msg(d.get('side', 'left'), d.get('kind', 'text'), d.get('text', ''),
-               d.get('seconds'), d.get('status', 'ok'))
+               d.get('seconds'), d.get('status', 'ok'), speaker=d.get('speaker'))
 
 
 class FakeDriver(Driver):

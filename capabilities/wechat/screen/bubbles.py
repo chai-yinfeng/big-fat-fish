@@ -15,7 +15,8 @@ Thresholds: calibration 'bubbles' (待第 1 阶段实测标定).
 """
 
 import re
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, replace
 
 import numpy as np
 
@@ -31,6 +32,7 @@ class Block:
     side: str
     kind: str        # text | card | image | sticker | system | unknown
     box: tuple       # full-frame (x0, y0, x1, y1)
+    speaker_box: object = None   # group chats: the nickname line above it
 
 
 @dataclass(frozen=True)
@@ -41,6 +43,7 @@ class Item:
     text: str = ''
     conf: object = None
     voice_seconds: object = None
+    speaker: object = None       # group chats: the nickname OCR read above it, or None
 
 
 def _saturation(img):
@@ -66,24 +69,65 @@ def _bands(rows, gap):
     return out
 
 
-def segment(img, cal):
+def _speaker_line(band, fgband, x_off, cal):
+    """In a group: is this band a sender's nickname line (thin gray text
+    starting at the left content edge, no bubble colour)?"""
+    bc, gc = cal['bubbles'], cal['group']
+    if band.shape[0] > gc['speaker_max_h']:
+        return False
+    cols = np.nonzero(fgband.any(axis=0))[0]
+    if not len(cols) or abs(x_off + int(cols[0]) - bc['content_left']) > bc['side_slack']:
+        return False
+    px = band[fgband]
+    sat = px.astype(np.int16).max(axis=1) - px.astype(np.int16).min(axis=1)
+    if (sat > bc['gray_max_saturation']).mean() > 0.1:
+        return False
+    bubble = (fr.near(band, bc['white'], bc['color_tolerance'])
+              | fr.near(band, bc['green'], bc['color_tolerance'])) & fgband
+    return bubble.sum() <= 0.05 * fgband.sum()
+
+
+def segment(img, cal, group=False):
+    """Blocks of the chat area, oldest first. In a group chat (group=True) a
+    nickname line above a left message is not a block of its own: it becomes
+    that block's speaker_box, whether it is joined to the message's band or
+    stands apart by a gap (calibration 'group', 待第 1 阶段实测标定)."""
     bc = cal['bubbles']
     cx0, cy0, cx1, cy1 = cal['regions']['chat']
     region = fr.crop(img, (cx0, cy0, cx1, cy1))
     fg = ~fr.near(region, bc['background'], bc['bg_tolerance'])
     for a0, a1 in (bc['avatar_left'], bc['avatar_right']):
         fg[:, max(0, a0 - cx0):max(0, a1 - cx0)] = False
-    blocks = []
+    bands = []
     for r0, r1 in _bands(fg.any(axis=1), bc['band_gap']):
-        if r1 - r0 < bc['min_block_h'] or r0 == 0:
-            continue    # too thin, or cut by the top edge (partial)
+        if group and r0 > 0:
+            sub = _bands(fg[r0:r1].any(axis=1), cal['group']['speaker_gap'])
+            if len(sub) > 1 and _speaker_line(region[r0 + sub[0][0]:r0 + sub[0][1]],
+                                             fg[r0 + sub[0][0]:r0 + sub[0][1]], cx0, cal):
+                bands.append((r0 + sub[0][0], r0 + sub[0][1]))
+                r0 = r0 + sub[1][0]
+        bands.append((r0, r1))
+    blocks = []
+    speaker = None
+    for r0, r1 in bands:
         band, fgband = region[r0:r1], fg[r0:r1]
+        if group and r0 > 0 and _speaker_line(band, fgband, cx0, cal):
+            cols = np.nonzero(fgband.any(axis=0))[0]
+            speaker = (cx0 + int(cols[0]), cy0 + r0, cx0 + int(cols[-1]) + 1, cy0 + r1)
+            continue
+        if r1 - r0 < bc['min_block_h'] or r0 == 0:
+            speaker = None
+            continue    # too thin, or cut by the top edge (partial)
         block = _bubble(band, fgband, cx0, cy0 + r0, cal)
         if block is None:
             cols = np.nonzero(fgband.any(axis=0))[0]
             x0, x1 = int(cols[0]), int(cols[-1]) + 1
             box = (cx0 + x0, cy0 + r0, cx0 + x1, cy0 + r1)
             block = _non_bubble(band[:, x0:x1], fgband[:, x0:x1], box, cal)
+        if speaker is not None and block.side == LEFT \
+                and block.box[1] - speaker[3] <= cal['group']['speaker_max_gap']:
+            block = replace(block, speaker_box=speaker)
+        speaker = None
         blocks.append(block)
     return blocks
 
@@ -153,41 +197,48 @@ def inner(box, pad):
     return (box[0] + pad, box[1] + pad, box[2] - pad, box[3] - pad)
 
 
-def read_items(img, ocr, cal, templates=None):
+def read_items(img, ocr, cal, templates=None, group=False):
     """Visible messages, oldest first. Time separators are not messages and
     are left out. Small emoji in a text bubble become [名称] or [表情]
-    (emoji.py; templates None means none are known). Raises OcrUnavailable
-    when no engine is configured."""
-    bc = cal['bubbles']
-    pad = bc['text_pad']
+    (emoji.py; templates None means none are known). In a group chat a left
+    message carries the nickname read above it as speaker (None when there
+    is no nickname line). Raises OcrUnavailable when no engine is configured."""
     templates = templates if templates is not None else emoji.Templates()
     items = []
-    for b in segment(img, cal):
-        if b.kind == 'text':
-            box = inner(b.box, pad)
-            colour = bc['green'] if b.side == RIGHT else bc['white']
-            found = emoji.find_emoji(img, box, colour, cal)
-            if found:
-                text, conf = emoji.read_text(img, box, colour, found, ocr, templates, cal)
-                items.append(Item(b.side, 'text', b.box, text, conf))
-                continue
-            res = ocr.read(img, box)
-            text = res.text.strip()
-            m = _VOICE.match(text)
-            if m:
-                items.append(Item(b.side, 'voice', b.box, '', res.confidence, int(m.group(1))))
-            else:
-                items.append(Item(b.side, 'text', b.box, text, res.confidence))
-        elif b.kind == 'system':
-            res = ocr.read(img, b.box)
-            text = res.text.strip()
-            if _TIME.match(text):
-                continue
-            kind = 'recall' if _RECALL in text else 'system'
-            items.append(Item(CENTER, kind, b.box, text, res.confidence))
-        else:
-            items.append(Item(b.side, b.kind, b.box))
+    for b in segment(img, cal, group):
+        item = _read_block(img, b, ocr, cal, templates)
+        if item is None:
+            continue
+        if b.speaker_box is not None:
+            name = unicodedata.normalize('NFKC', ocr.read(img, b.speaker_box).text).strip()
+            item = replace(item, speaker=name or None)
+        items.append(item)
     return items
+
+
+def _read_block(img, b, ocr, cal, templates):
+    bc = cal['bubbles']
+    if b.kind == 'text':
+        box = inner(b.box, bc['text_pad'])
+        colour = bc['green'] if b.side == RIGHT else bc['white']
+        found = emoji.find_emoji(img, box, colour, cal)
+        if found:
+            text, conf = emoji.read_text(img, box, colour, found, ocr, templates, cal)
+            return Item(b.side, 'text', b.box, text, conf)
+        res = ocr.read(img, box)
+        text = res.text.strip()
+        m = _VOICE.match(text)
+        if m:
+            return Item(b.side, 'voice', b.box, '', res.confidence, int(m.group(1)))
+        return Item(b.side, 'text', b.box, text, res.confidence)
+    if b.kind == 'system':
+        res = ocr.read(img, b.box)
+        text = res.text.strip()
+        if _TIME.match(text):
+            return None
+        kind = 'recall' if _RECALL in text else 'system'
+        return Item(CENTER, kind, b.box, text, res.confidence)
+    return Item(b.side, b.kind, b.box)
 
 
 def send_marker(img, box, cal):

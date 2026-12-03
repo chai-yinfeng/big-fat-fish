@@ -52,7 +52,7 @@ Long poll. Answers as soon as there is at least one event with `seq > after`, or
 - `eventId`: exactly `wechat:<account>:<seq>`. It is the message's identity everywhere after (Authority dedupes on it).
 - `account`: the remark code of the conversation, `^Z\d{2}$` (the owner gives each friend a remark such as
   `Z01 妈妈` on the phone; only the code counts). A conversation without a code is never read and never produces an
-  event (strangers, groups, official accounts, new friends).
+  event (strangers, official accounts, new friends). Groups have accounts of their own: see "Addendum: group chats".
 - `kind`:
   - `text`: the person's message, `text` as OCR read it (1..4000 characters) and `ocrConfidence` (a number in
     0..1: how sure the OCR is of the whole message).
@@ -87,7 +87,7 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
 { "sendId": "3f2a…", "status": "sent" }
 ```
 
-- `account`: a remark code as above; `text`: 1..2000 characters, sent as one message; `sendId`: 16..64 characters
+- `account`: a remark code as above (or a group, see the addendum); `text`: 1..2000 characters, sent as one message; `sendId`: 16..64 characters
   `[A-Za-z0-9_-]`, chosen by the bridge.
 - `status`:
   - `sent`: a new bubble of hers with this text appeared and stayed without a spinner or a red mark for the settle
@@ -116,6 +116,40 @@ only on `sent`, and never sends again what is `unknown`.
 ```
 
 Liveness of the driver process only; says nothing about the login (that is `/state`).
+
+## Small emoji in a text
+
+WeChat draws the small emoji inside a text ([微笑] and the like) as pictures. In a `text` event an emoji the driver
+recognised (by template) is written `[名称]` and one it did not is written `[表情]`, at its place in the text. Both are
+the driver's reading, like the rest of the OCR text.
+
+## Addendum: group chats
+
+Groups are read and sent to as well. A group has no remark code and its members have no stable id on screen: the
+driver knows the group only by its title and a member only by the nickname shown above each message.
+
+- **Which chat is a group**: its window title has the form `群名(人数)` (full-width brackets too; the exact pattern is
+  in `calibration.py` `group.title`, to be checked on the real client). A title with a remark code (`Z01 …`) is always
+  the private chat of that code.
+- **Account**: `'group:' + title`, the title without the count suffix, NFKC-normalised and trimmed (1..64 characters,
+  no control characters). Example: title `家人群(5)` → account `group:家人群`, eventId `wechat:group:家人群:<seq>`.
+  A renamed group is a new account.
+- **Events** from a group carry, besides the usual fields, `group: { title, speaker, mentionsSelf, memberCount? }`:
+  - `title`: the group name (the account without `group:`); `memberCount`: the count in the title, when it was read.
+  - `speaker`: the nickname read above the message (OCR, NFKC, trimmed), or `null` when there was none to read (no
+    nickname line; the group's "显示群成员昵称" must stay on). Only a person's message (`text`, `image`, `voice`,
+    `card`, `sticker`) has a speaker; `recall`, `gap` and `self_sent_elsewhere` in a group have `speaker: null`.
+  - `mentionsSelf`: the text contains `@<one of our group nicknames>` (driver config `self_nicknames`; compared
+    ignoring whitespace and full/half width). `@所有人` never counts. Only a `text` can be `true`.
+  - **A nickname is not an identity.** It is whatever the member chose (or the owner's remark for them), it is read
+    by OCR, two members can share it, and it changes when they rename. The bridge derives a member label from the
+    nickname alone, so a renamed member becomes a new person to it, and a misread nickname is a different person.
+- Private chat events are unchanged (no `group` field).
+- **`POST /send`** takes `account: 'group:<title>'` (normalised the same way). The driver opens the group by its name,
+  checks that the window title is exactly that group (`failed` with reason `attribution` otherwise) and then does
+  what it does for a private chat: paste, read back, Enter, and `sent` only once its own (right) bubble with that
+  text has appeared and settled. Idempotence by `sendId` is the same.
+- `/state` does not list groups (yet).
 
 ## What the driver keeps
 
