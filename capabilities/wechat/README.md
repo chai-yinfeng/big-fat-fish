@@ -55,6 +55,9 @@ screen shows no ids, only the title and nicknames, so:
   the code comes from `GET /groups`, which lists the groups the driver showed lately). A message of a group that is not
   enabled is dropped at once (only its title is remembered, in memory, for that list). There are no proposals in a
   group, only group digests, as on QQ.
+- A system line of an enabled group (`speaker: null`, or `group.system: true`: a recall, a join, a gap, a message
+  from the phone) is kept in memory as context only, under a fixed "群系统提示" head (a text one with what the screen
+  read): never a call, never counted for a heartbeat, never recorded or cited, not attributed to any member.
 - Called (as on QQ, capabilities/qq/group.js `addressed`): the driver's `mentionsSelf`, or her name or another of her
   names typed (one character never; not when the message mentions somebody else with `@`, `@所有人` included). There
   is no "quotes her" on this screen. A call takes the lines since her last turn as context (QQ's numbers) and records

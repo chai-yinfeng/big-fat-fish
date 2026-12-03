@@ -402,6 +402,14 @@ export class WeChatBridge {
     const group = this.groups.get(streamId);
     if (!group) return null;
     group.account = event.account;
+    // A system line (a recall, a join, ...): context only. Not a call, not counted for a heartbeat, never recorded.
+    if (event.group.system) {
+      const { eventId, head, read } = event.notice;
+      if (group.seen.has(eventId)) return null;
+      group.seen.add(eventId); while (group.seen.size > 500) group.seen.delete(group.seen.values().next().value);
+      group.buffer.push({ eventId, system: true, text: read ? `${head} ${flat(read)}` : head, at: event.at, arrival }, this.clock());
+      return null;
+    }
     const { message } = event, { observation } = message, requestId = wechatRequestId(observation), settings = this.groupSettings;
     if (this.state.records[requestId] || group.seen.has(observation.eventId)) return null;
     group.seen.add(observation.eventId); while (group.seen.size > 500) group.seen.delete(group.seen.values().next().value);
@@ -509,13 +517,14 @@ export class WeChatBridge {
       const lastArrival = heartbeat ? Infinity : turn.at(-1).arrival;
       rows = [...group.buffer.take(this.clock()).filter(line => line.arrival < lastArrival).map(line => ({ line })), ...turn.map(entry => ({ line: entry.line, entry }))].sort((a, b) => a.line.arrival - b.line.arrival);
       if (!rows.length) return heartbeat ? undefined : end('failed');
+      // A system line (no speaker) is shown, never recorded: no member, no observation, no evidence.
       const record = async () => {
-        const members = new Map(rows.map(({ line }) => [line.actorId, line.name]));
-        const labels = (await this.authority.syncGroupMembers({ streamId, complete: false, members: [...members].map(([actorId, name]) => ({ actorId, ...(name ? { name } : {}) })) }))?.labels;
+        const members = new Map(rows.filter(({ line }) => !line.system).map(({ line }) => [line.actorId, line.name]));
+        const labels = members.size ? (await this.authority.syncGroupMembers({ streamId, complete: false, members: [...members].map(([actorId, name]) => ({ actorId, ...(name ? { name } : {}) })) }))?.labels : {};
         for (const actorId of members.keys()) if (typeof labels?.[actorId] !== 'string') throw new Error('WECHAT_GROUP_MEMBERS');
         for (const row of rows) {
           // Recorded by an earlier turn that ended before she had it: shown again, not observed again.
-          if (row.line.observationId) continue;
+          if (row.line.system || row.line.observationId) continue;
           const observed = await this.port.observe(row.line.observation);
           if (observed?.forgotten) { row.forgotten = true; if (row.entry) { row.entry.item.status = 'forgotten'; this.save(); } continue; }
           if (typeof observed?.observationId !== 'string' || !observed.observationId) throw new Error('WECHAT_OBSERVATION_UNAVAILABLE');
@@ -525,13 +534,13 @@ export class WeChatBridge {
       if (!heartbeat) await record();
       const shown = rows.filter(row => !row.forgotten), called = shown.filter(row => row.entry);
       if (!heartbeat && !called.length) return;
-      const lines = shown.map(row => groupLine({ name: row.line.name, label: opaqueMember('wechat', streamId, row.line.actorId), text: row.line.text, called: Boolean(row.entry) }));
+      const lines = shown.map(row => row.line.system ? row.line.text : groupLine({ name: row.line.name, label: opaqueMember('wechat', streamId, row.line.actorId), text: row.line.text, called: Boolean(row.entry) }));
       const text = [heartbeat ? HEARTBEAT_HEAD : groupHead(shown.some(row => !row.entry)), ...lines, channel('wechat').turnPolicy.ocr].join('\n');
       if (!await this.current(cfg, stream, item)) return heartbeat ? undefined : end('paused');
       // Retrieval goes by the calls alone (a heartbeat: by the newest lines). The executor takes 16 evidence refs:
       // every call, then the newest other lines. A heartbeat has none: nothing of it is recorded before she speaks.
-      const queryText = (heartbeat ? shown.slice(-3) : called).map(row => row.line.text).join('\n').slice(-512);
-      const cited = [...called, ...shown.filter(row => !row.entry).reverse()].slice(0, 16).sort((a, b) => a.line.arrival - b.line.arrival);
+      const queryText = (heartbeat ? shown.filter(row => !row.line.system).slice(-3) : called).map(row => row.line.text).join('\n').slice(-512);
+      const cited = [...called, ...shown.filter(row => !row.entry && !row.line.system).reverse()].slice(0, 16).sort((a, b) => a.line.arrival - b.line.arrival);
       const input = { text, ...(queryText.trim() ? { queryText } : {}), ...(heartbeat ? { heartbeat: true } : { evidence: cited.map(row => ({ ref: row.line.observationId, eventId: row.line.eventId, role: 'user' })) }), group: true };
       const reply = await executeConversation(this.executor, { scope, requestId, input });
       const said = this.sayable(reply);

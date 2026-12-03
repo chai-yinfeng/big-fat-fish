@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fixture } from './fixture.mjs';
-import { eventFromDriver, GROUP_FACTS } from '../source.js';
+import { eventFromDriver, GROUP_FACTS, GROUP_NOTICES } from '../source.js';
 import { GROUP, groupFrom, groupCode, groupStream, memberActor, heartbeatHeld, HEARTBEAT_HEAD } from '../group.js';
 import { validate } from '../config.js';
 import { groupHead } from '../../qq/group.js';
@@ -195,6 +195,28 @@ test('no heartbeat while the world is paused, the driver is logged out, the grou
   assert.equal(await f.beat(), 0);
   f.tick(3600000); await lines();
   assert.equal(await f.beat(), 1);
+});
+
+test('a group system line (speaker null, or system: true): context only, labelled as a notice; never a call, never counted for a heartbeat, never recorded', async t => {
+  const base = { seq: 7, eventId: `wechat:group:${TITLE}:7`, account: 'group:' + TITLE, at: '2026-12-02T08:00:00.000Z' };
+  const join = eventFromDriver({ ...base, kind: 'text', text: '"MOCK-小明"邀请"MOCK-小绿"加入了群聊', group: { title: TITLE, speaker: null, mentionsSelf: true, memberCount: 9 } });
+  assert.deepEqual(join.group, { title: TITLE, code: CODE, streamId: STREAM, speaker: null, actorId: null, mentionsSelf: false, memberCount: 9, system: true });
+  assert.deepEqual([join.notice, join.message], [{ eventId: `wechat:group:${CODE}:7`, head: GROUP_NOTICES.text, read: '"MOCK-小明"邀请"MOCK-小绿"加入了群聊' }, undefined]);
+  // The flag alone is enough (a speaker given with it is not used); a recall, gap or message from the phone is a fixed notice.
+  for (const kind of ['recall', 'gap', 'self_sent_elsewhere']) assert.deepEqual([eventFromDriver({ ...base, kind, group: { title: TITLE, speaker: 'MOCK-小明', system: true } }).notice.head, eventFromDriver({ ...base, kind, group: { title: TITLE, speaker: null } }).group.actorId], [GROUP_NOTICES[kind], null]);
+  for (const bad of [{ kind: 'image' }, { kind: 'text', text: '  ' }, { kind: 'odd' }]) assert.equal(eventFromDriver({ ...base, ...bad, group: { title: TITLE, speaker: null } }), null, JSON.stringify(bad));
+  const f = await enabled(t);
+  const notice = (text, extra = {}) => f.send('group:' + TITLE, 'text', { text, ocrConfidence: 0.95, group: { title: TITLE, speaker: null, mentionsSelf: false }, ...extra });
+  notice('MOCK-小明撤回了一条消息 大肥鱼'); notice('[MOCK-小绿]加入了群聊'); f.send('group:' + TITLE, 'recall', { group: { title: TITLE, speaker: null, system: true } });
+  await f.exchange();
+  // Her name in it calls nobody; three of them are no heartbeat.
+  assert.deepEqual([f.requests.length, f.observations.length, f.members.length, f.records().length, await f.beat()], [0, 0, 0, 0, 0]);
+  f.groupSay(TITLE, 'MOCK-小明', '大肥鱼你好');
+  await f.exchange();
+  assert.equal(f.requests[0].input.text, [groupHead(true), `${GROUP_NOTICES.text} MOCK-小明撤回了一条消息 大肥鱼`, `${GROUP_NOTICES.text} ［MOCK-小绿］加入了群聊`, GROUP_NOTICES.recall, shown('MOCK-小明', '大肥鱼你好', true), OCR_LINE].join('\n'));
+  // Only the member's line is recorded and cited; the system lines are nobody's.
+  assert.deepEqual(f.observations.filter(o => o.role === 'user').map(o => o.text), ['大肥鱼你好']);
+  assert.deepEqual([f.members.map(m => m.members.map(x => x.actorId)), f.requests[0].input.evidence.length], [[[memberActor(CODE, 'MOCK-小明')]], 1]);
 });
 
 test('wechat-bridge.json `group`: optional; every key checked against its range; a bad value refuses the start', () => {
