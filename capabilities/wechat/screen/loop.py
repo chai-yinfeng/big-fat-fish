@@ -297,10 +297,16 @@ def main(argv=None):
     from xbackend import XdotoolBackend
     p = argparse.ArgumentParser(prog='wxscreen')
     p.add_argument('--config', help='JSON file overriding config.DEFAULTS')
+    p.add_argument('--fake', action='store_true',
+                   help='TEST ONLY: a synthetic screen scripted on stdin (fake.py), no X, no OCR')
     args = p.parse_args(argv)
     cfg = config.load(args.config)
-    backend = XdotoolBackend(cfg['display'], cfg['fb_path'])
-    driver = Driver(cfg, backend, load_engine(cfg['ocr_engine']))
+    if args.fake:
+        import fake
+        driver = fake.make_driver(cfg)
+    else:
+        backend = XdotoolBackend(cfg['display'], cfg['fb_path'])
+        driver = Driver(cfg, backend, load_engine(cfg['ocr_engine']))
     os.makedirs(os.path.dirname(cfg['socket_path']), mode=0o700, exist_ok=True)
     srv = server.serve_in_thread(cfg['socket_path'], Api(driver), cfg['socket_mode'])
     signal.signal(signal.SIGTERM, lambda *_: driver.stop.set())

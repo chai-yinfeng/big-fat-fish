@@ -1,0 +1,103 @@
+// End to end: the real Python screen driver (capabilities/wechat/screen, `main.py --fake`: its real main loop, socket
+// server, send ledger and event store on a synthetic WeChat drawn with numpy) driven through the bridge's own
+// driver-client.js. Interpreter: $PYTHON, else python3; without numpy the test is skipped and says SKIP.
+// Everything on the fake screen is synthetic test text.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
+import { DriverClient } from '../driver-client.js';
+
+const MAIN = fileURLToPath(new URL('../screen/main.py', import.meta.url));
+const PYTHON = process.env.PYTHON || 'python3';
+const probe = spawnSync(PYTHON, ['-I', '-c', 'import numpy'], { stdio: 'ignore' });
+const SKIP = probe.status === 0 ? false : `SKIP wxscreen e2e: ${PYTHON} has no numpy (set PYTHON to a venv with screen/requirements.txt)`;
+if (SKIP) console.log(SKIP);
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+async function startDriver(t, extra = {}) {
+  // AF_UNIX paths are short (104 bytes on macOS).
+  let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wxe-'));
+  if (dir.length > 80) { fs.rmSync(dir, { recursive: true, force: true }); dir = fs.mkdtempSync('/tmp/wxe-'); }
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const key = path.join(dir, 'hmac.key');
+  fs.writeFileSync(key, 'k'.repeat(32), { mode: 0o600 });
+  const socketPath = path.join(dir, 's.sock');
+  const config = path.join(dir, 'wxscreen.json');
+  fs.writeFileSync(config, JSON.stringify({ socket_path: socketPath, state_dir: path.join(dir, 'state'), shot_dir: path.join(dir, 'shots'), hmac_key_path: key, ...extra }));
+  const child = spawn(PYTHON, ['-I', MAIN, '--fake', '--config', config], { stdio: ['pipe', 'pipe', 'pipe'] });
+  let stderr = '';
+  child.stderr.on('data', d => { stderr += d; });
+  const exited = new Promise(r => child.on('exit', r));
+  t.after(async () => { child.stdin.end(); child.kill('SIGTERM'); await exited; });
+  const dumps = [];
+  readline.createInterface({ input: child.stdout }).on('line', line => dumps.push(JSON.parse(line)));
+  const command = cmd => child.stdin.write(JSON.stringify(cmd) + '\n');
+  const dump = async title => {
+    const n = dumps.length; command({ op: 'dump', title });
+    for (let i = 0; i < 200 && dumps.length === n; i++) await sleep(20);
+    assert.ok(dumps.length > n, 'the fake driver answered the dump');
+    return dumps[n];
+  };
+  const client = new DriverClient({ socketPath });
+  // Up once the socket answers and the first tick has seen the (fake) logged-in window.
+  for (let i = 0; ; i++) {
+    try { if ((await client.state()).state === 'LOGGED_IN') break; } catch {}
+    if (i > 150 || child.exitCode !== null) throw new Error('driver did not start: ' + stderr.slice(-2000));
+    await sleep(50);
+  }
+  return { client, command, dump, stderr: () => stderr };
+}
+
+async function nextEvents(client, after) {
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    const r = await client.events({ after, wait: 5 });
+    if (r.events.length) return r;
+  }
+  throw new Error('no event');
+}
+
+test('the Python driver: a new message becomes a text event, a send shows a right bubble and is sent, the same sendId again sends nothing', { skip: SKIP }, async t => {
+  const { client, command, dump, stderr } = await startDriver(t);
+  assert.deepEqual(await client.health(), { ok: true, version: '0.1.0' });
+  const state = await client.state();
+  assert.equal(state.state, 'LOGGED_IN');
+  assert.equal(state.lastEventSeq, 0);
+
+  command({ op: 'add_chat', title: 'Z01 测试', msgs: [{ side: 'left', text: '很早以前的合成消息' }] });
+  command({ op: 'incoming', title: 'Z01 测试', msgs: [{ text: '合成消息晚上吃什么' }] });
+  const got = await nextEvents(client, 0);
+  assert.equal(got.events.length, 1);
+  const [event] = got.events;
+  assert.equal(event.seq, 1);
+  assert.equal(event.eventId, 'wechat:Z01:1');
+  assert.equal(event.account, 'Z01');
+  assert.equal(event.kind, 'text');
+  assert.equal(event.text, '合成消息晚上吃什么');
+  assert.equal(event.ocrConfidence, 0.97);
+  assert.match(event.at, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+  assert.equal(got.lastEventSeq, 1);
+
+  const sendId = 'e2e-send-0000000001';
+  const sent = await client.send({ account: 'Z01', text: '合成回复七点吧', sendId });
+  assert.deepEqual(sent, { sendId, status: 'sent' });
+  let chat = await dump('Z01 测试');
+  assert.deepEqual(chat.msgs.at(-1), { side: 'right', kind: 'text', text: '合成回复七点吧' });
+  assert.equal(chat.enterCount, 1);
+
+  assert.deepEqual(await client.send({ account: 'Z01', text: '合成回复七点吧', sendId }), { sendId, status: 'sent' });
+  chat = await dump('Z01 测试');
+  assert.equal(chat.enterCount, 1, 'the same sendId is never typed again');
+  assert.equal(chat.msgs.filter(m => m.side === 'right').length, 1);
+
+  // Our own bubble is not reported back as anything; the acknowledged seq stays 1.
+  assert.deepEqual((await client.events({ after: 1, wait: 1 })).events, []);
+  // The driver never writes message text into its log.
+  assert.ok(!stderr().includes('合成'), 'no message text in the driver log');
+});
