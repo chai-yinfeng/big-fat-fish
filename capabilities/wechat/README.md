@@ -69,7 +69,8 @@ screen shows no ids, only the title and nicknames, so:
   not stopped one in the last hour, she gets one group turn with those lines and no call (`input.heartbeat`, thinking
   off, counted as `group` spend). If she answers `<不说>`, nothing is sent and nothing is recorded anywhere (Authority,
   the executor's session): the lines stay in memory for her next turn. If she speaks, the lines are recorded as a
-  call's are and her reply is sent. All numbers can be overridden under `group` in `wechat-bridge.json` (checked; a bad
+  call's are and her reply is sent; if recording them fails, nothing is sent and the lines go back to memory for
+  her next turn (each recorded once). All numbers can be overridden under `group` in `wechat-bridge.json` (checked; a bad
   value refuses the start); a production file does not write that key.
 
 ## Not done yet (before it can go live)

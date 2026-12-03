@@ -506,7 +506,7 @@ export class WeChatBridge {
   async groupTurn(group, { cfg, item, requestId, turn, heartbeat = false }) {
     const { streamId } = group, settings = this.groupSettings, stream = { streamId }, scope = { streamId, memoryEpoch: item.memoryEpoch };
     const end = status => { item.status = status; for (const entry of turn) entry.item.status = status; this.save(); };
-    let report = null, rows = [];
+    let report = null, rows = [], recorded = !heartbeat;
     const meant = new Map();
     try {
       if (!heartbeat) {
@@ -553,7 +553,7 @@ export class WeChatBridge {
       const pieces = all.length > settings.replyMaxMessages ? [...all.slice(0, settings.replyMaxMessages - 1), all.slice(settings.replyMaxMessages - 1).join('\n')] : all;
       report = { requestId, parts: pieces.length ? pieces.map(textPart) : [{ kind: 'text', status: 'unsent' }] };
       pieces.forEach((piece, index) => meant.set(report.parts[index], piece));
-      if (heartbeat) { this.state.records[requestId] = item; end('processing'); await record(); }
+      if (heartbeat) { this.state.records[requestId] = item; end('processing'); await record(); recorded = true; }
       if (!pieces.length || !group.account) return end('failed');
       const room = settings.perGroupMessagesPerHour - this.groupLimits.count(`sent\0${streamId}`, HOUR_MS, this.clock());
       if (room <= 0) { this.log('wechat group limited: perGroupMessagesPerHour'); return end('limited'); }
@@ -565,6 +565,10 @@ export class WeChatBridge {
     } catch (error) {
       if (SPEND_CODES.includes(error?.code)) this.heartbeatsRestUntil = this.clock() + HOUR_MS;
       if (error?.status === 403) void this.refreshGroups();
+      // A heartbeat she spoke in whose lines could not all be recorded: nothing of her reply was handed to the driver
+      // yet (recording comes before any send), so nothing is sent now; the lines go back for a later turn, which
+      // records only those without an observation yet.
+      if (heartbeat && !recorded) for (const row of rows.filter(row => !row.forgotten)) group.buffer.push(row.line, this.clock());
       // A heartbeat that recorded nothing leaves nothing behind.
       if (heartbeat && !Object.hasOwn(this.state.records, requestId)) return;
       const sending = item.status === 'sending', restricted = SPEND_CODES.includes(error?.code) && !sending && !item.receipts?.length;

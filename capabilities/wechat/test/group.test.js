@@ -219,6 +219,27 @@ test('a group system line (speaker null, or system: true): context only, labelle
   assert.deepEqual([f.members.map(m => m.members.map(x => x.actorId)), f.requests[0].input.evidence.length], [[[memberActor(CODE, 'MOCK-小明')]], 1]);
 });
 
+test('a heartbeat she speaks in whose lines cannot all be recorded: nothing is sent, the lines go back, and the next turn records each once', async t => {
+  const f = await enabled(t);
+  f.executor.reply = () => '我也想去';
+  for (const text of ['周末去不去爬山', '去哪座山', '香山吧']) f.groupSay(TITLE, 'MOCK-小明', text);
+  await f.poll();
+  const port = f.bridge.port;
+  let fail = true;
+  f.bridge.port = { observe: async value => { if (fail && value.text === '去哪座山') throw new Error('down'); return port.observe(value); } };
+  assert.equal(await f.beat(), 1);
+  const requestId = f.requests[0].requestId;
+  assert.deepEqual([f.driver.calls.length, f.bridge.state.records[requestId].status, f.delivered.map(d => d.delivery.parts[0].status)], [0, 'failed', ['unsent']]);
+  assert.deepEqual(f.observations.filter(o => o.role === 'user').map(o => o.text), ['周末去不去爬山']);
+  // Her next turn shows the three lines again and records the two that were not; nothing is sent twice.
+  fail = false; f.executor.reply = () => '好';
+  f.groupSay(TITLE, 'MOCK-小红', '大肥鱼去吗'); await f.exchange();
+  assert.equal(f.requests[1].input.text, [groupHead(true), ...['周末去不去爬山', '去哪座山', '香山吧'].map(text => shown('MOCK-小明', text)), shown('MOCK-小红', '大肥鱼去吗', true), OCR_LINE].join('\n'));
+  assert.deepEqual(f.observations.filter(o => o.role === 'user').map(o => o.text), ['周末去不去爬山', '去哪座山', '香山吧', '大肥鱼去吗']);
+  assert.equal(f.requests[1].input.evidence.length, 4);
+  assert.deepEqual(f.driver.sent.map(s => s.text), ['好']);
+});
+
 test('wechat-bridge.json `group`: optional; every key checked against its range; a bad value refuses the start', () => {
   assert.equal(groupFrom(undefined), GROUP);
   assert.deepEqual([GROUP.heartbeatMinNew, GROUP.heartbeatIntervalMs, GROUP.heartbeatPerHour, GROUP.heartbeatPerDay, GROUP.contextMessages, GROUP.contextMaxChars], [3, 180000, 6, 40, 15, 4000]);
