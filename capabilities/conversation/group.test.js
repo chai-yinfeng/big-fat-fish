@@ -7,8 +7,8 @@ import { ContentClient } from '../media/client.js';
 import { channel, channelGroupPrompt, channelPrompt, CHANNEL_PROMPT_CHARS } from '../channels/index.js';
 import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
-import { createConversationExecutor, NOTE_OPEN } from './agent.js';
-import { GROUP_CALLED } from './executor.js';
+import { createConversationExecutor, NOTE_OPEN, thinkingFor } from './agent.js';
+import { GROUP_CALLED, DECLINE_MARK } from './executor.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const GROUP = 'qq:100:group:999900009001', PRIVATE = 'qq:100:private:200';
@@ -72,6 +72,31 @@ test('a group run only where Authority says it is a group, and nothing else runs
 test('the channel\'s group part: fixed and bounded like its private part, and only for a channel that declares groups', () => {
   const text = channelGroupPrompt('qq');
   assert.ok(text && text === channel('qq').groupPrompt && text.length <= CHANNEL_PROMPT_CHARS && !/\n|<<<|>>>|记忆中枢/.test(text));
-  assert.deepEqual([channel('qq').groups, channel('mock').groups, channelGroupPrompt('mock'), channelGroupPrompt('wechat'), channelGroupPrompt(undefined)], [true, false, '', '', '']);
+  assert.deepEqual([channel('qq').groups, channel('mock').groups, channelGroupPrompt('mock'), channelGroupPrompt('wechat'), channelGroupPrompt(undefined)], [true, false, '', channel('wechat').groupPrompt, '']);
   assert.notEqual(text, channelPrompt('qq'));
+});
+
+test('a group heartbeat: nobody called her; the note says so, thinking is off, the gateway counts it as group work, and a pass is not stored', async t => {
+  const f = await setup(t);
+  f.authority.state.chatThinking = true;
+  const heard = '[群聊 · 下面是你上次说话之后群里的几句，没有人叫你]\n[MOCK-小明〔m-3fa2c1〕] 周末去不去爬山';
+  const beat = (id, extra = {}) => ({ scope: { streamId: GROUP, memoryEpoch: 0 }, requestId: id, input: { text: heard, queryText: '周末去不去爬山', group: true, heartbeat: true, ...extra }, timeoutMs: 10000 });
+  f.gateway.state.script.push(reply(DECLINE_MARK, 'thinking'));
+  assert.equal(await f.executor.execute(beat('wechat:heartbeat:1')), DECLINE_MARK);
+  const [body] = f.gateway.state.bodies, note = body.messages.at(-1).content[0].text;
+  assert.ok(note.includes('这一轮没有人叫你') && note.includes(DECLINE_MARK) && note.includes('大多数时候你应该安静'));
+  // Thinking stays off even though the world's switch is on; the request is marked as group work.
+  assert.deepEqual([body.thinking, f.gateway.state.marks], [{ type: 'disabled' }, ['group']]);
+  // She let it pass: nothing of it is stored.
+  assert.ok(!fs.existsSync(path.join(f.sessionsDir, conversationSessionId(GROUP, 0) + '.jsonl')));
+  // She speaks: stored like any group run; the next run replays it.
+  f.gateway.state.script.push(reply('我也想去'));
+  assert.equal(await f.executor.execute(beat('wechat:heartbeat:2')), '我也想去');
+  f.gateway.state.script.push(reply('好'));
+  await f.executor.execute(request(GROUP, { group: true }, 'qq-message-group-9'));
+  assert.deepEqual(f.gateway.state.bodies.at(-1).messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
+  assert.ok(!f.gateway.state.bodies.at(-1).messages.at(-1).content.map(part => part.text).join('').includes('这一轮没有人叫你'));
+  // Only with `group`; only `true`.
+  for (const extra of [{ group: undefined }, { heartbeat: 'yes' }, { heartbeat: false }]) await assert.rejects(f.executor.execute(beat('wechat:heartbeat:3', extra)), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(extra));
+  assert.deepEqual([thinkingFor({ heartbeat: true, chatThinking: true }), thinkingFor({ chatThinking: true })], ['off', 'high']);
 });

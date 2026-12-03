@@ -16,8 +16,11 @@ export default {
   forget: null,
   faceNames: [],
   prompt: '这段私聊在微信里。这里只能发文字：没有语音、图片、表情包和小表情。对方的消息是从屏幕上识别出来的，个别字可能认错；意思读不通时可以自然地问一句，不要装作看懂了。对方发来的图片、语音、卡片和表情你看不到也听不到，只会知道对方发了这样一条。',
-  groups: false,
-  groupPrompt: '',
+  // Group conversations: she listens only in the groups the operator enabled (Authority's `enableGroup`); the bridge
+  // also lets her look in on their talk now and then (a heartbeat) and say something only if she wants to.
+  groups: true,
+  // The channel's part of the system message of a group run (in place of `prompt`, which speaks of a private chat).
+  groupPrompt: '这是微信里的一个群。这里只能发文字：没有语音、图片、表情包和小表情。群里的话是从屏幕上识别出来的，个别字可能认错。群里的回复要短：一次尽量不超过 60 个字。',
   turnPolicy: {
     // Added to every turn's input by the bridge: what she reads is OCR, not the platform's own text.
     ocr: '[渠道事实：微信消息由屏幕识别读出，个别字可能识别错。]',
