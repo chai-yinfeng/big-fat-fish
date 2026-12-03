@@ -17,6 +17,7 @@ class Navigator:
         self.sleep = sleep
         self.known = known
         self.rand = rand
+        self.member_counts = {}     # group account -> the count its title showed last
 
     def pause(self, factor=1.0):
         t = self.cal['timing']
@@ -28,8 +29,12 @@ class Navigator:
 
     def attribution(self, img, expect=None):
         text, conf = self.title(img)
-        return attribution.attribute(text, conf, self.cal['ocr']['title_min_confidence'],
-                                     known=self.known, expect=expect)
+        att = attribution.attribute(text, conf, self.cal['ocr']['title_min_confidence'],
+                                    known=self.known, expect=expect,
+                                    group_title=self.cal['group']['title'])
+        if att.group:
+            self.member_counts[att.account] = att.member_count
+        return att
 
     def open_row(self, row):
         self.x.click(*badges.row_center(self.cal, row))
@@ -45,7 +50,11 @@ class Navigator:
         self.pause(2)
 
     def open_account(self, account):
-        self._search(account)
+        """By remark code, or a group by its name."""
+        if attribution.is_group(account):
+            self._search(attribution.group_name(account))
+        else:
+            self._search(account)
 
     def park(self):
         """Back to the parking chat; True when its title is confirmed."""

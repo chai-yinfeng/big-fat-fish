@@ -9,7 +9,7 @@
     "test:authority": "node --test authority/test/*.test.js",
     "test:speech": "node --test capabilities/speech/*.test.js",
     "test:qq": "node --test capabilities/qq/test/*.test.js",
-    "test:wechat": "node --test capabilities/wechat/test/*.test.js capabilities/channels/wechat/*.test.js && sh capabilities/wechat/screen/run_tests.sh",
+    "test:wechat": "node --test capabilities/wechat/test/*.test.js capabilities/wechat/test/*.test.mjs capabilities/channels/wechat/*.test.js && sh capabilities/wechat/screen/run_tests.sh",
     "test:media": "node --test capabilities/media/*.test.js",
     "test:memory": "node --test capabilities/memory/*.test.js",
     "test:console": "node console/build.mjs --standalone && node --test console/*.test.mjs",

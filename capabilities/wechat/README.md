@@ -5,12 +5,13 @@ WeChat is read off the screen of the official Linux client. Two processes:
 - the **screen driver** `wxscreen` (`screen/`, separate work): reads, OCRs and types; it exposes only the small
   socket interface in [DRIVER-API.md](DRIVER-API.md) and knows nothing of Authority, the persona or memory;
 - the **bridge** (this directory): holds the `wechat` capability credential and calls only Authority's observe,
-  context, admit and initiations, and its own conversation executor's `/execute`.
+  context, admit, initiations, groups and group members, and its own conversation executor's `/execute`.
 
 | File | What |
 |---|---|
 | `bridge.js` | `WeChatBridge`: driver events → admission, bursts (QQ's pacing), one executor turn, split reply, sends with records |
 | `source.js` | a driver event → an observation and her input line; the fixed channel-fact lines |
+| `group.js` | groups: opaque group and member codes, the default numbers (`group` in the config), when a heartbeat is due |
 | `driver-client.js` | the bridge's client of DRIVER-API.md |
 | `dispatch-forget.js` | forgetting the bridge's records (in process and offline) |
 | `config.js`, `wechat-bridge.example.json` | `operator/wechat-bridge.json`: keys, checks, an example with placeholder values |
@@ -35,6 +36,38 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   only reads the result).
 - While the driver is not `LOGGED_IN` nothing is sent: a ready reply waits up to `sendHoldMs` (15 min), then the turn
   ends `held` and its messages stay unsent for good.
+
+## Groups
+
+The driver reports a member's message in a group with `account: 'group:<title>'` and
+`group: { title, speaker, mentionsSelf, memberCount? }`; `POST /send` to `group:<title>` sends to that group. The
+screen shows no ids, only the title and nicknames, so:
+
+- A group's conversation is `wechat:group:<code>`, `<code>` = the first 16 hex digits of sha256 over the normalized
+  title (NFKC, control characters out, spaces collapsed). The title never becomes an identifier; the operator's list
+  shows it from the bridge's memory (Authority keeps no title). If the bridge ever sees one code with two different
+  titles, it takes nothing from that code (logged once per message, no text).
+- A member is `wechat:member:<code>:<16 hex of sha256(code, normalized nickname)>`; Authority gives it its `m-` label.
+  **Limits:** a member who changes their nickname is a new member (new actor, new label); two groups with the same
+  title are one group here, and a renamed group is a new one (enable it again); whether the owner is in a group cannot
+  be read from the screen (the operator answers for it when enabling).
+- Enabling and disabling are the operator's (`POST /groups/enable|disable {capabilityId:'wechat', groupId:<code>}`;
+  the code comes from `GET /groups`, which lists the groups the driver showed lately). A message of a group that is not
+  enabled is dropped at once (only its title is remembered, in memory, for that list). There are no proposals in a
+  group, only group digests, as on QQ.
+- Called (as on QQ, capabilities/qq/group.js `addressed`): the driver's `mentionsSelf`, or her name or another of her
+  names typed (one character never; not when the message mentions somebody else with `@`, `@所有人` included). There
+  is no "quotes her" on this screen. A call takes the lines since her last turn as context (QQ's numbers) and records
+  them with the call.
+- Heartbeat: every 30 s the bridge looks at each enabled group. When at least `heartbeatMinNew` (3) lines nobody called
+  her with have come since her last turn and since the last heartbeat, the last heartbeat is `heartbeatIntervalMs`
+  (3 min) ago, fewer than `heartbeatPerHour` (6) ran in the last hour and `heartbeatPerDay` (40) this Beijing day, no
+  call of hers is waiting or running there, the driver is logged in, the world is not paused and the spend tier has
+  not stopped one in the last hour, she gets one group turn with those lines and no call (`input.heartbeat`, thinking
+  off, counted as `group` spend). If she answers `<不说>`, nothing is sent and nothing is recorded anywhere (Authority,
+  the executor's session): the lines stay in memory for her next turn. If she speaks, the lines are recorded as a
+  call's are and her reply is sent. All numbers can be overridden under `group` in `wechat-bridge.json` (checked; a bad
+  value refuses the start); a production file does not write that key.
 
 ## Not done yet (before it can go live)
 

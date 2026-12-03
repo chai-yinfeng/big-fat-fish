@@ -93,10 +93,16 @@ class ServerEndToEndTest(unittest.TestCase):
         # validation
         for bad in ({'account': 'Z1', 'text': 'x', 'sendId': 'a'},
                     {'account': 'Z01 妈妈', 'text': 'x', 'sendId': 'a'},
+                    {'account': 'group:', 'text': 'x', 'sendId': 'a'},
+                    {'account': 'group:a\n', 'text': 'x', 'sendId': 'a'},
+                    {'account': 'group:' + 'x' * 65, 'text': 'x', 'sendId': 'a'},
                     {'account': 'Z01', 'text': '  ', 'sendId': 'a'},
                     {'account': 'Z01', 'text': 'x', 'sendId': 'a b'},
                     {'account': 'Z01', 'text': 'x' * 2001, 'sendId': 'a'}):
             self.assertEqual(call(self.sock, 'POST', '/send', bad)[0], 400)
+        # a group account is a valid request (there is no such group on this screen)
+        self.assertEqual(call(self.sock, 'POST', '/send', {'account': 'group:合成群', 'text': 'x', 'sendId': 'g-1'}),
+                         (200, {'sendId': 'g-1', 'status': 'failed', 'reason': 'attribution'}))
         self.assertEqual(call(self.sock, 'GET', '/events?after=x')[0], 400)
         self.assertEqual(call(self.sock, 'GET', '/events?after=0&wait=31')[0], 400)
         self.assertEqual(call(self.sock, 'GET', '/nope')[0], 404)

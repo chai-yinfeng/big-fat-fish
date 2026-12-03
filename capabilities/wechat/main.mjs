@@ -10,6 +10,7 @@ import { WeChatBridge, STATE_POLL_MS } from './bridge.js';
 import { DriverClient } from './driver-client.js';
 import { pacingFrom } from '../qq/pacing.js';
 import { load, defaults } from './config.js';
+import { groupFrom, HEARTBEAT_CHECK_MS } from './group.js';
 
 // The WeChat bridge: node capabilities/wechat/main.mjs --config <operator/wechat-bridge.json>. It holds the `wechat`
 // capability credential (config `authority`) and a conversation executor's caller credential (config `conversation`),
@@ -22,7 +23,7 @@ async function main() {
   const authority = new AuthorityClient(cfg.authority), port = new ConversationPort(authority);
   const driver = new DriverClient({ socketPath: cfg.driverSocket });
   const executor = createConversationClient(cfg.conversation);
-  const bridge = new WeChatBridge({ authority, port, driver, executor, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingFrom(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs });
+  const bridge = new WeChatBridge({ authority, port, driver, executor, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingFrom(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs, group: groupFrom(cfg.group) });
   const expected = Buffer.from(cfg.operatorTokenHash, 'hex');
   const server = http.createServer(async (req, res) => {
     const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); };
@@ -31,6 +32,16 @@ async function main() {
       if (!match || !timingSafeEqual(createHash('sha256').update(match[1]).digest(), expected)) { send(401, { ok: false }); return; }
       if (req.method === 'GET' && req.url === '/wechat') { send(200, { ok: true, value: await bridge.status() }); return; }
       if (req.method === 'GET' && req.url === '/wechat/people') { send(200, { ok: true, value: bridge.peopleStatus() }); return; }
+      // Groups: the ones the driver showed lately, one of them before it is enabled, and the list read again from Authority.
+      if (req.method === 'GET' && req.url === '/wechat/groups') { send(200, { ok: true, value: bridge.groupList() }); return; }
+      if (req.method === 'POST' && ['/wechat/groups/check', '/wechat/groups/refresh'].includes(req.url)) {
+        let raw = '';
+        for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > 4096) { send(400, { ok: false }); return; } }
+        let body; try { body = JSON.parse(raw || '{}'); } catch { send(400, { ok: false }); return; }
+        if (req.url === '/wechat/groups/check') send(200, { ok: true, value: bridge.groupCheck(body?.groupId) });
+        else { await bridge.refreshGroups(); send(200, { ok: true, value: { listening: bridge.groups.size } }); }
+        return;
+      }
       if (req.method !== 'POST' || req.url !== '/wechat') { send(404, { ok: false }); return; }
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (Buffer.byteLength(raw) > 4096) throw new Error('WECHAT_BODY'); }
@@ -55,9 +66,10 @@ async function main() {
   })();
   void bridge.refreshState();
   const stateTimer = setInterval(() => { void bridge.refreshState(); }, STATE_POLL_MS); stateTimer.unref();
-  void bridge.pollForget();
-  const initiationTimer = setInterval(() => { void bridge.pollForget(); void bridge.pollInitiations(); }, cfg.initiationPollMs ?? defaults.initiationPollMs); initiationTimer.unref();
-  const stop = () => { if (stopping) return; stopping = true; clearInterval(stateTimer); clearInterval(initiationTimer); server.closeIdleConnections(); server.close(); void events.finally(() => process.exit(0)); };
+  void bridge.pollForget(); void bridge.refreshGroups();
+  const initiationTimer = setInterval(() => { void bridge.pollForget(); void bridge.pollInitiations(); void bridge.refreshGroups(); }, cfg.initiationPollMs ?? defaults.initiationPollMs); initiationTimer.unref();
+  const heartbeatTimer = setInterval(() => { void bridge.heartbeatTick(); }, HEARTBEAT_CHECK_MS); heartbeatTimer.unref();
+  const stop = () => { if (stopping) return; stopping = true; clearInterval(stateTimer); clearInterval(initiationTimer); clearInterval(heartbeatTimer); server.closeIdleConnections(); server.close(); void events.finally(() => process.exit(0)); };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop);
   process.stdout.write('WeChat private transport ready (owner and remark-coded friends); waiting for the driver and the owner\'s configuration.\n');
 }

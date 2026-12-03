@@ -4,6 +4,7 @@
   GET  /events?after=<seq>&wait=<s> (wait <= 30, long poll)
                                    -> {events: [...], lastEventSeq}
   POST /send {account, text, sendId} -> {sendId, status, reason?}
+                                   (account 'Z01' or 'group:<name>')
   GET  /health                     -> {ok: true, version}
 
 The api object (loop.Driver) does the work; this module only parses,
@@ -16,10 +17,11 @@ import re
 import socketserver
 import stat
 import threading
+import unicodedata
 from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
 
-from attribution import ACCOUNT
+from attribution import ACCOUNT, GROUP_ACCOUNT
 
 MAX_BODY = 64 * 1024
 MAX_TEXT = 2000
@@ -77,7 +79,11 @@ class Handler(BaseHTTPRequestHandler):
         if not isinstance(body, dict):
             return self._reply(400, {'error': 'bad_json'})
         account, text, send_id = body.get('account'), body.get('text'), body.get('sendId')
-        if not isinstance(account, str) or not ACCOUNT.match(account):
+        if isinstance(account, str) and account.startswith('group:'):
+            account = unicodedata.normalize('NFKC', account)     # as titles are read
+            if not GROUP_ACCOUNT.match(account):
+                return self._reply(400, {'error': 'bad_account'})
+        elif not isinstance(account, str) or not ACCOUNT.match(account):
             return self._reply(400, {'error': 'bad_account'})
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
             return self._reply(400, {'error': 'bad_text'})

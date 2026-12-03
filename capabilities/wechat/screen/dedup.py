@@ -65,6 +65,8 @@ class Hasher:
             payload = item.text
         else:
             payload = ''
+        if getattr(item, 'speaker', None):     # group chats: who said it is part of it
+            payload = 'speaker:%s\x00%s' % (item.speaker, payload)
         return (item.side, item.kind, self.digest(payload))
 
 

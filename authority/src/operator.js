@@ -25,9 +25,11 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
   const expected = Buffer.from(tokenHash, 'hex');
   // Control sockets of channel bridges, by channel id (the QQ bridge's and the WeChat bridge's).
   const channelControls = { ...(qqControl ? { qq: qqControl } : {}), ...(wechatControl ? { wechat: wechatControl } : {}) };
-  // Group chat (QQ only). A refusal to enable a group says which condition was not met (`reason`), nothing else.
+  // Group chat (QQ, and WeChat when its bridge is configured). A refusal to enable a group says which condition was not met (`reason`), nothing else.
   const refuse = reason => Object.assign(new Error('Group operation refused'), { statusCode: 409, code: 'CONFLICT', reason });
   const groupId = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
+  // A WeChat group has no number: the bridge names it by a fixed opaque code (capabilities/wechat/group.js groupCode).
+  const wechatCode = value => typeof value === 'string' && /^[0-9a-f]{16}$/.test(value), WECHAT_GROUP = /^wechat:group:([0-9a-f]{16})$/;
   /** The groups her QQ account is in (the bridge's list; null when the bridge cannot be asked) joined with what
    * Authority holds for each: its switch, member rows, recorded lines, her last reply and its digests. A group
    * Authority holds that the account is no longer in (or that belongs to an earlier account) is listed too, without
@@ -46,7 +48,17 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       return { capabilityId: 'qq', groupId: row.groupId, name: typeof row.name === 'string' ? row.name : '', memberCount: Number.isSafeInteger(row.memberCount) ? row.memberCount : null, present: true, state: state(own), ...counts(own) };
     });
     for (const row of held.values()) groups.push({ capabilityId: 'qq', groupId: row.groupId, name: '', memberCount: null, present: false, current: row.selfId === self, state: state(row), ...counts(row) });
-    return { available: live !== null, settings: authority.groupSettings(), groups };
+    if (!wechatControl) return { available: live !== null, settings: authority.groupSettings(), groups };
+    // WeChat groups (only with a WeChat bridge): the groups its driver showed lately, by their opaque code and title
+    // (the bridge's memory; Authority keeps no title), joined with what Authority holds for each code the same way.
+    const seen = await wechatControl('/wechat/groups', undefined, authorization).catch(() => null), heldWechat = new Map();
+    for (const row of authority.listGroups('wechat')) { const match = WECHAT_GROUP.exec(row.streamId); if (match) heldWechat.set(match[1], row); }
+    for (const row of (Array.isArray(seen?.groups) ? seen.groups : []).filter(row => wechatCode(row?.groupId)).slice(0, 100)) {
+      const own = heldWechat.get(row.groupId); heldWechat.delete(row.groupId);
+      groups.push({ capabilityId: 'wechat', groupId: row.groupId, name: typeof row.name === 'string' ? row.name.slice(0, 64) : '', memberCount: Number.isSafeInteger(row.memberCount) ? row.memberCount : null, present: true, state: state(own), ...counts(own) });
+    }
+    for (const [code, row] of heldWechat) groups.push({ capabilityId: 'wechat', groupId: code, name: '', memberCount: null, present: false, state: state(row), ...counts(row) });
+    return { available: live !== null, wechatAvailable: seen !== null, settings: authority.groupSettings(), groups };
   }
   async function overview(authorization) {
     const state = authority.snapshot();
@@ -248,6 +260,23 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/people/attach') {
         // One account of a channel is the same human as a person already known. Only here: no bridge can do this.
         value = authority.attachAccount(object(body, ['capabilityId', 'actorId', 'streamId', 'personId', 'move']));
+      } else if ((req.url === '/groups/enable' || req.url === '/groups/disable') && body?.capabilityId === 'wechat') {
+        // A WeChat group, named by the WeChat bridge's opaque code for it. Enabling needs no pause and sends nothing;
+        // before it the bridge says that its driver showed the group lately and, when the screen says how large it
+        // is, that it is not too large. Whether the owner is in it cannot be read off the screen: the operator answers
+        // for that when confirming.
+        object(body, ['capabilityId', 'groupId']);
+        if (!wechatCode(body.groupId)) throw Object.assign(new Error('Invalid group'), { statusCode: 400, code: 'INVALID_REQUEST' });
+        if (!wechatControl) throw Object.assign(new Error('WeChat unavailable'), { statusCode: 503 });
+        const streamId = `wechat:group:${body.groupId}`;
+        if (req.url === '/groups/enable') {
+          const check = await wechatControl('/wechat/groups/check', { groupId: body.groupId }, req.headers.authorization);
+          if (check?.seen !== true) throw refuse('not_in_group');
+          if (check.memberCount !== null && (!Number.isSafeInteger(check.memberCount) || !Number.isSafeInteger(check.maxMembers) || check.memberCount > check.maxMembers)) throw refuse('too_large');
+          authority.enableGroup({ capabilityId: 'wechat', streamId });
+        } else authority.disableGroup({ capabilityId: 'wechat', streamId });
+        await wechatControl('/wechat/groups/refresh', {}, req.headers.authorization).catch(() => null);
+        value = await groupListing(req.headers.authorization);
       } else if (req.url === '/groups/enable' || req.url === '/groups/disable') {
         // She starts (or stops) listening in one QQ group. The operator names the group as the console lists it; the
         // conversation's own name is put together here from the account the bridge is logged in as, like the owner's
@@ -273,6 +302,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // The other names she answers to in a group. Applies when the bridge next reads its list.
         authority.setGroupSettings(object(body, ['callNames']));
         if (qqControl) await qqControl('/qq/groups/refresh', {}, req.headers.authorization).catch(() => null);
+        if (wechatControl) await wechatControl('/wechat/groups/refresh', {}, req.headers.authorization).catch(() => null);
         value = await groupListing(req.headers.authorization);
       } else if (req.url === '/initiative/poke') {
         // "Try it on me": the body is empty, so the request can only ever be about the owner's own conversation.
