@@ -864,13 +864,15 @@ export function WorldConsole({ t, standalone = false }) {
         text('qqCallerHint'), text('qqCallerPrivacy'),
         h('button', { type: 'submit', disabled: gated }, t('qqSave')))));
   }
-  // Group chat on QQ: every group her account is in, one row each, with a switch. Enabling asks first and says what
+  // Group chat on QQ (and WeChat: the groups its screen driver showed lately): every group her account is in, one row each, with a switch. Enabling asks first and says what
   // it means; there is no "leave the group" here, and a group that is not enabled is only a row: she is silent in it.
   function groupsCard() {
     const apply = value => { if (validGroups(value)) { setGroups(value); setGroupConfirm(null); setGroupNames(null); } };
     const act = (path, payload) => run(async () => { apply(await request(path, payload)); setNotice(t('saved')); });
     const tone = { enabled: 'ok', disabled: 'warn', none: '' }, names = groupNames ?? (groups ? groups.settings.callNames.join('，') : '');
     const asked = groups && groupConfirm ? groups.groups.find(row => row.groupId === groupConfirm) : null;
+    // A row's channel: WeChat rows say so; every other row is QQ's (as the list always was).
+    const channelOf = row => row.capabilityId === 'wechat' ? 'wechat' : 'qq';
     return h('section', { className: 'bff-card' }, cardHead(h('div', null, h('h2', null, t('groups.title')), text('groups.hint')),
       button('refresh', () => run(() => loadGroups()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       !groups ? text('groups.unavailable') : h(React.Fragment, null,
@@ -878,17 +880,17 @@ export function WorldConsole({ t, standalone = false }) {
         groups.groups.length ? h('div', { className: 'bff-table' }, h('table', null,
           h('thead', null, h('tr', null, ...['groups.group', 'groups.size', 'groups.state', 'groups.recorded', 'groups.action'].map(key => h('th', { key, scope: 'col' }, t(key))))),
           h('tbody', null, ...groups.groups.map(row => h('tr', { key: row.groupId },
-            h('td', null, row.name || t(row.present ? 'groups.unnamed' : 'groups.left'), ' ', h('code', { className: 'bff-subtle' }, row.groupId)),
+            h('td', null, ...(row.capabilityId === 'wechat' ? [`${t('groups.wechat')} · `] : []), row.name || t(row.present ? 'groups.unnamed' : 'groups.left'), ' ', h('code', { className: 'bff-subtle' }, row.groupId)),
             h('td', { className: 'bff-mono' }, row.memberCount === null ? '—' : String(row.memberCount)),
             h('td', null, badge(t(`groups.states.${row.state}`), tone[row.state], h('span', { className: 'bff-dot' }))),
             h('td', { className: 'bff-small bff-muted' }, row.state === 'none' ? '—' : `${t('groups.members')} ${row.members} · ${t('groups.digests')} ${row.digests} · ${t('groups.lastReply')} ${row.lastReplyAt ? time(row.lastReplyAt) : '—'}`),
-            h('td', null, row.state === 'enabled' ? button('groups.disable', () => act('/groups/disable', { capabilityId: 'qq', groupId: row.groupId }), { className: 'bff-ghost bff-sm' })
-              : row.present && groups.available ? button('groups.enable', () => setGroupConfirm(row.groupId), { className: 'bff-ghost bff-sm' }) : null)))))) : text('groups.none'),
+            h('td', null, row.state === 'enabled' ? button('groups.disable', () => act('/groups/disable', { capabilityId: channelOf(row), groupId: row.groupId }), { className: 'bff-ghost bff-sm' })
+              : row.present && (channelOf(row) === 'wechat' ? groups.wechatAvailable === true : groups.available) ? button('groups.enable', () => setGroupConfirm(row.groupId), { className: 'bff-ghost bff-sm' }) : null)))))) : text('groups.none'),
         asked && h('div', { className: 'bff-alert warn', role: 'alertdialog', 'aria-label': t('groups.confirmTitle') }, icon('alert'), h('div', { className: 'bff-stack-sm' },
           h('p', null, h('strong', null, `${t('groups.confirmTitle')}${asked.name ? `：${asked.name}` : ''}`)),
-          h('ul', null, ...['groups.confirm1', 'groups.confirm2', 'groups.confirm3'].map(key => h('li', { key }, t(key)))),
+          h('ul', null, ...['groups.confirm1', 'groups.confirm2', 'groups.confirm3', ...(channelOf(asked) === 'wechat' ? ['groups.wechatConfirm1', 'groups.wechatConfirm2'] : [])].map(key => h('li', { key }, t(key)))),
           h('p', { className: 'bff-small bff-muted' }, t('groups.confirmNote')),
-          h('div', { className: 'bff-actions' }, button('groups.confirmEnable', () => act('/groups/enable', { capabilityId: 'qq', groupId: asked.groupId })), button('groups.cancel', () => setGroupConfirm(null), { className: 'bff-ghost' })))),
+          h('div', { className: 'bff-actions' }, button('groups.confirmEnable', () => act('/groups/enable', { capabilityId: channelOf(asked), groupId: asked.groupId })), button('groups.cancel', () => setGroupConfirm(null), { className: 'bff-ghost' })))),
         h('form', { onSubmit: event => { event.preventDefault(); void run(async () => { apply(await request('/groups/settings', callNamesPayload(names))); setNotice(t('saved')); }); } },
           h('label', null, h('span', null, t('groups.callNames')), h('input', { type: 'text', value: names, disabled: busy, autoComplete: 'off', spellCheck: false, onChange: event => setGroupNames(event.target.value) })),
           text('groups.callNamesHint'),

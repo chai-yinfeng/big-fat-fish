@@ -134,10 +134,11 @@ export function validPeople(value) {
   return value && Array.isArray(value.people) && value.people.every(p => typeof p.personId === 'string' && typeof p.label === 'string' && typeof p.owner === 'boolean' && Array.isArray(p.actors))
     && Number.isFinite(value.limit) && Number.isFinite(value.admitted);
 }
-/** GET /groups: her QQ groups with Authority's switch and counts for each, and the group-chat settings. */
+/** GET /groups: her QQ groups (and WeChat groups, by the WeChat bridge's 16-hex code, when that bridge is there) with
+ * Authority's switch and counts for each, and the group-chat settings. */
 export function validGroups(value) {
-  return Boolean(value) && typeof value.available === 'boolean' && Array.isArray(value.settings?.callNames) && value.settings.callNames.every(name => typeof name === 'string')
-    && Array.isArray(value.groups) && value.groups.every(row => typeof row?.groupId === 'string' && /^[1-9]\d{0,19}$/.test(row.groupId) && typeof row.name === 'string' && typeof row.present === 'boolean'
+  return Boolean(value) && typeof value.available === 'boolean' && (value.wechatAvailable === undefined || typeof value.wechatAvailable === 'boolean') && Array.isArray(value.settings?.callNames) && value.settings.callNames.every(name => typeof name === 'string')
+    && Array.isArray(value.groups) && value.groups.every(row => typeof row?.groupId === 'string' && (row.capabilityId === 'wechat' ? /^[0-9a-f]{16}$/ : /^[1-9]\d{0,19}$/).test(row.groupId) && typeof row.name === 'string' && typeof row.present === 'boolean'
       && ['none', 'enabled', 'disabled'].includes(row.state) && (row.memberCount === null || Number.isFinite(row.memberCount)) && ['members', 'messages', 'digests'].every(key => Number.isFinite(row[key])) && (row.lastReplyAt === null || Number.isFinite(row.lastReplyAt)));
 }
 /** POST /groups/settings: the other names she answers to in a group, as typed (separated by commas): at most 8, each

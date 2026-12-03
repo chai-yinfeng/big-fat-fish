@@ -98,6 +98,30 @@ test('enabling: the confirmation says the three things it means, and only its bu
   assert.ok(h.nodes(h.render()).some(node => h.textOf(node).includes('groups.refused.owner_absent')));
 });
 
+test('WeChat groups: rows by the bridge\'s code, marked WeChat; enabling says what a heartbeat means and posts capabilityId wechat; no enabling while the WeChat bridge is unreachable', async () => {
+  const W1 = '0123456789abcdef', W2 = 'fedcba9876543210';
+  const wechat = (groupId, state, extra = {}) => row(groupId, state, { capabilityId: 'wechat', ...extra });
+  assert.equal(validGroups(listing([row(G1, 'enabled'), wechat(W1, 'none')], { wechatAvailable: true })), true);
+  for (const bad of [listing([wechat(G1, 'none')]), listing([row(W1, 'none')]), listing([wechat(W1.toUpperCase(), 'none')]), listing([wechat(W1, 'none')], { wechatAvailable: 'yes' })]) assert.equal(validGroups(bad), false);
+  const states = page(listing([row(G1, 'enabled'), wechat(W1, 'none'), wechat(W2, 'enabled')], { wechatAvailable: true }));
+  const h = await harness(states, path => path === '/groups/enable' ? listing([wechat(W1, 'enabled')], { wechatAvailable: true }) : path === '/groups/disable' ? listing([wechat(W2, 'disabled')], { wechatAvailable: true }) : null);
+  const rows = h.nodes(card(h, h.render())).filter(node => node.type === 'tr').slice(1).map(tr => h.textOf(tr.children[0]).replace(/\s+/g, ' ').trim());
+  assert.deepEqual(rows, [`MOCK-群1 ${G1}`, `groups.wechat · MOCK-群f ${W1}`, `groups.wechat · MOCK-群0 ${W2}`]);
+  buttons(h, card(h, h.render())).find(node => h.textOf(node).trim() === 'groups.enable').props.onClick();
+  const dialog = h.nodes(card(h, h.render())).find(node => node.props.role === 'alertdialog');
+  assert.deepEqual(h.nodes(dialog).filter(node => node.type === 'li').map(node => h.textOf(node)), ['groups.confirm1', 'groups.confirm2', 'groups.confirm3', 'groups.wechatConfirm1', 'groups.wechatConfirm2']);
+  buttons(h, dialog).find(node => h.textOf(node).trim() === 'groups.confirmEnable').props.onClick();
+  await settled();
+  assert.deepEqual(h.calls.map(call => [call.url, call.body]), [['/groups/enable', JSON.stringify({ capabilityId: 'wechat', groupId: W1 })]]);
+  states[GROUPS] = listing([wechat(W2, 'enabled')], { wechatAvailable: true });
+  buttons(h, card(h, h.render())).find(node => h.textOf(node).trim() === 'groups.disable').props.onClick();
+  await settled();
+  assert.deepEqual(h.calls.at(-1).body, JSON.stringify({ capabilityId: 'wechat', groupId: W2 }));
+  // The WeChat bridge unreachable (or absent): its groups cannot be enabled; QQ's still can.
+  states[GROUPS] = listing([row(G2, 'none'), wechat(W1, 'none')], { wechatAvailable: false });
+  assert.deepEqual(buttons(h, card(h, h.render())).map(node => h.textOf(node).trim()), ['refresh', 'groups.enable', 'groups.saveNames']);
+});
+
 test('disabling posts at once; her other names are checked here before they are sent; without an answer the card says so', async () => {
   const states = page(listing([row(G1, 'enabled')]));
   const h = await harness(states, (path, options) => path === '/groups/disable' ? listing([row(G1, 'disabled')]) : path === '/groups/settings' ? listing([row(G1, 'disabled')], { settings: JSON.parse(options.body) }) : null);
