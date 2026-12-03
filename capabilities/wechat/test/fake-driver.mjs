@@ -3,8 +3,9 @@
 // Never part of a release. In-process use (tests):
 //   const driver = await startFakeDriver({ socketPath });
 //   driver.setState('QR_SHOWN')                     what GET /state answers
+//   driver.groups     the list GET /state answers as `groups` (push { account, title, lastSeen, memberCount? })
 //   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in); a group message:
-//                    account 'group:<title>' and group: { title, speaker, mentionsSelf, memberCount? }; a send whose
+//                    account 'group:<title>' and group: { title, speaker, mentionsSelf, system, memberCount? }; a send whose
 //                    account is 'group:<title>' goes to that group (recorded in `sent` like any other)
 //   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
 //                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
@@ -31,10 +32,10 @@ const answer = (res, status, value) => { res.writeHead(status, { 'content-type':
 /** `seq`: the last seq of an earlier life (a restarted driver continues from it). */
 export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.now() }) {
   let state = 'LOGGED_IN', since = new Date(clock()).toISOString(), result = 'sent';
-  const events = [], sent = [], calls = [], results = new Map(), waiters = new Set();
+  const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events,
+    sent, calls, events, groups,
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
     /** One event as the driver would produce it; `seq`, `eventId` and `at` are filled in unless given. */
@@ -51,7 +52,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
     try {
       const url = new URL(req.url, 'http://driver');
       if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: 'fake-0' });
-      if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq });
+      if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq, groups });
       if (req.method === 'GET' && url.pathname === '/events') {
         const after = Number(url.searchParams.get('after') ?? 0), wait = Number(url.searchParams.get('wait') ?? 0);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > 30) return answer(res, 400, { error: 'INVALID_REQUEST' });

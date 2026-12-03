@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ACCOUNT, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS } from './source.js';
-import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, beijingDay, cardOf, groupStream, heartbeatHeld, normal } from './group.js';
+import { ACCOUNT, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT } from './source.js';
+import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
 import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
 import { opaqueMember } from '../../authority/src/context.js';
@@ -81,7 +81,7 @@ export class WeChatBridge {
     // Groups, in memory only: the enabled ones (each with the lines kept until her next turn there), the groups seen
     // lately with their titles (for the operator's list; nothing of what was said), codes two titles share, the names
     // she answers to, the sliding-window limits, and until when heartbeats rest after the spend tier stopped one.
-    this.groupSettings = group; this.groups = new Map(); this.seenGroups = new Map(); this.collided = new Set(); this.callNames = [];
+    this.groupSettings = group; this.groups = new Map(); this.seenGroups = new Map(); this.collided = new Set(); this.callNames = []; this.driverGroups = [];
     this.groupLimits = new Limiter(); this.groupActive = 0; this.groupWaiting = []; this.groupProbe = null; this.heartbeatsRestUntil = 0;
     const startedAt = clock();
     this.cleanup = createCleanupParty({ authority, party: 'bridge', forget: async job => ({ ...this.forgetDispatch(job), startedAt }) });
@@ -93,7 +93,7 @@ export class WeChatBridge {
   save() { this.write(this.stateFile, this.state); }
   /** Reads the driver's state; unreachable: not connected, state unknown. */
   async refreshState() {
-    try { const value = await this.driver.state(); this.connected = true; this.driverState = value.state; return value; }
+    try { const value = await this.driver.state(); this.connected = true; this.driverState = value.state; this.learnGroups(value.groups); return value; }
     catch { this.connected = false; this.driverState = null; return null; }
   }
   get loggedIn() { return this.connected && this.driverState === 'LOGGED_IN'; }
@@ -366,10 +366,32 @@ export class WeChatBridge {
         const wanted = new Set(listed.groups.map(row => row?.streamId).filter(streamId => typeof streamId === 'string' && GROUP_STREAM.test(streamId)));
         for (const streamId of [...this.groups.keys()]) if (!wanted.has(streamId)) this.groups.delete(streamId);
         for (const streamId of wanted) if (!this.groups.has(streamId)) this.groups.set(streamId, { streamId, code: GROUP_STREAM.exec(streamId)[1], account: null, buffer: new GroupBuffer(this.groupSettings), seen: new Set(), pending: 0, lastHeartbeatAt: -Infinity });
+        this.learnGroups(this.driverGroups);
         this.callNames = Array.isArray(listed.callNames) ? listed.callNames.filter(name => typeof name === 'string' && name.length <= 64).slice(0, 16) : [];
       } catch {}
     }).finally(() => { if (this.groupProbe === probe) this.groupProbe = null; });
     this.groupProbe = probe; return probe;
+  }
+  /** The driver's list of groups it has read since it started (`/state` `groups`, DRIVER-API.md), kept for the next
+   * read of the enabled list. For each enabled group in it: its title is remembered for the operator's list and the
+   * collision check (a code seen with another title is dropped, as for an event), and its account is taken for sending
+   * and heartbeats when no event of it has come since the bridge started. Titles are never written to disk: after a
+   * restart of both the bridge and the driver a group is known again only once it speaks. */
+  learnGroups(rows) {
+    if (!Array.isArray(rows)) return;
+    this.driverGroups = rows;
+    for (const row of rows) {
+      const raw = typeof row?.title === 'string' ? row.title : '', title = normal(raw);
+      if (row?.account !== GROUP_ACCOUNT + raw || !title || [...title].length > MAX_TITLE_CHARS) continue;
+      const code = groupCode(title), group = this.groups.get(groupStream(code));
+      if (!group) continue;
+      const known = this.seenGroups.get(code);
+      if (known && known.title !== title) this.collided.add(code);
+      if (this.collided.has(code)) continue;
+      const memberCount = Number.isSafeInteger(row.memberCount) && row.memberCount >= 1 && row.memberCount <= 10000 ? row.memberCount : null;
+      if (!known) { this.seenGroups.set(code, { title, memberCount }); while (this.seenGroups.size > 40) this.seenGroups.delete(this.seenGroups.keys().next().value); }
+      group.account ??= row.account;
+    }
   }
   /** Operator (control socket): the groups the driver showed lately (title, size when the screen says it) and which
    * of them she listens in. A group never shows up here before somebody in it has written. */

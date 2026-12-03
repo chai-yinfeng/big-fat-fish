@@ -197,19 +197,22 @@ test('no heartbeat while the world is paused, the driver is logged out, the grou
   assert.equal(await f.beat(), 1);
 });
 
-test('a group system line (speaker null, or system: true): context only, labelled as a notice; never a call, never counted for a heartbeat, never recorded', async t => {
+test('a group system line (group.system: true): context only, labelled as a notice; never a call, never counted for a heartbeat, never recorded; speaker null without it is dropped', async t => {
   const base = { seq: 7, eventId: `wechat:group:${TITLE}:7`, account: 'group:' + TITLE, at: '2026-12-02T08:00:00.000Z' };
-  const join = eventFromDriver({ ...base, kind: 'text', text: '"MOCK-小明"邀请"MOCK-小绿"加入了群聊', group: { title: TITLE, speaker: null, mentionsSelf: true, memberCount: 9 } });
+  const join = eventFromDriver({ ...base, kind: 'text', text: '"MOCK-小明"邀请"MOCK-小绿"加入了群聊', group: { title: TITLE, speaker: null, mentionsSelf: true, system: true, memberCount: 9 } });
   assert.deepEqual(join.group, { title: TITLE, code: CODE, streamId: STREAM, speaker: null, actorId: null, mentionsSelf: false, memberCount: 9, system: true });
   assert.deepEqual([join.notice, join.message], [{ eventId: `wechat:group:${CODE}:7`, head: GROUP_NOTICES.text, read: '"MOCK-小明"邀请"MOCK-小绿"加入了群聊' }, undefined]);
-  // The flag alone is enough (a speaker given with it is not used); a recall, gap or message from the phone is a fixed notice.
-  for (const kind of ['recall', 'gap', 'self_sent_elsewhere']) assert.deepEqual([eventFromDriver({ ...base, kind, group: { title: TITLE, speaker: 'MOCK-小明', system: true } }).notice.head, eventFromDriver({ ...base, kind, group: { title: TITLE, speaker: null } }).group.actorId], [GROUP_NOTICES[kind], null]);
-  for (const bad of [{ kind: 'image' }, { kind: 'text', text: '  ' }, { kind: 'odd' }]) assert.equal(eventFromDriver({ ...base, ...bad, group: { title: TITLE, speaker: null } }), null, JSON.stringify(bad));
+  // The flag decides (a speaker given with it is not used); a recall, gap or message from the phone is a fixed notice.
+  for (const kind of ['recall', 'gap', 'self_sent_elsewhere']) assert.deepEqual([eventFromDriver({ ...base, kind, group: { title: TITLE, speaker: 'MOCK-小明', system: true } }).notice.head, eventFromDriver({ ...base, kind, group: { title: TITLE, speaker: null, system: true } }).group.actorId], [GROUP_NOTICES[kind], null]);
+  for (const bad of [{ kind: 'image' }, { kind: 'text', text: '  ' }, { kind: 'odd' }]) assert.equal(eventFromDriver({ ...base, ...bad, group: { title: TITLE, speaker: null, system: true } }), null, JSON.stringify(bad));
+  // No speaker and no flag: a member's line whose nickname was not read; not taken (nobody to attribute it to).
+  for (const kind of ['text', 'recall', 'gap']) for (const system of [false, undefined]) assert.equal(eventFromDriver({ ...base, kind, text: '在', group: { title: TITLE, speaker: null, system } }), null, `${kind} ${system}`);
   const f = await enabled(t);
-  const notice = (text, extra = {}) => f.send('group:' + TITLE, 'text', { text, ocrConfidence: 0.95, group: { title: TITLE, speaker: null, mentionsSelf: false }, ...extra });
-  notice('MOCK-小明撤回了一条消息 大肥鱼'); notice('[MOCK-小绿]加入了群聊'); f.send('group:' + TITLE, 'recall', { group: { title: TITLE, speaker: null, system: true } });
+  const notice = (kind, extra = {}) => f.send('group:' + TITLE, kind, { group: { title: TITLE, speaker: null, mentionsSelf: false, system: true }, ...extra });
+  notice('text', { text: 'MOCK-小明撤回了一条消息 大肥鱼' }); notice('text', { text: '[MOCK-小绿]加入了群聊' }); notice('recall');
+  f.send('group:' + TITLE, 'text', { text: '大肥鱼 没读到昵称', group: { title: TITLE, speaker: null, mentionsSelf: true, system: false } });
   await f.exchange();
-  // Her name in it calls nobody; three of them are no heartbeat.
+  // Her name in it calls nobody; three of them are no heartbeat; the line without a nickname is gone.
   assert.deepEqual([f.requests.length, f.observations.length, f.members.length, f.records().length, await f.beat()], [0, 0, 0, 0, 0]);
   f.groupSay(TITLE, 'MOCK-小明', '大肥鱼你好');
   await f.exchange();
@@ -217,6 +220,40 @@ test('a group system line (speaker null, or system: true): context only, labelle
   // Only the member's line is recorded and cited; the system lines are nobody's.
   assert.deepEqual(f.observations.filter(o => o.role === 'user').map(o => o.text), ['大肥鱼你好']);
   assert.deepEqual([f.members.map(m => m.members.map(x => x.actorId)), f.requests[0].input.evidence.length], [[[memberActor(CODE, 'MOCK-小明')]], 1]);
+});
+
+test('after a bridge restart an enabled group is known again from the driver\'s /state groups: its title for the operator, its account for sending and heartbeats; never written to disk', async t => {
+  const f = await enabled(t);
+  f.executor.reply = () => '我也想去';
+  f.driver.groups.push({ account: 'group:' + TITLE, title: TITLE, lastSeen: '2026-12-02T07:59:00Z', memberCount: 8 }, { account: 'group:MOCK-没启用的群', title: 'MOCK-没启用的群', lastSeen: '2026-12-02T07:59:00Z' });
+  // A new bridge on the same files: nothing of the group yet (no event since it started).
+  const bridge = f.make();
+  assert.deepEqual(bridge.groupList(), { groups: [] });
+  await bridge.refreshGroups();
+  assert.equal(bridge.groups.get(STREAM).account, null);
+  await bridge.refreshState();
+  // Only the enabled group is taken; its title is listed, its account set.
+  assert.deepEqual(bridge.groupList(), { groups: [{ groupId: CODE, name: TITLE, memberCount: 8, listening: true }] });
+  assert.equal(bridge.groups.get(STREAM).account, 'group:' + TITLE);
+  // A heartbeat runs and sends (before, the missing account held it back).
+  for (const text of ['周末去不去爬山', '去哪座山', '香山吧']) f.groupSay(TITLE, 'MOCK-小明', text);
+  await f.poll(bridge);
+  const started = await bridge.heartbeatTick(); await Promise.all(started); await f.settle();
+  assert.deepEqual(f.driver.sent.map(s => [s.account, s.text]), [['group:' + TITLE, '我也想去']]);
+  assert.ok(!/MOCK|爬山/.test(fs.readFileSync(path.join(f.dir, 'dispatch.json'), 'utf8')));
+  // The same list read before the enabled list: taken once the group is listed as enabled.
+  const later = f.make();
+  await later.refreshState();
+  assert.deepEqual(later.groupList(), { groups: [] });
+  await later.refreshGroups();
+  assert.equal(later.groups.get(STREAM).account, 'group:' + TITLE);
+  // A code the driver lists with another title than the bridge saw: dropped, as for an event; a malformed row is ignored.
+  const other = f.make();
+  await other.refreshGroups();
+  other.seenGroups.set(CODE, { title: 'MOCK-别的群', memberCount: null });
+  f.driver.groups.push({ account: 'group:x', title: 'y' }, null, 'z');
+  await other.refreshState();
+  assert.deepEqual([other.groupList().groups, other.groups.get(STREAM).account, other.groupCheck(CODE).seen], [[], null, false]);
 });
 
 test('a heartbeat she speaks in whose lines cannot all be recorded: nothing is sent, the lines go back, and the next turn records each once', async t => {

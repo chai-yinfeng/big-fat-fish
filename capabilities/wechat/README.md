@@ -40,13 +40,16 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
 ## Groups
 
 The driver reports a member's message in a group with `account: 'group:<title>'` and
-`group: { title, speaker, mentionsSelf, memberCount? }`; `POST /send` to `group:<title>` sends to that group. The
+`group: { title, speaker, mentionsSelf, system, memberCount? }`; `POST /send` to `group:<title>` sends to that group. The
 screen shows no ids, only the title and nicknames, so:
 
 - A group's conversation is `wechat:group:<code>`, `<code>` = the first 16 hex digits of sha256 over the normalized
   title (NFKC, control characters out, spaces collapsed). The title never becomes an identifier; the operator's list
   shows it from the bridge's memory (Authority keeps no title). If the bridge ever sees one code with two different
-  titles, it takes nothing from that code (logged once per message, no text).
+  titles, it takes nothing from that code (logged once per message, no text). The title is never written to disk:
+  after a bridge restart an enabled group's title and send account come back from the driver's `/state` `groups`
+  (read at start and on every state poll; same normalization, code and collision check); only when the bridge and
+  the driver both restart is a group unknown (no listing, no send, no heartbeat) until somebody in it writes again.
 - A member is `wechat:member:<code>:<16 hex of sha256(code, normalized nickname)>`; Authority gives it its `m-` label.
   **Limits:** a member who changes their nickname is a new member (new actor, new label); two groups with the same
   title are one group here, and a renamed group is a new one (enable it again); whether the owner is in a group cannot
@@ -55,9 +58,10 @@ screen shows no ids, only the title and nicknames, so:
   the code comes from `GET /groups`, which lists the groups the driver showed lately). A message of a group that is not
   enabled is dropped at once (only its title is remembered, in memory, for that list). There are no proposals in a
   group, only group digests, as on QQ.
-- A system line of an enabled group (`speaker: null`, or `group.system: true`: a recall, a join, a gap, a message
-  from the phone) is kept in memory as context only, under a fixed "群系统提示" head (a text one with what the screen
-  read): never a call, never counted for a heartbeat, never recorded or cited, not attributed to any member.
+- A system line of an enabled group (`group.system: true`: today a recall; a text, gap or message from the phone
+  would be taken the same way) is kept in memory as context only, under a fixed "群系统提示" head (a text one with what the screen
+  read): never a call, never counted for a heartbeat, never recorded or cited, not attributed to any member. A line with `speaker: null` and no `system`
+  is a member's message whose nickname was not read: it is dropped.
 - Called (as on QQ, capabilities/qq/group.js `addressed`): the driver's `mentionsSelf`, or her name or another of her
   names typed (one character never; not when the message mentions somebody else with `@`, `@所有人` included). There
   is no "quotes her" on this screen. A call takes the lines since her last turn as context (QQ's numbers) and records

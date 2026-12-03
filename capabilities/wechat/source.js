@@ -69,7 +69,7 @@ export const GROUP_FACTS = Object.freeze({
   image: '[发了一张图片，未读取]', voice: '[发了一条语音，未转写]', card: '[发了一张卡片（链接、名片或小程序），未读取]', sticker: '[发了一个表情，未读取]',
   lowConfidence: '（这条是屏幕识别读出的，把握不大）',
 });
-/** A group's system line (no speaker: a recall, a join, ...): what she is told for it. Never anybody's words, never a
+/** A group's system line (`group.system: true`: a recall, ...): what she is told for it. Never anybody's words, never a
  * call, never recorded; a text one is the screen's reading, under `text`'s head. */
 export const GROUP_NOTICES = Object.freeze({
   text: '[群系统提示，没有发言人，不是谁说的话；屏幕识别读出]',
@@ -81,7 +81,7 @@ export const GROUP_NOTICES = Object.freeze({
  * voice, card, sticker, with a speaker):
  *   { seq, account, kind, at, group: { title, code, streamId, speaker, actorId, mentionsSelf, memberCount },
  *     message: { observation, typedText, line, queryText, chars, low } }
- * A system line (`speaker: null`, or `system: true`; DRIVER-API.md): a text, recall, gap or message from the phone,
+ * A system line (`group.system: true`, DRIVER-API.md; it has no speaker): a text, recall, gap or message from the phone,
  *   { seq, account, kind, at, group: { title, code, streamId, speaker: null, actorId: null, mentionsSelf: false, memberCount, system: true },
  *     notice: { eventId, head, read } }
  * `title` and `speaker` are normalized (group.js `normal`); the observation's eventId is `wechat:group:<code>:<seq>`,
@@ -90,7 +90,8 @@ export const GROUP_NOTICES = Object.freeze({
 function groupEventFromDriver(event, now) {
   const { seq, account, kind } = event, info = event.group;
   if (!Number.isSafeInteger(seq) || seq < 1 || event.eventId !== `wechat:${account}:${seq}` || !info || typeof info !== 'object' || Array.isArray(info)) return null;
-  const system = info.system === true || info.speaker === null;
+  // A member's line whose nickname was not read (`speaker: null` without `system`) is not taken: nobody to attribute it to.
+  const system = info.system === true;
   if (!(system ? Object.hasOwn(GROUP_NOTICES, kind) : MESSAGES.includes(kind))) return null;
   const raw = account.slice(GROUP_ACCOUNT.length), title = normal(raw), speaker = system ? null : normal(info.speaker);
   if (info.title !== raw || !title || [...title].length > MAX_TITLE_CHARS || !system && (!speaker || [...speaker].length > MAX_NICK_CHARS)) return null;
