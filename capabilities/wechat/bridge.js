@@ -398,7 +398,7 @@ export class WeChatBridge {
     if (known && known.title !== title) this.collided.add(code);
     if (this.collided.has(code)) { this.log('wechat group: two titles share one code; not taken'); return null; }
     this.seenGroups.delete(code); this.seenGroups.set(code, { title, memberCount: memberCount ?? known?.memberCount ?? null });
-    while (this.seenGroups.size > 100) this.seenGroups.delete(this.seenGroups.keys().next().value);
+    while (this.seenGroups.size > 40) this.seenGroups.delete(this.seenGroups.keys().next().value);
     const group = this.groups.get(streamId);
     if (!group) return null;
     group.account = event.account;
