@@ -16,7 +16,7 @@ DEFAULTS = {
     'fb_path': '/dev/shm/fb/Xvfb_screen0',
     'display': ':99',
     'hmac_key_path': '/run/secrets/wxscreen.hmac',   # 0600, >= 16 bytes
-    'ocr_engine': 'none',                    # phase 1 adds a real engine
+    'ocr_engine': 'none',                    # 'rapidocr' needs requirements-ocr.txt
     'known_accounts': None,                  # optional list like ["Z01", "Z02"]
 }
 

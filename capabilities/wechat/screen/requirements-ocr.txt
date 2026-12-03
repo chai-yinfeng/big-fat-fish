@@ -1,0 +1,5 @@
+# Optional: the local OCR engine (ocr_engine "rapidocr"). CPU only; the PP-OCR
+# models ship inside the rapidocr wheel, nothing is downloaded at run time.
+# Pillow comes with rapidocr and is also what tests/test_ocr.py draws with.
+rapidocr==3.10.0
+onnxruntime==1.32.0
