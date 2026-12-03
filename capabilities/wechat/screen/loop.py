@@ -22,10 +22,12 @@ import sys
 import threading
 import time
 
+import attribution
 import badges as bd
 import bubbles
 import config
 import dedup
+import emoji
 import frame as fr
 import health
 import store
@@ -70,6 +72,7 @@ class Driver:
                              self.check_state, self.log, clock=mono, sleep=sleep)
         self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
         self.ocr_ready = not isinstance(ocr, UnavailableOcr)
+        self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.queue = queue.Queue()
         self.inflight = {}
         self.inflight_lock = threading.Lock()
@@ -195,14 +198,15 @@ class Driver:
             self.nav.park()
             self.last_scan = None     # look again on the next tick
 
-    def _visible(self):
-        items = bubbles.read_items(self.x.capture(), self.ocr, self.cal)
+    def _visible(self, group=False):
+        items = bubbles.read_items(self.x.capture(), self.ocr, self.cal, self.emoji, group)
         return [(self.hasher.entry(i), i) for i in items]
 
     def read_conversation(self, account, badge):
         """Align what is on screen with the account's tail and emit events."""
         tail = self.tails.get(account)
-        pairs = self._visible()
+        group = attribution.is_group(account)
+        pairs = self._visible(group)
         key = lambda p: p[0]
         pages = 0
         max_pages = self.cal['timing']['max_scroll_pages']
@@ -210,7 +214,7 @@ class Driver:
         while a.need_more:
             self.nav.scroll_chat('up')
             pages += 1
-            upper = self._visible()
+            upper = self._visible(group)
             merged, overlap = dedup.stitch(upper, pairs, key)
             if overlap == 0 or len(merged) == len(pairs):
                 a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=False)
@@ -222,7 +226,7 @@ class Driver:
         if a.baseline:
             self.log('baseline', count=len(pairs))
         if a.gap:
-            self.events.append(account, 'gap')
+            self.events.append(account, 'gap', **self._group(account))
             self.log('gap', count=len(pairs) - a.start)
         for entry, item in pairs[a.start:]:
             self._emit(account, entry, item)
@@ -231,20 +235,34 @@ class Driver:
         if len(pairs) > a.start:
             self.last_recv = self.clock()
 
+    def _group(self, account, item=None):
+        """The `group` field of a group chat's event ({} for a private chat):
+        speaker and mentionsSelf belong to a person's message only."""
+        if not attribution.is_group(account):
+            return {}
+        g = {'title': attribution.group_name(account),
+             'speaker': item.speaker if item is not None else None,
+             'mentionsSelf': bool(item is not None and item.kind == 'text'
+                                  and attribution.mentions_self(item.text, self.cfg.get('self_nicknames')))}
+        count = self.nav.member_counts.get(account)
+        if count is not None:
+            g['memberCount'] = count
+        return {'group': g}
+
     def _emit(self, account, entry, item):
         if item.side == bubbles.RIGHT:
             if not self.own.consume(account, entry[2]):
-                self.events.append(account, 'self_sent_elsewhere')
+                self.events.append(account, 'self_sent_elsewhere', **self._group(account))
             return
         if item.kind == 'recall':
-            self.events.append(account, 'recall', ocrConfidence=item.conf)
+            self.events.append(account, 'recall', ocrConfidence=item.conf, **self._group(account))
         elif item.side == bubbles.LEFT and item.kind in EMIT_LEFT:
             fields = {}
             if item.kind == 'text':
                 fields = {'text': item.text, 'ocrConfidence': item.conf}
             elif item.kind == 'voice':
                 fields = {'voiceSeconds': item.voice_seconds, 'ocrConfidence': item.conf}
-            self.events.append(account, item.kind, **fields)
+            self.events.append(account, item.kind, **fields, **self._group(account, item))
         else:
             self.log('not_emitted', kind=item.kind)
 
@@ -297,10 +315,16 @@ def main(argv=None):
     from xbackend import XdotoolBackend
     p = argparse.ArgumentParser(prog='wxscreen')
     p.add_argument('--config', help='JSON file overriding config.DEFAULTS')
+    p.add_argument('--fake', action='store_true',
+                   help='TEST ONLY: a synthetic screen scripted on stdin (fake.py), no X, no OCR')
     args = p.parse_args(argv)
     cfg = config.load(args.config)
-    backend = XdotoolBackend(cfg['display'], cfg['fb_path'])
-    driver = Driver(cfg, backend, load_engine(cfg['ocr_engine']))
+    if args.fake:
+        import fake
+        driver = fake.make_driver(cfg)
+    else:
+        backend = XdotoolBackend(cfg['display'], cfg['fb_path'])
+        driver = Driver(cfg, backend, load_engine(cfg['ocr_engine']))
     os.makedirs(os.path.dirname(cfg['socket_path']), mode=0o700, exist_ok=True)
     srv = server.serve_in_thread(cfg['socket_path'], Api(driver), cfg['socket_mode'])
     signal.signal(signal.SIGTERM, lambda *_: driver.stop.set())
