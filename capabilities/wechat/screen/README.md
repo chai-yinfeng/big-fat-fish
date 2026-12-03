@@ -1,8 +1,15 @@
-# wxscreen：微信屏幕驱动（骨架）
+# wxscreen：微信屏幕驱动
 
 wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
 
-当前状态：**骨架**。各模块的逻辑都用合成画面、假 OCR、假 X 测过；没有在真实微信上运行过。`calibration.py` 里的阈值和坐标都还没实测。OCR 引擎留到第 1 阶段接入，现在运行会使用 `UnavailableOcr`：只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`。
+当前状态：**逻辑完整，未上真机**。各模块的逻辑（含小表情还原和群聊读取）都用合成画面、假 OCR、假 X 测过；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑过端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）；没有在真实微信上运行过。`calibration.py` 里的阈值和坐标都还没实测。OCR 引擎是本地 RapidOCR（可选依赖，见下）；配置里 `ocr_engine` 默认仍是 `none`，此时只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`。
+
+## OCR：RapidOCR（本地 CPU）
+
+- 包：`rapidocr==3.10.0`（PyPI 上当前维护的包；旧的 `rapidocr_onnxruntime` 停在 1.4.4、只支持 Python < 3.13，不用）+ `onnxruntime==1.32.0`，钉在 `requirements-ocr.txt`，和 `requirements.txt` 分开装。`rapidocr` 会带上 opencv-python-headless、Pillow、shapely、pyclipper 等依赖。
+- 模型：随 `rapidocr` wheel 分发（约 27 MB），运行时不下载：PaddleOCR 的 PP-OCRv6 small 检测和识别模型（`PP-OCRv6_det_small.onnx`、`PP-OCRv6_rec_small.onnx`）加 `ch_ppocr_mobile_v2.0_cls_mobile.onnx` 方向分类模型，由 RapidAI 转成 ONNX。换版本时要重新核对模型文件名和识别效果。
+- 启用：config 里 `"ocr_engine": "rapidocr"`。没装依赖时启动直接报错，提示装 `requirements-ocr.txt`。
+- `ocr.RapidOcr.read`：裁出框（RGB 转 BGR 交给 RapidOCR），多行按从上到下、行内从左到右拼接；换行处两侧有中日韩字符就直接相连，否则加一个空格（分不出人打的换行和自动折行，所以不保留换行）。置信度取各行**最小值**：整条消息的可信度取决于最差的一行，平均值会把一行乱码藏起来（桥在 0.8 以下标"可能识别错"）。空框返回 `('', 1.0)`。识别出的文字从不写日志。
 
 ## 结构
 
@@ -13,8 +20,10 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `frame.py` | 把 XWD 帧缓冲转成 numpy；裁剪、dHash 区域指纹、连通域；只能写进 tmpfs 的缩略图 |
 | `health.py` | 状态分类（窗口信息加像素特征，不做 OCR）；`HealthTracker` 持久化 since |
 | `badges.py` | 会话列表里的红色圆形未读角标；角标数字走 OCR |
-| `bubbles.py` | 聊天区分块：左白（对方）、右绿（本号）、居中灰（系统行或时间）；图片、表情、卡片、语音；发送标记（转圈或红色感叹号） |
-| `attribution.py` | 标题必须整串匹配 `^Z\d{2}`，后面可以跟空格和称呼，否则判为 unattributed |
+| `bubbles.py` | 聊天区分块：左白（对方）、右绿（本号）、居中灰（系统行或时间）；图片、表情、卡片、语音；发送标记（转圈或红色感叹号）；群聊里左侧消息上方的昵称行 |
+| `emoji.py` | 文字气泡里的小表情：找彩色小方块，和 `emoji/*.npy` 模板比，匹配到写 `[名称]`，否则写 `[表情]` |
+| `emoji/` | 小表情模板目录，目前为空，见其中 README |
+| `attribution.py` | 标题整串匹配 `^Z\d{2}`（后面可以跟空格和称呼）是私聊；形如 `群名(人数)` 是群（账号 `group:群名`）；其余判为 unattributed。`mentions_self` |
 | `dedup.py` | 尾巴对齐、翻页缝合、gap；HMAC（密钥文件必须是 0600）；`OwnSends` 识别本桥发出的气泡 |
 | `nav.py` | 打开列表行、按备注码搜索、切回停车会话、读输入框 |
 | `sender.py` | 发送状态机和 `SendLedger`（sendId 幂等） |
@@ -22,17 +31,18 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `server.py` | Unix socket 上的 HTTP/1.1 + JSON |
 | `loop.py` | 单线程主循环 `Driver`，以及 `main()` |
 | `xbackend.py` | `XBackend` 接口，生产实现是 `XdotoolBackend`（尚未验证） |
-| `ocr.py` | `OcrEngine` 接口；第 1 阶段前只有 `UnavailableOcr` |
+| `ocr.py` | `OcrEngine` 接口；`RapidOcr`（`load_engine('rapidocr')`）和 `UnavailableOcr` |
+| `fake.py` | **仅供测试**：`main.py --fake` 用 `tests/synth.py` 的假微信和假 OCR 跑真实主循环和 socket，屏幕由 stdin 的 JSON 命令驱动；只能用命令行开启，config 里没有这个键，用生产默认路径时拒绝启动 |
 | `log.py` | 日志字段白名单 |
 | `store.py` | 原子写 JSON（0600 + fsync） |
-| `main.py` | 入口，适配 `python3 -I` |
+| `main.py` | 入口，适配 `python3 -I`；`--fake` 见 `fake.py` |
 | `tests/` | unittest；`tests/synth.py` 用 numpy 画假微信，并提供假 OCR 和假时钟 |
 
 ## 接口（与桥共用，Unix socket 上的 HTTP/1.1 + JSON）
 
 - `GET /state` → `{state, since, lastEventSeq}`。`state` 取 `LOGGED_IN | QR_SHOWN | CONFIRM_ON_PHONE | BANNER | POPUP | NO_WINDOW | UNKNOWN`；`since` 是 ISO UTC 时间。
-- `GET /events?after=<seq>&wait=<秒, ≤30>` → `{events:[{seq, eventId:'wechat:<account>:<seq>', account, kind, text?, voiceSeconds?, ocrConfidence?, at}], lastEventSeq}`。这是长轮询；`kind` 取 `text | image | voice | card | sticker | recall | self_sent_elsewhere | gap`。
-- `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`。
+- `GET /events?after=<seq>&wait=<秒, ≤30>` → `{events:[{seq, eventId:'wechat:<account>:<seq>', account, kind, text?, voiceSeconds?, ocrConfidence?, group?, at}], lastEventSeq}`。这是长轮询；`kind` 取 `text | image | voice | card | sticker | recall | self_sent_elsewhere | gap`。群消息的 `account` 是 `group:<群名>`，带 `group: {title, speaker, mentionsSelf, memberCount?}`（详见 DRIVER-API.md 的群聊增补段）。
+- `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`；`account` 可以是 `group:<群名>`。
 - `GET /health` → `{ok:true, version}`。
 
 接口约定之外的几处行为（桥要知道）：
@@ -42,7 +52,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 非文字消息（`image`、`sticker`、`card`）只报类型。`voice` 带 `voiceSeconds`，不转写。
 - `text` 是机器 OCR 的结果，属于派生内容，要附带 `ocrConfidence`；桥必须把它标注为屏幕识别，不能当成原话。
 - `/send` 的 `reason` 取值：`not_logged_in`、`ocr_unavailable`、`attribution`、`input_not_empty`、`readback_mismatch`、`exclamation`、`rejected`、`timeout`、`state_lost`、`interrupted_before_enter`、`in_progress`（等待超过 90 s 时返回 unknown，之后再用同一个 sendId 调用，会得到最终结果）、`error_<类型>`。
-- 参数校验：`account` 必须匹配 `^Z\d{2}$`；`text` 去掉首尾空白后不能为空，长度 ≤ 2000；`sendId` 必须匹配 `^[A-Za-z0-9:_.-]{1,128}$`。不合格返回 400。
+- 参数校验：`account` 必须匹配 `^Z\d{2}$`，或是 `group:` 加 1..64 个非控制字符（NFKC 后、首尾不能是空白）；`text` 去掉首尾空白后不能为空，长度 ≤ 2000；`sendId` 必须匹配 `^[A-Za-z0-9:_.-]{1,128}$`。不合格返回 400。
 
 ## 发送语义
 
@@ -70,6 +80,8 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `windows.*`：主窗口和登录窗的尺寸阈值（与 notes 里的 probe.py 相同）。
 - `timing.*`：节奏、观察时长、翻页参数（`scroll_clicks` 表示滚轮一次翻过多少）。
 - `ocr.*`：标题置信度下限、回读相似度、送达匹配相似度。
+- `emoji.*`：小表情的尺寸、宽高比、彩色占比、模板距离上限和领先幅度。
+- `group.*`：群标题的正则、昵称行的最大高度、和消息之间的间距。
 
 ## 第 1 阶段要在真机上确认的行为
 
@@ -81,6 +93,11 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 同一气泡两次 OCR 的结果是否稳定。结果不稳定时，HMAC 对不上，会被报成 gap。
 - 鼠标滚轮每次翻多少；翻页缝合在重复句很多时可能有歧义（目前取最长重叠，并用角标数核对）。
 - `XdotoolBackend` 整体，包括窗口探测、点击坐标和 xclip。
+- RapidOCR 在真截图上的置信度分布：气泡、标题、输入框、角标数字各自的典型值和最低值（只记数字，不存截图和文字），据此核对 0.8 / 0.9 这几个阈值；字太小时是否需要放大再识别。
+- 群标题的样式：是不是 `群名(人数)`，括号全角还是半角；未命名的群（标题是成员名拼起来的）是什么样；没有人数的私聊标题会不会被误判成群。
+- 群里昵称行的位置：在气泡上方多高、和气泡隔多少像素（决定 `group.speaker_gap` 和 `speaker_max_gap`）；图片、表情、语音上方是否同样有昵称；"显示群成员昵称"关掉时的样子。
+- 群里的未读角标：免打扰群只有红点没有数字时怎么处理；@ 我时列表里的"[有人@我]"提示。
+- 小表情模板采集：按 `emoji/README.md` 采常用表情；核对 `find_emoji` 会不会把蓝色链接文字、彩色 emoji 字符当成小表情；发出去的文字里含 `[微笑]` 时微信会把它变成表情，发送回读和送达比对要另外处理（目前没做）。
 
 ## 隐私
 
@@ -88,7 +105,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 落盘的只有 `state_dir` 下的计数器、状态、尾巴（HMAC）、发送记录（长度 + HMAC）和心跳，文件权限都是 0600。
 - 截图只在状态变为 `QR_SHOWN` 或 `CONFIRM_ON_PHONE` 时保存一张降分辨率的 PNG，而且只写进 `shot_dir`：写之前读 `/proc/mounts`，确认 `shot_dir` 在 tmpfs 上，否则拒绝写入。超过 `shot_ttl`（24 h）的截图在心跳时删除。
 - HMAC 密钥文件必须是 0600，长度 ≥ 16 字节；不满足就拒绝启动。
-- 仓库里没有截图，也没有真实的聊天文字；测试画面全部由 numpy 生成。
+- 仓库里没有截图，也没有真实的聊天文字；测试画面全部由 numpy 生成（OCR 测试用 Pillow 现画中文短句）。
 
 ## 运行测试
 
@@ -99,14 +116,16 @@ python3 -I -m unittest discover          # 需要 Python ≥ 3.12 + numpy
 PYTHON=/path/to/venv/bin/python ./run_tests.sh
 ```
 
-venv 建在仓库外面，比如 `python3 -m venv /tmp/wxscreen-venv && /tmp/wxscreen-venv/bin/pip install -r requirements.txt`。
+venv 建在仓库外面，比如 `python3 -m venv /tmp/wxscreen-venv && /tmp/wxscreen-venv/bin/pip install -r requirements.txt`。再装 `requirements-ocr.txt`，`tests/test_ocr.py` 会用 Pillow 把中文短句画成图，交给真模型识别（没装 rapidocr 或找不到中文字体时 SKIP）。
+
+端到端：`PYTHON=/path/to/venv/bin/python node --run test:wechat` 会跑 `capabilities/wechat/test/screen-e2e.test.mjs`：node 起 `main.py --fake`，用 `driver-client.js` 走真实 socket。不设 `PYTHON` 且 `python3` 没有 numpy 时打印 SKIP、不算失败。
 
 ## 在容器里运行（第 1 阶段，尚未做过）
 
-1. 镜像加装 numpy：`pip install -r requirements.txt`，在 home-agent 上走 tuna 镜像；也可以用 Ubuntu 24.04 的 `python3-numpy`，但版本不同，需要另外验证。把本目录复制到 `/opt/wxscreen/`。
+1. 镜像加装 numpy 和 OCR：`pip install -r requirements.txt -r requirements-ocr.txt`，在 home-agent 上走 tuna 镜像；也可以用 Ubuntu 24.04 的 `python3-numpy`，但版本不同，需要另外验证。把本目录复制到 `/opt/wxscreen/`。
 2. 准备 HMAC 密钥文件，放在主机 0600 的位置，挂成 `/run/secrets/wxscreen.hmac`，属主是容器里的 `wx` 用户。
 3. 卷：`state_dir`（默认 `/state/wxscreen`）放在持久卷上；`/run/wxscreen` 必须是 tmpfs（socket 和截图都在这里）。
 4. 以 `wx` 身份运行（需要能访问 `DISPLAY=:99` 和 `/dev/shm/fb/Xvfb_screen0`）：
    `python3 -I /opt/wxscreen/main.py --config /etc/wxscreen.json`
-   config 里的键见 `config.DEFAULTS`，未知的键直接报错。
+   config 里的键见 `config.DEFAULTS`，未知的键直接报错。真用时要设 `"ocr_engine": "rapidocr"`，群里要识别 @ 我就设 `self_nicknames`。
 5. 桥通过 socket 访问驱动。socket 的权限由 `socket_mode` 控制，默认 0600。如果桥在容器外运行，socket 目录要挂出来，并核对 rootless 下的 uid 映射。
