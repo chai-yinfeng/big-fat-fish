@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+import emoji
 import frame as fr
 from badges import red_mask
 
@@ -152,14 +153,25 @@ def inner(box, pad):
     return (box[0] + pad, box[1] + pad, box[2] - pad, box[3] - pad)
 
 
-def read_items(img, ocr, cal):
+def read_items(img, ocr, cal, templates=None):
     """Visible messages, oldest first. Time separators are not messages and
-    are left out. Raises OcrUnavailable when no engine is configured."""
-    pad = cal['bubbles']['text_pad']
+    are left out. Small emoji in a text bubble become [名称] or [表情]
+    (emoji.py; templates None means none are known). Raises OcrUnavailable
+    when no engine is configured."""
+    bc = cal['bubbles']
+    pad = bc['text_pad']
+    templates = templates if templates is not None else emoji.Templates()
     items = []
     for b in segment(img, cal):
         if b.kind == 'text':
-            res = ocr.read(img, inner(b.box, pad))
+            box = inner(b.box, pad)
+            colour = bc['green'] if b.side == RIGHT else bc['white']
+            found = emoji.find_emoji(img, box, colour, cal)
+            if found:
+                text, conf = emoji.read_text(img, box, colour, found, ocr, templates, cal)
+                items.append(Item(b.side, 'text', b.box, text, conf))
+                continue
+            res = ocr.read(img, box)
             text = res.text.strip()
             m = _VOICE.match(text)
             if m:

@@ -18,6 +18,7 @@ DEFAULTS = {
     'hmac_key_path': '/run/secrets/wxscreen.hmac',   # 0600, >= 16 bytes
     'ocr_engine': 'none',                    # 'rapidocr' needs requirements-ocr.txt
     'known_accounts': None,                  # optional list like ["Z01", "Z02"]
+    'emoji_dir': None,                       # emoji templates; None: emoji/ next to the code
 }
 
 

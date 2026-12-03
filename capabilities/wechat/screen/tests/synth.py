@@ -6,6 +6,7 @@ import copy
 import hashlib
 import math
 import os
+import re
 import struct
 import tempfile
 
@@ -76,9 +77,35 @@ def disc(img, cx, cy, r, color, ring=0):
     img[m] = color
 
 
+EMOJI_TOKEN = re.compile(r'\[([^\[\]]{1,8})\]')
+EMOJI_PALETTE = [(250, 200, 50), (230, 60, 60), (60, 100, 230), (250, 140, 30), (150, 60, 200)]
+EMOJI_SIDE = 20
+
+
+def emoji_pattern(name):
+    """A synthetic 20x20 'emoji' for a name: colourful 4x4 cells."""
+    rng = np.random.default_rng(_seed('emoji:' + name))
+    cells = rng.integers(0, len(EMOJI_PALETTE), size=(5, 5))
+    pal = np.array(EMOJI_PALETTE, dtype=np.uint8)
+    return np.repeat(np.repeat(pal[cells], 4, axis=0), 4, axis=1)
+
+
 class Msg:
-    def __init__(self, side, kind, text='', seconds=None, status='ok'):
+    def __init__(self, side, kind, text='', seconds=None, status='ok', emoji=False):
         self.side, self.kind, self.text, self.seconds, self.status = side, kind, text, seconds, status
+        self.emoji = emoji     # draw [名称] tokens in text as small pictures (one line)
+
+    def tokens(self):
+        """[(is_emoji, text_or_name)] of an emoji message."""
+        out, pos = [], 0
+        for m in EMOJI_TOKEN.finditer(self.text):
+            if m.start() > pos:
+                out.append((False, self.text[pos:m.start()]))
+            out.append((True, m.group(1)))
+            pos = m.end()
+        if pos < len(self.text):
+            out.append((False, self.text[pos:]))
+        return out
 
 
 def left(text):
@@ -87,6 +114,10 @@ def left(text):
 
 def right(text, status='ok'):
     return Msg('right', 'text', text, status=status)
+
+
+def with_emoji(side, text):
+    return Msg(side, 'text', text, emoji=True)
 
 
 def system(text):
@@ -303,6 +334,9 @@ class FakeWeChat(XBackend):
                 reg.append((cx + cx0, cy + cy0, text, conf))
 
     def _size(self, m):
+        if m.kind == 'text' and m.emoji:
+            w = sum(EMOJI_SIDE + 4 if e else 14 * len(t) for e, t in m.tokens())
+            return 36, 24 + w
         if m.kind in ('text', 'voice'):
             text = m.text if m.kind == 'text' else '%d″' % m.seconds
             lines = max(1, math.ceil(len(text) / 18))
@@ -320,7 +354,17 @@ class FakeWeChat(XBackend):
 
     def _draw_msg(self, chat, reg, m, x0, y0, w, h):
         bc = self.cal['bubbles']
-        if m.kind in ('text', 'voice'):
+        if m.kind == 'text' and m.emoji:
+            fill(chat, (x0, y0, x0 + w, y0 + h), bc['green'] if m.side == 'right' else bc['white'])
+            x = x0 + 12
+            for is_emoji, t in m.tokens():
+                if is_emoji:
+                    chat[y0 + 4:y0 + 4 + EMOJI_SIDE, x + 2:x + 2 + EMOJI_SIDE] = emoji_pattern(t)
+                    x += EMOJI_SIDE + 4
+                else:
+                    self._text(chat, reg, (x, y0 + 10, x + 14 * len(t), y0 + 18), t)
+                    x += 14 * len(t)
+        elif m.kind in ('text', 'voice'):
             colour = bc['green'] if m.side == 'right' else bc['white']
             fill(chat, (x0, y0, x0 + w, y0 + h), colour)
             text = m.text if m.kind == 'text' else '%d″' % m.seconds

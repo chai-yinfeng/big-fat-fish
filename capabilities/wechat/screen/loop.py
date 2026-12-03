@@ -26,6 +26,7 @@ import badges as bd
 import bubbles
 import config
 import dedup
+import emoji
 import frame as fr
 import health
 import store
@@ -70,6 +71,7 @@ class Driver:
                              self.check_state, self.log, clock=mono, sleep=sleep)
         self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
         self.ocr_ready = not isinstance(ocr, UnavailableOcr)
+        self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.queue = queue.Queue()
         self.inflight = {}
         self.inflight_lock = threading.Lock()
@@ -196,7 +198,7 @@ class Driver:
             self.last_scan = None     # look again on the next tick
 
     def _visible(self):
-        items = bubbles.read_items(self.x.capture(), self.ocr, self.cal)
+        items = bubbles.read_items(self.x.capture(), self.ocr, self.cal, self.emoji)
         return [(self.hasher.entry(i), i) for i in items]
 
     def read_conversation(self, account, badge):
