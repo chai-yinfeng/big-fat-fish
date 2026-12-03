@@ -6,6 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
@@ -51,8 +52,16 @@ async function startDriver(t, extra = {}) {
     if (i > 150 || child.exitCode !== null) throw new Error('driver did not start: ' + stderr.slice(-2000));
     await sleep(50);
   }
-  return { client, command, dump, stderr: () => stderr };
+  return { client, command, dump, socketPath, stderr: () => stderr };
 }
+
+// The raw /state answer (DriverClient keeps only the fields the bridge uses).
+const rawState = socketPath => new Promise((resolve, reject) => {
+  http.get({ socketPath, path: '/state', agent: false }, res => {
+    let body = ''; res.setEncoding('utf8');
+    res.on('data', d => { body += d; }); res.on('end', () => resolve(JSON.parse(body)));
+  }).on('error', reject);
+});
 
 async function nextEvents(client, after) {
   const deadline = Date.now() + 15000;
@@ -103,7 +112,7 @@ test('the Python driver: a new message becomes a text event, a send shows a righ
 });
 
 test('the Python driver in a group: the event names the group, the speaker and an @ of us; a send to the group is sent', { skip: SKIP }, async t => {
-  const { client, command, dump, stderr } = await startDriver(t, { self_nicknames: ['合成小鱼'] });
+  const { client, command, dump, socketPath, stderr } = await startDriver(t, { self_nicknames: ['合成小鱼'] });
   command({ op: 'add_chat', title: '合成家人群(4)', msgs: [{ speaker: '合成甲', text: '很早以前' }] });
   command({ op: 'incoming', title: '合成家人群(4)', msgs: [{ speaker: '合成乙', text: '@合成小鱼 晚上来吗' }] });
   const { events: [event] } = await nextEvents(client, 0);
@@ -111,7 +120,10 @@ test('the Python driver in a group: the event names the group, the speaker and a
   assert.equal(event.eventId, 'wechat:group:合成家人群:1');
   assert.equal(event.kind, 'text');
   assert.equal(event.text, '@合成小鱼 晚上来吗');
-  assert.deepEqual(event.group, { title: '合成家人群', speaker: '合成乙', mentionsSelf: true, memberCount: 4 });
+  assert.deepEqual(event.group, { title: '合成家人群', speaker: '合成乙', mentionsSelf: true, system: false, memberCount: 4 });
+  const { groups } = await rawState(socketPath);
+  assert.deepEqual(groups.map(({ lastSeen, ...g }) => g), [{ account: 'group:合成家人群', title: '合成家人群', memberCount: 4 }]);
+  assert.match(groups[0].lastSeen, /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
 
   const sendId = 'e2e-group-000000001';
   assert.deepEqual(await client.send({ account: 'group:合成家人群', text: '合成回复来的', sendId }), { sendId, status: 'sent' });
