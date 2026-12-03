@@ -3,7 +3,9 @@
 // Never part of a release. In-process use (tests):
 //   const driver = await startFakeDriver({ socketPath });
 //   driver.setState('QR_SHOWN')                     what GET /state answers
-//   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in)
+//   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in); a group message:
+//                    account 'group:<title>' and group: { title, speaker, mentionsSelf, memberCount? }; a send whose
+//                    account is 'group:<title>' goes to that group (recorded in `sent` like any other)
 //   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
 //                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
 //                    gets the result chosen anew (nothing is typed again)

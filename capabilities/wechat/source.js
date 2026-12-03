@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { channel } from '../channels/index.js';
+import { normal, groupCode, groupStream, memberActor, MAX_TITLE_CHARS, MAX_NICK_CHARS } from './group.js';
 
 /** A remark code: the account of a WeChat conversation (channel declaration `account`). */
 export const ACCOUNT = new RegExp(channel('wechat').account, 'u');
@@ -41,6 +42,7 @@ export function wechatRequestId({ streamId, eventId }) {
  * as its fixed line (origin attachment, like a platform placeholder). `line` is what her input says for it. */
 export function eventFromDriver(event, { now = Date.now() } = {}) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
+  if (typeof event.account === 'string' && event.account.startsWith(GROUP_ACCOUNT)) return groupEventFromDriver(event, now);
   const { seq, account, kind } = event;
   if (!Number.isSafeInteger(seq) || seq < 1 || typeof account !== 'string' || !(ACCOUNT.test(account) || account === '*' && kind === 'gap') || !KINDS.includes(kind) || event.eventId !== `wechat:${account}:${seq}`) return null;
   const parsed = typeof event.at === 'string' ? Date.parse(event.at) : NaN, at = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : now;
@@ -58,4 +60,37 @@ export function eventFromDriver(event, { now = Date.now() } = {}) {
   }
   const line = kind === 'voice' ? FACTS.voice(event.voiceSeconds) : FACTS[kind];
   return { ...head, message: { observation: { ...base, text: line, origin: 'attachment' }, line, queryText: '', chars: 0, low: false } };
+}
+
+/** A group event's account: `group:` and the group's title as the screen shows it (DRIVER-API.md). */
+export const GROUP_ACCOUNT = 'group:';
+/** What a member's message that was not read is, in a group (never anybody's words). */
+export const GROUP_FACTS = Object.freeze({
+  image: '[发了一张图片，未读取]', voice: '[发了一条语音，未转写]', card: '[发了一张卡片（链接、名片或小程序），未读取]', sticker: '[发了一个表情，未读取]',
+  lowConfidence: '（这条是屏幕识别读出的，把握不大）',
+});
+/** One group event of the driver, or null when it is not one the bridge takes. Only a member's message is taken
+ * (text, image, voice, card, sticker); a group's recall, gap or message from the phone is passed over.
+ *   { seq, account, kind, at, group: { title, code, streamId, speaker, actorId, mentionsSelf, memberCount },
+ *     message: { observation, typedText, line, queryText, chars, low } }
+ * `title` and `speaker` are normalized (group.js `normal`); the observation's eventId is `wechat:group:<code>:<seq>`,
+ * so neither the title nor a nickname is ever an identifier. `line` is what the member's line says (not yet flat). */
+function groupEventFromDriver(event, now) {
+  const { seq, account, kind } = event, info = event.group;
+  if (!Number.isSafeInteger(seq) || seq < 1 || !MESSAGES.includes(kind) || event.eventId !== `wechat:${account}:${seq}` || !info || typeof info !== 'object' || Array.isArray(info)) return null;
+  const raw = account.slice(GROUP_ACCOUNT.length), title = normal(raw), speaker = normal(info.speaker);
+  if (info.title !== raw || !title || [...title].length > MAX_TITLE_CHARS || !speaker || [...speaker].length > MAX_NICK_CHARS) return null;
+  const code = groupCode(title), streamId = groupStream(code), actorId = memberActor(code, speaker);
+  const parsed = typeof event.at === 'string' ? Date.parse(event.at) : NaN, at = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : now;
+  const memberCount = Number.isSafeInteger(info.memberCount) && info.memberCount >= 1 && info.memberCount <= 10000 ? info.memberCount : null;
+  const head = { seq, account, kind, at, group: { title, code, streamId, speaker, actorId, mentionsSelf: info.mentionsSelf === true, memberCount } };
+  const base = { eventId: `wechat:group:${code}:${seq}`, streamId, actorId, role: 'user', at };
+  if (kind === 'text') {
+    const text = typeof event.text === 'string' ? event.text.replace(/\r\n?/g, '\n').trim() : '';
+    if (!text || text.length > MAX_TEXT_CHARS) return null;
+    const confidence = typeof event.ocrConfidence === 'number' && event.ocrConfidence >= 0 && event.ocrConfidence <= 1 ? event.ocrConfidence : null, low = confidence === null || confidence < LOW_CONFIDENCE;
+    return { ...head, message: { observation: { ...base, text, origin: 'screen-ocr', ...(confidence === null ? {} : { confidence }) }, typedText: text, line: text, queryText: text, chars: [...text].length, low } };
+  }
+  const line = GROUP_FACTS[kind];
+  return { ...head, message: { observation: { ...base, text: line, origin: 'attachment' }, typedText: '', line, queryText: '', chars: 0, low: false } };
 }

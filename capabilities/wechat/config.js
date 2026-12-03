@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { INITIATION_POLL_MS, SEND_HOLD_MS } from './bridge.js';
 import { PACING, pacingFrom } from '../qq/pacing.js';
+import { groupFrom } from './group.js';
 
 /** Every key this bridge reads. */
 export const KEYS = Object.freeze({
@@ -18,6 +19,7 @@ export const KEYS = Object.freeze({
   initiationPollMs: { required: false, range: 'integer 1000..600000' },
   sendHoldMs: { required: false, range: 'integer 0..3600000; how long a ready reply waits for the login' },
   pacing: { required: false, range: 'object, keys and ranges of capabilities/qq/pacing.js', keys: Object.keys(PACING) },
+  group: { required: false, range: 'object, keys and ranges of capabilities/wechat/group.js (a bad value refuses the start)' },
 });
 export const defaults = Object.freeze({ initiationPollMs: INITIATION_POLL_MS, sendHoldMs: SEND_HOLD_MS, pacing: PACING });
 
@@ -40,7 +42,7 @@ export function validate(raw) {
     || typeof config.operatorTokenHash !== 'string' || !/^[a-f0-9]{64}$/.test(config.operatorTokenHash)) throw fail('CONFIG_INVALID');
   if (config.initiationPollMs !== undefined && !(Number.isInteger(config.initiationPollMs) && config.initiationPollMs >= 1000 && config.initiationPollMs <= 600000)) throw fail('CONFIG_INVALID');
   if (config.sendHoldMs !== undefined && !(Number.isInteger(config.sendHoldMs) && config.sendHoldMs >= 0 && config.sendHoldMs <= 3600000)) throw fail('CONFIG_INVALID');
-  try { pacingFrom(config.pacing); } catch { throw fail('CONFIG_INVALID'); }
+  try { pacingFrom(config.pacing); groupFrom(config.group); } catch { throw fail('CONFIG_INVALID'); }
   return { config, unknown };
 }
 

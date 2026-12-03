@@ -1,7 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ACCOUNT, eventFromDriver, streamOf, actorOf, wechatRequestId } from './source.js';
+import { ACCOUNT, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS } from './source.js';
+import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, beijingDay, cardOf, groupStream, heartbeatHeld, normal } from './group.js';
+// QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
+import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
+import { opaqueMember } from '../../authority/src/context.js';
 import { forgetRecords } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
@@ -38,6 +42,9 @@ const TARGET = /^wechat:private:(Z\d{2})$/;
 /** Channel facts kept per conversation until its next turn (memory only). */
 const MAX_FACTS = 20;
 const DECLINED = new RegExp(`[<＜]\\s*${DECLINE_MARK.slice(1, -1)}\\s*[>＞]`, 'u');
+const HOUR_MS = 3600000;
+/** Gateway answers that mean the day's spend tier stops group work: heartbeats rest for an hour after one. */
+const SPEND_CODES = ['BUDGET_EXHAUSTED', 'SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED'];
 const textPart = text => ({ kind: 'text', status: 'unsent', chars: text.length });
 const markerParts = reply => stickerMarkers(reply).map(({ marker }) => ({ kind: 'sticker', status: 'unsent', reason: 'none', ...(marker.length <= MAX_DELIVERY_MARKER_CHARS ? { marker } : {}) }));
 /** What her observation says for one message she meant to send, from its delivery record (as the QQ bridge words it). */
@@ -50,9 +57,10 @@ function observedText(text, record) {
 export const sendIdOf = (requestId, index) => createHash('sha256').update(`${requestId}\0${index}`).digest('hex').slice(0, 32);
 
 export class WeChatBridge {
-  /** driver: a DriverClient (DRIVER-API.md). pacing: capabilities/qq/pacing.js. holdMs: SEND_HOLD_MS. random, sleep,
-   * clock, setTimer, clearTimer: tests pass their own. log: one line to the service's output (never message text). */
-  constructor({ authority, port, driver, executor, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, holdMs = SEND_HOLD_MS,
+  /** driver: a DriverClient (DRIVER-API.md). pacing: capabilities/qq/pacing.js. holdMs: SEND_HOLD_MS. group: group.js
+   * GROUP (or its overrides). random, sleep, clock, setTimer, clearTimer: tests pass their own. log: one line to the
+   * service's output (never message text). */
+  constructor({ authority, port, driver, executor, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, holdMs = SEND_HOLD_MS, group = GROUP,
     random = Math.random, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = timer => clearTimeout(timer), log = line => process.stderr.write(line + '\n') }) {
     Object.assign(this, { authority, port, driver, executor, settingsFile, stateFile, clock, sleep, pacing, holdMs, random, setTimer, clearTimer, log });
     this.settings = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : null;
@@ -70,6 +78,11 @@ export class WeChatBridge {
     // whole channel (a gap with account '*') go to the next turn of every conversation: `wide` holds the latest few, and
     // `wideTaken` per conversation the arrival up to which it has had them.
     this.facts = new Map(); this.wide = []; this.wideTaken = new Map();
+    // Groups, in memory only: the enabled ones (each with the lines kept until her next turn there), the groups seen
+    // lately with their titles (for the operator's list; nothing of what was said), codes two titles share, the names
+    // she answers to, the sliding-window limits, and until when heartbeats rest after the spend tier stopped one.
+    this.groupSettings = group; this.groups = new Map(); this.seenGroups = new Map(); this.collided = new Set(); this.callNames = [];
+    this.groupLimits = new Limiter(); this.groupActive = 0; this.groupWaiting = []; this.groupProbe = null; this.heartbeatsRestUntil = 0;
     const startedAt = clock();
     this.cleanup = createCleanupParty({ authority, party: 'bridge', forget: async job => ({ ...this.forgetDispatch(job), startedAt }) });
   }
@@ -143,6 +156,7 @@ export class WeChatBridge {
     const event = eventFromDriver(raw, { now: this.clock() });
     if (!event) { this.log('wechat event ignored: not a taken shape or account'); return null; }
     if (event.at < this.clock() - STALE_EVENT_MS) { this.log('wechat event ignored: stale'); return null; }
+    if (event.group) return this.receiveGroup(event, cfg, arrival);
     if (event.channelWide) { this.wide = [...this.wide, { arrival, at: this.clock(), line: event.fact }].slice(-MAX_FACTS); return null; }
     const { account } = event, streamId = streamOf(account), owner = account === cfg.ownerAccount;
     if (event.fact) { this.addFact(streamId, arrival, event.fact); return null; }
@@ -159,13 +173,14 @@ export class WeChatBridge {
     item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
     return { done: this.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt: this.clock() }) };
   }
-  /** As the QQ bridge's: the person's messages in quick succession make one turn (pacing.burst*). */
-  gather(streamId, entry) {
+  /** As the QQ bridge's: the person's messages in quick succession make one turn (pacing.burst*). A group's burst
+   * (receiveGroup) gives its own size (`max`), its own turn (`run`) and what the turn passes before a slot (`gate`). */
+  gather(streamId, entry, { max = this.pacing.burstMaxMessages, run = entries => this.process(entries), gate } = {}) {
     let burst = this.bursts.get(streamId);
     const chars = entry.message.chars;
-    if (burst && (burst.entries.length >= this.pacing.burstMaxMessages || burst.chars + chars > BURST_MAX_CHARS)) { this.bursts.delete(streamId); if (!burst.queued) this.flush(streamId, burst); burst = null; }
+    if (burst && (burst.entries.length >= max || burst.chars + chars > BURST_MAX_CHARS)) { this.bursts.delete(streamId); if (!burst.queued) this.flush(streamId, burst); burst = null; }
     if (!burst) {
-      burst = { entries: [], chars: 0, firstAt: this.clock(), timer: null, queued: false };
+      burst = { entries: [], chars: 0, firstAt: this.clock(), timer: null, queued: false, run, gate };
       burst.done = new Promise((resolve, reject) => { burst.resolve = resolve; burst.reject = reject; });
       this.bursts.set(streamId, burst);
     }
@@ -183,14 +198,15 @@ export class WeChatBridge {
     burst.queued = true;
     this.enqueue(streamId, () => {
       if (this.bursts.get(streamId) === burst) this.bursts.delete(streamId);
-      return this.process(burst.entries.sort((a, b) => a.arrival - b.arrival));
-    }).then(burst.resolve, burst.reject);
+      return burst.run(burst.entries.sort((a, b) => a.arrival - b.arrival));
+    }, burst.gate).then(burst.resolve, burst.reject);
   }
-  enqueue(streamId, job) {
+  /** `gate` (a group turn's): what the job passes before it takes a slot. */
+  enqueue(streamId, job, gate) {
     let lane = this.streams.get(streamId);
     if (!lane) { lane = { tail: Promise.resolve(), queued: 0 }; this.streams.set(streamId, lane); }
     lane.queued++;
-    const task = lane.tail.then(() => this.slot(job));
+    const task = lane.tail.then(() => gate ? gate(() => this.slot(job)) : this.slot(job));
     lane.tail = task.catch(() => {}).finally(() => { lane.queued--; if (!lane.queued && this.streams.get(streamId) === lane) this.streams.delete(streamId); });
     return task;
   }
@@ -330,7 +346,225 @@ export class WeChatBridge {
     const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents);
     if (dispatchForgotten) this.save();
     this.facts.clear(); this.wide = [];
+    // The group lines kept in memory go as well (one of them may be what was forgotten).
+    for (const group of this.groups.values()) { group.buffer = new GroupBuffer(this.groupSettings); group.pending = 0; }
     return { dispatchForgotten };
+  }
+  // ---- Groups. She listens only in the groups Authority says are enabled; she answers when called (as on QQ), and
+  // now and then looks in on the talk by herself (a heartbeat) and says something only if she wants to. The numbers
+  // are group.js GROUP (or wechat-bridge.json `group`). ----
+  /** The enabled groups of this channel and the names she answers to, as Authority lists them. A group no longer
+   * listed is dropped with its kept lines; a new one starts empty. The initiation timer calls this, and the control
+   * socket after the operator enabled or disabled a group. */
+  refreshGroups() {
+    if (typeof this.authority?.groups !== 'function') return Promise.resolve();
+    if (this.groupProbe) return this.groupProbe;
+    const probe = Promise.resolve().then(async () => {
+      try {
+        const listed = await this.authority.groups();
+        if (!Array.isArray(listed?.groups)) return;
+        const wanted = new Set(listed.groups.map(row => row?.streamId).filter(streamId => typeof streamId === 'string' && GROUP_STREAM.test(streamId)));
+        for (const streamId of [...this.groups.keys()]) if (!wanted.has(streamId)) this.groups.delete(streamId);
+        for (const streamId of wanted) if (!this.groups.has(streamId)) this.groups.set(streamId, { streamId, code: GROUP_STREAM.exec(streamId)[1], account: null, buffer: new GroupBuffer(this.groupSettings), seen: new Set(), pending: 0, lastHeartbeatAt: -Infinity });
+        this.callNames = Array.isArray(listed.callNames) ? listed.callNames.filter(name => typeof name === 'string' && name.length <= 64).slice(0, 16) : [];
+      } catch {}
+    }).finally(() => { if (this.groupProbe === probe) this.groupProbe = null; });
+    this.groupProbe = probe; return probe;
+  }
+  /** Operator (control socket): the groups the driver showed lately (title, size when the screen says it) and which
+   * of them she listens in. A group never shows up here before somebody in it has written. */
+  groupList() {
+    return { groups: [...this.seenGroups].filter(([code]) => !this.collided.has(code)).map(([code, row]) => ({ groupId: code, name: row.title, memberCount: row.memberCount, listening: this.groups.has(groupStream(code)) })) };
+  }
+  /** Operator (control socket), before a group is enabled: has the driver shown it, and how large is it (null: the
+   * screen did not say). Whether the owner is in it cannot be read from the screen. */
+  groupCheck(groupId) {
+    const row = typeof groupId === 'string' ? this.seenGroups.get(groupId) : undefined;
+    return { seen: Boolean(row) && !this.collided.has(groupId), memberCount: row?.memberCount ?? null, maxMembers: this.groupSettings.maxMembers };
+  }
+  /** One group turn at a time (the screen has one input box); it waits here before it takes one of the slots. */
+  async groupGate(job) {
+    if (this.groupActive >= 1) await new Promise(resolve => this.groupWaiting.push(resolve)); else this.groupActive++;
+    try { return await job(); } finally { const next = this.groupWaiting.shift(); if (next) next(); else this.groupActive--; }
+  }
+  /** A line nobody called her with: kept in memory only, and counted for the next heartbeat. */
+  hear(group, line) { group.buffer.push(line, this.clock()); group.pending++; }
+  /** A member's message in a group. The group is remembered for the operator's list (its title, never what was said).
+   * Not an enabled group: dropped at once. A code two titles share: dropped. Otherwise it is a line of that group,
+   * kept in memory only, unless it calls her (capabilities/qq/group.js `addressed`; there is no quote to her on this
+   * screen): then, within the limits, it joins the group's burst and is answered by one group turn. */
+  async receiveGroup(event, cfg, arrival) {
+    const { title, code, streamId, speaker, actorId, mentionsSelf, memberCount } = event.group, known = this.seenGroups.get(code);
+    if (known && known.title !== title) this.collided.add(code);
+    if (this.collided.has(code)) { this.log('wechat group: two titles share one code; not taken'); return null; }
+    this.seenGroups.delete(code); this.seenGroups.set(code, { title, memberCount: memberCount ?? known?.memberCount ?? null });
+    while (this.seenGroups.size > 100) this.seenGroups.delete(this.seenGroups.keys().next().value);
+    const group = this.groups.get(streamId);
+    if (!group) return null;
+    group.account = event.account;
+    const { message } = event, { observation } = message, requestId = wechatRequestId(observation), settings = this.groupSettings;
+    if (this.state.records[requestId] || group.seen.has(observation.eventId)) return null;
+    group.seen.add(observation.eventId); while (group.seen.size > 500) group.seen.delete(group.seen.values().next().value);
+    // A mention is plain text here: `@` and a name that is none of hers mentions somebody else (`@所有人` included).
+    const own = this.callNames.map(name => normal(name).toLowerCase()).filter(Boolean);
+    const mentions = [...message.typedText.matchAll(/@(\S+)/gu)].map(match => normal(match[1]).toLowerCase()).filter(word => !own.some(name => word.startsWith(name)));
+    const by = addressed({ mentionsSelf, mentions, typedText: message.typedText }, { callNames: this.callNames });
+    const cut = by ? 2000 : settings.contextLineChars, typed = flat(message.typedText);
+    const said = [...typed].length > cut ? [...typed].slice(0, cut - 1).join('') + '…' : typed;
+    const line = { eventId: observation.eventId, actorId, name: cardOf(speaker), observation, text: message.typedText ? said + (message.low ? ' ' + GROUP_FACTS.lowConfidence : '') : message.line, at: observation.at, arrival };
+    if (!by) { this.hear(group, line); return null; }
+    const silent = name => { this.log(`wechat group limited: ${name}`); this.hear(group, line); return null; };
+    if (!this.groupLimits.allow(`sender\0${streamId}\0${actorId}`, settings.perSenderTurns, settings.perSenderWindowMs, this.clock())) return silent('perSenderTurns');
+    if (this.groupTurnsToday(streamId) >= settings.perGroupTurnsPerDay) return silent('perGroupTurnsPerDay');
+    if (!this.bursts.has(streamId) && (this.streams.get(streamId)?.queued ?? 0) >= settings.queuedTurns) { this.state.records[requestId] = { status: 'dropped:busy' }; this.save(); return silent('queuedTurns'); }
+    const item = this.state.records[requestId] = { status: 'queued' }; this.save();
+    try {
+      const world = (await this.authority.health()).world; item.worldRevision = world.revision;
+      if (world.paused) { item.status = 'paused'; this.save(); return null; }
+      const scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
+      if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') throw new Error('WECHAT_GROUP_SCOPE');
+      item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
+    } catch (error) {
+      // Authority no longer has this group enabled (403): she is silent, and the list is read again.
+      item.status = error?.status === 403 ? 'dropped:disabled' : 'failed'; this.save();
+      if (error?.status === 403) void this.refreshGroups();
+      return null;
+    }
+    return { done: this.gather(streamId, { cfg, message, requestId, item, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job) }) };
+  }
+  /** Turns (or heartbeats) of one group counted for today (Beijing day), kept in the state file: a restart does not
+   * reset them. */
+  countToday(key, streamId) {
+    const day = beijingDay(this.clock());
+    if (this.state[key]?.day !== day) this.state[key] = { day, counts: {} };
+    return this.state[key].counts[streamId] ?? 0;
+  }
+  groupTurnsToday(streamId) { return this.countToday('groupTurns', streamId); }
+  /** The turn answering the messages that called her in one group (see groupTurn). */
+  async processGroup(group, entries) {
+    const turn = [];
+    for (const entry of entries) {
+      let current; try { current = this.groups.get(group.streamId) === group && await this.current(entry.cfg, { streamId: group.streamId }, entry.item); } catch { entry.item.status = 'failed'; this.save(); continue; }
+      if (current) turn.push(entry); else { entry.item.status = 'paused'; this.save(); }
+    }
+    if (!turn.length) return;
+    const { cfg, item, requestId } = turn.at(-1);
+    return this.groupTurn(group, { cfg, item, requestId, turn });
+  }
+  /** One round of heartbeats (a timer, every HEARTBEAT_CHECK_MS): each enabled group where enough new lines nobody
+   * called her with have come (heartbeatMinNew), whose last heartbeat is long enough ago and whose hourly and daily
+   * heartbeats are not used up, and where no call of hers is waiting or running, gets one. Nothing while the owner's
+   * conversation is not configured, the driver is not logged in, the world is paused, or the spend tier stopped one
+   * lately. -> the heartbeats started (promises; tests wait on them). */
+  async heartbeatTick() {
+    const cfg = this.settings, started = [];
+    if (this.beating || !cfg?.ownerAccount || !this.loggedIn || !this.groups.size || this.clock() < this.heartbeatsRestUntil) return started;
+    this.beating = true;
+    try {
+      const world = (await this.authority.health()).world;
+      if (world.paused) return started;
+      const now = this.clock(), settings = this.groupSettings;
+      for (const group of this.groups.values()) {
+        const { streamId } = group, key = `heartbeat\0${streamId}`, day = this.countToday('heartbeats', streamId);
+        if (heartbeatHeld({ pending: group.pending, lastHeartbeatAt: group.lastHeartbeatAt, busy: !group.account || this.bursts.has(streamId) || this.streams.has(streamId) }, { hour: this.groupLimits.count(key, HOUR_MS, now), day }, settings, now)) continue;
+        // Counted as it starts: one she lets pass counts as much as one she speaks in.
+        group.pending = 0; group.lastHeartbeatAt = now; this.groupLimits.add(key, now); this.state.heartbeats.counts[streamId] = day + 1; this.save();
+        const done = this.enqueue(streamId, () => this.heartbeat(cfg, group, world), job => this.groupGate(job));
+        done.catch(() => {}); started.push(done);
+      }
+    } catch {} finally { this.beating = false; }
+    return started;
+  }
+  /** One heartbeat: a group turn nobody called her to. A call that came meanwhile goes first and this one is dropped. */
+  async heartbeat(cfg, group, world) {
+    const { streamId } = group;
+    if (this.groups.get(streamId) !== group || this.bursts.has(streamId)) return;
+    let scope;
+    try { scope = await this.authority.context({ streamId, query: '', budgetChars: 1 }); }
+    catch (error) { if (error?.status === 403) void this.refreshGroups(); return; }
+    if (!Number.isSafeInteger(scope?.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') return;
+    const requestId = `wechat:heartbeat:${group.code}:${this.clock()}`;
+    if (this.state.records[requestId]) return;
+    const item = { status: 'queued', memoryEpoch: scope.memoryEpoch, entityId: scope.entityId, worldRevision: world.revision };
+    return this.groupTurn(group, { cfg, item, requestId, turn: [], heartbeat: true });
+  }
+  /** One turn in a group: the lines kept since her last turn there, then (when she was called) the messages that
+   * called her, marked so. A call: every line is recorded first (Authority is told who speaks, each line is observed
+   * under its member's actor), then she is asked. A heartbeat: she is asked first, with nothing recorded; when she
+   * lets it pass (DECLINE_MARK) nothing at all is recorded or sent and the lines stay here for a later turn; when she
+   * speaks, the lines are recorded the same way, then her reply is sent. Her reply goes to the group as at most
+   * `replyMaxMessages` messages, within `perGroupMessagesPerHour`, each with its own sendId; only delivered ones are
+   * observed as hers. Whatever stops the turn, she is silent: nothing is said about it in the group. */
+  async groupTurn(group, { cfg, item, requestId, turn, heartbeat = false }) {
+    const { streamId } = group, settings = this.groupSettings, stream = { streamId }, scope = { streamId, memoryEpoch: item.memoryEpoch };
+    const end = status => { item.status = status; for (const entry of turn) entry.item.status = status; this.save(); };
+    let report = null, rows = [];
+    const meant = new Map();
+    try {
+      if (!heartbeat) {
+        if (this.groupTurnsToday(streamId) >= settings.perGroupTurnsPerDay) { this.log('wechat group limited: perGroupTurnsPerDay'); return end('limited'); }
+        this.state.groupTurns.counts[streamId] = this.groupTurnsToday(streamId) + 1;
+        end('processing');
+      }
+      const lastArrival = heartbeat ? Infinity : turn.at(-1).arrival;
+      rows = [...group.buffer.take(this.clock()).filter(line => line.arrival < lastArrival).map(line => ({ line })), ...turn.map(entry => ({ line: entry.line, entry }))].sort((a, b) => a.line.arrival - b.line.arrival);
+      if (!rows.length) return heartbeat ? undefined : end('failed');
+      const record = async () => {
+        const members = new Map(rows.map(({ line }) => [line.actorId, line.name]));
+        const labels = (await this.authority.syncGroupMembers({ streamId, complete: false, members: [...members].map(([actorId, name]) => ({ actorId, ...(name ? { name } : {}) })) }))?.labels;
+        for (const actorId of members.keys()) if (typeof labels?.[actorId] !== 'string') throw new Error('WECHAT_GROUP_MEMBERS');
+        for (const row of rows) {
+          // Recorded by an earlier turn that ended before she had it: shown again, not observed again.
+          if (row.line.observationId) continue;
+          const observed = await this.port.observe(row.line.observation);
+          if (observed?.forgotten) { row.forgotten = true; if (row.entry) { row.entry.item.status = 'forgotten'; this.save(); } continue; }
+          if (typeof observed?.observationId !== 'string' || !observed.observationId) throw new Error('WECHAT_OBSERVATION_UNAVAILABLE');
+          row.line.observationId = observed.observationId;
+        }
+      };
+      if (!heartbeat) await record();
+      const shown = rows.filter(row => !row.forgotten), called = shown.filter(row => row.entry);
+      if (!heartbeat && !called.length) return;
+      const lines = shown.map(row => groupLine({ name: row.line.name, label: opaqueMember('wechat', streamId, row.line.actorId), text: row.line.text, called: Boolean(row.entry) }));
+      const text = [heartbeat ? HEARTBEAT_HEAD : groupHead(shown.some(row => !row.entry)), ...lines, channel('wechat').turnPolicy.ocr].join('\n');
+      if (!await this.current(cfg, stream, item)) return heartbeat ? undefined : end('paused');
+      // Retrieval goes by the calls alone (a heartbeat: by the newest lines). The executor takes 16 evidence refs:
+      // every call, then the newest other lines. A heartbeat has none: nothing of it is recorded before she speaks.
+      const queryText = (heartbeat ? shown.slice(-3) : called).map(row => row.line.text).join('\n').slice(-512);
+      const cited = [...called, ...shown.filter(row => !row.entry).reverse()].slice(0, 16).sort((a, b) => a.line.arrival - b.line.arrival);
+      const input = { text, ...(queryText.trim() ? { queryText } : {}), ...(heartbeat ? { heartbeat: true } : { evidence: cited.map(row => ({ ref: row.line.observationId, eventId: row.line.eventId, role: 'user' })) }), group: true };
+      const reply = await executeConversation(this.executor, { scope, requestId, input });
+      const said = this.sayable(reply);
+      // She let a heartbeat pass: nothing is recorded anywhere, and the lines stay for a later turn.
+      if (heartbeat && DECLINED.test(said)) return;
+      // Her run is stored with these lines in it: they are not shown again, and the count for heartbeats starts over.
+      group.buffer.drop(rows.map(row => row.line)); group.pending = 0;
+      if (DECLINED.test(said)) return end('declined');
+      const all = splitReply(said).filter(piece => piece.trim());
+      const pieces = all.length > settings.replyMaxMessages ? [...all.slice(0, settings.replyMaxMessages - 1), all.slice(settings.replyMaxMessages - 1).join('\n')] : all;
+      report = { requestId, parts: pieces.length ? pieces.map(textPart) : [{ kind: 'text', status: 'unsent' }] };
+      pieces.forEach((piece, index) => meant.set(report.parts[index], piece));
+      if (heartbeat) { this.state.records[requestId] = item; end('processing'); await record(); }
+      if (!pieces.length || !group.account) return end('failed');
+      const room = settings.perGroupMessagesPerHour - this.groupLimits.count(`sent\0${streamId}`, HOUR_MS, this.clock());
+      if (room <= 0) { this.log('wechat group limited: perGroupMessagesPerHour'); return end('limited'); }
+      const sending = pieces.slice(0, room);
+      // Counted as they are handed over: a message whose result is unknown may still have gone out.
+      for (const piece of sending) if (piece) this.groupLimits.add(`sent\0${streamId}`, this.clock());
+      const readChars = turn.reduce((n, entry) => n + entry.message.chars, 0), lastAt = turn.length ? Math.max(...turn.map(entry => entry.receivedAt)) : this.clock();
+      end(await this.sendPieces({ cfg, stream, item, account: group.account, requestId, pieces: sending, parts: report.parts, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) }));
+    } catch (error) {
+      if (SPEND_CODES.includes(error?.code)) this.heartbeatsRestUntil = this.clock() + HOUR_MS;
+      if (error?.status === 403) void this.refreshGroups();
+      // A heartbeat that recorded nothing leaves nothing behind.
+      if (heartbeat && !Object.hasOwn(this.state.records, requestId)) return;
+      const sending = item.status === 'sending', restricted = SPEND_CODES.includes(error?.code) && !sending && !item.receipts?.length;
+      end(restricted ? 'budget_restricted' : sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : 'failed');
+      // She never had these calls: they stay as lines of the group for a later turn (already recorded, not recorded again).
+      if (!report && !heartbeat) for (const row of rows.filter(row => row.entry)) group.buffer.push(row.line, this.clock());
+    } finally {
+      if (report?.parts.length) { await this.tellDelivery(scope, requestId, report.parts); await this.undelivered(cfg, stream, item, requestId, report.parts, meant); }
+    }
   }
   pollForget() { return channel('wechat').forget ? this.cleanup.runOnce() : Promise.resolve({ completed: 0 }); }
   /** One round of initiated runs (as on QQ): report earlier ones, ask Authority for the next, run it. Nothing happens

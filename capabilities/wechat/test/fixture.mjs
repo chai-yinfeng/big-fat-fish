@@ -5,12 +5,13 @@ import { WeChatBridge } from '../bridge.js';
 import { DriverClient } from '../driver-client.js';
 import { PACING } from '../../qq/pacing.js';
 import { startFakeDriver } from './fake-driver.mjs';
+import { opaqueMember } from '../../../authority/src/context.js';
 
 export const OWNER = 'Z00';
 /** A bridge on a fake driver (the real socket client against fake-driver.mjs), with a fake Authority, executor and
  * port, a fake clock and burst timer (nothing waits for real time). `say(account, text, extra)` injects a driver event,
  * `poll()` takes the driver's events, `advance(ms)` moves the clock and fires due burst timers. */
-export async function fixture(t, { configure = true, holdMs, dir: given, pacing = PACING, startSeq = 0 } = {}) {
+export async function fixture(t, { configure = true, holdMs, dir: given, pacing = PACING, startSeq = 0, group } = {}) {
   const dir = given ?? fs.mkdtempSync(path.join(os.tmpdir(), 'wx-'));
   if (!given) t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const socketPath = path.join(dir, 'driver.sock');
@@ -19,9 +20,17 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   t.after(() => driver.close());
   const world = { paused: true, revision: 1 }, observations = [], requests = [], delivered = [], admitted = [], acks = [], logs = [], timers = new Map(), sleeps = [];
   let timerId = 0, epoch = 0;
+  const members = [];
+  const disabled = streamId => streamId?.startsWith('wechat:group:') && !authority.groupStreams.includes(streamId);
+  const forbidden = () => Object.assign(new Error('FORBIDDEN'), { status: 403 });
   const authority = {
     health: async () => ({ world }),
-    context: async () => ({ entityId: 'entity:big-fat-fish', memoryEpoch: epoch, world }),
+    // A group conversation that is not enabled answers 403, as Authority does.
+    context: async ({ streamId } = {}) => { if (disabled(streamId)) throw forbidden(); return { entityId: 'entity:big-fat-fish', memoryEpoch: epoch, world }; },
+    // Groups: the enabled ones (stream ids), the names she answers to, and who was reported speaking in one.
+    groupStreams: [], callNames: ['大肥鱼', '肥鱼'],
+    groups: async () => ({ groups: authority.groupStreams.map(streamId => ({ streamId })), callNames: authority.callNames }),
+    syncGroupMembers: async value => { if (disabled(value.streamId)) throw forbidden(); members.push(value); return { labels: Object.fromEntries(value.members.map(member => [member.actorId, opaqueMember('wechat', value.streamId, member.actorId)])), changed: 0 }; },
     admitPerson: async value => { admitted.push(value); return { personId: 'person:wechat:' + value.uid, streamId: value.streamId, admitted: true }; },
     initiations: [],
     initiationNext: async () => ({ initiation: authority.initiations.shift() ?? null }),
@@ -37,7 +46,7 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   const make = () => new WeChatBridge({ authority, port, driver: new DriverClient({ socketPath }), executor, pacing, random: () => 0.5, clock: () => now, log: line => logs.push(line),
     sleep: async ms => { sleeps.push(ms); if (hooks.sleep) await hooks.sleep(ms); },
     setTimer: (fn, ms) => { timers.set(++timerId, { fn, due: now + ms, ms }); return timerId; }, clearTimer: id => { timers.delete(id); },
-    settingsFile: path.join(dir, 'settings.json'), stateFile: path.join(dir, 'dispatch.json'), ...(holdMs === undefined ? {} : { holdMs }) });
+    settingsFile: path.join(dir, 'settings.json'), stateFile: path.join(dir, 'dispatch.json'), ...(holdMs === undefined ? {} : { holdMs }), ...(group === undefined ? {} : { group }) });
   const bridge = make();
   if (configure) await bridge.configure({ ownerAccount: OWNER });
   world.paused = false; world.revision++;
@@ -46,6 +55,10 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   if (configure) await bridge.pollEvents(0);
   const settle = async () => { for (let i = 0; i < 30; i++) await new Promise(setImmediate); };
   const say = (account, text, extra = {}) => driver.inject({ account, kind: 'text', text, ocrConfidence: 0.95, ...extra });
+  /** A member's text in a group, as the driver reports it (DRIVER-API.md group events). */
+  const groupSay = (title, speaker, text, extra = {}) => { const { mentionsSelf = false, memberCount, ...rest } = extra; return driver.inject({ account: 'group:' + title, kind: 'text', text, ocrConfidence: 0.95, group: { title, speaker, mentionsSelf, ...(memberCount === undefined ? {} : { memberCount }) }, ...rest }); };
+  /** One round of heartbeats, run to its end. */
+  const beat = async () => { const started = await bridge.heartbeatTick(); await Promise.all(started); await settle(); return started.length; };
   const send = (account, kind, extra = {}) => driver.inject({ account, kind, ...extra });
   const poll = async (on = bridge) => { const turns = await on.pollEvents(0); await settle(); return turns; };
   const advance = async ms => {
@@ -56,6 +69,6 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   /** Takes the driver's events and lets every burst they started run to its end. */
   const exchange = async () => { const turns = await poll(); await advance(PACING.burstMaxWaitMs); await Promise.all(turns); await settle(); return turns; };
   const records = (on = bridge) => Object.values(on.state.records);
-  return { dir, bridge, make, driver, authority, executor, world, observations, requests, delivered, admitted, acks, logs, timers, sleeps, hooks, say, send, poll, advance, exchange, settle, records,
+  return { dir, bridge, make, driver, authority, executor, world, observations, requests, delivered, admitted, acks, logs, timers, sleeps, hooks, say, send, poll, advance, exchange, settle, records, members, groupSay, beat,
     setEpoch: value => { epoch = value; }, tick: ms => { now += ms; }, get now() { return now; } };
 }
