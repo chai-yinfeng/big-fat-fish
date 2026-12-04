@@ -626,11 +626,13 @@ export class WeChatBridge {
       if (world.paused) return end('dropped:paused');
       if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
       if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
+      Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
+      // A notice is a fixed text and is never dropped for a turn of the owner on another channel: it waits for the
+      // owner's turn lease like any turn (waiting holds no slot), at most one lease time, then is sent anyway.
+      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: noticed }), undefined, { requestId });
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);
       if (!lease) return end('dropped:person_spoke');
-      Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: noticed }), undefined, lease);
       await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }

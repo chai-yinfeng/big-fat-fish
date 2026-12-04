@@ -19,7 +19,7 @@ const requestOf = event => qqRequestId(observationFromOneBot(event, { expectedSe
 
 /** A QQ bridge in `dir` (a second one on the same files is a restart). Authority's leases are the real ones (turns.js)
  * on a fake clock, the owner's conversations on both channels bound to one person. */
-function fixture(t, { dir, state, pending, leases: shared } = {}) {
+function fixture(t, { dir, state, pending, leases: shared, media } = {}) {
   if (!dir) { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-turns-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); }
   fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ expectedSelfId: '100', allowedCallerUID: '200' }));
   if (state) fs.writeFileSync(path.join(dir, 'state.json'), JSON.stringify(state));
@@ -36,7 +36,7 @@ function fixture(t, { dir, state, pending, leases: shared } = {}) {
   const onebot = { call: async (action, args) => { if (action === 'get_login_info') return { user_id: 100 }; if (action === 'get_friend_list') return []; sends.push(args); return { message_id: 500 + sends.length }; } };
   const executor = { execute: async request => { runs.push(request); if (executor.hold) await executor.hold; return 'MOCK 回复'; } };
   const host = { sleep: async ms => { sleeps.push(ms); if (host.onSleep) await host.onSleep(ms); } };
-  const bridge = new QQBridge({ ...QUICK, authority, port: { observe: async value => { observations.push(value); return { observationId: 'observation-' + observations.length }; } }, onebot, executor,
+  const bridge = new QQBridge({ ...QUICK, authority, port: { observe: async value => { observations.push(value); return { observationId: 'observation-' + observations.length }; } }, onebot, executor, ...(media ? { media } : {}),
     settingsFile: path.join(dir, 'settings.json'), stateFile: path.join(dir, 'state.json'), sleep: ms => host.sleep(ms) });
   const pendingFile = () => JSON.parse(fs.readFileSync(path.join(dir, 'state.pending.json'), 'utf8'));
   return { dir, bridge, authority, executor, leases, clock, world, observations, sends, runs, sleeps, calls, host, pendingFile, other: () => leases.begin('wechat', person('wechat:private:Z00'), 'MOCK-other') };
@@ -88,6 +88,40 @@ test('a run she starts herself to a person busy on another channel is dropped as
   assert.deepEqual([f.runs.length, acks.at(-1)], [1, { id: 'mock-2', outcome: 'sent' }]);
   // Its lease ended with it.
   assert.equal(f.other().granted, true);
+});
+
+test('a notice to the owner busy on another channel is not dropped: it waits for the lease (holding no slot) and is sent once when that turn ends, or after one lease time', async t => {
+  const f = fixture(t);
+  await f.bridge.connection(true);
+  const acks = [], offers = [];
+  f.authority.initiationAck = async value => { acks.push(value); return { status: 'recorded' }; };
+  f.authority.initiationNext = async () => ({ initiation: offers.shift() ?? null });
+  const notice = (id, notice, fields) => ({ id, kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice, ...(fields ? { fields } : {}) });
+  // The owner's lease is held on another channel; it ends after the bridge has asked three times. Meanwhile no slot is held.
+  let held = f.other(), slots = [];
+  f.host.onSleep = async () => { slots.push(f.bridge.active); if (f.sleeps.length === 3) f.leases.end('wechat', held.leaseId); };
+  offers.push(notice('notice-1', 'person_share', { label: 'MOCK 小明' }));
+  await f.bridge.pollInitiations();
+  assert.deepEqual([f.sleeps.slice(0, 3), slots, f.runs.length], [[TURN_RETRY_AFTER_MS, TURN_RETRY_AFTER_MS, TURN_RETRY_AFTER_MS], [0, 0, 0], 0]);
+  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['今天 MOCK 小明 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。']);
+  assert.deepEqual(acks, [{ id: 'notice-1', outcome: 'sent' }]);
+  assert.equal(f.other().granted, true);
+  // A lease that never comes back (the other turn holds on): sent after one lease time, once.
+  f.leases.end('wechat', f.other().leaseId); held = f.other(); f.host.onSleep = null; f.sleeps.length = 0;
+  offers.push(notice('notice-2', 'budget_exhausted'));
+  await f.bridge.pollInitiations();
+  assert.equal(f.sleeps.filter(ms => ms === TURN_RETRY_AFTER_MS).length, TURN_LEASE_TTL_MS / TURN_RETRY_AFTER_MS);
+  assert.deepEqual([f.sends.length, acks.at(-1)], [2, { id: 'notice-2', outcome: 'sent' }]);
+  // The fuse notice waits the same way; a proactive run beside it still asks once and is dropped.
+  f.sleeps.length = 0;
+  f.host.onSleep = async () => { if (f.sleeps.length === 2) f.leases.end('wechat', held.leaseId); };
+  offers.push(notice('notice-3', 'fuse'));
+  await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends.length, acks.at(-1), f.sleeps.length], [3, { id: 'notice-3', outcome: 'sent' }, 2]);
+  held = f.other(); f.sleeps.length = 0;
+  offers.push({ id: 'proactive-1', kind: 'proactive', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000 });
+  await f.bridge.pollInitiations();
+  assert.deepEqual([f.runs.length, f.sends.length, f.sleeps.length, acks.at(-1)], [0, 3, 0, { id: 'proactive-1', outcome: 'dropped:person_spoke' }]);
 });
 
 test('a message is kept (0600) until its turn ends, whatever the end; forgetting it removes it at once', async t => {
@@ -143,6 +177,26 @@ test('a restart answers the messages received in the last ten minutes that had n
   const g = fixture(t, { dir: f.dir });
   await g.bridge.connection(true); await g.bridge.recover();
   assert.deepEqual([g.runs.length, g.sends.length], [0, 0]);
+});
+
+test('a turn taken up again after a restart takes no finished job along: a replayed reply cannot count a new result as told', async t => {
+  const now = Date.now(), event = message(31, 'MOCK 重启前的'), id = requestOf(event), carries = [];
+  const media = {
+    call: async () => ({ title: 'MOCK 任务', status: 'done', failureCode: null, text: 'MOCK-RESULT' }),
+    prepare: async message => ({ executionText: message.observation.text, queryText: message.observation.text.slice(0, 512), mediaRefs: [], voiceRequested: false }),
+    plan: async ({ text }) => [{ type: 'text', text }],
+    send: async ({ userId, part }) => ({ messageId: '900', type: 'text', text: part.text, userId }),
+  };
+  const f = fixture(t, { media, state: { records: { [id]: { status: 'processing', memoryEpoch: 0 } } }, pending: { [id]: { event, receivedAt: now - 1000 } } });
+  const job = { id: 'carry-1', kind: 'completion', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: now + 300000, jobRef: 'job:00000000-0000-4000-8000-000000000001', carried: true };
+  f.authority.initiationCarry = async value => { carries.push(value); return { initiation: job }; };
+  f.authority.initiationAck = async () => ({ status: 'recorded' });
+  await f.bridge.connection(true); await f.bridge.recover();
+  assert.deepEqual([f.runs.map(run => run.requestId), f.runs[0].input.event, carries.length, f.bridge.state.records['qq:init:carry-1']], [[id], undefined, 0, undefined]);
+  assert.equal(f.bridge.state.records[id].status, 'sent');
+  // The person's next message (not a recovered one) carries it as before.
+  await f.bridge.receive(message(32, 'MOCK 新的一句'));
+  assert.deepEqual([carries.length, typeof f.runs[1].input.event, f.bridge.state.records['qq:init:carry-1'].status], [1, 'string', 'carried']);
 });
 
 test('a message forgotten after the restart and before QQ is back is not answered; the offline purge removes its kept event too', async t => {

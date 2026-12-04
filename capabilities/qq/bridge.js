@@ -242,7 +242,7 @@ export class QQBridge {
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
       if (message.replyTo) message.quote = await this.quoteOf(message.replyTo, uid);
-      return await this.turns.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt }, { run: entries => this.process(entries) });
+      return await this.turns.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) });
     } finally { this.turns.forget(requestId); }
   }
   /** The line put before a message that quotes another (only one level; see quotedText). Her own message is read from
@@ -707,11 +707,13 @@ export class QQBridge {
       // The person spoke first: their message is ahead in this conversation's queue and gets an ordinary reply.
       // Checked right before queueing, so a message that arrives later waits behind this run instead.
       if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
+      Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
+      // A notice is a fixed text and is never dropped for a turn of the owner on another channel: it waits for the
+      // owner's turn lease like any turn (waiting holds no slot), at most one lease time, then is sent anyway.
+      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: noticed }), undefined, { requestId });
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);
       if (!lease) return end('dropped:person_spoke');
-      Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: noticed }), undefined, lease);
       await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
@@ -910,7 +912,9 @@ export class QQBridge {
       if (prepared.executionText.length > 24000) throw Object.assign(new Error('QQ_MEDIA_CONTEXT_LIMIT'), { code: 'QQ_MEDIA_CONTEXT_LIMIT' });
       // The executor derives its session from this scope. Only the original
       // observations are memory evidence; ASR/OCR/vision stay execution context.
-      carry = await this.carry(scope);
+      // A turn taken up again after a restart takes no finished job along: if the executor had already run it, its
+      // stored reply is replayed and a result handed out now would be counted as told without reaching her.
+      carry = turn.some(entry => entry.recovered) ? null : await this.carry(scope);
       const evidence = turn.filter(entry => !entry.message.poke).map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: entry.message.observation.role }));
       const input = { text: prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence, ...(carry ? { event: carry.event } : {}) };
       const requestId = said().requestId;
