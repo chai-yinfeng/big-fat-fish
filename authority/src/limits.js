@@ -3,7 +3,8 @@
 // the people it knows. The numbers come from the gateway only when the operator asks (the console's request and its
 // token, forwarded as for `/spend`); Authority holds no credential of the gateway and keeps no amount.
 // When a bridge meets a limit it reports it (`POST /v1/limits/hit`, its own channel's conversation only): Authority
-// keeps one entry for the owner to decide on ("待你决定") and queues one fixed notice to the owner (no amount in it).
+// keeps one entry for the owner to decide on ("待你决定") and queues one fixed notice to the owner (no amount in it; the
+// person named by name and account, see noticeLabel).
 // Storage (no schema change): the entries live under the metadata key 'ownerDecisions'.
 
 /** Metadata key of the owner's decisions. */
@@ -14,6 +15,26 @@ export const OWNER_DECISIONS_KEPT = 50;
  * itself (group turns and content calls are refused with the same code at either). */
 export const LIMIT_KINDS = Object.freeze(['person_share', 'budget_exhausted']);
 export const DECISION_STATUSES = Object.freeze(['open', 'granted', 'kept', 'expired']);
+/** A person's name as a bridge reports it with `person_share` (QQ: the owner's remark for the friend, else the QQ
+ * nickname): at most NAME_REPORTED_CHARS as sent, kept as at most NAME_CHARS once control and format characters are
+ * out. It goes only into the owner's notice and the console, never into her context, a trace or an audit line. */
+export const NAME_REPORTED_CHARS = 64, NAME_CHARS = 16;
+/** Longest label of a notice (the bridges' noticeText takes no longer one). */
+export const NOTICE_LABEL_CHARS = 48;
+/** A reported name cleaned, or null when nothing is left. */
+export function cleanName(value) {
+  if (typeof value !== 'string') return null;
+  const name = [...value.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim()].slice(0, NAME_CHARS).join('').trim();
+  return name || null;
+}
+/** How the owner's notice names a person: on QQ the name (if any) and the QQ number, on WeChat the remark code the
+ * owner gave the account. Null for an account of another channel (the caller keeps the opaque label). */
+export function noticeLabel(capabilityId, account, name) {
+  if (typeof account !== 'string' || !account) return null;
+  if (capabilityId === 'qq') return name ? `${name}（QQ ${account}）` : `QQ ${account}`;
+  if (capabilityId === 'wechat') return `${account}（微信）`;
+  return null;
+}
 const TAG = /^[A-Za-z0-9_-]{22}$/;
 const number = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const round = (value, places) => Math.round(value * 10 ** places) / 10 ** places;

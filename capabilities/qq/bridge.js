@@ -27,21 +27,22 @@ const INITIATION_PREFIX = 'qq:init:';
 /** What she is told in place of a message, by kind of initiated run (the executor frames it as a background event). */
 const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
 /** Fixed notices to the owner, by the code Authority asks with (`kind: 'notice'`). No model writes or sees them. The
- * only slot, `{label}`, is filled from Authority's `fields.label` (a person's console label), checked by noticeText. */
+ * only slot, `{label}`, is filled from Authority's `fields.label` (the person's name and account, authority/src/limits.js
+ * noticeLabel), checked by noticeText. */
 const NOTICES = {
   fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
   person_share: '今天 {label} 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。',
   budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。',
 };
 /** A notice's text with its slot filled, or null when the code is unknown or its fields are not exactly what the
- * text needs: a label of 1–20 characters once control and format characters are taken out. */
+ * text needs: a label of 1–48 characters (a name and an account) once control and format characters are taken out. */
 export function noticeText(code, fields) {
   if (typeof code !== 'string' || !Object.hasOwn(NOTICES, code)) return null;
   const template = NOTICES[code], slot = template.includes('{label}');
   if (!slot) return fields === undefined ? template : null;
   if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).join() !== 'label' || typeof fields.label !== 'string') return null;
   const label = fields.label.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim();
-  return label && [...label].length <= 20 ? template.replace('{label}', label) : null;
+  return label && [...label].length <= 48 ? template.replace('{label}', label) : null;
 }
 /** High fuse (authority/src/wake.js REACH.messagesPerTurn): messages one turn she decided to start may send. */
 const MAX_INITIATED_MESSAGES = 4;
@@ -108,7 +109,9 @@ export class QQBridge {
     this.settings = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : null;
     this.state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { records: {} };
     this.connected = false; this.selfId = null; this.connectedAt = 0; this.connectionEpoch = 0; this.identityProbe = null;
-    // Friends may chat privately; the list is refreshed periodically and on friend_add.
+    // Friends may chat privately; the list is refreshed periodically and on friend_add. With it, in memory only, how
+    // the owner knows each friend (remark, else nickname): only for naming them in a limit report to Authority.
+    this.friendNames = new Map();
     this.friends = null; this.friendsAt = 0; this.friendProbe = null; this.admitted = new Set();
     // One serial queue per conversation, at most CONCURRENCY conversations at once, and the burst of the person's
     // messages not yet taken by a turn (capabilities/channels/turns.js); the arrival order.
@@ -153,6 +156,8 @@ export class QQBridge {
         const list = await this.onebot.call('get_friend_list');
         if (!Array.isArray(list) || this.connectionEpoch !== epoch) return;
         this.friends = new Set(list.map(friend => String(friend?.user_id)).filter(identifier)); this.friendsAt = this.clock();
+        const named = value => typeof value === 'string' && value.trim() ? value.trim().slice(0, 64) : null;
+        this.friendNames = new Map(list.filter(friend => identifier(String(friend?.user_id))).map(friend => [String(friend.user_id), named(friend.remark) ?? named(friend.nickname)]).filter(([, name]) => name));
       } catch {}
     }).finally(() => { if (this.friendProbe === probe) this.friendProbe = null; });
     this.friendProbe = probe; return probe;
@@ -289,14 +294,15 @@ export class QQBridge {
     await this.limitHit(streamId, 'budget_exhausted');
   }
   /** A spend limit stopped a turn in `streamId`: Authority is told (`kind`), and Authority alone decides who that is
-   * and whether the owner hears of it; this bridge names nobody. Once a Beijing day per kind and conversation from
+   * and whether the owner hears of it. With `person_share` the bridge adds how the owner knows that friend (`name`, from
+   * the friend list already fetched), for the owner's notice only. Once a Beijing day per kind and conversation from
    * here; a report that failed is made again with the next refused turn. */
-  async limitHit(streamId, kind) {
+  async limitHit(streamId, kind, name) {
     const day = beijingDay(this.clock());
     if (this.limitReports?.day !== day) this.limitReports = { day, keys: new Set() };
     const key = kind + '\0' + streamId;
     if (this.limitReports.keys.has(key)) return;
-    try { await this.authority.limitsHit({ streamId, kind }); this.limitReports.keys.add(key); } catch {}
+    try { await this.authority.limitsHit({ streamId, kind, ...(name ? { name } : {}) }); this.limitReports.keys.add(key); } catch {}
   }
   /** This person's own share of the day's spend cap is used up: they get PERSON_SHARE_NOTICE once a Beijing day, then
    * silence; nobody else is told. Marked in the state file before sending, so a restart or a lost receipt never sends it
@@ -305,7 +311,7 @@ export class QQBridge {
     item.status = 'budget_person';
     const day = beijingDay(this.clock()), { streamId } = observation;
     // The owner is told by Authority (and may give this person more in the console).
-    if (String(userId) !== String(cfg.allowedCallerUID)) await this.limitHit(streamId, 'person_share');
+    if (String(userId) !== String(cfg.allowedCallerUID)) await this.limitHit(streamId, 'person_share', this.friendNames.get(String(userId)));
     if (this.state.personNotices?.day !== day) this.state.personNotices = { day, streams: {} };
     if (String(userId) === String(cfg.allowedCallerUID) || this.state.personNotices.streams[streamId] || !await this.current(cfg, observation, item).catch(() => false)) { this.save(); return; }
     this.state.personNotices.streams[streamId] = 'sending'; this.save();

@@ -444,11 +444,13 @@ export function WorldConsole({ t, standalone = false }) {
     text(`${base}.intro`),
     ...sections.map(([section, entries]) => h('div', { key: section ?? 'all', className: 'bff-stack-sm' }, section ? h('h3', null, t(`${base}.section.${section}`)) : null,
       h('dl', { className: 'bff-guide-list' }, ...entries.flatMap(([keys, id]) => [h('dt', { key: `t:${id}` }, keys.map(key => key.startsWith('=') ? key.slice(1) : t(key)).join(' / ')), h('dd', { key: `d:${id}` }, t(`${base}.entry.${id}`))]))))));
-  // Who a spend entry is about: the opaque label, with the channel and the partly masked account when the People page's
-  // data (already loaded) knows the person. The person ID itself is never shown.
-  const decisionWho = (personId, label) => {
+  // Who a spend entry is about: the name a limit report gave (QQ remark or nickname, WeChat remark code) or else the
+  // opaque label, with the channel and the partly masked account when the People page's data (already loaded) knows
+  // the person. The person ID itself is never shown.
+  const decisionWho = (personId, label, name) => {
     const person = people?.people?.find(entry => entry.personId === personId), accounts = person && !person.owner ? person.actors.map(actor => `${actor.capabilityId === 'qq' ? 'QQ' : actor.capabilityId} ${maskAccount(actor.externalActorId)}`) : [];
-    return accounts.length ? `${label}（${accounts.join('、')}）` : label;
+    const who = name || label;
+    return accounts.length ? `${who}（${accounts.join('、')}）` : who;
   };
   const effectiveTheme = theme === 'system' ? (systemDark() ? 'dark' : 'light') : theme;
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
@@ -482,7 +484,7 @@ export function WorldConsole({ t, standalone = false }) {
     const fill = (key, values) => Object.entries(values).reduce((line, [name, value]) => line.replaceAll(`{${name}}`, value), t(key));
     const percent = decisions.spend?.personPercent;
     const line = entry => entry.kind === 'person_share'
-      ? fill(entry.usage ? 'decisions.personShare' : 'decisions.personShareNoUsage', { who: decisionWho(entry.personId, entry.label ?? '—'), yuan: entry.usage?.yuan.toFixed(2), percent: Number.isFinite(percent) ? percent : entry.usage?.percentOfCap })
+      ? fill(entry.usage ? 'decisions.personShare' : 'decisions.personShareNoUsage', { who: decisionWho(entry.personId, entry.label ?? '—', entry.name), yuan: entry.usage?.yuan.toFixed(2), percent: Number.isFinite(percent) ? percent : entry.usage?.percentOfCap })
       : fill(entry.usage ? 'decisions.budget' : 'decisions.budgetNoUsage', { spent: entry.usage?.totalYuan.toFixed(2), cap: entry.usage?.capYuan });
     return h('section', { className: 'bff-card' }, cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('alert')), h('h2', null, t('decisions.title')))),
       ...open.map(entry => h('div', { key: entry.id, className: 'bff-list-row bff-decision' },
@@ -656,6 +658,8 @@ export function WorldConsole({ t, standalone = false }) {
   function peopleSpendCard(view, decided) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`, nowrap = { whiteSpace: 'nowrap' };
     const settled = decided ? decided.decisions.filter(entry => entry.status !== 'open') : [];
+    // A person's name, from the newest decision about them that carries one.
+    const nameOf = personId => decided?.decisions.find(entry => entry.personId === personId && entry.name)?.name;
     const outcome = entry => t(entry.status === 'granted' ? 'decisions.granted' : entry.status === 'expired' ? 'decisions.expired' : entry.kind === 'person_share' ? 'decisions.kept' : 'decisions.acknowledged');
     const row = (key, who, yuan, extra = ['', '', '']) => h('tr', { key }, h('td', null, who), h('td', { className: 'bff-mono', style: nowrap }, yuanText(yuan)), ...extra.map((value, index) => h('td', { key: index, className: index === 1 ? '' : 'bff-mono' }, value)));
     return h(React.Fragment, null, guideCard('quotaGuide', [[null, [[['spendPeople.share'], 'share'], [['decisions.grant'], 'grant'], [['spendPeople.restShort'], 'rest']]]]),
@@ -665,7 +669,7 @@ export function WorldConsole({ t, standalone = false }) {
         h('div', { className: 'bff-table bff-scroll' }, h('table', null,
           h('thead', null, h('tr', null, ...['who', 'yuan', 'percent', 'share', 'grants'].map(key => h('th', { key, scope: 'col' }, t(`spendPeople.columns.${key}`))))),
           h('tbody', null,
-            ...view.people.map(person => row(person.personId, decisionWho(person.personId, person.label), person.yuan, [`${person.percentOfCap}%`, person.over ? badge(t('spendPeople.over'), 'warn') : '—', person.grants ? String(person.grants) : '—'])),
+            ...view.people.map(person => row(person.personId, decisionWho(person.personId, person.label, nameOf(person.personId)), person.yuan, [`${person.percentOfCap}%`, person.over ? badge(t('spendPeople.over'), 'warn') : '—', person.grants ? String(person.grants) : '—'])),
             view.unmatchedYuan > 0 ? row('unmatched', t('spendPeople.unmatched'), view.unmatchedYuan) : null,
             row('rest', t('spendPeople.rest'), view.rest))))),
       settled.length ? h('details', { className: 'bff-fold' }, h('summary', null, `${t('decisions.settled')} (${settled.length})`),
@@ -673,7 +677,7 @@ export function WorldConsole({ t, standalone = false }) {
           h('thead', null, h('tr', null, ...['time', 'who', 'result'].map(key => h('th', { key, scope: 'col' }, t(`decisions.columns.${key}`))))),
           h('tbody', null, ...settled.map(entry => h('tr', { key: entry.id },
             h('td', { style: nowrap }, time(entry.decidedAt ?? entry.createdAt)),
-            h('td', null, entry.kind === 'person_share' ? decisionWho(entry.personId, entry.label ?? '—') : t('decisions.wholeDay')),
+            h('td', null, entry.kind === 'person_share' ? decisionWho(entry.personId, entry.label ?? '—', entry.name) : t('decisions.wholeDay')),
             h('td', null, outcome(entry)))))))) : null));
   }
   // "The same person": an account that was admitted as someone new (a second channel of somebody already known) is

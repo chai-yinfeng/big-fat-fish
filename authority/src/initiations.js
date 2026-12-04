@@ -13,7 +13,7 @@
 //   an admitted person whose switch the operator turned on, never a group. Authority builds its event block (her
 //   reason, that person's intents and soft facts, nothing of anyone else) and hands it out with the request.
 // - `notice`: a fixed line to the owner that a high fuse was hit, or that a spend limit stopped her (`queueOwnerNotice`;
-//   its only slot, `fields.label`, is a person's opaque console label). No model is asked; the bridge holds the text.
+//   its only slot, `fields.label`, names the person: name and account, limits.js noticeLabel). No model is asked; the bridge holds the text.
 // - `completion`: a background job of the content service finished (capabilities/media/jobs.js). It goes to the
 //   conversation the job was registered in and to nobody else: the job record names it, Authority checks it against
 //   its own bindings every time, and neither the bridge nor the model can name another. A finished job is told
@@ -530,7 +530,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** A spend limit stopped her (limits.js): one fixed notice to the owner about the decision `decisionId`. `notice`
-   * names the bridge's text; `fields` fill its slots and are only ever `{label}` (a person's opaque console label).
+   * names the bridge's text; `fields` fill its slots and are only ever `{label}` (how the person is named, limits.js noticeLabel).
    * Call inside a transaction. */
   queueOwnerNotice(notice, fields, decisionId) {
     const state = this.#state();
