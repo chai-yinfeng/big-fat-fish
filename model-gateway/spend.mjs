@@ -24,6 +24,8 @@ export const DEFAULT_SPEND_SETTINGS = Object.freeze({ dailyCapYuan: 5, reducedPe
 export const PERSON_TAG = /^[A-Za-z0-9_-]{22}$/;
 // The most tags a day's state keeps (about 40 people at most use this): the state file stays small enough to be read.
 const MAX_TAGS = 256;
+/** The most extra shares the operator may give one tag in a day (each one more `personPercent` of the cap). */
+export const MAX_GRANTS = 10;
 const days = (first, count) => Array.from({ length: count }, (_, i) => new Date(Date.parse(first + 'T00:00:00Z') + i * 86400000).toISOString().slice(0, 10));
 /** Chinese statutory holidays (the days off) from the State Council General Office notices.
  * DeepSeek bills them off-peak all day. Make-up working days are Saturdays/Sundays, which the
@@ -171,7 +173,7 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
   let settings = { ...DEFAULT_SPEND_SETTINGS }, pricing = DEFAULT_PRICING, pricingSource = 'default', queue = Promise.resolve();
   const TOKENS = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'];
   const noTokens = () => Object.fromEntries(TOKENS.map(key => [key, 0]));
-  const fresh = day => ({ schema: 1, day, spentMicros: 0, reservedMicros: 0, byTier: Object.fromEntries(CATEGORIES.map(c => [c, 0])), calls: 0, unreported: 0, tokens: noTokens(), byPerson: {} });
+  const fresh = day => ({ schema: 1, day, spentMicros: 0, reservedMicros: 0, byTier: Object.fromEntries(CATEGORIES.map(c => [c, 0])), calls: 0, unreported: 0, tokens: noTokens(), byPerson: {}, grants: {} });
   let state = fresh(beijingDay(clock()));
   const reservations = new Map();
   const serial = operation => { const next = queue.then(operation); queue = next.catch(() => {}); return next; };
@@ -188,7 +190,8 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
     if (!person || !Object.hasOwn(state.byPerson, person) && Object.keys(state.byPerson).length >= MAX_TAGS) return;
     state = { ...state, byPerson: { ...state.byPerson, [person]: Math.max(0, (state.byPerson[person] ?? 0) + micros) } };
   }
-  const personLimit = () => settings.dailyCapYuan * MICROS * settings.personPercent / 100;
+  // A tag's limit: its share of the cap, once more for each extra share the operator gave it today.
+  const personLimit = tag => settings.dailyCapYuan * MICROS * settings.personPercent / 100 * (1 + (state.grants[tag] ?? 0));
   const percent = () => (state.spentMicros + state.reservedMicros) / (settings.dailyCapYuan * MICROS) * 100;
   function tier() {
     const used = percent();
@@ -221,7 +224,9 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
           const tokens = object(stored.tokens) && TOKENS.every(k => Number.isSafeInteger(stored.tokens[k]) && stored.tokens[k] >= 0) ? Object.fromEntries(TOKENS.map(k => [k, stored.tokens[k]])) : noTokens();
           // A tag's number already holds what was in flight for it.
           const byPerson = Object.fromEntries(Object.entries(object(stored.byPerson) ? stored.byPerson : {}).filter(([tag, micros]) => PERSON_TAG.test(tag) && Number.isSafeInteger(micros) && micros >= 0).slice(0, MAX_TAGS));
-          state = { ...fresh(stored.day), ...stored, spentMicros: stored.spentMicros + stored.reservedMicros, reservedMicros: 0, byTier: { ...fresh(stored.day).byTier, ...stored.byTier }, tokens, byPerson };
+          // A state file from a release without extra shares starts with none.
+          const grants = Object.fromEntries(Object.entries(object(stored.grants) ? stored.grants : {}).filter(([tag, n]) => PERSON_TAG.test(tag) && Number.isSafeInteger(n) && n >= 1 && n <= MAX_GRANTS).slice(0, MAX_TAGS));
+          state = { ...fresh(stored.day), ...stored, spentMicros: stored.spentMicros + stored.reservedMicros, reservedMicros: 0, byTier: { ...fresh(stored.day).byTier, ...stored.byTier }, tokens, byPerson, grants };
         }
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       roll();
@@ -237,13 +242,36 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
         categories: SPEND_CATEGORIES.map(row => ({ category: row.category, capabilities: row.capabilities.map(({ id, title }) => ({ id, title })) })),
         window: isPeak(pricing, clock()) ? 'peak' : 'offPeak', pricing: pricingSource,
         // Each person's share of the cap and how many have used theirs today; never the tags.
-        person: { percent: settings.personPercent, over: Object.values(state.byPerson).filter(micros => micros >= personLimit()).length },
+        person: { percent: settings.personPercent, over: Object.entries(state.byPerson).filter(([tag, micros]) => micros >= personLimit(tag)).length },
         // Today's chat-completion token totals as the provider reported them (`requests` = responses that
         // reported usage; `reasoning` is part of `output`). Cache hit rate = cacheHit / (cacheHit + cacheMiss).
         tokens: { ...state.tokens },
       };
     },
     settings: () => ({ ...settings }),
+    /** The operator's view of the day by tag (the control socket only): what is counted under each tag, with what is
+     * held for calls in flight, and the extra shares it was given. The gateway still knows nobody: Authority, which
+     * makes the tags, matches them to people. `totalYuan` is the day's spend with what is held, like `percent`. */
+    people() {
+      roll();
+      const tags = [...new Set([...Object.keys(state.byPerson), ...Object.keys(state.grants)])];
+      return {
+        day: state.day, capYuan: settings.dailyCapYuan, personPercent: settings.personPercent, totalYuan: yuan(state.spentMicros + state.reservedMicros),
+        tags: tags.map(tag => ({ tag, yuan: yuan(state.byPerson[tag] ?? 0), grants: state.grants[tag] ?? 0, over: (state.byPerson[tag] ?? 0) >= personLimit(tag) })),
+      };
+    },
+    /** The operator gives a tag one more share of the cap for the rest of its day (gone with the day). The day's cap
+     * and its tiers still apply. */
+    grant(tag) {
+      return serial(async () => {
+        if (typeof tag !== 'string' || !PERSON_TAG.test(tag)) throw Object.assign(new Error('Invalid tag'), { code: 'INVALID_REQUEST' });
+        roll();
+        const n = (state.grants[tag] ?? 0) + 1;
+        if (n > MAX_GRANTS || !Object.hasOwn(state.grants, tag) && Object.keys(state.grants).length >= MAX_TAGS) throw Object.assign(new Error('Too many extra shares'), { code: 'INVALID_REQUEST' });
+        state = { ...state, grants: { ...state.grants, [tag]: n } };
+        await writePrivate(stateFile, state);
+      });
+    },
     updateSettings(input) {
       return serial(async () => {
         const next = { ...settings, ...input };
@@ -260,7 +288,7 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
         roll();
         if (ORDER.indexOf(tier()) >= ORDER.indexOf(STOP[category])) throw budgetError();
         const tag = typeof person === 'string' && PERSON_TAG.test(person) ? person : undefined;
-        if (tag && (state.byPerson[tag] ?? 0) >= personLimit()) throw personError();
+        if (tag && (state.byPerson[tag] ?? 0) >= personLimit(tag)) throw personError();
         const at = clock(), amount = Math.max(0, Math.ceil(estimate(pricing, at)));
         const handle = { id: randomUUID(), category, amount, at, pricing, ...(tag ? { person: tag } : {}) };
         reservations.set(handle.id, handle);

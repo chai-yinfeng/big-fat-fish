@@ -313,3 +313,70 @@ test('gateway: the person header limits ordinary chat, vision, web and activity 
   const status = (await call('/spend', undefined, {}, operator, 'control.sock')).json.value;
   assert.deepEqual([status.person.percent, status.person.over >= 1], [1, true]);
 });
+
+test('an extra share: the operator lets one tag go on to another personPercent of the cap for the rest of its day; the cap itself still stops it', async t => {
+  const dir = await directory(t);
+  const files = { stateFile: path.join(dir, 's.json'), settingsFile: path.join(dir, 'ss.json'), pricingFile: path.join(dir, 'p.json') };
+  let now = BJ('10:00');
+  const meter = createSpendMeter({ ...files, clock: () => now }); await meter.start();
+  await meter.updateSettings({ dailyCapYuan: 1 });
+  const ann = 'A'.repeat(22), bob = 'B'.repeat(22), spend = async (tag, micros, of = meter) => of.settle(await of.reserve('conversation', () => micros, tag), micros);
+  await spend(ann, 400000); await spend(bob, 400000);
+  await assert.rejects(meter.reserve('conversation', () => 1, ann), { code: 'PERSON_SPEND_LIMIT' });
+  assert.deepEqual(meter.people(), { day: '2026-11-09', capYuan: 1, personPercent: 40, totalYuan: 0.8,
+    tags: [{ tag: ann, yuan: 0.4, grants: 0, over: true }, { tag: bob, yuan: 0.4, grants: 0, over: true }] });
+  await meter.grant(ann);
+  // Ann goes on; Bob, who was given nothing, does not.
+  await spend(ann, 100000);
+  await assert.rejects(meter.reserve('conversation', () => 1, bob), { code: 'PERSON_SPEND_LIMIT' });
+  assert.deepEqual(meter.people().tags[0], { tag: ann, yuan: 0.5, grants: 1, over: false });
+  assert.deepEqual(meter.status().person, { percent: 40, over: 1 });
+  // The day's cap stops everybody, an extra share or not.
+  await spend(undefined, 100000);
+  await assert.rejects(meter.reserve('conversation', () => 1, ann), { code: 'BUDGET_EXHAUSTED' });
+  for (const bad of ['short', 1, null, undefined]) await assert.rejects(meter.grant(bad), { code: 'INVALID_REQUEST' });
+  // Kept across a restart; at most MAX_GRANTS a tag a day.
+  const again = createSpendMeter({ ...files, clock: () => now }); await again.start();
+  assert.equal(again.people().tags[0].grants, 1);
+  for (let i = 1; i < 10; i++) await again.grant(ann);
+  await assert.rejects(again.grant(ann), { code: 'INVALID_REQUEST' });
+  // The next Beijing day forgets every share given.
+  now += 86400000;
+  assert.deepEqual(again.people(), { day: '2026-11-10', capYuan: 1, personPercent: 40, totalYuan: 0, tags: [] });
+  assert.deepEqual(JSON.parse(await fs.readFile(files.stateFile, 'utf8')).grants, { [ann]: 10 });
+  await again.grant(bob);
+  assert.deepEqual(JSON.parse(await fs.readFile(files.stateFile, 'utf8')).grants, { [bob]: 1 });
+});
+
+test('gateway control: the day by tag and an extra share, on the operator socket only', async t => {
+  const dir = await directory(t), infer = 'inference-token-for-test-000000000000', operator = 'operator-token-for-test-0000000000000', hash = value => createHash('sha256').update(value).digest('hex');
+  const gateway = createModelGateway({ settingsFile: path.join(dir, 'settings.json'), inferenceSocket: path.join(dir, 'infer.sock'), controlSocket: path.join(dir, 'control.sock'),
+    inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), worldStatus: async () => ({ paused: false }), clock: () => BJ('10:00'),
+    fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: 'MOCK' } }], usage: { prompt_tokens: 1000, completion_tokens: 1000 } })) });
+  await fs.writeFile(path.join(dir, 'settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-key-not-a-real-secret' }), { mode: 0o600 });
+  await gateway.start(); t.after(async () => { await gateway.close(); await fs.rm(dir, { recursive: true, force: true }); });
+  const call = (route, body, headers = {}, token = infer, socket = 'infer.sock') => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(dir, socket), path: route, method: body === undefined ? 'GET' : 'POST', agent: false, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', ...headers } }, res => {
+      let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, json: JSON.parse(raw) }));
+    });
+    req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  const tag = 'T'.repeat(22), person = { 'x-companion-person': tag }, chat = { model: 'deepseek', messages: [{ role: 'user', content: 'synthetic' }], stream: false };
+  await call('/spend/settings', { dailyCapYuan: 100, personPercent: 1 }, {}, operator, 'control.sock');
+  // A share of ¥0.0075: one call (¥0.01) is over it, one extra share (¥0.015 in all) is not.
+  await call('/spend/settings', { dailyCapYuan: 0.75 }, {}, operator, 'control.sock');
+  assert.equal((await call('/v1/chat/completions', chat, person)).status, 200);
+  assert.equal((await call('/v1/chat/completions', chat, person)).json.error.code, 'PERSON_SPEND_LIMIT');
+  const people = (await call('/spend/people', undefined, {}, operator, 'control.sock')).json.value;
+  assert.deepEqual([people.tags.length, people.tags[0].tag, people.tags[0].over, people.tags[0].grants], [1, tag, true, 0]);
+  // Not on the inference socket, not with the inference token; the plain status never carries a tag.
+  assert.equal((await call('/spend/people', undefined, {}, infer, 'infer.sock')).status, 404);
+  assert.equal((await call('/spend/grant', { tag }, {}, infer, 'infer.sock')).status, 404);
+  assert.equal((await call('/spend/people', undefined, {}, infer, 'control.sock')).status, 401);
+  assert.doesNotMatch(JSON.stringify((await call('/spend', undefined, {}, operator, 'control.sock')).json), new RegExp(tag));
+  assert.equal((await call('/spend/grant', { tag, more: 1 }, {}, operator, 'control.sock')).status, 400);
+  assert.equal((await call('/spend/grant', { tag: 'x' }, {}, operator, 'control.sock')).status, 400);
+  const granted = await call('/spend/grant', { tag }, {}, operator, 'control.sock');
+  assert.deepEqual([granted.status, granted.json.value.tags[0].grants], [200, 1]);
+  assert.equal((await call('/v1/chat/completions', chat, person)).status, 200);
+});
