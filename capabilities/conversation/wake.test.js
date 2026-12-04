@@ -29,7 +29,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   const f = await setup(t);
   f.authority.state.text = '[人格]\n大肥鱼，说话简短';
   f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { mood: 'MOCK 有点想出去走走', reach: [{ label: 'p-0a1b2c', reason: 'MOCK 想问问近况' }] }, 'MOCK thinking'), reply('记好了，再眯一会儿。'));
-  assert.equal(await f.executor.execute(wakeRequest()), '记好了，再眯一会儿。');
+  assert.equal(await f.executor.execute(wakeRequest()), '记好了，再眯一会儿');
   const [body, second] = f.gateway.state.bodies;
   // The one tool, with nothing in it that could name anyone.
   assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self']);

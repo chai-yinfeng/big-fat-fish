@@ -44,13 +44,13 @@ test('nothing left to say is the decline mark: the channel sends nothing', () =>
   assert.deepEqual(guardOutput(`  \n${NOTE_OPEN}\n…`), { text: DECLINE_MARK, kinds: ['note', 'silent'] });
 });
 
-test('a run she starts herself: bracketed asides only are not speaking; an ordinary run keeps them as her style', () => {
+test('a run she starts herself: bracketed asides only are not speaking; an ordinary run keeps a reply of asides only (nothing else to send)', () => {
   for (const aside of ['（想了想还是没打扰）', '(想了想还是没打扰)', '（想了想）\n（还是算了）', '  （看了一眼手机）(放下) '])
     assert.deepEqual(guardOutput(aside, { initiated: true }), { text: DECLINE_MARK, kinds: ['aside', 'silent'] }, aside);
   assert.deepEqual(guardOutput('（想了想还是没打扰）', { initiated: false }), { text: '（想了想还是没打扰）', kinds: [] });
   assert.deepEqual(guardOutput('（想了想还是没打扰）'), { text: '（想了想还是没打扰）', kinds: [] });
-  // Words beside the aside are speaking.
-  assert.deepEqual(guardOutput('（探头）在吗', { initiated: true }), { text: '（探头）在吗', kinds: [] });
+  // Words beside the aside are speaking; the aside itself is taken out.
+  assert.deepEqual(guardOutput('（探头）在吗', { initiated: true }), { text: '在吗', kinds: ['paren'] });
   // A leaked note around an aside, in a run she starts herself.
   assert.deepEqual(guardOutput(`${note}\n（还是不打扰了）`, { initiated: true }), { text: DECLINE_MARK, kinds: ['note', 'aside', 'silent'] });
 });
@@ -72,4 +72,49 @@ test('markdown a chat would show as it is: the marks go, the words stay; code bl
   assert.equal(guardOutput('```\n**x**\n- y\n```\n**z**').text, '```\n**x**\n- y\n```\nz');
   // Not markdown: a lone asterisk, a hashtag without a space, an emoticon, unmatched or spaced-out marks.
   for (const text of ['2*3 = 6', '#话题 好玩', '-_- 无语', '** 不是 **', '*单个星号*', 'a_b']) assert.deepEqual(guardOutput(text), { text, kinds: [] }, text);
+});
+
+test('short bracketed asides beside her words are taken out, full- or half-width, and the spaces they leave tidied', () => {
+  for (const [reply, said] of [
+    ['好呀（笑）', '好呀'],
+    ['(歪头) 你说什么', '你说什么'],
+    ['真的假的（瞪大眼睛）！', '真的假的！'],
+    ['好呀 (笑) 那走吧', '好呀 那走吧'],
+    ['嗯（点头）（又点头）', '嗯'],
+    ['（伸了个懒腰，揉揉眼睛）早', '早'],
+    ['早\n（打哈欠）\n困死了', '早\n困死了'],
+    ['半角全角混着（笑)也算', '半角全角混着也算'],
+  ]) assert.deepEqual(guardOutput(reply), { text: said, kinds: ['paren'] }, reply);
+});
+
+test('what is not an aside stays: over 12 characters, a digit or an ASCII letter inside, a URL, code, a marker, a face', () => {
+  for (const text of [
+    '我们约在（就是上次那家很好吃的火锅店门口）见',
+    '下午（3点）见',
+    '下午（３点）见',
+    '最近在听ヨルシカ（Yorushika）',
+    '看这个 https://example.com/(笑) 吧',
+    '晚安[表情:(困)]',
+    '[微笑]好呀',
+    '括号没关上（笑',
+    '空括号 () 不算',
+  ]) assert.deepEqual(guardOutput(text), { text, kinds: [] }, text);
+  // Inline code: the aside inside it stays (only the backticks go, as markdown).
+  assert.deepEqual(guardOutput('试试 `f(笑)` 就好'), { text: '试试 f(笑) 就好', kinds: ['markdown'] });
+  // A sticker marker next to an aside: the aside goes, the marker stays as it was, byte for byte.
+  assert.deepEqual(guardOutput('晚安（摸摸头）[表情:晚安]'), { text: '晚安[表情:晚安]', kinds: ['paren'] });
+  assert.deepEqual(guardOutput('［表情:开心］（笑）'), { text: '［表情:开心］', kinds: ['paren'] });
+});
+
+test('a reply that would be left empty by taking out asides keeps them: no empty message', () => {
+  for (const text of ['（笑）', '(摸摸头)', '（点头）（笑）', '  （抱抱）  ']) assert.deepEqual(guardOutput(text), { text, kinds: [] }, text);
+});
+
+test('a full stop at the very end goes; ？ ！ …… and a full stop inside stay', () => {
+  assert.deepEqual(guardOutput('好的。'), { text: '好的', kinds: ['period'] });
+  assert.deepEqual(guardOutput('先这样。明天再说。 \n'), { text: '先这样。明天再说', kinds: ['period'] });
+  assert.deepEqual(guardOutput('好呀（笑）。'), { text: '好呀', kinds: ['paren', 'period'] });
+  for (const text of ['真的？', '太好了！', '嗯……', '他说「走吧。」', '。']) assert.deepEqual(guardOutput(text), { text, kinds: [] }, text);
+  // A reply of nothing but a full stop keeps it: no empty message.
+  assert.equal(guardOutput(`${note}\n。`).text, '。');
 });
