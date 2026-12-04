@@ -886,9 +886,10 @@ export class Authority extends ReflectionDomain {
         if(changed)this.#saveDecisions(list);
         return{recorded:false};
       }
-      list.push({id:randomUUID(),kind:input.kind,day,...(person?{personId:scope.personId}:{}),status:'open',createdAt:now});
+      const id=randomUUID();
+      list.push({id,kind:input.kind,day,...(person?{personId:scope.personId}:{}),status:'open',createdAt:now,noticed:false});
       this.#saveDecisions(list);
-      this.queueOwnerNotice(input.kind,person?{label:opaquePerson(scope.personId)}:undefined);
+      this.queueOwnerNotice(input.kind,person?{label:opaquePerson(scope.personId)}:undefined,id);
       return{recorded:true};
     });
   }
@@ -921,7 +922,7 @@ export class Authority extends ReflectionDomain {
     };
     return{
       day:beijingDay(this.now()),
-      decisions:[...list].reverse().map(entry=>({id:entry.id,kind:entry.kind,day:entry.day,status:entry.status,createdAt:entry.createdAt,decidedAt:entry.decidedAt??null,
+      decisions:[...list].reverse().map(entry=>({id:entry.id,kind:entry.kind,day:entry.day,status:entry.status,createdAt:entry.createdAt,decidedAt:entry.decidedAt??null,noticed:entry.noticed===true,
         ...(entry.personId?{personId:entry.personId,label:opaquePerson(entry.personId)}:{}),...usage(entry)})),
       spend,
     };

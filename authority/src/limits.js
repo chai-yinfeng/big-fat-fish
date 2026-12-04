@@ -49,6 +49,16 @@ export function expireDecisions(list, today) {
   return changed;
 }
 
+/** The fixed chat notice of the entry `id` was handed to a bridge (initiations.js): it never goes again. */
+export function markDecisionNoticed(db, id) {
+  const row = db.prepare('SELECT value FROM metadata WHERE key=?').get(OWNER_DECISIONS_KEY);
+  if (!row) return;
+  const list = JSON.parse(row.value), entry = list.find(item => item.id === id);
+  if (!entry || entry.noticed) return;
+  entry.noticed = true;
+  db.prepare('UPDATE metadata SET value=? WHERE key=?').run(JSON.stringify(list), OWNER_DECISIONS_KEY);
+}
+
 /** At most OWNER_DECISIONS_KEPT entries: the oldest settled ones go first. */
 export function trimDecisions(list) {
   while (list.length > OWNER_DECISIONS_KEPT) {

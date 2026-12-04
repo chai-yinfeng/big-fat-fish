@@ -200,3 +200,62 @@ test('operator: the spend status passed through loses any tag; a grant the gatew
   assert.equal((await op('/owner/decisions')).value.decisions[0].status, 'open');
   assert.ok(asked.includes('/spend/grant'));
 });
+
+test('a limit notice waits through the quiet hours and for a bridge, within its Beijing day; once handed out it never goes again, and the decision says so', t => {
+  const { a, clock, decisions } = fixture(t);
+  const HOUR = 3600000, MINUTE = 60000, base = clock.now; // 2027-01-15 16:00 in Beijing
+  const noticed = () => decisions().map(entry => entry.noticed);
+  // In the quiet hours (02:00): held, nothing handed out; at 08:01 it goes, once.
+  clock.now = base + 10 * HOUR;
+  a.limitsHit('qq', { streamId: stream(A), kind: 'person_share' });
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  clock.now = base + 15 * HOUR + 59 * MINUTE;
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  assert.deepEqual(noticed(), [false]);
+  assert.equal(a.ownerDecisions(null).decisions[0].noticed, false);
+  clock.now = base + 16 * HOUR + MINUTE;
+  const { initiation } = a.initiationNext('qq');
+  assert.deepEqual([initiation.kind, initiation.notice, initiation.fields], ['notice', 'person_share', { label: opaquePerson(`person:qq:${A}`) }]);
+  assert.deepEqual(noticed(), [true]);
+  assert.equal(a.ownerDecisions(null).decisions[0].noticed, true);
+  a.initiationAck('qq', { id: initiation.id, outcome: 'unknown' });
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  // Late in another day (23:40, quiet): it does not cross into the next day.
+  clock.now = base + 7 * HOUR + 40 * MINUTE + 48 * HOUR;
+  a.limitsHit('qq', { streamId: stream(A), kind: 'person_share' });
+  clock.now = base + 16 * HOUR + MINUTE + 48 * HOUR;
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  assert.equal(a.initiationLog().items[0].outcome, 'dropped:expired');
+  assert.deepEqual([a.ownerDecisions(null).decisions[0].status, a.ownerDecisions(null).decisions[0].noticed], ['expired', false]);
+  // In the day with no bridge asking for two hours: still handed out when one asks.
+  a.limitsHit('qq', { streamId: stream(OWNER), kind: 'budget_exhausted' });
+  clock.now += 2 * HOUR;
+  const late = a.initiationNext('qq').initiation;
+  assert.deepEqual([late.kind, late.notice, late.fields], ['notice', 'budget_exhausted', undefined]);
+  a.initiationAck('qq', { id: late.id, outcome: 'sent' });
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  // A held notice does not stand in the way of anything else, and only the bridge of its channel gets it.
+  clock.now = base + 10 * HOUR + 3 * 24 * HOUR;
+  a.limitsHit('qq', { streamId: stream(B), kind: 'person_share' });
+  assert.deepEqual(a.initiationNext('wechat'), { initiation: null, reason: 'idle' });
+  assert.equal(a.initiationLog().items[0].status, 'waiting');
+});
+
+test('a fuse notice keeps its own rules: void in the quiet hours and after its fifteen minutes', t => {
+  const { a, clock } = fixture(t);
+  const HOUR = 3600000, base = clock.now;
+  const put = (at, expiresAt) => {
+    const row = a.store.db.prepare("SELECT value FROM metadata WHERE key='initiations'").get(), state = row ? JSON.parse(row.value) : { items: [] };
+    state.items.push({ id: 'fuse-' + at, kind: 'notice', source: 'fuse', notice: 'fuse', capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', entityId: 'entity:big-fat-fish', memoryEpoch: 0, worldRevision: a.worldStatus().revision, createdAt: at, expiresAt, status: 'waiting' });
+    a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
+  };
+  clock.now = base + 10 * HOUR; // 02:00
+  put(clock.now, clock.now + 15 * 60000);
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  assert.equal(a.initiationLog().items[0].outcome, 'dropped:quiet_hours');
+  clock.now = base + 18 * HOUR; // 10:00
+  put(clock.now, clock.now + 15 * 60000);
+  clock.now += 16 * 60000;
+  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
+  assert.equal(a.initiationLog().items[0].outcome, 'dropped:expired');
+});
