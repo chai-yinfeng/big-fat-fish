@@ -117,6 +117,26 @@ export class AuthorityClient {
     if (!text(value.streamId) || !['person_share', 'budget_exhausted'].includes(value.kind)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/limits/hit', value);
   }
+  /** A conversation channel's credential, before a turn of one of its conversations: `{granted:true, leaseId, ttlMs}`
+   * (leaseId null for a group conversation, which takes no lease) or `{granted:false, retryAfterMs}` while the same
+   * person has a turn under way elsewhere. */
+  async turnBegin(value) {
+    closed(value, ['streamId', 'requestId'], ['streamId', 'requestId']);
+    if (!text(value.streamId) || !text(value.requestId)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/begin', value);
+  }
+  /** The lease is still needed: `{renewed}`. */
+  async turnRenew(value) {
+    closed(value, ['leaseId'], ['leaseId']);
+    if (!text(value.leaseId, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/renew', value);
+  }
+  /** The turn has ended: `{released}` (the same lease again: false). */
+  async turnEnd(value) {
+    closed(value, ['leaseId'], ['leaseId']);
+    if (!text(value.leaseId, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/end', value);
+  }
   async initiationAck(value) {
     closed(value, ['id', 'outcome'], ['id', 'outcome']);
     if (!text(value.id) || !text(value.outcome, 64)) throw fail('INVALID_REQUEST');

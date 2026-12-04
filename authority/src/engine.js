@@ -11,6 +11,7 @@ import { INBOX_KEY } from './persona-inbox.js';
 import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
+import { TurnLeases } from './turns.js';
 import { LIMIT_KINDS, OWNER_DECISIONS_KEY, expireDecisions, spendByPerson, spendView, trimDecisions } from './limits.js';
 export {
   DEFAULT_ENTITY_ID
@@ -71,6 +72,8 @@ export class Authority extends ReflectionDomain {
     // Where each private conversation's replay window starts, as its executor last reported it
     // (`windowFromAt` of context()). In memory only: after a restart the nightly routine covers the gap.
     this.windows=new Map();
+    // One turn of a person at a time across channels (turns.js). In memory only: a restart forgets every lease.
+    this.turnLeases=new TurnLeases(()=>this.now());
   }
   now(){
     return integer(this.clock());
@@ -866,6 +869,27 @@ export class Authority extends ReflectionDomain {
   }
   #saveDecisions(list){
     this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(OWNER_DECISIONS_KEY,JSON.stringify(trimDecisions(list)));
+  }
+  /** A conversation channel's credential, before a turn of `streamId` (a conversation of the caller's own channel)
+   * starts: the person of that conversation, as Authority's binding says, has one turn at a time on all channels
+   * (turns.js). A group conversation is nobody's and is always granted, without a lease. */
+  turnBegin(capabilityId,input){
+    closed(input,['streamId','requestId'],['streamId','requestId']);
+    identifier(input.streamId); identifier(input.requestId);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
+    return this.turnLeases.begin(capabilityId,contextScope(this.store,capabilityId,input.streamId),input.requestId);
+  }
+  /** The same channel's lease, still under way (renewed) or over (ended; idempotent). A lease of another channel, or
+   * one taken over or lapsed and taken, is neither. */
+  turnRenew(capabilityId,input){
+    closed(input,['leaseId'],['leaseId']); identifier(input.leaseId);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
+    return this.turnLeases.renew(capabilityId,input.leaseId);
+  }
+  turnEnd(capabilityId,input){
+    closed(input,['leaseId'],['leaseId']); identifier(input.leaseId);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
+    return this.turnLeases.end(capabilityId,input.leaseId);
   }
   /** A conversation channel's credential: a spend limit stopped a turn in `streamId`, a conversation of the caller's
    * own channel. `person_share`: that conversation's person (Authority's binding says who; the caller names nobody)

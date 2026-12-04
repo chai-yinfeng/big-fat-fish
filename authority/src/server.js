@@ -23,6 +23,9 @@ const SCHEMAS = {
   '/v1/initiations/ack': ['id', 'outcome'],
   '/v1/initiations/carry': ['streamId'],
   '/v1/limits/hit': ['streamId', 'kind'],
+  '/v1/turns/begin': ['streamId', 'requestId'],
+  '/v1/turns/renew': ['leaseId'],
+  '/v1/turns/end': ['leaseId'],
   '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'],
   '/v1/maintenance/batch': ['afterRevision', 'limit', 'mode'],
   '/v1/maintenance/diary': ['taskId', 'kind', 'text', 'sourceIds'],
@@ -252,6 +255,10 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/initiations/ack') { value = authority.initiationAck(grant.capabilityId, body); await reportJobs(); }
         // A spend limit stopped a turn in a conversation of this channel: one entry and one notice for the owner a day.
         else if (route === '/v1/limits/hit') value = authority.limitsHit(grant.capabilityId, body);
+        // One turn of a person at a time across channels: a lease in Authority's memory (turns.js).
+        else if (route === '/v1/turns/begin') value = authority.turnBegin(grant.capabilityId, body);
+        else if (route === '/v1/turns/renew') value = authority.turnRenew(grant.capabilityId, body);
+        else if (route === '/v1/turns/end') value = authority.turnEnd(grant.capabilityId, body);
         // Her private wake-up: what she writes down for herself, from inside the wake-up that is out on this channel.
         else if (route === '/v1/self') value = authority.selfRecord(grant.capabilityId, body);
         else if (route === '/v1/admin/capabilities') value = authority.registerCapability(body);
