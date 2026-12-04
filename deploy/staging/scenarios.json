@@ -91,7 +91,7 @@
         { "expectReply": { "to": "MOCK-A", "contains": "MOCK-REPLY-S3 到顶前的最后一条" } },
         { "expectSpend": { "tier": "exhausted" } },
         { "say": { "from": "MOCK-B", "text": "MOCK-S3 第二条：到顶后还有回复吗" } },
-        { "expectReply": { "to": "MOCK-OWNER", "contains": "每日上限" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "今天的额度用完了" } },
         { "expectSilence": { "to": "*", "observedFrom": ["MOCK-B"], "afterMs": 3000 } },
         { "say": { "from": "MOCK-A", "text": "MOCK-S3 第三条" } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-S3 第四条（主人自己）" } },

@@ -403,6 +403,11 @@ class InitiationReplayTests(unittest.TestCase):
             db.commit()
             self.assertTrue(sa.reset_initiations(database))
             self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])
+            # The owner's decisions about spend limits hold the once-a-day owner notice: they start over as well.
+            db.execute("INSERT INTO metadata VALUES('ownerDecisions',?)", ('[{"id":"MOCK","kind":"budget_exhausted","status":"open"}]',))
+            db.commit()
+            self.assertTrue(sa.reset_initiations(database))
+            self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])
             db.close()
 
     def test_raw_small_pngs_only_while_replaying_and_only_for_a_release_that_knows_the_key(self):

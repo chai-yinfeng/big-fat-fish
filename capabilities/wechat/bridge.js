@@ -34,7 +34,22 @@ export const EVENTS_WAIT_S = 25;
 export const IN_PROGRESS_ASKS = 3;
 const INITIATION_PREFIX = 'wechat:init:';
 const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
-const NOTICES = { fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。' };
+// The only slot, `{label}`, is filled from Authority's `fields.label` (a person's console label), checked by noticeText.
+const NOTICES = {
+  fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
+  person_share: '今天 {label} 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。',
+  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。',
+};
+/** A notice's text with its slot filled, or null when the code is unknown or its fields are not exactly what the
+ * text needs: a label of 1–20 characters once control and format characters are taken out (as on QQ). */
+export function noticeText(code, fields) {
+  if (typeof code !== 'string' || !Object.hasOwn(NOTICES, code)) return null;
+  const template = NOTICES[code], slot = template.includes('{label}');
+  if (!slot) return fields === undefined ? template : null;
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).join() !== 'label' || typeof fields.label !== 'string') return null;
+  const label = fields.label.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim();
+  return label && [...label].length <= 20 ? template.replace('{label}', label) : null;
+}
 const MAX_INITIATED_MESSAGES = 4;
 /** Her own conversation on this channel (authority/src/wake.js `selfStream`): where a private wake-up runs. */
 const WAKE_STREAM = 'wechat:self';
@@ -335,6 +350,8 @@ export class WeChatBridge {
     } catch (error) {
       const sending = item.status === 'sending';
       end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : 'failed');
+      // A spend limit stopped this turn: Authority is told and tells the owner (the person gets silence, as before).
+      if (!sending && !item.receipts?.length && ['BUDGET_EXHAUSTED', 'PERSON_SPEND_LIMIT'].includes(error?.code)) await this.limitHit(streamId, error.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'person_share');
     } finally {
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
     }
@@ -604,7 +621,8 @@ export class WeChatBridge {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing });
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
       const notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
-      if (notice ? !Object.hasOwn(NOTICES, initiation.notice) : !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
+      const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
+      if (notice ? noticed === null : !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
       if (target[1] !== cfg.ownerAccount && !reach) return end('dropped:target');
@@ -614,9 +632,18 @@ export class WeChatBridge {
       if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
       if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: NOTICES[initiation.notice] }));
+      if (notice) return await this.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: noticed }));
       await this.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
+  }
+  /** A spend limit stopped a turn in `streamId`: Authority is told (`kind`); it alone decides who that is and whether
+   * the owner hears of it. Once a Beijing day per kind and conversation from here; a failed report is made again. */
+  async limitHit(streamId, kind) {
+    const day = beijingDay(this.clock());
+    if (this.limitReports?.day !== day) this.limitReports = { day, keys: new Set() };
+    const key = kind + '\0' + streamId;
+    if (this.limitReports.keys.has(key)) return;
+    try { await this.authority.limitsHit({ streamId, kind }); this.limitReports.keys.add(key); } catch {}
   }
   /** A fixed notice to the owner: no model, not observed. Sent once, only while logged in; otherwise `failed`. */
   async notify({ requestId, item, end, account, text }) {

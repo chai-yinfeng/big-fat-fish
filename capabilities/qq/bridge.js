@@ -25,8 +25,23 @@ export const INITIATION_POLL_MS = 60000;
 const INITIATION_PREFIX = 'qq:init:';
 /** What she is told in place of a message, by kind of initiated run (the executor frames it as a background event). */
 const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
-/** Fixed notices to the owner, by the code Authority asks with (`kind: 'notice'`). No model writes or sees them. */
-const NOTICES = { fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。' };
+/** Fixed notices to the owner, by the code Authority asks with (`kind: 'notice'`). No model writes or sees them. The
+ * only slot, `{label}`, is filled from Authority's `fields.label` (a person's console label), checked by noticeText. */
+const NOTICES = {
+  fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
+  person_share: '今天 {label} 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。',
+  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。',
+};
+/** A notice's text with its slot filled, or null when the code is unknown or its fields are not exactly what the
+ * text needs: a label of 1–20 characters once control and format characters are taken out. */
+export function noticeText(code, fields) {
+  if (typeof code !== 'string' || !Object.hasOwn(NOTICES, code)) return null;
+  const template = NOTICES[code], slot = template.includes('{label}');
+  if (!slot) return fields === undefined ? template : null;
+  if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).join() !== 'label' || typeof fields.label !== 'string') return null;
+  const label = fields.label.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim();
+  return label && [...label].length <= 20 ? template.replace('{label}', label) : null;
+}
 /** High fuse (authority/src/wake.js REACH.messagesPerTurn): messages one turn she decided to start may send. */
 const MAX_INITIATED_MESSAGES = 4;
 const JOB_REF = /^job:[a-f0-9-]{36}$/;
@@ -80,7 +95,6 @@ export const DIARY_CODE_QUOTED = '（日记口令）';
 /** Whether a message of hers, as the platform returns it (get_msg's `message`: segments or a string), is a passcode
  * reply: recognized by the fixed opening of `diaryCodeReply`, on the whole text, before any cut. */
 export const isDiaryCodeReply = message => /^\s*你的日记口令是：/.test(typeof message === 'string' ? message : Array.isArray(message) ? message.map(segment => segment?.type === 'text' && typeof segment.data?.text === 'string' ? segment.data.text : '').join('') : '');
-export const OWNER_BUDGET_NOTICE = '提醒：今天的模型开销已经到达每日上限，大肥鱼今天先不再回复任何人，北京时间零点后自动恢复。可以在控制台查看今日开销或调整上限。';
 /** What a person whose own share of the day's spend cap is used up gets, once a Beijing day (no model call). */
 export const PERSON_SHARE_NOTICE = '今天先聊到这儿啦，明天再来找我吧～';
 export class QQBridge {
@@ -288,19 +302,21 @@ export class QQBridge {
     } catch { item.status = 'unknown'; }
     this.save();
   }
-  /** Daily cap reached: the sender gets silence; the owner gets one QQ notice per Beijing day. */
-  async budgetExhausted(cfg, item) {
-    item.status = 'budget_exhausted';
+  /** Daily cap reached: the sender gets silence. Authority is told; it tells the owner once a Beijing day (a notice
+   * it hands out like any other, to the private conversation the owner last spoke in). */
+  async budgetExhausted(cfg, item, streamId) {
+    item.status = 'budget_exhausted'; this.save();
+    await this.limitHit(streamId, 'budget_exhausted');
+  }
+  /** A spend limit stopped a turn in `streamId`: Authority is told (`kind`), and Authority alone decides who that is
+   * and whether the owner hears of it; this bridge names nobody. Once a Beijing day per kind and conversation from
+   * here; a report that failed is made again with the next refused turn. */
+  async limitHit(streamId, kind) {
     const day = beijingDay(this.clock());
-    if (this.state.budgetNotice?.day === day) { this.save(); return; }
-    // Recorded before sending: an unknown delivery is never blindly resent.
-    this.state.budgetNotice = { day, status: 'sending' }; this.save();
-    try {
-      const sent = await this.onebot.call('send_private_msg', { user_id: cfg.allowedCallerUID, message: [{ type: 'text', data: { text: OWNER_BUDGET_NOTICE } }], auto_escape: true });
-      const messageId = String(sent.message_id); if (!/^-?\d{1,20}$/.test(messageId)) throw new Error('INVALID_SEND_RECEIPT');
-      this.state.budgetNotice = { day, status: 'sent', messageId };
-    } catch { this.state.budgetNotice = { day, status: 'unknown' }; }
-    this.save();
+    if (this.limitReports?.day !== day) this.limitReports = { day, keys: new Set() };
+    const key = kind + '\0' + streamId;
+    if (this.limitReports.keys.has(key)) return;
+    try { await this.authority.limitsHit({ streamId, kind }); this.limitReports.keys.add(key); } catch {}
   }
   /** This person's own share of the day's spend cap is used up: they get PERSON_SHARE_NOTICE once a Beijing day, then
    * silence; nobody else is told. Marked in the state file before sending, so a restart or a lost receipt never sends it
@@ -308,6 +324,8 @@ export class QQBridge {
   async personShareUsed(cfg, observation, item, userId) {
     item.status = 'budget_person';
     const day = beijingDay(this.clock()), { streamId } = observation;
+    // The owner is told by Authority (and may give this person more in the console).
+    if (String(userId) !== String(cfg.allowedCallerUID)) await this.limitHit(streamId, 'person_share');
     if (this.state.personNotices?.day !== day) this.state.personNotices = { day, streams: {} };
     if (String(userId) === String(cfg.allowedCallerUID) || this.state.personNotices.streams[streamId] || !await this.current(cfg, observation, item).catch(() => false)) { this.save(); return; }
     this.state.personNotices.streams[streamId] = 'sending'; this.save();
@@ -689,7 +707,8 @@ export class QQBridge {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing });
       const target = typeof streamId === 'string' ? /^qq:([1-9]\d{0,19}):private:([1-9]\d{0,19})$/.exec(streamId) : null;
       const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
-      if (notice ? !Object.hasOwn(NOTICES, initiation.notice) : !completion && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
+      const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
+      if (notice ? noticed === null : !completion && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || target[1] !== this.selfId || target[1] !== cfg.expectedSelfId || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
       if (completion && (typeof jobRef !== 'string' || !JOB_REF.test(jobRef) || !this.media)) return end('dropped:target');
@@ -702,7 +721,7 @@ export class QQBridge {
       // Checked right before queueing, so a message that arrives later waits behind this run instead.
       if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: NOTICES[initiation.notice] }));
+      if (notice) return await this.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: noticed }));
       await this.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
@@ -950,7 +969,7 @@ export class QQBridge {
       }
       end(item.unobserved ? 'sent_unobserved' : 'sent');
     } catch (error) {
-      if (error?.code === 'BUDGET_EXHAUSTED' && !sending && !item.receipts?.length) { await this.budgetExhausted(cfg, item); end(item.status); return; }
+      if (error?.code === 'BUDGET_EXHAUSTED' && !sending && !item.receipts?.length) { await this.budgetExhausted(cfg, item, observation.streamId); end(item.status); return; }
       // This person's own share of the cap is used up: one fixed line a day, else silence; the owner is not told.
       if (error?.code === 'PERSON_SPEND_LIMIT' && !sending && !item.receipts?.length) { await this.personShareUsed(cfg, observation, item, userId); end(item.status); return; }
       // The spend tier stopped vision/web (>= restricted): silence, like the daily cap, not an apology per image.
