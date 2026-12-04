@@ -17,6 +17,35 @@ const THEME_KEY = 'companion-world:theme';
 const MEMORY_KIND_KEY = 'companion-world:memory-kind:v1';
 // Type buttons always offered on the memory page, in this order; any other type found in the list follows them.
 const MEMORY_KINDS = ['facts', 'experiences', 'digest', 'notes', 'intent'];
+// Authority's default page size for GET /memory: a page with this many diaries may have older ones behind it.
+const DIARY_PAGE = 50;
+// The three tabs of the memory page.
+const MEMORY_TABS = ['memory', 'diary', 'self'];
+// "How to read this page": every mark, state and term the page shows, by section, each once. Each entry is the label(s) as
+// the page shows them (dictionary keys, or `=text` for a literal) and the key of its one-sentence explanation. The source
+// line's machine words are the badges' words (digest, extracted) or her reflection's, explained there.
+const MEMORY_GUIDE = [
+  ['marks', [
+    [['memoryPanel.kind.facts'], 'facts'], [['memoryPanel.kind.experiences'], 'experiences'], [['memoryPanel.kind.digest'], 'digest'],
+    [['memoryPanel.kind.notes'], 'notes'], [['memoryPanel.kind.intent'], 'intent'], [['memoryPanel.kind.appraisals'], 'appraisals'],
+    [['memoryPage.status.active'], 'active'], [['memoryPage.status.superseded'], 'superseded'], [['memoryPage.status.archived'], 'archived'],
+    [['memoryPinned'], 'pinned'], [['memoryPanel.intentStates.open', 'memoryPanel.intentStates.done', 'memoryPanel.intentStates.expired'], 'intentStates'],
+    [['peoplePanel.owner'], 'owner'], [['=p-xxxxxx'], 'label'], [['memoryPanel.unowned'], 'unowned'], [['selfPanel.hers'], 'hers'], [['groups.conversation'], 'group'],
+    [['memoryPanel.public'], 'public'],
+    [['memoryPanel.machineBadge'], 'machineBadge'], [['memoryPanel.extractedBadge'], 'extractedBadge'], [['memoryPanel.looseQuoteBadge'], 'looseQuote']]],
+  ['source', [
+    [['memoryPanel.role.user'], 'roleUser'], [['memoryPanel.role.assistant'], 'roleAssistant'], [['memoryPanel.role.external'], 'roleExternal'],
+    [['memoryPanel.proposal.fact', 'memoryPanel.proposal.experience', 'memoryPanel.proposal.appraisal', 'memoryPanel.proposal.learning', 'memoryPanel.proposal.self', 'memoryPanel.proposal.intent'], 'proposal'],
+    [['memoryPanel.sourceUnknown'], 'sourceUnknown'], [['memoryPanel.covers', 'memoryPanel.lines'], 'covers'], [['memoryPanel.feeling'], 'feeling'],
+    [['memoryPanel.notedQuote'], 'notedQuote'], [['memoryPanel.showSources'], 'showSources'], [['memoryEventTime'], 'eventTime']]],
+  ['diary', [
+    [['diaryPanel.private'], 'private'], [['diaryPanel.open', 'diaryPanel.for'], 'open'], [['diaryPanel.card'], 'card'], [['diaryPanel.legacy'], 'legacy'],
+    [['memoryPublicDraft', 'memoryPublishedDiary', 'diaryPanel.legacyPublic'], 'legacyPublic']]],
+  ['self', [
+    [['consolidation.title'], 'consolidation'], [['selfPanel.reflection'], 'reflection'], [['selfPanel.doc'], 'doc'],
+    [['selfPanel.kind.wonder', 'selfPanel.kind.want', 'selfPanel.kind.view'], 'selfKinds'], [['selfPanel.taint'], 'taint'],
+    [['selfPanel.current'], 'current'], [['selfPanel.locked'], 'locked']]],
+];
 // Data-driven navigation: a new page adds one entry here and one renderer below.
 // `key` is the G+letter shortcut.
 const NAV = [
@@ -189,6 +218,11 @@ export function WorldConsole({ t, standalone = false }) {
   // The card bundle in the persona inbox (GET /persona/inbox; appended, same reason): null when the inbox is off,
   // else what the route said plus, for a pending bundle, its plan against the library and the library's stamp.
   const [cardInbox, setCardInbox] = useState(null);
+  // Memory page (appended, same reason): which of its three tabs is shown, and the memory item and diary (a day or an
+  // old-format diary) open in the detail pane (null: the first one in the list).
+  const [memoryTab, setMemoryTab] = useState('memory');
+  const [memoryPick, setMemoryPick] = useState(null);
+  const [diaryPick, setDiaryPick] = useState(null);
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -219,6 +253,7 @@ export function WorldConsole({ t, standalone = false }) {
     stickerLoaded.current = new Set(); setStickers(null); setStickerImages({}); setStickerEdit(null); setStickerNew(STICKER_NEW); setStickerThreshold(''); setStickerShown(STICKER_PAGE);
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
     setSelfView(null); setSelfConfirm(null); setCardInbox(null);
+    setMemoryTab('memory'); setMemoryPick(null); setDiaryPick(null);
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -392,7 +427,7 @@ export function WorldConsole({ t, standalone = false }) {
   const effectiveTheme = theme === 'system' ? (systemDark() ? 'dark' : 'light') : theme;
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   function go(key) {
-    if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setConsolidation(null); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); }
+    if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setConsolidation(null); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); setMemoryPick(null); setDiaryPick(null); }
     setSelfConfirm(null);
     if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); setLimitDraft({}); }
     if (key !== 'persona') setCardConfirm(null);
@@ -1010,7 +1045,7 @@ export function WorldConsole({ t, standalone = false }) {
     const { enabled, times, maxTimes = 2, jitterMinutes = 30 } = wake.wake, reach = wake.reach;
     const save = payload => run(async () => { await request('/initiative/settings', payload); await loadWake(); setNotice(t('saved')); });
     // (A mood or a note has an ID from Authority; one listed without it, by an older Authority, cannot be removed here.)
-    const words = (list, empty, kind) => !list.length ? text(empty) : h('div', { className: 'bff-table' }, h('table', null, h('tbody', null, ...list.map((item, index) => h('tr', { key: `${item.at}:${index}` },
+    const words = (list, empty, kind) => !list.length ? text(empty) : h('div', { className: 'bff-table bff-scroll' }, h('table', null, h('tbody', null, ...list.map((item, index) => h('tr', { key: `${item.at}:${index}` },
       h('td', { style: { whiteSpace: 'nowrap' } }, time(item.at)), h('td', null, item.text), h('td', null, forget(kind, item)))))));
     const tail = outcome => outcome.replace(/^[a-z]+:/, '');
     const ended = outcome => named(`wake.outcome.${outcome.replace(/:.*$/, '')}`, outcome) + (outcome.includes(':') ? `（${named(`wake.skip.${tail(outcome)}`, tail(outcome))}）` : '');
@@ -1057,7 +1092,7 @@ export function WorldConsole({ t, standalone = false }) {
       h('h3', null, t('wake.moods')), words(wake.moods, 'wake.noMoods', 'mood'),
       h('h3', null, t('wake.notes')), words(wake.notes, 'wake.noNotes', 'note'),
       h('h3', null, t('wake.log')),
-      !wake.log.length ? text('wake.noLog') : h('div', { className: 'bff-table' }, h('table', null,
+      !wake.log.length ? text('wake.noLog') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
         h('thead', null, h('tr', null, ...['time', 'reason', 'cards', 'did', 'reach'].map(key => h('th', { key, scope: 'col' }, t(`wake.columns.${key}`))))),
         h('tbody', null, ...wake.log.slice(0, 40).map(entry => entry.type === 'skip'
           ? h('tr', { key: 'skip:' + entry.day }, h('td', { style: { whiteSpace: 'nowrap' } }, entry.day), h('td', { colSpan: 4 }, `${t('wake.skipped')}: ${Object.entries(entry.counts ?? {}).map(([reason, count]) => `${named(`wake.skip.${reason}`, reason)} ×${count}`).join('、')}`))
@@ -1207,14 +1242,20 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadMemory(filter = memoryFilter) {
     const value = await request('/memory', undefined, token, filter ? { person: filter } : undefined);
     if (!validMemory(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    setMemory(value);
+    setMemory({ ...value, diariesMore: !filter && value.diaries.length >= DIARY_PAGE });
   }
-  // The next (older) page of the same filter, appended to what is shown.
-  async function loadMoreMemory() {
-    const value = await request('/memory', undefined, token, { ...(memoryFilter ? { person: memoryFilter } : {}), beforeRevision: Math.min(...memory.items.map(item => item.revision)) });
+  // The next (older) page of the same filter, appended to what is shown: items or diaries, each list paged by its own
+  // oldest revision. Authority pages both lists with the one cursor and says `more` only for the items; a full page of
+  // diaries (its default page size) means older ones may remain. Only the list asked for is taken from the answer, so
+  // neither list gets a gap.
+  async function loadMoreMemory(list = 'items') {
+    const oldest = memory[list].map(entry => entry.revision).filter(Number.isFinite);
+    if (!oldest.length) return;
+    const value = await request('/memory', undefined, token, { ...(memoryFilter ? { person: memoryFilter } : {}), beforeRevision: Math.min(...oldest) });
     if (!validMemory(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    const shown = new Set(memory.items.map(item => item.id));
-    setMemory({ ...memory, items: [...memory.items, ...value.items.filter(item => !shown.has(item.id))], more: value.more === true });
+    const shown = new Set(memory[list].map(entry => entry.id)), added = value[list].filter(entry => !shown.has(entry.id));
+    setMemory(list === 'items' ? { ...memory, items: [...memory.items, ...added], more: value.more === true }
+      : { ...memory, diaries: [...memory.diaries, ...added], diariesMore: value.diaries.length >= DIARY_PAGE });
   }
   function dialog(title, body, actions, onCancel) {
     // Modal confirmation: backdrop click and Escape cancel unless a request is running.
@@ -1310,14 +1351,12 @@ export function WorldConsole({ t, standalone = false }) {
         h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.extracted')}: ${consolidation.extracted?.accepted ?? 0} · ${t('consolidation.refused')}: ${refused(consolidation.extracted)}`),
         // An older Authority counts intents within `extracted` and sends no `extractedIntents`: no line rather than a fake zero.
         consolidation.extractedIntents ? h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.extractedIntents')}: ${consolidation.extractedIntents.accepted ?? 0} · ${t('consolidation.refused')}: ${refused(consolidation.extractedIntents)}`) : null,
-        consolidation.streams.length ? h('div', { className: 'bff-table' }, h('table', null,
+        consolidation.streams.length ? h('div', { className: 'bff-table bff-scroll' }, h('table', null,
           h('thead', null, h('tr', null, ...['peoplePanel.person', 'consolidation.behind', 'consolidation.waiting', 'consolidation.callsToday', 'consolidation.digests', 'consolidation.skipped', 'consolidation.lastRun'].map(key => h('th', { key, scope: 'col' }, t(key))))),
           h('tbody', null, ...consolidation.streams.map(row => h('tr', { key: row.stream },
             h('td', null, row.owner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : h('code', null, row.person)),
             ...[row.behind?.observations, row.waiting, row.calls, row.digests, row.skipped].map((value, index) => h('td', { key: index, className: 'bff-mono' }, String(value ?? 0))),
-            h('td', null, row.lastAt ? time(row.lastAt) : '—')))))) : null,
-        // Her nightly reflection shares these batches (an older Authority sends no `reflection`: no line).
-        consolidation.reflection ? h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.reflection')}: ${t('selfPanel.lastDay')} ${consolidation.reflection.lastDay ?? '—'} · ${t('selfPanel.skipped')} ${consolidation.reflection.skipped ?? 0}${reflected(consolidation.reflection.last)}`) : null));
+            h('td', null, row.lastAt ? time(row.lastAt) : '—')))))) : null));
     // What she keeps for herself, persona card by persona card: her items (a curiosity, something she wants to do, a
     // view), her self document with the versions it replaced, the owner's lock. Read on request, like the status above.
     const lapse = item => item.state === 'done' || !Number.isFinite(item.expiresAt) ? '—' : time(item.expiresAt);
@@ -1336,7 +1375,8 @@ export function WorldConsole({ t, standalone = false }) {
         h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.reflection')}: ${t('selfPanel.lastDay')} ${selfView.reflection.lastDay ?? '—'} · ${t('selfPanel.skipped')} ${selfView.reflection.skipped}${reflected(selfView.reflection.last)}`),
         ...selfView.cards.map(card => h('div', { key: card.cardId, className: 'bff-stack-sm' },
           h('div', { className: 'bff-actions' }, badge(`${t('diaryPanel.card')}: ${card.title || card.cardId}`), card.current ? badge(t('selfPanel.current'), 'primary') : null, card.locked ? badge(t('selfPanel.locked'), 'warn') : null),
-          h('h3', null, t('selfPanel.doc')),
+          // The self document, folded by default; open, it scrolls within its own height.
+          h('details', { className: 'bff-fold' }, h('summary', null, t('selfPanel.doc')), h('div', { className: 'bff-scroll bff-stack-sm' },
           card.doc ? h('p', { style: { whiteSpace: 'pre-wrap' } }, card.doc.text) : h('p', { className: 'bff-muted' }, t(Number.isFinite(card.clearedAt) ? 'selfPanel.docCleared' : 'selfPanel.docEmpty')),
           h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', name: 'selfDocLocked', checked: card.locked, disabled: busy, onChange: event => { const locked = event.target.checked; void run(async () => { await request('/self/doc/lock', { cardId: card.cardId, locked }); await loadSelf(); setNotice(t('saved')); }); } }), h('span', null, t('selfPanel.lock'))),
           card.doc ? h('div', { className: 'bff-actions' },
@@ -1346,9 +1386,9 @@ export function WorldConsole({ t, standalone = false }) {
           card.versions.length ? h('details', null, h('summary', null, `${t('selfPanel.versions')} (${card.versions.length})`),
             ...card.versions.map((version, index) => { const next = index === 0 ? card.doc : card.versions[index - 1], change = next ? textChange(version.text, next.text) : null;
               return h('div', { key: version.id }, h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${Number.isFinite(version.at) ? time(version.at) : '—'}: ${version.text}`),
-                change && (change.removed || change.added) ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('selfPanel.changed')}: − ${change.removed || '—'} · + ${change.added || '—'}`) : null); })) : null,
+                change && (change.removed || change.added) ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('selfPanel.changed')}: − ${change.removed || '—'} · + ${change.added || '—'}`) : null); })) : null)),
           h('h3', null, t('selfPanel.items')),
-          !card.items.length ? text('selfPanel.noItems') : h('div', { className: 'bff-table' }, h('table', null,
+          !card.items.length ? text('selfPanel.noItems') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
             h('thead', null, h('tr', null, ...['kind', 'text', 'source', 'refreshed', 'lapses', 'state', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.columns.${key}`))))),
             h('tbody', null, ...card.items.map(item => h('tr', { key: item.id },
               h('td', null, named(`selfPanel.kind.${item.kind}`, item.kind)),
@@ -1361,7 +1401,7 @@ export function WorldConsole({ t, standalone = false }) {
         // What she read on her own in her wake-ups: when, where (the host only), what was kept of it (machine-cut
         // outside content) and whether the read was reported done.
         Array.isArray(selfView.activities) ? h(React.Fragment, null, h('h3', null, t('selfPanel.activities')),
-          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table' }, h('table', null,
+          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
             h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
             h('tbody', null, ...selfView.activities.map(row => h('tr', { key: row.id },
               h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
@@ -1369,9 +1409,48 @@ export function WorldConsole({ t, standalone = false }) {
               h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
               h('td', null, badge(named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn')),
               h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))) : null));
-    return h(React.Fragment, null,
+    // The detail pane under the list on a narrow screen: brought into view when an entry is picked there.
+    const reveal = () => { try { if (matchMedia('(max-width: 860px)').matches) setTimeout(() => document.getElementById('bff-memory-detail')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0); } catch {} };
+    const snippet = value => { const line = String(value ?? '').replace(/\s+/g, ' ').trim(); return line.length > 40 ? `${line.slice(0, 40)}…` : line; };
+    const dayOf = value => { const date = new Date(value); return Number.isFinite(value) && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : ''; };
+    const itemText = item => item.summary || item.text || `${item.key || ''}: ${item.value || ''}`;
+    // A state other than in force: superseded (or what Authority says), or archived by natural forgetting.
+    const itemState = item => item.status && item.status !== 'active' ? badge(named(`memoryPage.status.${item.status}`, String(item.status)))
+      : item.archived === true ? badge(t('memoryPage.status.archived')) : null;
+    const pickRow = (props, picked, ...children) => h('button', { type: 'button', className: 'bff-pick', 'aria-current': picked ? 'true' : undefined, ...props }, ...children);
+    const pane = (picked, empty, body) => h('article', { className: 'bff-card bff-memory bff-pane', id: 'bff-memory-detail', key: 'detail', 'aria-live': 'polite' }, picked ? body : h('p', { className: 'bff-muted' }, t(empty)));
+    const guideTerm = keys => keys.map(key => key.startsWith('=') ? key.slice(1) : t(key)).join(' / ');
+    const guide = h('details', { className: 'bff-card bff-guide' }, h('summary', null, icon('info'), t('memoryGuide.title')), h('div', { className: 'bff-guide-body' },
+      text('memoryGuide.intro'),
+      ...MEMORY_GUIDE.map(([section, entries]) => h('div', { key: section, className: 'bff-stack-sm' }, h('h3', null, t(`memoryGuide.section.${section}`)),
+        h('dl', { className: 'bff-guide-list' }, ...entries.flatMap(([keys, id]) => [h('dt', { key: `t:${id}` }, guideTerm(keys)), h('dd', { key: `d:${id}` }, t(`memoryGuide.entry.${id}`))]))))));
+    const pageTab = MEMORY_TABS.includes(memoryTab) ? memoryTab : 'memory';
+    const tabs = h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPage.tabs') },
+      ...MEMORY_TABS.map(id => h('button', { key: id, type: 'button', name: 'memoryTab', className: `${pageTab === id ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': pageTab === id, onClick: () => setMemoryTab(id) }, t(`memoryPage.tab.${id}`))));
+    const readButton = button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' });
+    // Memory: the compact list on the left, the picked item (the first one until another is picked) whole on the right.
+    const item = memory ? shownItems.find(entry => entry.id === memoryPick) || shownItems[0] : null;
+    const itemDetail = item => h(React.Fragment, null,
+      h('div', { className: 'bff-actions' }, badge(kindLabel(kindOf(item)), 'primary'), itemState(item), item.pinned ? badge(t('memoryPinned'), 'primary', icon('pin')) : null,
+        belongs(item), item.visibility === 'public' ? badge(t('memoryPanel.public'), 'ok') : null,
+        isDigest(item) ? badge(t('memoryPanel.machineBadge'), 'warn') : item.source?.machine === 'extracted' ? badge(t('memoryPanel.extractedBadge')) : null,
+        looseQuote(item) ? badge(t('memoryPanel.looseQuoteBadge'), 'warn') : null),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, itemText(item)),
+      isDigest(item) && typeof item.feeling === 'string' && item.feeling ? h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.feeling')}: ${item.feeling}`) : null,
+      looseQuote(item) && typeof item.evidence.quote === 'string' ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.notedQuote')}: ${item.evidence.quote}`) : null,
+      intentLine(item), origin(item), covered(item), sourceLines(item),
+      h('form', { key: `when:${item.id}`, onSubmit: event => { event.preventDefault(); const value = event.currentTarget.elements.eventAt.value; const eventAt = value ? Date.parse(value) : null; if (eventAt !== null && !Number.isFinite(eventAt)) return; void mutate('/memory/retention', { entityId: memory.entityId, id: item.id, eventAt }); } },
+        h('label', null, h('span', null, t('memoryEventTime')), h('input', { name: 'eventAt', type: 'datetime-local', disabled: busy, defaultValue: item.eventAt == null ? '' : new Date(item.eventAt - new Date(item.eventAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) })),
+        button('memorySaveEventTime', undefined, { type: 'submit', className: 'bff-secondary bff-sm', icon: 'clock' })),
+      h('div', { className: 'bff-actions' },
+        button(item.pinned ? 'memoryUnpin' : 'memoryPin', () => mutate('/memory/retention', { entityId: memory.entityId, id: item.id, pinned: !item.pinned }), { className: 'bff-ghost bff-sm', icon: 'pin' }),
+        item.source?.machine || looseQuote(item) ? readSources(item) : null,
+        isIntent(item) ? button('memoryPanel.intentDelete', () => setIntentConfirm({ id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null,
+        item.visibility !== 'public' && item.kind !== 'inner' && item.kind !== 'digest' && !isIntent(item) && item.personIsSelf !== true && button('memoryPublicAuthorize', () => mutate('/memory/public', { entityId: memory.entityId, id: item.id }), { className: 'bff-ghost bff-sm', icon: 'shield' }),
+        preview(item.id)));
+    const memoryView = h(React.Fragment, null,
       h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryTitle')),
-        button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' }),
+        readButton,
         // Who has not yet confirmed that their own files of the forgotten content are gone (Authority's confirmation table).
         button('memoryCleanupRefresh', () => run(async () => {
           const pending = (await request('/memory/cleanup/status')).jobs.filter(job => job.status === 'pending');
@@ -1385,49 +1464,55 @@ export function WorldConsole({ t, standalone = false }) {
           h('option', { value: '' }, t('memoryPanel.all')),
           ...owners.map(person => h('option', { key: person.label, value: person.label }, `${person.owner ? t('peoplePanel.owner') : person.label} (${person.items})`)),
           memory.unowned > 0 || memoryFilter === 'none' ? h('option', { value: 'none' }, `${t('memoryPanel.unowned')} (${memory.unowned || 0})`) : null)),
-        memory && text('memoryPanel.hint'),
-        memory && h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.shown')}: ${memory.items.length}`)),
-      consolidationCard,
-      selfCard,
-      openDiaryCard,
-      memory && h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPanel.kindFilter') },
-        ...['all', ...kinds].map(kind => h('button', { key: kind, type: 'button', name: 'memoryKind', className: `${shownKind === kind ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': shownKind === kind, onClick: () => pickKind(kind) }, kindLabel(kind)))),
-      memory && h(React.Fragment, null,
-        shownKind !== 'all' && memory.items.length > 0 && !shownItems.length ? h('p', { className: 'bff-muted' }, t('memoryPanel.kindEmpty')) : null,
-        ...shownItems.map(item => h('article', { className: 'bff-card bff-memory', key: item.id },
-          h('div', { className: 'bff-actions' }, badge(item.type, 'primary'), badge(item.status), item.pinned ? badge(t('memoryPinned'), 'primary', icon('pin')) : null,
-            belongs(item), item.visibility === 'public' ? badge(t('memoryPanel.public'), 'ok') : null,
-            isDigest(item) ? badge(t('memoryPanel.machineBadge'), 'warn') : item.source?.machine === 'extracted' ? badge(t('memoryPanel.extractedBadge')) : null,
-            looseQuote(item) ? badge(t('memoryPanel.looseQuoteBadge'), 'warn') : null),
-          h('p', { style: { whiteSpace: 'pre-wrap' } }, item.summary || item.text || `${item.key || ''}: ${item.value || ''}`),
-          isDigest(item) && typeof item.feeling === 'string' && item.feeling ? h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.feeling')}: ${item.feeling}`) : null,
-          looseQuote(item) && typeof item.evidence.quote === 'string' ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.notedQuote')}: ${item.evidence.quote}`) : null,
-          intentLine(item), origin(item), covered(item), sourceLines(item),
-          h('form', { onSubmit: event => { event.preventDefault(); const value = event.currentTarget.elements.eventAt.value; const eventAt = value ? Date.parse(value) : null; if (eventAt !== null && !Number.isFinite(eventAt)) return; void mutate('/memory/retention', { entityId: memory.entityId, id: item.id, eventAt }); } },
-            h('label', null, h('span', null, t('memoryEventTime')), h('input', { name: 'eventAt', type: 'datetime-local', disabled: busy, defaultValue: item.eventAt == null ? '' : new Date(item.eventAt - new Date(item.eventAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) })),
-            button('memorySaveEventTime', undefined, { type: 'submit', className: 'bff-secondary bff-sm', icon: 'clock' })),
-          h('div', { className: 'bff-actions' },
-            button(item.pinned ? 'memoryUnpin' : 'memoryPin', () => mutate('/memory/retention', { entityId: memory.entityId, id: item.id, pinned: !item.pinned }), { className: 'bff-ghost bff-sm', icon: 'pin' }),
-            item.source?.machine || looseQuote(item) ? readSources(item) : null,
-            isIntent(item) ? button('memoryPanel.intentDelete', () => setIntentConfirm({ id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null,
-            item.visibility !== 'public' && item.kind !== 'inner' && item.kind !== 'digest' && !isIntent(item) && item.personIsSelf !== true && button('memoryPublicAuthorize', () => mutate('/memory/public', { entityId: memory.entityId, id: item.id }), { className: 'bff-ghost bff-sm', icon: 'shield' }),
-            preview(item.id)))),
-        ...diaryDays.map(day => h('article', { className: 'bff-card bff-memory', key: 'diary:' + day },
-          h('h3', null, `${t('diaryPanel.day')} ${day}`),
-          ...memory.diaries.filter(diary => dated(diary) && diary.day === day).map(diary => h('div', { key: diary.id },
-            h('div', { className: 'bff-actions' }, badge(t(kindKey(diary)), diary.kind === 'open' ? 'ok' : '', icon('note')),
-              diary.kind === 'open' ? h(React.Fragment, null, h('span', { className: 'bff-small bff-muted' }, t('diaryPanel.for')), belongs(diary)) : null, diaryCard(diary)),
-            h('p', { style: { whiteSpace: 'pre-wrap' } }, diary.text),
-            h('div', { className: 'bff-actions' }, preview(diary.id)))))),
-        ...memory.diaries.filter(diary => !dated(diary)).map(diary => h('article', { className: 'bff-card bff-memory', key: diary.id },
-          h('div', { className: 'bff-actions' }, badge(t(diary.kind === 'private' ? 'memoryPrivateDiary' : diary.status === 'published' ? 'memoryPublishedDiary' : 'memoryPublicDraft'), diary.kind === 'private' ? '' : 'primary', icon('note')),
-            badge(t(diary.kind === 'private' ? 'diaryPanel.legacy' : 'diaryPanel.legacyPublic'))),
+        memory && h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.shown')}: ${memory.items.length}`),
+        memory && h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPanel.kindFilter') },
+          ...['all', ...kinds].map(kind => h('button', { key: kind, type: 'button', name: 'memoryKind', className: `${shownKind === kind ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': shownKind === kind, onClick: () => pickKind(kind) }, kindLabel(kind))))),
+      memory && (memory.items.length ? h('div', { className: 'bff-split' },
+        h('div', { className: 'bff-pick-list', role: 'list', 'aria-label': t('memoryPage.tab.memory') },
+          shownKind !== 'all' && !shownItems.length ? h('p', { className: 'bff-muted bff-pick-empty' }, t('memoryPanel.kindEmpty')) : null,
+          ...shownItems.map(entry => pickRow({ key: entry.id, name: 'memoryItem', onClick: () => { setMemoryPick(entry.id); reveal(); } }, entry === item,
+            badge(kindLabel(kindOf(entry)), 'primary'), belongs(entry), h('span', { className: 'bff-pick-text' }, snippet(itemText(entry))),
+            h('span', { className: 'bff-pick-date' }, dayOf(entry.eventAt ?? entry.recordedAt)))),
+          memory.more === true && h('div', { className: 'bff-pick-more' }, button('memoryPanel.loadMore', () => run(() => loadMoreMemory('items')), { className: 'bff-secondary bff-sm', icon: 'down' }))),
+        pane(item, 'memoryPage.pickItem', item && itemDetail(item)))
+        : h('div', { className: 'bff-empty' }, icon('memory'), h('p', null, t('memoryEmpty')))));
+    // Diaries: one row a Beijing day (private and open ones together), then the old-format diaries one by one.
+    const diaryRows = memory ? [...diaryDays.map(day => ({ key: `day:${day}`, day, diaries: memory.diaries.filter(diary => dated(diary) && diary.day === day) })),
+      ...memory.diaries.filter(diary => !dated(diary)).map(diary => ({ key: `id:${diary.id}`, legacy: diary }))] : [];
+    const diaryRow = diaryRows.find(row => row.key === diaryPick) || diaryRows[0] || null;
+    const legacyLabel = diary => t(diary.kind === 'private' ? 'memoryPrivateDiary' : diary.status === 'published' ? 'memoryPublishedDiary' : 'memoryPublicDraft');
+    const diaryDetail = row => row.legacy
+      ? h(React.Fragment, null,
+        h('div', { className: 'bff-actions' }, badge(legacyLabel(row.legacy), row.legacy.kind === 'private' ? '' : 'primary', icon('note')),
+          badge(t(row.legacy.kind === 'private' ? 'diaryPanel.legacy' : 'diaryPanel.legacyPublic'))),
+        h('p', { style: { whiteSpace: 'pre-wrap' } }, row.legacy.text),
+        h('div', { className: 'bff-actions' },
+          row.legacy.kind === 'public' && row.legacy.status === 'draft' && button('memoryPublishDraft', () => mutate('/diary/publish', { entityId: memory.entityId, id: row.legacy.id }), { className: 'bff-sm', icon: 'check' }),
+          preview(row.legacy.id)))
+      : h(React.Fragment, null, h('h3', null, `${t('diaryPanel.day')} ${row.day}`),
+        ...row.diaries.map(diary => h('div', { key: diary.id, className: 'bff-stack-sm' },
+          h('div', { className: 'bff-actions' }, badge(t(kindKey(diary)), diary.kind === 'open' ? 'ok' : '', icon('note')),
+            diary.kind === 'open' ? h(React.Fragment, null, h('span', { className: 'bff-small bff-muted' }, t('diaryPanel.for')), belongs(diary)) : null, diaryCard(diary)),
           h('p', { style: { whiteSpace: 'pre-wrap' } }, diary.text),
-          h('div', { className: 'bff-actions' },
-            diary.kind === 'public' && diary.status === 'draft' && button('memoryPublishDraft', () => mutate('/diary/publish', { entityId: memory.entityId, id: diary.id }), { className: 'bff-sm', icon: 'check' }),
-            preview(diary.id)))),
-        memory.more === true && h('div', { className: 'bff-actions' }, button('memoryPanel.loadMore', () => run(loadMoreMemory), { className: 'bff-secondary bff-sm', icon: 'down' })),
-        !memory.items.length && !memory.diaries.length && h('div', { className: 'bff-empty' }, icon('memory'), h('p', null, t('memoryEmpty')))),
+          h('div', { className: 'bff-actions' }, preview(diary.id)))));
+    const diaryView = h(React.Fragment, null,
+      h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryPage.diaryTitle')), readButton),
+        memory && memoryFilter ? alert('info', t('memoryPage.diaryFiltered')) : null),
+      memory && !memoryFilter && (diaryRows.length ? h('div', { className: 'bff-split' },
+        h('div', { className: 'bff-pick-list', role: 'list', 'aria-label': t('memoryPage.tab.diary') },
+          ...diaryRows.map(row => { const open = row.diaries ? row.diaries.filter(diary => diary.kind === 'open').length : 0, first = row.legacy ?? row.diaries.find(diary => diary.kind === 'private') ?? row.diaries[0];
+            return pickRow({ key: row.key, name: 'diaryItem', onClick: () => { setDiaryPick(row.key); reveal(); } }, row === diaryRow,
+              h('span', { className: 'bff-pick-date bff-pick-day' }, row.day ?? (row.legacy.day || dayOf(row.legacy.at))),
+              row.legacy ? badge(t('memoryPage.legacyShort'))
+                : h(React.Fragment, null, row.diaries.some(diary => diary.kind === 'private') ? badge(t('diaryPanel.private')) : null, open ? badge(`${t('diaryPanel.open')} ×${open}`, 'ok') : null),
+              h('span', { className: 'bff-pick-text' }, snippet(first?.text))); }),
+          memory.diariesMore === true && h('div', { className: 'bff-pick-more' }, button('memoryPage.loadMoreDiaries', () => run(() => loadMoreMemory('diaries')), { className: 'bff-secondary bff-sm', icon: 'down' }))),
+        pane(diaryRow, 'memoryPage.pickDiary', diaryRow && diaryDetail(diaryRow)))
+        : h('div', { className: 'bff-empty' }, icon('note'), h('p', null, t('memoryPage.noDiaries')))),
+      openDiaryCard);
+    return h(React.Fragment, null,
+      guide, tabs,
+      pageTab === 'memory' ? memoryView : pageTab === 'diary' ? diaryView : h(React.Fragment, null, consolidationCard, selfCard),
       selfConfirmDialog(),
       forgetPreview && !selfConfirm && dialog(t('memoryForgetPreview'), [
         h('p', { key: 'count', className: 'bff-mono' }, `${t('memoryAffected')}: ${forgetPreview.expandedIds.length} · ${t('memorySources')}: ${forgetPreview.sourceObservationIds.length}${Array.isArray(forgetPreview.digestIds) && forgetPreview.digestIds.length ? ` · ${t('memoryPanel.digestsRemoved')}: ${forgetPreview.digestIds.length}` : ''}`),

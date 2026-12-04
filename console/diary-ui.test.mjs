@@ -35,8 +35,21 @@ test('her diaries are shown one card a day with the persona card, an open one wi
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   assert.ok(!JSON.stringify(render()).includes('MOCK-私密'));
   await buttons('memoryReadExplicitly')[0].props.onClick();
-  const articles = nodes(render()).filter(n => n.type === 'article');
-  // One card a day, newest first, then the diaries of the old format one by one.
+  // The diaries are on their own tab: a compact list (one row a day, then the old format one by one) and one pane.
+  assert.ok(!JSON.stringify(render()).includes('MOCK-私密'));
+  nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.diary')).props.onClick();
+  const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'diaryItem');
+  const detail = index => { rows()[index].props.onClick(); return nodes(render()).find(n => n.type === 'article'); };
+  const rowText = row => JSON.stringify(row);
+  assert.deepEqual(rows().map(row => /2026-11-\d\d/.exec(rowText(row))?.[0] ?? null), ['2026-11-18', '2026-11-17', '2026-11-16', null, null]);
+  // A day's row: both kinds marked (the open ones counted), the first line of the private one; the old ones marked old.
+  assert.ok(rowText(rows()[0]).includes('diaryPanel.private') && rowText(rows()[0]).includes('diaryPanel.open ×2') && rowText(rows()[0]).includes('MOCK-私密第二天'));
+  assert.ok(rowText(rows()[3]).includes('memoryPage.legacyShort') && rowText(rows()[3]).includes('MOCK-旧版自动日记正文'));
+  // Until a row is picked the pane shows the newest day; the full text is only in the pane.
+  assert.equal(nodes(render()).find(n => n.type === 'article').props.id, 'bff-memory-detail');
+  assert.ok(JSON.stringify(nodes(render()).find(n => n.type === 'article')).includes('MOCK-明面给朋友'));
+  const articles = rows().map((row, index) => detail(index));
+  // One pane a day, newest first, then the diaries of the old format one by one.
   assert.deepEqual(articles.map(n => nodes(n).find(child => child.type === 'h3')?.children.join('') ?? null), ['diaryPanel.day 2026-11-18', 'diaryPanel.day 2026-11-17', 'diaryPanel.day 2026-11-16', null, null]);
   const [second, first, zero, old, draft] = articles.map(n => JSON.stringify(n));
   assert.ok(second.includes('MOCK-私密第二天') && first.includes('MOCK-私密第一天') && zero.includes('MOCK-私密第零天'));
@@ -53,7 +66,8 @@ test('her diaries are shown one card a day with the persona card, an open one wi
   assert.ok(old.includes('MOCK-旧版自动日记正文') && old.includes('"diaryPanel.legacy"') && old.includes('memoryPrivateDiary'));
   assert.ok(draft.includes('memoryPublicDraft') && draft.includes('memoryPublishDraft') && draft.includes('"diaryPanel.legacyPublic"'));
   // Forgetting: how many diaries go, how many of them hold other content, and the ones that may still speak of it.
-  await buttons('memoryForgetPreview')[3].props.onClick();
+  detail(1);
+  await buttons('memoryForgetPreview')[0].props.onClick();
   const dialog = JSON.stringify(nodes(render()).find(n => n.props.role === 'alertdialog'));
   assert.ok(dialog.includes('diaryPanel.forgetDiaries: 2 · diaryPanel.forgetMixed: 1'));
   assert.ok(dialog.includes('diaryPanel.forgetMentions') && dialog.includes('2026-11-16 diaryPanel.private: MOCK-私密第零天'));
@@ -80,6 +94,9 @@ test('the open diary list: read on request, a checkbox per person, a new passcod
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   const boxes = () => nodes(render()).filter(n => n.type === 'input' && n.props.name === 'openDiaryListed');
+  // The list is on the diary tab.
+  assert.ok(!JSON.stringify(render()).includes('openDiary.title'));
+  nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.diary')).props.onClick();
   // Nothing is read until asked for.
   assert.ok(JSON.stringify(render()).includes('openDiary.title') && boxes().length === 0 && calls.length === 0);
   await buttons('openDiary.read')[0].props.onClick();
