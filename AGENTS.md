@@ -70,8 +70,8 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
 
 ## Verification and records
 - Run the affected module first: node --run test:qq, test:speech, test:media,
-  test:memory, test:authority, test:conversation, test:console, test:model, test:git
-  or test:deploy. Full node --run test is for release,
+  test:memory, test:authority, test:conversation, test:console, test:model, test:git,
+  test:wechat, test:room or test:deploy. Full node --run test is for release,
   migration or cross-cutting changes.
 - Batch remote commands and return bounded summaries, not whole logs.
 - Report what really ran and what remains unverified; claim nothing without evidence.

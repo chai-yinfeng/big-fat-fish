@@ -228,6 +228,21 @@ ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/
 
 Agent 的规则见 AGENTS.md Permissions：只在主人说明“为某个问题导出好了”之后读，诊断完不在本机留副本。
 
+不导出桥的待处理暂存（`*-data/dispatch.pending.json`：还没回复的消息的原始事件，含正文，回合结束即删）。
+
+## 语气数字（tone-metrics）
+
+`ops/tone-metrics.mjs` 随发行包发布，只读 Authority 库（`immutable=1`，同 `ops/preflight.mjs`），只输出数字：
+每段对话（随机盐哈希出的 6 位标签、渠道、私聊/群）和总体的她每回合字数（中位数、P90）、每回合条数、以问号/句号结尾的占比、带括号旁白和口头禅的回合占比、对方每回合字数中位数；
+不输出任何正文、账号、会话 id 或名字，不写文件。主人在主机上跑（`--days` 只看最近几天；`--salt` 给定时
+两次运行的标签相同，可对比前后）：
+
+```sh
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/tone-metrics.mjs ~/.local/share/companion-world-v1/authority-data/authority.sqlite --days 7'
+```
+
+备选：从 Mac 上跑，同样外面包一层 `ssh -t home-agent "…"`。输出是 JSON，可以整段贴给 Agent。
+
 ## Staging 与部署预检（交付部署命令前必做）
 
 单元测试曾全部通过、上线却坏（旧 speech.json schema 被新代码拒绝；memory-worker.json
