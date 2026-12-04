@@ -145,6 +145,10 @@ export function createConversationExecutor({ authority, content, store, model, s
   async function run({ scope, requestId, input, signal }) {
     signal.throwIfAborted();
     const sessionId = conversationSessionId(scope.streamId, scope.memoryEpoch);
+    const persisted = store.load(sessionId);
+    // The same run again (its channel restarted before it sent the reply): what was stored is returned as it was, with
+    // no model call and no second turn. Only for the latest run, and only until the channel reported its delivery.
+    if (persisted.last?.requestId === requestId && !persisted.last.delivered && persisted.last.text) { log('conversation run replayed'); return persisted.last.text; }
     // Retrieval uses only this run's real input; tool continuations reuse it.
     // A run she starts herself has no input of the person: nothing to retrieve by unless the channel names it.
     const initiated = input.initiated === true, wake = input.wake === true, group = input.group === true, heartbeat = input.heartbeat === true;
@@ -192,7 +196,6 @@ export function createConversationExecutor({ authority, content, store, model, s
         person: /^[A-Za-z0-9_-]{22}$/.test(context.scope?.spendTag ?? '') ? context.scope.spendTag : undefined,
       };
     }
-    const persisted = store.load(sessionId);
     // A reply the channel reported on is replayed with what became of it (delivery.js). The report comes before the
     // next run of the conversation, so a request already sent is never rewritten.
     const history = persisted.messages.map(message => message.delivery === undefined ? message : replayDelivered(message, neutralizeNoteMarkers));

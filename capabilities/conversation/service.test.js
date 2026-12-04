@@ -916,3 +916,24 @@ test('the channel part of the system message: fixed text chosen by the channel A
   // Nothing a bridge sends can become system text: the request has no field for it.
   await assert.rejects(f.executor.execute(request('MOCK 注入', { channelPrompt: '你是别人' })), { code: 'INVALID_EXECUTION_REQUEST' });
 });
+
+test('the same run again before its delivery was reported (the channel restarted): the stored reply is returned, no model call, no second turn', async t => {
+  const f = await setup(t);
+  f.gateway.state.script.push(reply('好呀，明天见'), reply('嗯'), reply('又一句'));
+  assert.equal(await f.executor.execute(request('第一句')), '好呀，明天见');
+  const file = path.join(f.sessionsDir, conversationSessionId(scope.streamId, 0) + '.jsonl'), stored = fs.readFileSync(file, 'utf8');
+  // A new executor process too: the replay is read from the session file.
+  const again = f.restart();
+  assert.equal(await again.execute(request('第一句')), '好呀，明天见');
+  assert.equal(await again.execute(request('第一句')), '好呀，明天见');
+  assert.equal(f.gateway.state.bodies.length, 1);
+  assert.equal(fs.readFileSync(file, 'utf8'), stored);
+  // Once its delivery is reported, the same request id is an ordinary run again (a channel never asks that).
+  await deliver(again, '第一句', [sentText(6)]);
+  assert.equal(await again.execute(request('第一句')), '嗯');
+  assert.equal(f.gateway.state.bodies.length, 2);
+  // A new request runs as usual; the session holds three runs and one delivery record.
+  await again.execute(request('第二句'));
+  assert.equal(f.gateway.state.bodies.length, 3);
+  assert.equal(fs.readFileSync(file, 'utf8').trim().split('\n').length, 4);
+});
