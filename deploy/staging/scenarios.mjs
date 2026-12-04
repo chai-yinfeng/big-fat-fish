@@ -1272,9 +1272,9 @@ export const STEPS = {
   },
   /** One reply sent as several messages: the not-yet-matched messages delivered to `to`, in the order they
    * were sent, must be `minParts`..`maxParts` messages of at most `maxChars` characters each that together
-   * are `text`, apart from white space. */
+   * are `text`, apart from white space and full stops (。: a message drops the one it ends with, capabilities/qq/split.js). */
   async expectSplitReply(run, ctx, { to, text, minParts = 2, maxParts = 4, maxChars = 60, timeoutMs = 60000 }) {
-    const squeeze = value => value.replace(/\s+/g, ''), whole = squeeze(text);
+    const squeeze = value => value.replace(/\s+|。/g, ''), whole = squeeze(text);
     const pending = async () => (await run.sent()).filter(item => item.user_id === run.qq(to) && !ctx.matched.has(item.message_id));
     let parts = [];
     await run.poll(async () => { parts = await pending(); return parts.length > maxParts || squeeze(parts.map(item => item.text).join('')).length >= whole.length; }, timeoutMs, `${to} did not receive the whole reply`).catch(error => fail(`${error.message}: got ${parts.length} message(s) ${JSON.stringify(parts.map(item => item.text.slice(0, 20)))}`));

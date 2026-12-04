@@ -179,13 +179,15 @@ test('expectSplitReply: 2 to 4 short messages, in order, that add up to the repl
   };
   assert.deepEqual([...(await check(['第一句话。', '第二句话！', '第三句话？'])).matched], [1, 2, 3]);
   await check(['第一句话。第二句话！', '第三句话？']);
+  // A message without the full stop it ended with (split.js) is still the reply.
+  await check(['第一句话', '第二句话！', '第三句话？']);
   // Messages matched by an earlier step are not part of this reply.
   await check(['更早的一条', '第一句话。', '第二句话！第三句话？'], {}, { matched: new Set([1]) });
   await assert.rejects(check([text]), /received the reply as 1 message\(s\), expected 2\.\.4/);
   await assert.rejects(check(['第一', '句话。', '第二句话！', '第三', '句话？']), /received the reply as 5 message\(s\), expected 2\.\.4/);
   await assert.rejects(check(['第一句话。', '第二句话！第三句话？'], { maxChars: 8 }), /a message to MOCK-A has 10 characters, more than 8/);
   await assert.rejects(check(['第二句话！', '第一句话。', '第三句话？']), /do not add up to the reply, in order/);
-  await assert.rejects(check(['第一句话。', '第二句话！', '第三句话。']), /do not add up to the reply, in order/);
+  await assert.rejects(check(['第一句话。', '第二句话！', '第三句话！']), /do not add up to the reply, in order/);
   await assert.rejects(check(['第一句话。', '第二句话！']), /MOCK-A did not receive the whole reply: got 2 message\(s\)/);
 });
 
