@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validDecisions, decisionPayload, validSpendPeople } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -223,6 +223,8 @@ export function WorldConsole({ t, standalone = false }) {
   const [memoryTab, setMemoryTab] = useState('memory');
   const [memoryPick, setMemoryPick] = useState(null);
   const [diaryPick, setDiaryPick] = useState(null);
+  // "待你决定" on the overview (GET /owner/decisions; appended, same reason): null until read or when it cannot be read.
+  const [decisions, setDecisions] = useState(null);
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -253,7 +255,7 @@ export function WorldConsole({ t, standalone = false }) {
     stickerLoaded.current = new Set(); setStickers(null); setStickerImages({}); setStickerEdit(null); setStickerNew(STICKER_NEW); setStickerThreshold(''); setStickerShown(STICKER_PAGE);
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
     setSelfView(null); setSelfConfirm(null); setCardInbox(null);
-    setMemoryTab('memory'); setMemoryPick(null); setDiaryPick(null);
+    setMemoryTab('memory'); setMemoryPick(null); setDiaryPick(null); setDecisions(null);
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -334,11 +336,21 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadQuota(credential = token) {
     const current = generation.current, usage = await request('/usage', undefined, credential);
     if (!validUsage(usage)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    // The spend bar and the consolidation batches have their own routes; without either the table still shows.
+    // The spend bar, the consolidation batches, spend by person and the day's decisions have their own routes; without
+    // any of them the table still shows.
     const spend = await request('/spend', undefined, credential).catch(() => null), batches = await request('/memory/consolidation', undefined, credential).catch(() => null);
+    const byPerson = await request('/spend/people', undefined, credential).catch(() => null), decided = await request('/owner/decisions', undefined, credential).catch(() => null);
     if (!mounted.current || generation.current !== current) return;
-    setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null });
+    setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null,
+      people: validSpendPeople(byPerson) ? byPerson : null, decisions: validDecisions(decided) ? decided : null });
     setQuotaHistory(null);
+  }
+  // What a spend limit stopped, for the owner to decide on. Read when the overview opens; an Authority that cannot
+  // answer (or an older one without the route) leaves the overview as it is.
+  async function loadDecisions(credential = token) {
+    const current = generation.current, value = await request('/owner/decisions', undefined, credential).catch(caught => { if (caught.code === 'authorization_required') throw caught; return null; });
+    if (!mounted.current || generation.current !== current) return;
+    setDecisions(validDecisions(value) ? value : null);
   }
   // Who holds a key; a gateway that cannot answer leaves the card saying so, the rest of the page still shows.
   async function loadProviders(credential = token) {
@@ -401,6 +413,8 @@ export function WorldConsole({ t, standalone = false }) {
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'persona') void run(async () => loadInbox(await loadCards(token), token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'quota') void run(() => loadQuota(token)); }, [token, tab]);
+  // Outside `run`: the world's own read on opening must not wait for it, and its failure changes nothing else.
+  useEffect(() => { if (token && tab === 'overview') void loadDecisions(token).catch(() => {}); }, [token, tab]);
   useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); if (standalone) await loadRuntime(token); }); }, [tab]);
   // Shell effects: theme attribute, toast lifetime, scroll reset, global shortcuts.
   useEffect(() => {
@@ -424,6 +438,18 @@ export function WorldConsole({ t, standalone = false }) {
   const alert = (tone, content, props = {}) => h('div', { className: `bff-alert ${tone}`, ...props }, icon(tone === 'info' ? 'info' : 'alert'), h('p', null, content));
   const statusLine = (label, tone) => h('p', { role: 'status', className: 'bff-row' }, badge(label, tone, h('span', { className: 'bff-dot' })));
   const cardHead = (title, ...actions) => h('div', { className: 'bff-card-head' }, title, actions.some(Boolean) ? h('div', { className: 'bff-actions' }, ...actions) : null);
+  // A folded "how to read" card: under `base` in the locales a title, an intro, section headings (a section named null
+  // has none) and one sentence per entry; each term is shown as the page shows it (dictionary keys, `=text` a literal).
+  const guideCard = (base, sections) => h('details', { className: 'bff-card bff-guide' }, h('summary', null, icon('info'), t(`${base}.title`)), h('div', { className: 'bff-guide-body' },
+    text(`${base}.intro`),
+    ...sections.map(([section, entries]) => h('div', { key: section ?? 'all', className: 'bff-stack-sm' }, section ? h('h3', null, t(`${base}.section.${section}`)) : null,
+      h('dl', { className: 'bff-guide-list' }, ...entries.flatMap(([keys, id]) => [h('dt', { key: `t:${id}` }, keys.map(key => key.startsWith('=') ? key.slice(1) : t(key)).join(' / ')), h('dd', { key: `d:${id}` }, t(`${base}.entry.${id}`))]))))));
+  // Who a spend entry is about: the opaque label, with the channel and the partly masked account when the People page's
+  // data (already loaded) knows the person. The person ID itself is never shown.
+  const decisionWho = (personId, label) => {
+    const person = people?.people?.find(entry => entry.personId === personId), accounts = person && !person.owner ? person.actors.map(actor => `${actor.capabilityId === 'qq' ? 'QQ' : actor.capabilityId} ${maskAccount(actor.externalActorId)}`) : [];
+    return accounts.length ? `${label}（${accounts.join('、')}）` : label;
+  };
   const effectiveTheme = theme === 'system' ? (systemDark() ? 'dark' : 'light') : theme;
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   function go(key) {
@@ -433,7 +459,7 @@ export function WorldConsole({ t, standalone = false }) {
     if (key !== 'persona') setCardConfirm(null);
     setTab(key); setDrawer(false);
   }
-  const refreshAll = () => run(async () => { await load(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadInbox(await loadCards()); });
+  const refreshAll = () => run(async () => { await load(); if (tab === 'overview') await loadDecisions(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadInbox(await loadCards()); });
   function field(key, multiline = false) {
     return h('label', { key }, h('span', null, t(key)), h(multiline ? 'textarea' : 'input', {
       name: key, value: draft[key], disabled: busy, rows: multiline ? 3 : undefined, onChange: event => setDraft({ ...draft, [key]: event.target.value }),
@@ -449,8 +475,37 @@ export function WorldConsole({ t, standalone = false }) {
   // What the channel's declaration says it can carry (capabilities/channels), when the API sends it.
   const channelFeatures = channel => channel.expression ? [...['voice', 'images', 'faces', 'split'].filter(key => channel.expression[key]).map(key => t(`channelFeatures.${key}`)), channel.friends ? t('channelFeatures.friends') : null, t(`channelFeatures.receipts.${channel.receipts === 'reliable' ? 'reliable' : 'unreliable'}`)].filter(Boolean).join(' · ') : '';
   const channelTone = channel => ['ready', 'available'].includes(channel.status) ? 'ok' : ['disconnected', 'error'].includes(channel.status) ? 'danger' : channel.status === 'waiting_login' ? 'warn' : '';
+  // "待你决定": one plain line per open entry with its buttons; nothing at all without one.
+  function decisionsCard() {
+    const open = decisions ? decisions.decisions.filter(entry => entry.status === 'open') : [];
+    if (!open.length) return null;
+    const fill = (key, values) => Object.entries(values).reduce((line, [name, value]) => line.replaceAll(`{${name}}`, value), t(key));
+    const percent = decisions.spend?.personPercent;
+    const line = entry => entry.kind === 'person_share'
+      ? fill(entry.usage ? 'decisions.personShare' : 'decisions.personShareNoUsage', { who: decisionWho(entry.personId, entry.label ?? '—'), yuan: entry.usage?.yuan.toFixed(2), percent: Number.isFinite(percent) ? percent : entry.usage?.percentOfCap })
+      : fill(entry.usage ? 'decisions.budget' : 'decisions.budgetNoUsage', { spent: entry.usage?.totalYuan.toFixed(2), cap: entry.usage?.capYuan });
+    return h('section', { className: 'bff-card' }, cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('alert')), h('h2', null, t('decisions.title')))),
+      ...open.map(entry => h('div', { key: entry.id, className: 'bff-list-row bff-decision' },
+        h('div', { className: 'bff-grow' }, h('p', null, line(entry)), entry.noticed === false ? badge(t('decisions.notNoticed'), 'warn') : null),
+        h('div', { className: 'bff-actions' }, ...(entry.kind === 'person_share'
+          ? [button('decisions.grant', () => decide(entry.id, 'grant'), { className: 'bff-primary bff-sm', key: 'grant' }), button('decisions.keep', () => decide(entry.id, 'keep'), { className: 'bff-ghost bff-sm', key: 'keep' })]
+          : [button('decisions.ack', () => decide(entry.id, 'keep'), { className: 'bff-ghost bff-sm', key: 'keep' })])))));
+  }
+  // A decision, then the list again. The gateway down (503), an entry no longer open (409) or a choice it does not take
+  // (400) is said in one plain sentence; nothing changed.
+  const decide = (id, decision) => run(async () => {
+    let said = t('saved');
+    try { await request('/owner/decisions/decide', decisionPayload(id, decision)); }
+    catch (caught) {
+      const key = { 503: 'decisions.unavailable', 409: 'decisions.stale', 400: 'decisions.refused' }[caught.status];
+      if (!key || caught.code === 'authorization_required') throw caught;
+      said = t(key);
+    }
+    await loadDecisions(); if (tab === 'quota') await loadQuota(); setNotice(said);
+  });
   function overview() {
     return h(React.Fragment, null,
+      decisionsCard(),
       h('section', { className: 'bff-card bff-world-card' },
         h('div', { className: 'bff-spread' },
           h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile bff-logo' }, h('img', { src: '/icon.svg', alt: '' })),
@@ -593,7 +648,33 @@ export function WorldConsole({ t, standalone = false }) {
             // The status is the quota's (count and spend tier); a capability that failed today says so beside it.
             h('td', { style: nowrap }, h('div', { className: 'bff-row' }, status(row), row.failed > 0 ? badge(`${t('quotaPanel.failedToday')} ${row.failed}`, 'danger') : null)),
             h('td', { style: nowrap }, h('button', { type: 'button', className: 'bff-ghost bff-sm', disabled: busy, 'aria-expanded': quotaOpen === row.id, onClick: () => open(row.id) }, icon(quotaOpen === row.id ? 'up' : 'down'), t(quotaOpen === row.id ? 'quotaPanel.less' : 'quotaPanel.more')))),
-          quotaOpen === row.id ? h('tr', { key: `${row.id}:detail` }, h('td', { colSpan: 8 }, detail(row))) : null].filter(Boolean)))))));
+          quotaOpen === row.id ? h('tr', { key: `${row.id}:detail` }, h('td', { colSpan: 8 }, detail(row))) : null].filter(Boolean)))))),
+      peopleSpendCard(quota.people, quota.decisions));
+  }
+  // Today's spend by person (GET /spend/people): one row each, then what matches nobody now and the rest; below it the
+  // day's settled decisions, folded. A gateway that cannot answer leaves one sentence.
+  function peopleSpendCard(view, decided) {
+    const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`, nowrap = { whiteSpace: 'nowrap' };
+    const settled = decided ? decided.decisions.filter(entry => entry.status !== 'open') : [];
+    const outcome = entry => t(entry.status === 'granted' ? 'decisions.granted' : entry.status === 'expired' ? 'decisions.expired' : entry.kind === 'person_share' ? 'decisions.kept' : 'decisions.acknowledged');
+    const row = (key, who, yuan, extra = ['', '', '']) => h('tr', { key }, h('td', null, who), h('td', { className: 'bff-mono', style: nowrap }, yuanText(yuan)), ...extra.map((value, index) => h('td', { key: index, className: index === 1 ? '' : 'bff-mono' }, value)));
+    return h(React.Fragment, null, guideCard('quotaGuide', [[null, [[['spendPeople.share'], 'share'], [['decisions.grant'], 'grant'], [['spendPeople.restShort'], 'rest']]]]),
+      h('section', { className: 'bff-card' }, h('h2', null, t('spendPeople.title')),
+      !view ? text('spendPeople.unavailable') : h(React.Fragment, null,
+        h('p', { className: 'bff-small bff-muted' }, `${t('spendPeople.share')}: ${view.personPercent}% · ¥${(view.capYuan * view.personPercent / 100).toFixed(2)} · ${t('spendPeople.total')} ${yuanText(view.totalYuan)} / ¥${view.capYuan}`),
+        h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          h('thead', null, h('tr', null, ...['who', 'yuan', 'percent', 'share', 'grants'].map(key => h('th', { key, scope: 'col' }, t(`spendPeople.columns.${key}`))))),
+          h('tbody', null,
+            ...view.people.map(person => row(person.personId, decisionWho(person.personId, person.label), person.yuan, [`${person.percentOfCap}%`, person.over ? badge(t('spendPeople.over'), 'warn') : '—', person.grants ? String(person.grants) : '—'])),
+            view.unmatchedYuan > 0 ? row('unmatched', t('spendPeople.unmatched'), view.unmatchedYuan) : null,
+            row('rest', t('spendPeople.rest'), view.rest))))),
+      settled.length ? h('details', { className: 'bff-fold' }, h('summary', null, `${t('decisions.settled')} (${settled.length})`),
+        h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          h('thead', null, h('tr', null, ...['time', 'who', 'result'].map(key => h('th', { key, scope: 'col' }, t(`decisions.columns.${key}`))))),
+          h('tbody', null, ...settled.map(entry => h('tr', { key: entry.id },
+            h('td', { style: nowrap }, time(entry.decidedAt ?? entry.createdAt)),
+            h('td', null, entry.kind === 'person_share' ? decisionWho(entry.personId, entry.label ?? '—') : t('decisions.wholeDay')),
+            h('td', null, outcome(entry)))))))) : null));
   }
   // "The same person": an account that was admitted as someone new (a second channel of somebody already known) is
   // moved, with its private conversation, to that person. Options carry indexes and opaque labels, never an account.
@@ -1419,11 +1500,7 @@ export function WorldConsole({ t, standalone = false }) {
       : item.archived === true ? badge(t('memoryPage.status.archived')) : null;
     const pickRow = (props, picked, ...children) => h('button', { type: 'button', className: 'bff-pick', 'aria-current': picked ? 'true' : undefined, ...props }, ...children);
     const pane = (picked, empty, body) => h('article', { className: 'bff-card bff-memory bff-pane', id: 'bff-memory-detail', key: 'detail', 'aria-live': 'polite' }, picked ? body : h('p', { className: 'bff-muted' }, t(empty)));
-    const guideTerm = keys => keys.map(key => key.startsWith('=') ? key.slice(1) : t(key)).join(' / ');
-    const guide = h('details', { className: 'bff-card bff-guide' }, h('summary', null, icon('info'), t('memoryGuide.title')), h('div', { className: 'bff-guide-body' },
-      text('memoryGuide.intro'),
-      ...MEMORY_GUIDE.map(([section, entries]) => h('div', { key: section, className: 'bff-stack-sm' }, h('h3', null, t(`memoryGuide.section.${section}`)),
-        h('dl', { className: 'bff-guide-list' }, ...entries.flatMap(([keys, id]) => [h('dt', { key: `t:${id}` }, guideTerm(keys)), h('dd', { key: `d:${id}` }, t(`memoryGuide.entry.${id}`))]))))));
+    const guide = guideCard('memoryGuide', MEMORY_GUIDE);
     const pageTab = MEMORY_TABS.includes(memoryTab) ? memoryTab : 'memory';
     const tabs = h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPage.tabs') },
       ...MEMORY_TABS.map(id => h('button', { key: id, type: 'button', name: 'memoryTab', className: `${pageTab === id ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': pageTab === id, onClick: () => setMemoryTab(id) }, t(`memoryPage.tab.${id}`))));
@@ -1699,7 +1776,7 @@ export function WorldConsole({ t, standalone = false }) {
       if (item && !busy) { event.preventDefault(); go(item.id); }
     }
   };
-  const noticeWarn = notice === t('modelTestFailed') || typeof notice === 'string' && notice.startsWith(t('memoryCleanupPending'));
+  const noticeWarn = notice === t('modelTestFailed') || [t('decisions.unavailable'), t('decisions.stale'), t('decisions.refused')].includes(notice) || typeof notice === 'string' && notice.startsWith(t('memoryCleanupPending'));
   const toasts = h('div', { className: 'bff-toasts', 'aria-live': 'polite' }, notice ? h('div', { className: 'bff-toast', role: 'status', key: notice },
     h('span', { style: noticeWarn ? { color: 'var(--bff-warn)', display: 'flex' } : { display: 'flex' } }, icon(noticeWarn ? 'alert' : 'check')), h('p', null, notice),
     h('button', { type: 'button', className: 'bff-icon-btn', 'aria-label': t('shell.dismiss'), onClick: () => setNotice('') }, icon('x'))) : null);

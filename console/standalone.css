@@ -213,6 +213,9 @@ body{margin:0;min-width:320px;background:var(--bff-page);color:var(--bff-text);f
 .bff-guide-list dt{font-weight:500}
 .bff-guide-list dd{color:var(--bff-muted)}
 .bff-fold>.bff-scroll{margin-top:8px}
+/* overview: what a spend limit stopped, one line and its buttons each */
+.bff-decision{flex-wrap:wrap}
+.bff-decision .bff-grow{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:220px}
 .bff-audio{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--bff-border);border-radius:var(--bff-radius-sm);background:var(--bff-sunken);animation:bff-rise 200ms var(--bff-ease)}
 .bff-world audio{display:block;width:100%;max-width:520px}
 
