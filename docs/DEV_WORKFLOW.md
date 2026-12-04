@@ -180,15 +180,23 @@ ls -ld /srv/companion-diag    # drwxr-s--- companion agent
 agent 读过的文件会从读的时候重新算 2 天，所以以工具自己的清理为准：每次运行先删 48 小时前的导出（只删它自己
 命名的 `<UTC 时间>-<标签>` 目录）。
 
-用法（主人在主机上，有 TTY 的终端里）：
+用法（主人已登录在主机上时，直接在主机上跑）：
 
 ```sh
 # 1. 先列出来再选：每段对话的渠道、人（与控制台“人与会话”页同一个标签，主人显示 owner）、会话标签 s-xxxxxx、
 #    最近活动（北京时间）、最近 24 小时 / 7 天的消息条数。不输出任何正文，不写文件。
-ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'"
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'
 # 2. 导出一段对话（默认最近 2 小时）；或 --person p-xxxxxx / --person owner 导出这个人的所有私聊
-ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since \"2026-12-04 14:00\" --until \"2026-12-04 16:00\"'"
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since "2026-12-04 14:00" --until "2026-12-04 16:00"'
 # 只要状态流转、不要正文：
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --person owner --no-text'
+```
+
+备选：从 Mac 上跑，同样三条外面包一层 `ssh -t home-agent "…"`（里面的双引号要转义）：
+
+```sh
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'"
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since \"2026-12-04 14:00\" --until \"2026-12-04 16:00\"'"
 ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --person owner --no-text'"
 ```
 
@@ -201,7 +209,7 @@ ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/
 | 文件 | 内容 |
 | --- | --- |
 | `manifest.json` | 发行版本与提交、导出时间、参数、涉及的会话（标签、渠道、人、记忆代次）、库的 schema 迁移账本与级别、每个文件的行数/字节/sha256、缺失来源的说明 |
-| `observations.jsonl` | Authority 里窗口内的原话记录：时间、角色、eventId、正文（`--no-text` 时为长度+哈希）、origin（`attachment`、`screen-ocr` 等，机器转写/识别的标记）；群里的发言人只给群内标签 `m-xxxxxx` |
+| `observations.jsonl` | Authority 里窗口内的原话记录：时间、角色、eventId、正文（`--no-text` 时为长度+哈希）、origin（`attachment`、`screen-ocr` 等，机器转写/识别的标记）；群里的发言人只给群内标签 `m-xxxxxx`；QQ 戳一戳的 eventId 里的账号号码换成 `acct-xxxxxxxx`（同一次导出里同号同标记，盐每次随机、不写进导出；`dispatch.json`、`memory.json` 里的 eventId 同样处理） |
 | `sessions.jsonl` | 该会话当前记忆代次的执行会话文件里窗口内的回合（发给模型的消息，含附注；图片数据只留长度和哈希） |
 | `dispatch.json` | 渠道桥分发记录里属于这些消息的条目（状态、回执 id、记忆代次；微信另含发送记录），以及与这段对话有关的小状态（当天额度提醒、个人份额提醒、群回合计数） |
 | `memory.json` | 窗口内这些消息上的提案（类型、状态、被拒原因码）和这个人的记忆条目元数据（集合、类型、状态、时间、来源 eventId），不含内容 |
