@@ -25,6 +25,10 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
   installing models, spending provider budget, or any data migration.
 - Test messages/voice to the user's own bound QQ: one approval from the user covers
   the rest of that session. Sending to anyone else or to a group needs its own approval.
+- Production diagnostic exports (docs/DEV_WORKFLOW.md "生产问题的按次导出"): read /srv/companion-diag only after the
+  user says an export for a named problem is ready, and only that export. Do not ask for more than the window and
+  conversation it covers. Never copy exported chat content into notes/, commit messages, CHANGELOG or any
+  Git-tracked file, never send it to an external service, and keep no copy on the Mac once the diagnosis is done.
 
 ## Release to production (details: docs/DEV_WORKFLOW.md "发布与回退")
 - Develop only on the Mac; the production host (SSH alias home-agent, x86_64;
