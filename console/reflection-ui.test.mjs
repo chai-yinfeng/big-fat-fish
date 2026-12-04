@@ -8,7 +8,7 @@ const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const persona = { name: 'MOCK', identity: 'MOCK 身份', traits: [], boundaries: [], principles: [], examples: [] };
 const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: persona }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 // Hook positions in view.js: the wake-up page, and the two states of this page (appended last).
-const DRAFT = 3, TAB = 4, NOTICE = 7, PREVIEW = 11, CARD_EDIT = 36, WAKE = 49, SELF = 56, CONFIRM = 57;
+const DRAFT = 3, TAB = 4, NOTICE = 7, PREVIEW = 11, CARD_EDIT = 36, WAKE = 49, SELF = 56, CONFIRM = 57, MEMORY_TAB = 59;
 const AT = 1794000000000;
 const item = (id, kind, text, extra = {}) => ({ id, kind, text, sourceType: 'diary', taint: false, refreshCount: 0, at: AT, refreshedAt: AT, expiresAt: AT + 864000000, state: kind === 'want' ? 'open' : 'active', ...extra });
 const reflection = (extra = {}) => ({ entityId: 'entity:test', reflection: { lastDay: '2026-11-27', lastAt: AT, skipped: 1, last: { day: '2026-11-27', added: 2, refreshed: 1, dropped: 0, doc: 'doc_taint', rejected: { 'sensitive:health': 1, limit: 2 } } },
@@ -66,6 +66,9 @@ test('her card on the memory page is read on request: the last reflection, each 
     return view;
   });
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), t = key => zh[key] || key;
+  // Her card and the consolidation status share the memory page's third tab.
+  assert.equal(h.section(h.render(), 'selfPanel.title'), undefined);
+  h.nodes(h.render()).find(node => node.type === 'button' && node.props.name === 'memoryTab' && node.children.includes('memoryPage.tab.self')).props.onClick();
   const titles = h.nodes(h.render()).filter(node => node.type === 'h2').map(node => h.textOf(node));
   assert.equal(titles.indexOf('selfPanel.title'), titles.indexOf('consolidation.title') + 1);
   assert.equal(h.calls.length, 0, 'nothing is read before the click');
@@ -113,7 +116,7 @@ test('her card on the memory page is read on request: the last reflection, each 
 
 test('"take into the persona editor" only fills a draft: the document is added to the identity field of that card\'s editor and nothing is sent', async () => {
   const states = ['operator-test', '', world, {}, 'memory'];
-  states[SELF] = reflection();
+  states[SELF] = reflection(); states[MEMORY_TAB] = 'self';
   const h = await harness(states, () => null);
   await h.press(h.section(h.render(), 'selfPanel.title'), 'selfPanel.raise');
   assert.deepEqual([states[TAB], states[CARD_EDIT], states[DRAFT].identity, states[NOTICE], h.calls.length], ['persona', 'card:default', 'MOCK 身份\nMOCK 我好像更愿意等', 'selfPanel.raised', 0]);
@@ -126,7 +129,10 @@ test('her own items in the memory list say whose they are and where they came fr
     { id: 'n1', revision: 2, type: 'notes', status: 'active', visibility: 'private', kind: 'outer', text: 'MOCK-自述', personLabel: 'p-aaaaaa', personIsOwner: false, source: { channel: 'qq', role: 'assistant', proposal: 'self.note' } }] };
   const h = await harness(states, () => memory);
   await h.press(h.render(), 'memoryReadExplicitly');
-  const [own, other] = h.nodes(h.render()).filter(node => node.type === 'article'), buttons = card => h.nodes(card).filter(node => node.type === 'button').map(node => node.children.filter(child => typeof child === 'string').join(''));
+  const rows = () => h.nodes(h.render()).filter(node => node.type === 'button' && node.props.name === 'memoryItem');
+  const pane = index => { rows()[index].props.onClick(); return h.nodes(h.render()).find(node => node.type === 'article'); };
+  assert.ok(JSON.stringify(rows()[0]).includes('selfPanel.hers') && !JSON.stringify(rows()[0]).includes('p-5e1f00'), 'her own in the list too');
+  const [own, other] = [pane(0), pane(1)], buttons = card => h.nodes(card).filter(node => node.type === 'button').map(node => node.children.filter(child => typeof child === 'string').join(''));
   assert.ok(JSON.stringify(own).includes('selfPanel.hers') && !JSON.stringify(own).includes('p-5e1f00'), 'shown as her own, not under a label');
   assert.ok(h.textOf(own).includes('memoryPanel.source: memoryPanel.machine.reflection'));
   assert.ok(!buttons(own).includes('memoryPublicAuthorize') && buttons(other).includes('memoryPublicAuthorize'));
@@ -195,6 +201,7 @@ test('strings of her page exist in both locales, for every kind, source, state a
 
 test('what she read on her own: listed on her card with the host and what was kept, never a link; the wake log counts her searches and reads', async () => {
   const states = ['operator-test', '', world, {}, 'memory'];
+  states[MEMORY_TAB] = 'self';
   states[SELF] = reflection({ activities: [{ id: 'a2', at: AT, kind: 'web', host: 'example.com', title: 'MOCK 海的颜色', excerpt: 'MOCK 海为什么是蓝的', status: 'done', cardId: 'card:default' }, { id: 'a1', at: AT - 3600000, kind: 'web', host: 'example.org', title: '', excerpt: '', status: 'started', cardId: 'card:default' }] });
   const h = await harness(states, () => null);
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), t = key => zh[key] || key;
@@ -222,6 +229,7 @@ test('a page she read can be deleted from her card after a confirmation, with wh
   const states = ['operator-test', '', world, {}, 'memory'];
   const activities = [{ id: 'act-1', at: AT, kind: 'web', host: 'example.com', title: 'MOCK 海的颜色', excerpt: 'MOCK 摘录', status: 'done', cardId: 'card:default' }, { id: 'act-2', at: AT - 5, kind: 'web', host: 'example.org', title: '', excerpt: '', status: 'started', cardId: 'card:default' }];
   let view = reflection({ activities });
+  states[MEMORY_TAB] = 'self';
   const h = await harness(states, (path, payload) => {
     if (path === '/self/initiative/delete') { view = reflection({ activities: view.activities.filter(row => row.id !== payload.id), cards: [{ ...view.cards[0], items: view.cards[0].items.filter(entry => entry.id !== 'v1') }] }); return { kind: payload.kind, id: payload.id, deleted: true, selfItemIds: ['v1'] }; }
     return view;

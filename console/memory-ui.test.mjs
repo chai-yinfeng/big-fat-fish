@@ -20,7 +20,12 @@ test('memory and private diaries load only on explicit read; forgetting requires
   const button = key => nodes(render()).find(n => n.type === 'button' && n.children.includes(key));
   assert.equal(calls.length, 0); assert.equal(JSON.stringify(render()).includes('synthetic private diary'), false);
   await button('memoryReadExplicitly').props.onClick();
+  // The memory tab shows the item; the diary is on the diary tab, one click away.
+  assert.equal(JSON.stringify(render()).includes('synthetic preference'), true);
+  assert.equal(JSON.stringify(render()).includes('synthetic private diary'), false);
+  nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.diary')).props.onClick();
   assert.equal(JSON.stringify(render()).includes('synthetic private diary'), true);
+  nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.memory')).props.onClick();
   await button('memoryForgetPreview').props.onClick();
   assert.equal(calls.some(c => c.url.endsWith('/memory/forget')), false);
   states[2] = { ...world, world: { ...world.world, paused: false } };
@@ -60,7 +65,9 @@ test('memory page is read-only about provenance: owner filter, older pages, opaq
   const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const button = key => nodes(render()).find(n => n.type === 'button' && n.children.includes(key));
-  const cards = () => nodes(render()).filter(n => n.type === 'article').map(n => JSON.stringify(n));
+  const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem');
+  // Each item's detail pane, one click on its row at a time (the list shows one compact row per item).
+  const cards = () => rows().map((row, index) => { rows()[index].props.onClick(); return JSON.stringify(nodes(render()).find(n => n.type === 'article')); });
   const settle = () => new Promise(setImmediate);
   assert.equal(nodes(render()).some(n => n.type === 'select'), false, 'no filter before the explicit read');
   await button('memoryReadExplicitly').props.onClick();
@@ -84,6 +91,8 @@ test('memory page is read-only about provenance: owner filter, older pages, opaq
   await settle();
   assert.equal(nodes(render()).find(n => n.type === 'select').props.value, 'p-aaaaaa');
   assert.ok(cards().every(card => card.includes('p-aaaaaa')) && cards().length === 2 && !JSON.stringify(render()).includes('MOCK-私密日记'));
+  nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.diary')).props.onClick();
+  assert.ok(JSON.stringify(render()).includes('memoryPage.diaryFiltered') && !JSON.stringify(render()).includes('MOCK-私密日记'));
   // Read-only: three GETs, the label and cursor are the only query, and no account number is ever rendered.
   assert.deepEqual(calls, ['GET /memory', 'GET /memory?beforeRevision=20', 'GET /memory?person=p-aaaaaa']);
   assert.ok(!JSON.stringify(render()).includes('9999') && !JSON.stringify(render()).includes('person:'));
@@ -126,7 +135,9 @@ test('machine digests are marked as machine text with what they cover; consolida
   const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
-  const cards = () => nodes(render()).filter(n => n.type === 'article').map(n => JSON.stringify(n));
+  const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem');
+  // Each item's detail pane, one click on its row at a time (the list shows one compact row per item).
+  const cards = () => rows().map((row, index) => { rows()[index].props.onClick(); return JSON.stringify(nodes(render()).find(n => n.type === 'article')); });
   // Nothing about consolidation is fetched until asked for.
   assert.equal(JSON.stringify(render()).includes('consolidation.callsToday'), false);
   await buttons('memoryReadExplicitly')[0].props.onClick();
@@ -141,19 +152,25 @@ test('machine digests are marked as machine text with what they cover; consolida
   for (const card of [digestCard, factCard, plainCard]) assert.ok(!card.includes('memoryPanel.looseQuoteBadge') && !card.includes('memoryPanel.notedQuote'));
   // Source lines of one item: read on click, whose words they are; a forgotten line shows no text.
   assert.ok(!JSON.stringify(render()).includes('MOCK-原话'));
+  rows()[0].props.onClick();
   await buttons('memoryPanel.showSources')[0].props.onClick();
   assert.ok(cards()[0].includes('memoryPanel.role.user · ') && cards()[0].includes(': MOCK-原话：我养了一只仓鼠') && cards()[0].includes(': memoryPanel.sourceForgotten'));
   assert.ok(!cards()[1].includes('MOCK-原话') && !cards()[3].includes('MOCK-原话'));
-  await buttons('memoryPanel.showSources')[2].props.onClick();
+  rows()[3].props.onClick();
+  await buttons('memoryPanel.showSources')[0].props.onClick();
   assert.ok(cards()[3].includes(': MOCK-原话：我下个月 5 号搬家') && calls.includes('GET /memory/sources?id=f-2'));
-  // Status card: counters, the spend pause, leftovers, one row per conversation by opaque label.
+  // Status card (on the consolidation tab): counters, the spend pause, leftovers, one row per conversation by opaque label.
+  const tab = id => nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes(`memoryPage.tab.${id}`)).props.onClick();
+  assert.equal(buttons('consolidation.read').length, 0);
+  tab('self');
   await buttons('consolidation.read')[0].props.onClick();
   const page = JSON.stringify(render());
   for (const shown of ['consolidation.paused.spend', 'consolidation.stale: 1', 'consolidation.today (2026-11-11): 3 / 24 · consolidation.perConversation: 2', 'consolidation.extracted: 4 · consolidation.refused: 3', 'consolidation.extractedIntents: 2 · consolidation.refused: 1']) assert.ok(page.includes(shown), shown);
-  const rows = nodes(render()).filter(n => n.type === 'tr').map(n => nodes(n).filter(cell => cell.type === 'td').map(cell => JSON.stringify(cell.children)));
-  assert.deepEqual(rows.filter(row => row.length).map(row => row.slice(1, 6).map(cell => JSON.parse(cell)[0])), [['12', '5', '2', '7', '1'], ['0', '0', '0', '0', '0']]);
-  assert.ok(rows.filter(row => row.length)[0][0].includes('p-aaaaaa') && rows.filter(row => row.length)[1][0].includes('peoplePanel.owner'));
+  const tableRows = nodes(render()).filter(n => n.type === 'tr').map(n => nodes(n).filter(cell => cell.type === 'td').map(cell => JSON.stringify(cell.children)));
+  assert.deepEqual(tableRows.filter(row => row.length).map(row => row.slice(1, 6).map(cell => JSON.parse(cell)[0])), [['12', '5', '2', '7', '1'], ['0', '0', '0', '0', '0']]);
+  assert.ok(tableRows.filter(row => row.length)[0][0].includes('p-aaaaaa') && tableRows.filter(row => row.length)[1][0].includes('peoplePanel.owner'));
   // The forget preview names the digests that go along.
+  tab('memory'); rows()[0].props.onClick();
   await buttons('memoryForgetPreview')[0].props.onClick();
   assert.ok(JSON.stringify(render()).includes('memoryPanel.digestsRemoved: 1'));
   // Read-only: GETs and the existing forget preview; nothing written to the browser, no account number rendered.
@@ -203,13 +220,14 @@ test('memory type filter: all by default, one type at a time, diaries untouched,
       render,
       kinds: () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryKind'),
       pressed: () => view.kinds().filter(n => n.props['aria-pressed']).map(n => n.children.join('')),
-      shown: () => nodes(render()).filter(n => n.type === 'article').map(n => /MOCK-[^"\\: ]+/.exec(JSON.stringify(n))[0]),
+      shown: () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem').map(n => /MOCK-[^"\\: ]+/.exec(JSON.stringify(n))[0]),
+      diaries: () => { nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.diary')).props.onClick(); const page = JSON.stringify(render()); nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.memory')).props.onClick(); return page.includes('MOCK-日记'); },
     };
     assert.equal(view.kinds().length, 0, 'no type buttons before the explicit read');
     await nodes(render()).find(n => n.type === 'button' && n.children.includes('memoryReadExplicitly')).props.onClick();
     return view;
   };
-  const KEY = 'companion-world:memory-kind:v1', ALL = ['MOCK-事实', 'MOCK-摘要', 'MOCK-经历', 'MOCK-笔记', 'MOCK-评价', 'MOCK-其它', 'MOCK-日记'];
+  const KEY = 'companion-world:memory-kind:v1', ALL = ['MOCK-事实', 'MOCK-摘要', 'MOCK-经历', 'MOCK-笔记', 'MOCK-评价', 'MOCK-其它'];
   // Fresh tab: nothing stored -> all; the five types always offered, others as found in the list.
   const writes = [];
   const storage = { getItem: key => key === 'companion-world:operator:v1' ? 'operator-test' : null, setItem: (...args) => writes.push(args), removeItem() {} };
@@ -220,21 +238,22 @@ test('memory type filter: all by default, one type at a time, diaries untouched,
   assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.all'], ALL]);
   // One type at a time; the diary stays; a digest is apart from a plain experience.
   pick('memoryPanel.kind.digest');
-  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.digest'], ['MOCK-摘要', 'MOCK-日记']]);
-  pick('memoryPanel.kind.experiences'); assert.deepEqual(view.shown(), ['MOCK-经历', 'MOCK-日记']);
-  pick('memoryPanel.kind.notes'); assert.deepEqual(view.shown(), ['MOCK-笔记', 'MOCK-日记']);
-  pick('mystery'); assert.deepEqual(view.shown(), ['MOCK-其它', 'MOCK-日记']);
+  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.digest'], ['MOCK-摘要']]);
+  assert.equal(view.diaries(), true, 'the type filter leaves the diary tab alone');
+  pick('memoryPanel.kind.experiences'); assert.deepEqual(view.shown(), ['MOCK-经历']);
+  pick('memoryPanel.kind.notes'); assert.deepEqual(view.shown(), ['MOCK-笔记']);
+  pick('mystery'); assert.deepEqual(view.shown(), ['MOCK-其它']);
   assert.equal(JSON.stringify(view.render()).includes('memoryPanel.kindEmpty'), false);
   pick('memoryPanel.kind.all'); assert.deepEqual(view.shown(), ALL);
   pick('memoryPanel.kind.facts');
   assert.deepEqual(writes, ['digest', 'experiences', 'notes', 'mystery', 'all', 'facts'].map(value => [KEY, value]));
   // A new mount in the same tab starts on the stored type.
   view = await mount(stored('notes'));
-  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.notes'], ['MOCK-笔记', 'MOCK-日记']]);
+  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.notes'], ['MOCK-笔记']]);
   // A stored type with nothing loaded of it says so; one this page does not offer falls back to all.
   memory.items = memory.items.filter(item => item.type !== 'facts');
   view = await mount(stored('facts'));
-  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.facts'], ['MOCK-日记']]);
+  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.facts'], []]);
   assert.ok(JSON.stringify(view.render()).includes('memoryPanel.kindEmpty'));
   view = await mount(stored('gone'));
   assert.deepEqual(view.pressed(), ['memoryPanel.kind.all']);
@@ -242,7 +261,7 @@ test('memory type filter: all by default, one type at a time, diaries untouched,
   view = await mount({ getItem: key => { if (key === KEY) throw new Error('blocked'); return 'operator-test'; }, setItem: () => { throw new Error('blocked'); }, removeItem() {} });
   assert.deepEqual(view.pressed(), ['memoryPanel.kind.all']);
   pick('memoryPanel.kind.digest');
-  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.digest'], ['MOCK-摘要', 'MOCK-日记']]);
+  assert.deepEqual([view.pressed(), view.shown()], [['memoryPanel.kind.digest'], ['MOCK-摘要']]);
 });
 
 test('memory type filter strings exist in both locales', async () => {
@@ -280,7 +299,9 @@ test('her intents: a type of their own, shown with whose they are (label, no acc
   const component = loaded.factory(() => React).WorldConsole;
   const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
-  const cards = () => nodes(render()).filter(n => n.type === 'article');
+  // Each listed item's detail pane, one click on its row at a time.
+  const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem');
+  const cards = () => rows().map((row, index) => { rows()[index].props.onClick(); return nodes(render()).find(n => n.type === 'article'); });
   await nodes(render()).find(n => n.type === 'button' && n.children.includes('memoryReadExplicitly')).props.onClick();
   nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryKind' && n.children.join('') === 'memoryPanel.kind.intent').props.onClick();
   const shown = cards().map(card => JSON.stringify(card));
