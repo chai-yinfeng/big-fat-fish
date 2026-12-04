@@ -153,8 +153,80 @@ NapCat WebUI 6099 / OneBot WS 3001（部署后核查第 3 步用 ss 看它们是
 | systemd 日志 | journald | `sudo journalctl --vacuum-size=…` / `--vacuum-time=…` |
 | NapCat 镜像与容器日志 | docker（companion-world-qq） | 人类手动处理；companion-deploy 不碰。NapCat 上游与镜像已下架（2026-11），镜像只剩备份：不要 prune、重拉或重建这个容器和镜像 |
 | 世界数据（聊天、记忆、媒体） | /home/companion/.local/share/companion-world-v1 | 从不自动删除；任何清理都须用户明确批准 |
+| 按次诊断导出 | /srv/companion-diag/<时间>-<标签> | 自动：导出工具每次运行先删 48 小时前的导出，systemd-tmpfiles 的 2 天规则兜底（见下节） |
 
-这里只是说明，目前没有自动清理任务。
+这里只是说明，除诊断导出目录外目前没有自动清理任务。
+
+## 生产问题的按次导出
+
+Agent 的 `agent` 账号读不到 companion 数据目录（有意的隔离）。定位生产问题需要当时的聊天内容或状态时，
+由主人在主机上跑一次 `ops/diag-export.mjs`，把**一个人、一段时间**导出到 agent 可读的 `/srv/companion-diag`；
+主人跑这条命令就是这一次的显式允许。工具随发行包发布，格式由正在运行的那个版本定义；它全程只读：数据库按
+`ops/preflight.mjs` 的方式以 `immutable=1` 无锁只读打开，数据目录里任何文件都不写。写权限、单元和部署流程都不变。
+
+什么时候用：日志（`journalctl _UID=$(id -u companion)`、部署日志）看不出原因，需要看某段对话里发生了什么
+（她为什么没回、回了什么、发出去没有、为什么没记住、当天额度状态）。只看状态流转时加 `--no-text`。
+
+一次性准备（主人，自己的账号；需要 sudo，联网不需要）：
+
+```sh
+echo 'd /srv/companion-diag 2750 companion agent 2d' | sudo tee /etc/tmpfiles.d/companion-diag.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/companion-diag.conf
+ls -ld /srv/companion-diag    # drwxr-s--- companion agent
+```
+
+含义：companion 可写，`agent` 组只读，setgid 让每次导出的目录和文件都归 `agent` 组；`2d` 让
+`systemd-tmpfiles-clean.timer`（每天一次）清掉超过 2 天的内容。tmpfiles 按 atime/mtime 中最新的那个算年龄，
+agent 读过的文件会从读的时候重新算 2 天，所以以工具自己的清理为准：每次运行先删 48 小时前的导出（只删它自己
+命名的 `<UTC 时间>-<标签>` 目录）。
+
+用法（主人已登录在主机上时，直接在主机上跑）：
+
+```sh
+# 1. 先列出来再选：每段对话的渠道、人（与控制台“人与会话”页同一个标签，主人显示 owner）、会话标签 s-xxxxxx、
+#    最近活动（北京时间）、最近 24 小时 / 7 天的消息条数。不输出任何正文，不写文件。
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'
+# 2. 导出一段对话（默认最近 2 小时）；或 --person p-xxxxxx / --person owner 导出这个人的所有私聊
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since "2026-12-04 14:00" --until "2026-12-04 16:00"'
+# 只要状态流转、不要正文：
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --person owner --no-text'
+```
+
+备选：从 Mac 上跑，同样三条外面包一层 `ssh -t home-agent "…"`（里面的双引号要转义）：
+
+```sh
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'"
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since \"2026-12-04 14:00\" --until \"2026-12-04 16:00\"'"
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --person owner --no-text'"
+```
+
+时间写北京时间（`2026-12-04 14:00`、`14:00` 表示今天）或带时区的 ISO（`2026-12-04T06:00:00Z`）；窗口最长 72 小时，
+更宽要加 `--wide`。群聊只能用 `--stream` 指名一个已启用的群导出，`--person` 从不带群。结束时只打印导出了什么、
+多少行、目录在哪、多久被清掉，不打印正文；然后告诉 Agent “为某某问题导出好了”和目录名。
+
+导出目录里有什么：
+
+| 文件 | 内容 |
+| --- | --- |
+| `manifest.json` | 发行版本与提交、导出时间、参数、涉及的会话（标签、渠道、人、记忆代次）、库的 schema 迁移账本与级别、每个文件的行数/字节/sha256、缺失来源的说明 |
+| `observations.jsonl` | Authority 里窗口内的原话记录：时间、角色、eventId、正文（`--no-text` 时为长度+哈希）、origin（`attachment`、`screen-ocr` 等，机器转写/识别的标记）；群里的发言人只给群内标签 `m-xxxxxx`；QQ 戳一戳的 eventId 里的账号号码换成 `acct-xxxxxxxx`（同一次导出里同号同标记，盐每次随机、不写进导出；`dispatch.json`、`memory.json` 里的 eventId 同样处理） |
+| `sessions.jsonl` | 该会话当前记忆代次的执行会话文件里窗口内的回合（发给模型的消息，含附注；图片数据只留长度和哈希） |
+| `dispatch.json` | 渠道桥分发记录里属于这些消息的条目（状态、回执 id、记忆代次；微信另含发送记录），以及与这段对话有关的小状态（当天额度提醒、个人份额提醒、群回合计数） |
+| `memory.json` | 窗口内这些消息上的提案（类型、状态、被拒原因码）和这个人的记忆条目元数据（集合、类型、状态、时间、来源 eventId），不含内容 |
+| `gateway.json` | 网关当天的花费状态（每人的花费标签只给个数）、用量账本、视觉/联网计数，不含内容 |
+
+不导出：密钥、令牌、token 哈希、`spend.tagKey`、凭据和配置文件本身、参考录音、图片原始数据、别的人的任何内容、
+未启用或未指名的群。导出前对状态类内容（分发、记忆元数据、网关、manifest）做一次密钥形态筛查（`sk-…`、PEM、
+`Bearer …`、64 位十六进制、43 字符 base64url、名字像 token/secret/key 的字段），命中就整体中止
+（`DIAG ERROR DIAG_SECRET_SHAPE <文件:字段路径>`，不打印值），什么都不写。输出目录不存在或不可写时报
+`DIAG_OUT_UNAVAILABLE` 并打印上面的准备命令，工具不会尝试提权。
+
+能定位到的：`--list` 由同一版本的代码从库里现算，标签与控制台一致，主人按“谁、最近什么时候说过话、最近多少条”
+就能对上。定位不到的：她自己的会话（醒来，`person:self`）不在列表里；忘记过的原话不导出；记忆代次变过（被忘记过）
+时只导出当前代次的会话文件；桥里不带消息的记录（她主动发起的回合、群心跳）对不上某条消息就不导出；网关只有“当天”的
+账本，窗口跨天时前一天的明细只在控制台额度页的历史里。
+
+Agent 的规则见 AGENTS.md Permissions：只在主人说明“为某个问题导出好了”之后读，诊断完不在本机留副本。
 
 ## Staging 与部署预检（交付部署命令前必做）
 
