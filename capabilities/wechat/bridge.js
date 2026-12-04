@@ -11,6 +11,7 @@ import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
+import { TurnQueue } from '../channels/turns.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -87,8 +88,9 @@ export class WeChatBridge {
     for (const item of Object.values(this.state.records)) { if (['queued', 'processing'].includes(item.status)) item.status = 'interrupted'; else if (item.status === 'sending') item.status = 'unknown'; }
     for (const send of Object.values(this.state.sends)) if (send.status === 'sending') send.status = 'unknown';
     this.connected = false; this.driverState = null; this.admitted = new Set();
-    this.streams = new Map(); this.active = 0; this.waiting = [];
-    this.bursts = new Map(); this.arrivals = 0;
+    // The serial queue per conversation, the slots and the bursts (capabilities/channels/turns.js, as on QQ).
+    this.turns = new TurnQueue(this, { concurrency: CONCURRENCY, streamQueueLimit: STREAM_QUEUE_LIMIT, limits: { media: Infinity, chars: BURST_MAX_CHARS }, measure: entry => ({ chars: entry.message.chars }) });
+    this.arrivals = 0;
     // Channel facts (recall, gap, sent from the phone) by conversation, until its next turn. Memory only. Facts of the
     // whole channel (a gap with account '*') go to the next turn of every conversation: `wide` holds the latest few, and
     // `wideTaken` per conversation the arrival up to which it has had them.
@@ -182,53 +184,17 @@ export class WeChatBridge {
     if (this.state.records[requestId]) return null;
     const item = this.state.records[requestId] = { status: 'queued' }; this.save();
     const world = (await this.authority.health()).world; item.worldRevision = world.revision;
-    if (world.paused || (this.streams.get(streamId)?.queued ?? 0) >= STREAM_QUEUE_LIMIT) { item.status = 'paused'; this.save(); return null; }
+    if (world.paused || this.turns.full(streamId)) { item.status = 'paused'; this.save(); return null; }
     const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
     if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
     item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
-    return { done: this.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt: this.clock() }) };
+    return { done: this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt: this.clock() }, { run: entries => this.process(entries) }) };
   }
-  /** As the QQ bridge's: the person's messages in quick succession make one turn (pacing.burst*). A group's burst
-   * (receiveGroup) gives its own size (`max`), its own turn (`run`) and what the turn passes before a slot (`gate`). */
-  gather(streamId, entry, { max = this.pacing.burstMaxMessages, run = entries => this.process(entries), gate } = {}) {
-    let burst = this.bursts.get(streamId);
-    const chars = entry.message.chars;
-    if (burst && (burst.entries.length >= max || burst.chars + chars > BURST_MAX_CHARS)) { this.bursts.delete(streamId); if (!burst.queued) this.flush(streamId, burst); burst = null; }
-    if (!burst) {
-      burst = { entries: [], chars: 0, firstAt: this.clock(), timer: null, queued: false, run, gate };
-      burst.done = new Promise((resolve, reject) => { burst.resolve = resolve; burst.reject = reject; });
-      this.bursts.set(streamId, burst);
-    }
-    burst.entries.push(entry); burst.chars += chars;
-    if (!burst.queued) {
-      if (burst.timer !== null) this.clearTimer(burst.timer);
-      const wait = Math.max(0, Math.min(this.pacing.burstQuietMs, burst.firstAt + this.pacing.burstMaxWaitMs - this.clock()));
-      burst.timer = this.setTimer(() => this.flush(streamId, burst), wait);
-    }
-    return burst.done;
-  }
-  flush(streamId, burst) {
-    if (burst.queued) return;
-    if (burst.timer !== null) { this.clearTimer(burst.timer); burst.timer = null; }
-    burst.queued = true;
-    this.enqueue(streamId, () => {
-      if (this.bursts.get(streamId) === burst) this.bursts.delete(streamId);
-      return burst.run(burst.entries.sort((a, b) => a.arrival - b.arrival));
-    }, burst.gate).then(burst.resolve, burst.reject);
-  }
-  /** `gate` (a group turn's): what the job passes before it takes a slot. */
-  enqueue(streamId, job, gate) {
-    let lane = this.streams.get(streamId);
-    if (!lane) { lane = { tail: Promise.resolve(), queued: 0 }; this.streams.set(streamId, lane); }
-    lane.queued++;
-    const task = lane.tail.then(() => gate ? gate(() => this.slot(job)) : this.slot(job));
-    lane.tail = task.catch(() => {}).finally(() => { lane.queued--; if (!lane.queued && this.streams.get(streamId) === lane) this.streams.delete(streamId); });
-    return task;
-  }
-  async slot(job) {
-    if (this.active >= CONCURRENCY) await new Promise(resolve => this.waiting.push(resolve)); else this.active++;
-    try { return await job(); } finally { const next = this.waiting.shift(); if (next) next(); else this.active--; }
-  }
+  // The shared queue's state (turns.js), as the bridge has always shown it.
+  get streams() { return this.turns.streams; }
+  get bursts() { return this.turns.bursts; }
+  get active() { return this.turns.active; }
+  get waiting() { return this.turns.waiting; }
   async current(cfg, observation, item) {
     const scope = await this.authority.context({ streamId: observation.streamId, query: '', budgetChars: 1 }), world = (await this.authority.health()).world;
     return scope.memoryEpoch === item.memoryEpoch && scope.entityId === item.entityId && !world.paused && world.revision === item.worldRevision && this.settings?.ownerAccount === cfg.ownerAccount;
@@ -447,7 +413,7 @@ export class WeChatBridge {
       if (error?.status === 403) void this.refreshGroups();
       return null;
     }
-    return { done: this.gather(streamId, { cfg, message, requestId, item, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job) }) };
+    return { done: this.turns.gather(streamId, { cfg, message, requestId, item, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job) }) };
   }
   /** Turns (or heartbeats) of one group counted for today (Beijing day), kept in the state file: a restart does not
    * reset them. */
@@ -486,7 +452,7 @@ export class WeChatBridge {
         if (heartbeatHeld({ pending: group.pending, lastHeartbeatAt: group.lastHeartbeatAt, busy: !group.account || this.bursts.has(streamId) || this.streams.has(streamId) }, { hour: this.groupLimits.count(key, HOUR_MS, now), day }, settings, now)) continue;
         // Counted as it starts: one she lets pass counts as much as one she speaks in.
         group.pending = 0; group.lastHeartbeatAt = now; this.groupLimits.add(key, now); this.state.heartbeats.counts[streamId] = day + 1; this.save();
-        const done = this.enqueue(streamId, () => this.heartbeat(cfg, group, world), job => this.groupGate(job));
+        const done = this.turns.enqueue(streamId, () => this.heartbeat(cfg, group, world), job => this.groupGate(job));
         done.catch(() => {}); started.push(done);
       }
     } catch {} finally { this.beating = false; }
@@ -592,7 +558,7 @@ export class WeChatBridge {
     this.initiating = true;
     try {
       await this.reportInitiations();
-      const { initiation } = await this.authority.initiationNext({ busy: this.active > 0 || this.waiting.length > 0 || this.streams.size > 0 || this.bursts.size > 0 });
+      const { initiation } = await this.authority.initiationNext({ busy: this.turns.busy() });
       if (initiation) { await this.initiate(cfg, initiation); await this.reportInitiations(); }
     } catch {} finally { this.initiating = false; }
   }
@@ -632,8 +598,8 @@ export class WeChatBridge {
       if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
       if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: noticed }));
-      await this.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
+      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: noticed }));
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
   /** A spend limit stopped a turn in `streamId`: Authority is told (`kind`); it alone decides who that is and whether
@@ -659,7 +625,7 @@ export class WeChatBridge {
     const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
     if (world.paused) return end('dropped:paused');
     if (scope.memoryEpoch !== memoryEpoch) return end('dropped:epoch');
-    await this.enqueue(streamId, async () => {
+    await this.turns.enqueue(streamId, async () => {
       item.status = 'processing'; this.save();
       try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true } }); end('done'); }
       catch (error) { end(error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed'); }

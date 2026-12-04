@@ -12,6 +12,7 @@ import { splitReply } from './split.js';
 import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from './pacing.js';
 import { replySegments } from './faces.js';
 import { channel } from '../channels/index.js';
+import { TurnQueue } from '../channels/turns.js';
 import { takeStickerMarker, stickerMarkers, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
 
 const identifier = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -110,10 +111,10 @@ export class QQBridge {
     this.connected = false; this.selfId = null; this.connectedAt = 0; this.connectionEpoch = 0; this.identityProbe = null;
     // Friends may chat privately; the list is refreshed periodically and on friend_add.
     this.friends = null; this.friendsAt = 0; this.friendProbe = null; this.admitted = new Set();
-    // One serial queue per conversation, at most CONCURRENCY conversations at once.
-    this.streams = new Map(); this.active = 0; this.waiting = [];
-    // Per conversation, the burst of the person's messages not yet taken by a turn (see gather), and the arrival order.
-    this.bursts = new Map(); this.arrivals = 0;
+    // One serial queue per conversation, at most CONCURRENCY conversations at once, and the burst of the person's
+    // messages not yet taken by a turn (capabilities/channels/turns.js); the arrival order.
+    this.turns = new TurnQueue(this, { concurrency: CONCURRENCY, streamQueueLimit: STREAM_QUEUE_LIMIT, limits: { media: BURST_MAX_MEDIA, chars: BURST_MAX_CHARS }, measure: entry => ({ media: entry.message.media.length, chars: entry.message.authoredText.length }) });
+    this.arrivals = 0;
     // Per conversation, in memory only (a restart forgets both): whether each of her latest replies carried a sticker
     // (for the frequency line), and the last picture received (what "收下这个" refers to).
     this.recentStickers = new Map(); this.lastPicture = new Map();
@@ -161,21 +162,11 @@ export class QQBridge {
   peopleStatus() {
     return { friends: this.friends ? this.friends.size : null, friendsRefreshedAt: this.friendsAt || null, admitted: this.admitted.size, active: this.active, waiting: this.waiting.length, conversationsQueued: this.streams.size };
   }
-  /** Run `job` after earlier jobs of the same conversation, holding one of CONCURRENCY slots. `gate` (a group turn's):
-   * what the job passes before it takes a slot. */
-  enqueue(streamId, job, gate) {
-    let lane = this.streams.get(streamId);
-    if (!lane) { lane = { tail: Promise.resolve(), queued: 0 }; this.streams.set(streamId, lane); }
-    lane.queued++;
-    const task = lane.tail.then(() => gate ? gate(() => this.slot(job)) : this.slot(job));
-    lane.tail = task.catch(() => {}).finally(() => { lane.queued--; if (!lane.queued && this.streams.get(streamId) === lane) this.streams.delete(streamId); });
-    return task;
-  }
-  async slot(job) {
-    if (this.active >= CONCURRENCY) await new Promise(resolve => this.waiting.push(resolve)); else this.active++;
-    // A released slot is handed directly to the next waiter, so `active` never overshoots.
-    try { return await job(); } finally { const next = this.waiting.shift(); if (next) next(); else this.active--; }
-  }
+  // The shared queue's state (turns.js), as the bridge has always shown it.
+  get streams() { return this.turns.streams; }
+  get bursts() { return this.turns.bursts; }
+  get active() { return this.turns.active; }
+  get waiting() { return this.turns.waiting; }
   refreshIdentity() {
     if (!this.connected || this.selfId) return Promise.resolve();
     if (this.identityProbe) return this.identityProbe;
@@ -224,37 +215,13 @@ export class QQBridge {
     if (poke) { this.lastPoke.delete(observation.streamId); this.lastPoke.set(observation.streamId, this.clock()); while (this.lastPoke.size > 200) this.lastPoke.delete(this.lastPoke.keys().next().value); }
     const item = this.state.records[requestId] = { status: 'queued' }; this.save();
     const world = (await this.authority.health()).world; item.worldRevision = world.revision;
-    if (world.paused || (this.streams.get(observation.streamId)?.queued ?? 0) >= STREAM_QUEUE_LIMIT) { item.status = 'paused'; this.save(); return; }
+    if (world.paused || this.turns.full(observation.streamId)) { item.status = 'paused'; this.save(); return; }
     if (!poke && !message.media.length && !message.replyTo && message.authoredText.trim() === DIARY_CODE_PHRASE) return this.diaryCode(observation, item, uid);
     const scope = await this.authority.context({ streamId: observation.streamId, query: observation.text.slice(0, 512), budgetChars: 1 });
     if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return; }
     item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
     if (message.replyTo) message.quote = await this.quoteOf(message.replyTo, uid);
-    return this.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt: this.clock() });
-  }
-  /** Adds a message to its conversation's burst; resolves when the turn that answers the burst has ended. The burst
-   * waits for the person to be quiet for burstQuietMs (each message restarts the wait), at most burstMaxWaitMs after its
-   * first message, then queues one turn in the conversation's queue. Until that turn starts (e.g. while an earlier turn
-   * of the conversation is still running) later messages still join it; once it has started they begin the next burst.
-   * A message that would make the burst too big (pacing.burstMaxMessages, BURST_MAX_MEDIA, BURST_MAX_CHARS) closes it
-   * and begins the next one. A group's burst (receiveGroup) gives its own size (`max`), its own turn (`run`) and what
-   * the turn passes before it takes a slot (`gate`). */
-  gather(streamId, entry, { max = this.pacing.burstMaxMessages, run = entries => this.process(entries), gate } = {}) {
-    let burst = this.bursts.get(streamId);
-    const media = entry.message.media.length, chars = entry.message.authoredText.length;
-    if (burst && (burst.entries.length >= max || burst.media + media > BURST_MAX_MEDIA || burst.chars + chars > BURST_MAX_CHARS)) { this.bursts.delete(streamId); if (!burst.queued) this.flush(streamId, burst); burst = null; }
-    if (!burst) {
-      burst = { entries: [], media: 0, chars: 0, firstAt: this.clock(), timer: null, queued: false, run, gate };
-      burst.done = new Promise((resolve, reject) => { burst.resolve = resolve; burst.reject = reject; });
-      this.bursts.set(streamId, burst);
-    }
-    burst.entries.push(entry); burst.media += media; burst.chars += chars;
-    if (!burst.queued) {
-      if (burst.timer !== null) this.clearTimer(burst.timer);
-      const wait = Math.max(0, Math.min(this.pacing.burstQuietMs, burst.firstAt + this.pacing.burstMaxWaitMs - this.clock()));
-      burst.timer = this.setTimer(() => this.flush(streamId, burst), wait);
-    }
-    return burst.done;
+    return this.turns.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt: this.clock() }, { run: entries => this.process(entries) });
   }
   /** The line put before a message that quotes another (only one level; see quotedText). Her own message is read from
    * what this bridge delivered, otherwise from the platform (get_msg); in this private conversation the quoted words
@@ -273,15 +240,6 @@ export class QQBridge {
     }
     this.log(`qq reply lookup: ${found}`);
     return line ?? quoteLine(null, '');
-  }
-  flush(streamId, burst) {
-    if (burst.queued) return;
-    if (burst.timer !== null) { this.clearTimer(burst.timer); burst.timer = null; }
-    burst.queued = true;
-    this.enqueue(streamId, () => {
-      if (this.bursts.get(streamId) === burst) this.bursts.delete(streamId);
-      return burst.run(burst.entries.sort((a, b) => a.arrival - b.arrival));
-    }, burst.gate).then(burst.resolve, burst.reject);
   }
   /** "日记口令": Authority says whether this conversation's person is on the open diary's list and, if so, makes a
    * new passcode; the bridge sends the answer to that same person. Nothing is observed and no model runs. The
@@ -524,7 +482,7 @@ export class QQBridge {
       if (error?.status === 403) void this.refreshGroups();
       return;
     }
-    return this.gather(streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job) });
+    return this.turns.gather(streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job) });
   }
   /** Turns of one group counted for today (Beijing day), kept in the state file: a restart does not reset them. */
   groupTurnsToday(streamId) {
@@ -675,7 +633,7 @@ export class QQBridge {
     try {
       await this.reportInitiations();
       // `busy`: turns are queued or running here. Authority holds her private wake-up back meanwhile; nothing else changes.
-      const { initiation } = await this.authority.initiationNext({ busy: this.active > 0 || this.waiting.length > 0 || this.streams.size > 0 || this.bursts.size > 0 });
+      const { initiation } = await this.authority.initiationNext({ busy: this.turns.busy() });
       if (initiation) { await this.initiate(cfg, initiation); await this.reportInitiations(); }
     } catch {} finally { this.initiating = false; }
   }
@@ -721,8 +679,8 @@ export class QQBridge {
       // Checked right before queueing, so a message that arrives later waits behind this run instead.
       if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: noticed }));
-      await this.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
+      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: noticed }));
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
   /** A fixed notice to the owner (NOTICES), as Authority asked for it: no model is asked, the text is this file's.
@@ -749,7 +707,7 @@ export class QQBridge {
     const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
     if (world.paused) return end('dropped:paused');
     if (scope.memoryEpoch !== memoryEpoch) return end('dropped:epoch');
-    await this.enqueue(streamId, async () => {
+    await this.turns.enqueue(streamId, async () => {
       item.status = 'processing'; this.save();
       try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true } }); end('done'); }
       catch (error) { end(error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed'); }
