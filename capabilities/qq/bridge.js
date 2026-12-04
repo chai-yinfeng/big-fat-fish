@@ -706,10 +706,13 @@ export class QQBridge {
       if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
       // The person spoke first: their message is ahead in this conversation's queue and gets an ordinary reply.
       // Checked right before queueing, so a message that arrives later waits behind this run instead.
-      if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
+      // Not a notice: a fixed text Authority has already counted as told. It goes behind them (a burst still gathering
+      // is answered first) and is sent once.
+      if (!notice && (this.streams.get(streamId)?.queued || this.bursts.has(streamId))) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
       // A notice is a fixed text and is never dropped for a turn of the owner on another channel: it waits for the
       // owner's turn lease like any turn (waiting holds no slot), at most one lease time, then is sent anyway.
+      if (notice) await this.bursts.get(streamId)?.done.catch(() => {});
       if (notice) return await this.turns.enqueue(streamId, () => this.notify({ item, end, streamId, userId: target[2], text: noticed }), undefined, { requestId });
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);

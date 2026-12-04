@@ -124,6 +124,31 @@ test('a notice to the owner busy on another channel is not dropped: it waits for
   assert.deepEqual([f.runs.length, f.sends.length, f.sleeps.length, acks.at(-1)], [0, 3, 0, { id: 'proactive-1', outcome: 'dropped:person_spoke' }]);
 });
 
+test('a notice while the owner\'s message is queued in this conversation is not dropped: it goes behind it and is sent once; a proactive run is dropped', async t => {
+  const f = fixture(t);
+  await f.bridge.connection(true);
+  const acks = [], offers = [];
+  f.authority.initiationAck = async value => { acks.push(value); return { status: 'recorded' }; };
+  f.authority.initiationNext = async () => ({ initiation: offers.shift() ?? null });
+  let answer; f.executor.hold = new Promise(resolve => { answer = resolve; });
+  const turn = f.bridge.receive(message(41, 'MOCK 主人在聊'));
+  for (let i = 0; i < 200 && !f.runs.length; i++) await new Promise(resolve => setTimeout(resolve, 1));
+  offers.push({ id: 'proactive-1', kind: 'proactive', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000 });
+  await f.bridge.pollInitiations();
+  assert.deepEqual(acks, [{ id: 'proactive-1', outcome: 'dropped:person_spoke' }]);
+  offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'person_share', fields: { label: 'MOCK 小明' } });
+  const polled = f.bridge.pollInitiations();
+  for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 1));
+  assert.equal(f.sends.length, 0);
+  answer(); await turn; await polled;
+  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['MOCK 回复', '今天 MOCK 小明 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。']);
+  assert.deepEqual([f.runs.length, acks.at(-1)], [1, { id: 'notice-1', outcome: 'sent' }]);
+  // The same notice again is not sent twice.
+  offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'person_share', fields: { label: 'MOCK 小明' } });
+  await f.bridge.pollInitiations();
+  assert.equal(f.sends.length, 2);
+});
+
 test('a message is kept (0600) until its turn ends, whatever the end; forgetting it removes it at once', async t => {
   const f = fixture(t);
   await f.bridge.connection(true);

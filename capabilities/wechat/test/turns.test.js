@@ -62,6 +62,26 @@ test('a turn waits while the same person has a turn on another channel; a run sh
   assert.equal(leases.begin('qq', person('qq:1:private:2'), 'MOCK-other').granted, true);
 });
 
+test('a notice while the owner\'s messages are still gathering is not dropped: it is sent once after her reply; a proactive run is dropped', async t => {
+  const f = await fixture(t);
+  f.say('Z00', 'MOCK 主人在聊'); await f.poll();
+  f.authority.initiations.push({ id: 'p1', kind: 'proactive', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.acks, [{ id: 'p1', outcome: 'dropped:person_spoke' }]);
+  f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'budget_exhausted', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
+  const polled = f.bridge.pollInitiations(); await f.settle();
+  assert.equal(f.driver.sent.length, 0);
+  await f.advance(PACING.burstMaxWaitMs); await polled; await f.settle();
+  assert.equal(f.requests.length, 1);
+  assert.deepEqual(f.driver.sent.map(sent => sent.text), ['好', '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。']);
+  assert.deepEqual(f.acks.at(-1), { id: 'n1', outcome: 'sent' });
+  // Once only.
+  const sent = f.driver.sent.length;
+  f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'budget_exhausted', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.equal(f.driver.sent.length, sent);
+});
+
 test('a notice to the owner busy on another channel is not dropped: it waits for the lease and is sent once that turn ends; a proactive run still asks once', async t => {
   const f = await fixture(t), leases = new TurnLeases(() => f.now), person = streamId => ({ audience: 'private', personId: 'person:owner', streamId });
   f.authority.turnBegin = async ({ streamId, requestId }) => leases.begin('wechat', person(streamId), requestId);
