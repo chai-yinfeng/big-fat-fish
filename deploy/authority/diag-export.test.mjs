@@ -11,7 +11,7 @@ import { conversationSessionId } from '../../capabilities/conversation/sessions.
 import { qqRequestId } from '../../capabilities/qq/worker-route.js';
 import { wechatRequestId as sourceWechatRequestId } from '../../capabilities/wechat/source.js';
 import { sendIdOf } from '../../capabilities/wechat/bridge.js';
-import { buildExport, parseArgs, parseTime, pruneOld, wechatRequestId, wechatSendId, withDatabase, conversations, listText, DEFAULT_WINDOW_MS } from './diag-export.mjs';
+import { buildExport, maskEventId, parseArgs, parseTime, pruneOld, wechatRequestId, wechatSendId, withDatabase, conversations, listText, DEFAULT_WINDOW_MS } from './diag-export.mjs';
 
 const script = fileURLToPath(new URL('./diag-export.mjs', import.meta.url));
 const project = fileURLToPath(new URL('../../', import.meta.url));
@@ -159,6 +159,28 @@ test('the CLI leaves the data root byte for byte as it was and writes 2750/0640 
   const missing = run('--stream', f.owner, '--base', f.base, '--out', path.join(f.temp, 'nope'));
   assert.equal(missing.status, 1); assert.match(missing.stderr, /DIAG_OUT_UNAVAILABLE/); assert.match(missing.stderr, /tmpfiles\.d\/companion-diag\.conf/);
   assert.ok(!fs.existsSync(path.join(f.temp, 'nope')));
+});
+
+test('an account number inside an event id (a QQ poke) never leaves in the export; message ids stay', t => {
+  const f = fixture(t);
+  const a = new Authority({ file: path.join(f.base, 'authority-data/authority.sqlite'), clock: () => NOW - HOUR });
+  const poke = `onebot:v11:poke:${OWNER}:${(NOW - HOUR) / 1000}`;
+  const id = a.observe('qq', { eventId: poke, streamId: stream(OWNER), actorId: actor(OWNER), role: 'user', text: '[戳一戳]', at: NOW - HOUR + 1 }).observationId;
+  a.submit('qq', { proposalId: 'p-poke', observationId: id, type: 'fact.report', payload: { key: 'MOCK-poke', value: 'MOCK-poke', quote: 'MOCK-poke' } });
+  a.processPending(); a.close();
+  const file = path.join(f.base, 'qq-data/dispatch.json'), state = JSON.parse(fs.readFileSync(file, 'utf8'));
+  state.records[qqRequestId({ streamId: stream(OWNER), eventId: poke })] = { status: 'sent', messageId: '777' };
+  fs.writeFileSync(file, JSON.stringify(state));
+  for (const noText of [false, true]) {
+    const built = buildExport(options(f, { stream: f.owner, noText }), NOW);
+    for (const name of ['observations.jsonl', 'dispatch.json', 'memory.json', 'manifest.json']) assert.ok(!built.files[name].includes(OWNER), name);
+    const marks = new Set([...everything(built).matchAll(/onebot:v11:poke:(acct-[a-f0-9]{8}):/g)].map(m => m[1]));
+    assert.equal(marks.size, 1, 'the same account, the same mark across files');
+    assert.ok(built.files['observations.jsonl'].includes('onebot:v11:message:2'), 'message ids unchanged');
+  }
+  // The mark depends on a per-export salt; WeChat codes are left alone.
+  assert.notEqual(maskEventId(poke, 'a'), maskEventId(poke, 'b'));
+  assert.equal(maskEventId('wechat:group:Z12:3', 'a'), 'wechat:group:Z12:3');
 });
 
 test('windows: default 2 hours, Beijing or ISO times, more than 72 hours only with --wide', () => {

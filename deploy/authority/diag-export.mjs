@@ -16,7 +16,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -47,6 +47,13 @@ const CHANNELS = {
   qq: { executor: 'conversation.json', bridge: 'qq-bridge.json', fallbackSessions: 'conversation-data/sessions', fallbackState: 'qq-data/dispatch.json', requestId: qqRequestId },
   wechat: { executor: 'conversation-wechat.json', bridge: 'wechat-bridge.json', fallbackSessions: 'conversation-wechat-data/sessions', fallbackState: 'wechat-data/dispatch.json', requestId: wechatRequestId },
 };
+
+/** Event ids that carry an account number (QQ pokes: onebot:v11:poke:<account>:<time>) get the account replaced by a
+ * short mark, the same for the same account within one export (keyed by `salt`, random per export and never written).
+ * Message ids (onebot:v11:message:<id>) and WeChat's codes are not accounts and stay as they are. */
+export function maskEventId(eventId, salt) {
+  return typeof eventId === 'string' ? eventId.replace(/^(onebot:v11:poke:)(\d+)(:)/, (_, head, account, tail) => `${head}acct-${createHash('sha256').update(salt).update('\0').update(account).digest('hex').slice(0, 8)}${tail}`) : eventId;
+}
 
 export const beijing = ms => Number.isFinite(ms) ? new Date(ms + BEIJING).toISOString().slice(0, 19).replace('T', ' ') : null;
 const beijingIso = ms => new Date(ms + BEIJING).toISOString().slice(0, 19) + '+08:00';
@@ -200,8 +207,8 @@ function sessionRuns(file, since, until) {
 }
 
 /** Builds every export file in memory (nothing is written here). -> { name, files: { file: text }, summary } */
-export function buildExport(opts, now = Date.now()) {
-  const { base, since, until, noText } = opts;
+export function buildExport(opts, now = Date.now(), salt = randomBytes(16)) {
+  const { base, since, until, noText } = opts, mask = eventId => maskEventId(eventId, salt);
   const db = {};
   withDatabase(base, handle => {
     db.all = conversations(handle, now);
@@ -222,7 +229,7 @@ export function buildExport(opts, now = Date.now()) {
         db.observations.push({ row, id: o.id, eventId: o.eventId, body });
         for (const p of handle.prepare('SELECT seq,proposal_id AS proposalId,body,policy,status,receipt FROM inbox WHERE observation_id=? AND forgotten=0 ORDER BY seq').all(o.id)) {
           const receipt = JSON.parse(p.receipt), proposal = JSON.parse(p.body);
-          db.proposals.push({ conversation: row.label, eventId: o.eventId, at: body.at, time: beijing(body.at), seq: p.seq, proposalId: p.proposalId, type: proposal.type ?? null, policy: p.policy, status: p.status, reason: receipt.reason ?? null, revision: receipt.revision ?? null });
+          db.proposals.push({ conversation: row.label, eventId: mask(o.eventId), at: body.at, time: beijing(body.at), seq: p.seq, proposalId: p.proposalId, type: proposal.type ?? null, policy: p.policy, status: p.status, reason: receipt.reason ?? null, revision: receipt.revision ?? null });
         }
       }
       if (row.group || seen.has(row.personId)) continue;
@@ -233,7 +240,7 @@ export function buildExport(opts, now = Date.now()) {
         const sources = handle.prepare('SELECT o.event_id AS eventId,o.capability_id AS c,o.stream_id AS s FROM memory_sources ms JOIN observations o ON o.id=ms.observation_id WHERE ms.memory_id=?').all(m.id);
         db.memory.push({ ...m, pinned: m.pinned === 1, time: beijing(m.at), person: row.person,
           // Source lines of this person's exported conversations by event id; any other source only counted.
-          sourceEventIds: sources.filter(s => pick.some(p => p.capabilityId === s.c && p.streamId === s.s)).map(s => s.eventId), otherSources: sources.filter(s => !pick.some(p => p.capabilityId === s.c && p.streamId === s.s)).length });
+          sourceEventIds: sources.filter(s => pick.some(p => p.capabilityId === s.c && p.streamId === s.s)).map(s => mask(s.eventId)), otherSources: sources.filter(s => !pick.some(p => p.capabilityId === s.c && p.streamId === s.s)).length });
       }
     }
     db.schema = { userVersion: handle.prepare('PRAGMA user_version').get().user_version,
@@ -242,7 +249,7 @@ export function buildExport(opts, now = Date.now()) {
   });
 
   const notes = [];
-  const observations = db.observations.map(({ row, eventId, body }) => ({ conversation: row.label, channel: row.capabilityId, at: body.at, time: beijing(body.at), role: body.role, eventId,
+  const observations = db.observations.map(({ row, eventId, body }) => ({ conversation: row.label, channel: row.capabilityId, at: body.at, time: beijing(body.at), role: body.role, eventId: mask(eventId),
     ...(row.group && body.role !== 'assistant' ? { member: opaqueMember(row.capabilityId, row.streamId, body.actorId) } : {}),
     ...(noText ? { text: digest(body.text) } : { text: body.text }), ...(body.origin ? { origin: body.origin } : {}), ...(body.confidence !== undefined ? { confidence: body.confidence } : {}) }));
 
@@ -263,7 +270,7 @@ export function buildExport(opts, now = Date.now()) {
     for (const o of db.observations.filter(o => o.row === row)) {
       const requestId = spec.requestId({ streamId: row.streamId, eventId: o.eventId }), record = state.records[requestId];
       if (!record) continue;
-      const entry = { eventId: o.eventId, at: o.body.at, time: beijing(o.body.at), requestId, record };
+      const entry = { eventId: mask(o.eventId), at: o.body.at, time: beijing(o.body.at), requestId, record };
       if (row.capabilityId === 'wechat' && state.sends) {
         const sends = [];
         for (let i = 0; i < 64 && Object.hasOwn(state.sends, wechatSendId(requestId, i)); i++) sends.push({ index: i, ...state.sends[wechatSendId(requestId, i)] });
