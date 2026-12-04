@@ -7,6 +7,7 @@
 // Her turn: the messages she sent (`qq:sent:*` / `wechat:sent:*`, role assistant) between two messages of the other
 // side; the other side's turn: their messages (role user) between two of hers, a burst taken together.
 import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { pathToFileURL } from 'node:url';
 
@@ -104,4 +105,4 @@ function main(argv) {
   finally { db.close(); }
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) process.exitCode = main(process.argv.slice(2));
