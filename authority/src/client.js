@@ -110,6 +110,13 @@ export class AuthorityClient {
     if (!text(value.streamId)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/initiations/carry', value);
   }
+  /** A conversation channel's credential: a spend limit (`kind`: `person_share` or `budget_exhausted`) stopped a turn
+   * in this conversation of the channel. Authority tells the owner once a day; the answer is only `{recorded}`. */
+  async limitsHit(value) {
+    closed(value, ['streamId', 'kind'], ['streamId', 'kind']);
+    if (!text(value.streamId) || !['person_share', 'budget_exhausted'].includes(value.kind)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/limits/hit', value);
+  }
   async initiationAck(value) {
     closed(value, ['id', 'outcome'], ['id', 'outcome']);
     if (!text(value.id) || !text(value.outcome, 64)) throw fail('INVALID_REQUEST');
