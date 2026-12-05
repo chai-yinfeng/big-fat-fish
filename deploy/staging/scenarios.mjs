@@ -979,14 +979,6 @@ export const STEPS = {
   },
   /** The world is paused (`resume` runs it again). */
   async pause(run) { await run.setPaused(true); },
-  /** The quiet hours of initiated runs through the operator route (POST /initiative/settings): "none" (so a replay
-   * does the same at any hour), "now" (two hours around the present, Beijing time) or "default" (23:30 to 08:00). */
-  async quietHours(run, _ctx, { window }) {
-    const minute = Math.floor((Date.now() + 8 * 3600000) / 60000) % 1440, clock = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
-    const quietHours = window === 'none' ? { from: '00:00', to: '00:00' } : window === 'now' ? { from: clock((minute + 1380) % 1440), to: clock((minute + 60) % 1440) } : window === 'default' ? { from: '23:30', to: '08:00' } : fail(`quietHours: unknown window ${JSON.stringify(window)}`);
-    const set = (await run.operator('POST', '/initiative/settings', { quietHours })).quietHours;
-    if (window !== 'default' && set.now !== (window === 'now')) fail(`the quiet hours ${set.from}-${set.to} ${set.now ? 'cover' : 'do not cover'} the present`);
-  },
   /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch, and its times of day. */
   async wake(run, _ctx, { enabled, times }) {
     const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(times === undefined ? {} : { times }) } })).wake;
@@ -1002,7 +994,7 @@ export const STEPS = {
     for (const [label, on] of Object.entries(labelled ?? {})) if (set.people.find(item => item.person === label)?.enabled !== on) fail(`the switch of ${label} was not set to ${on}`);
   },
   /** The operator's "wake now" (POST /initiative/wake with an empty body: it names nothing). `expect`: what must stand
-   * in its way as things are ("off", "quiet_hours", "paused", "fuse", ...), or nothing (default). The wake-ups already
+   * in its way as things are ("off", "paused", "fuse", ...), or nothing (default). The wake-ups already
    * logged are remembered, so `expectWake` finds the one this step asked for. */
   async wakeNow(run, ctx, { expect = null } = {}) {
     ctx.wakes = new Set((await run.operator('GET', '/initiative')).log.filter(entry => entry.type === 'wake').map(entry => entry.id));

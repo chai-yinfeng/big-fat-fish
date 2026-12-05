@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inQuietHours, isPeak, overlapScore, tokenize, uniqueTokens } from "../src/util.js";
+import { isPeak, overlapScore, tokenize, uniqueTokens } from "../src/util.js";
 
 test("tokenize keeps Chinese bigrams and Latin words, drops stopwords", () => {
   const tokens = tokenize("我喜欢喝咖啡 and 2026年");
@@ -17,14 +17,6 @@ test("overlapScore is normalized over the query", () => {
   assert.equal(overlapScore(query, new Set(["咖啡", "喜欢"])), 1);
   assert.equal(overlapScore(query, new Set(["茶"])), 0);
   assert.equal(overlapScore(query, new Set([])), 0);
-});
-
-test("quiet hours handle wrap and disabled windows", () => {
-  assert.equal(inQuietHours(3, { start: 1, end: 8 }), true);
-  assert.equal(inQuietHours(9, { start: 1, end: 8 }), false);
-  assert.equal(inQuietHours(23, { start: 22, end: 6 }), true);
-  assert.equal(inQuietHours(12, { start: 22, end: 6 }), false);
-  assert.equal(inQuietHours(3, { start: 8, end: 8 }), false);
 });
 
 test("peak windows match weekday and hour ranges", () => {

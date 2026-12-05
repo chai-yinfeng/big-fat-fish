@@ -21,7 +21,7 @@ const OWN = 'qq:self';
 const IDENTIFYING = /9999\d{8}|person:|private:/;
 // 2027-01-15 16:00 in Beijing.
 const START = 1_800_000_000_000, MIDNIGHT = START - 16 * HOUR;
-function fixture(t, { quiet = 'none' } = {}) {
+function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-wake-'));
   // `random.value` 0.5 makes every schedule shift zero.
   const clock = { now: START }, random = { value: 0.5 };
@@ -31,7 +31,6 @@ function fixture(t, { quiet = 'none' } = {}) {
   a.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:${OWNER}`, personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', audience: 'private' });
   a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
-  if (quiet === 'none') a.initiationSettings({ quietHours: { from: '00:00', to: '00:00' } });
   let seq = 0;
   const say = (uid, text, { she = false } = {}) => a.observe('qq', { eventId: `e-${++seq}`, streamId: stream(uid), actorId: she ? 'qq:model' : `qq:${SELF}:user:${uid}`, role: she ? 'assistant' : 'user', text, at: clock.now }).observationId;
   const propose = (observationId, type, payload) => { const proposalId = `p-${++seq}`; a.submit('qq', { proposalId, observationId, type, payload }); a.processPending(); return a.getReceipt('qq', proposalId); };
@@ -127,8 +126,8 @@ test('schedule arithmetic: the first time not used yet whose window is not over'
   assert.deepEqual([0, 1].map(value => nextWake(at(0, 9), [600], undefined, () => value).at - at(0, 10)), [-30 * MINUTE, 30 * MINUTE]);
 });
 
-test('she does not wake in the quiet hours, while the world is paused, once the spend tier refused or with turns queued; each is counted with its reason', t => {
-  const { a, next, view, clock, settings, wakeNow, done } = fixture(t, { quiet: 'default' });
+test('she does not wake while the world is paused, once the spend cap refused or with turns queued (each is counted with its reason); late at night she wakes like by day', t => {
+  const { a, next, view, clock, settings, wakeNow, done } = fixture(t);
   settings({ wake: { enabled: true } });
   const counts = () => view().log.find(entry => entry.type === 'skip' && entry.day === new Date(clock.now + 8 * HOUR).toISOString().slice(0, 10))?.counts ?? {};
   // Busy: put off by five minutes, what was asked for is kept.
@@ -139,10 +138,11 @@ test('she does not wake in the quiet hours, while the world is paused, once the 
   clock.now += WAKE.busyRetryMs;
   const first = next().initiation;
   assert.equal(first.kind, 'wake'); done(first.id);
-  // Quiet hours (23:30 to 08:00 by default): not handed out and not made up for afterwards.
+  // 23:45 (once the quiet hours): nothing stands in the way, and she wakes.
   clock.now = MIDNIGHT + 23 * HOUR + 45 * MINUTE;
-  assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: 'quiet_hours' });
-  assert.equal(next().initiation, null);
+  assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: null });
+  const night = next().initiation;
+  assert.equal(night.kind, 'wake'); done(night.id);
   clock.now = MIDNIGHT + DAY + 8 * HOUR + MINUTE;
   assert.equal(next().initiation, null);
   // Paused: the same.
@@ -360,7 +360,6 @@ test('6c: an accepted person gets a turn she starts in their own conversation, w
 
   // The record does not depend on the kept requests: with all of them gone it still stands, and her next card says so.
   a.store.db.prepare("DELETE FROM metadata WHERE key='initiations'").run();
-  a.initiationSettings({ quietHours: { from: '00:00', to: '00:00' } });
   clock.now += 2 * HOUR;
   const later = wakeNow();
   assert.match(later.briefing, new RegExp(`\\[${label(A)}\\] 上次聊天是 3 小时前；最近 14 天对方说了 2 句；你上次主动找对方是 2 小时前，对方还没回（连续 1 次没回）；最近 7 天你主动找过对方 1 次`));
@@ -378,7 +377,7 @@ test('6c: an accepted person gets a turn she starts in their own conversation, w
   assert.deepEqual(people()[label(A)].slice(1), [0, 0]);
 });
 
-test('forced rules still hold when the request is fetched: a switch turned off meanwhile, a pause, the person having spoken, the quiet hours', t => {
+test('forced rules still hold when the request is fetched: a switch turned off meanwhile, a pause, the person having spoken', t => {
   const { a, clock, say, view, settings, enable, wakeNow, done, reach, next } = fixture(t);
   say(A, 'MOCK-A 嗯'); say(OWNER, 'MOCK-OWNER 在'); clock.now += HOUR; enable(A);
   const go = () => { clock.now += MINUTE; const wake = wakeNow(); assert.deepEqual(reach([A, 'MOCK 想聊聊']), ['accepted']); done(wake.id); };
@@ -394,9 +393,6 @@ test('forced rules still hold when the request is fetched: a switch turned off m
   clock.now += HOUR;
   go(); a.setWorldPaused({ paused: true }); a.setWorldPaused({ paused: false });
   assert.deepEqual([next().initiation, last().outcome], [null, 'dropped:paused']);
-  go(); settings({ quietHours: { from: '00:00', to: '23:59' } });
-  assert.deepEqual([next().initiation, last().outcome], [null, 'dropped:quiet_hours']);
-  settings({ quietHours: { from: '00:00', to: '00:00' } });
   go(); clock.now += REACH.ttlMs;
   assert.deepEqual([next().initiation, last().outcome], [null, 'dropped:expired']);
   // None of these went out: nothing was counted.

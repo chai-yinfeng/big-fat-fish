@@ -299,7 +299,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 | M | M1–M10、M12、M13 | 注入追踪与实际附注一致、记忆页筛选翻页、提示前缀稳定、成批裁剪、常驻档案、改人格后裁剪、不重复注入、超长历史仍回复；按人整合（摘要与后台事实、摘要在本人下一轮附注里读回一次且别人问不出、引文不逐字仍入库、当天上限挡住整合、忘记一句原话的派生级联） |
 | H | H1–H4 | 长回复拆条、附注里是北京时间、被拒的提案告诉模型怎么改、换算后的日期当场入库 |
 | Q、P | Q1、Q2、P1 | 额度账本每个出口都记一行且与 `/spend` 对得上、被拒记原因；供应商适配骨架（假供应商 `mock`，提交—轮询—取回） |
-| R | R1–R6 | 她先开口：只到主人、到当天上限不调模型、回执丢失不重发、暂停时当场作废、`<不说>` 不发送、安静时段作废 |
+| R | R1–R6 | 她先开口：只到主人、到当天上限不调模型、回执丢失不重发、暂停时当场作废、`<不说>` 不发送、没有安静时段（什么时候都照发） |
 | J | J1–J3 | 后台任务：做完后只有主人收到一条、上限挡住时随下一条消息带上（上限调高后主人再说话）、排队上限 |
 | V | V1、V2 | 看视频：主人发链接 → 她用 `companion_activity` 去看并当场回一句 → 做完在主人的会话里说一句，笔记带“机器整理、不可信外部内容”标注；同一链接再发走缓存、不再登记任务；好友在自己的私聊里分享同样去看、做完只告诉这位好友；名单外站点、已删除的视频各自被拒 |
 | K | K1、K2、K4–K13 | 小表情（多个也照常回复；发送默认关闭时 `[微笑]` 原样当文字，她先开口时也一样）；表情包按哈希只看一次、商城表情用名字、表情识别单独计数；她的表情库（主人“收下这个”、`[表情:词]` 单独一条发送、匹配不到只发文字；下一回合的请求里那条回复的标记已换成送达结果）；从别人那里收集（K11–K13，用只在这三个场景里出现的 MOCK-P/Q/R/S）：好友发来的表情包待审时只发回给他、别人拿不到也读不到，主人在控制台通过后别人才收到；第 3 个不同的人发来后变公共；主人拒绝过的再发也不收、不再识别。忘记的级联不在回放里（回放不跑清理任务），由 `capabilities/media/stickers.test.js` 和 `purge-execution.test.mjs` 覆盖 |
@@ -318,7 +318,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 - 生命周期里的群：`groups-before-rollback` 记下回放留下的群会话和行数；回退之后 `group-after-rollback` 在 from 包下核对这些群会话和行数都还在，再把 from 包的桥接到假 OneBot、在启用过的群里 @ 她：不许有任何发送、不许多记一行（此时世界因带过回退的清理任务仍是暂停的；桥接不上假 OneBot 时只报告“未注入”，不算失败）。主人私聊在 from 包下的回复不在这里回放（没有编排好的模型）。
 
 - 场景文本里的 `{run}` 每次回放换成新标记（生命周期会回放两次）。M9 起每个场景用自己的人（MOCK-C…MOCK-H），因为每个会话每天只有 2 批整合。M1 起的场景排在 S3 之后（S3 要求当日开销从零开始）。M11（整合游标与崩溃重启）由 `authority/test/consolidation.test.js` 覆盖，运行器没有杀进程的手段。
-- R 场景：回放时 QQ 桥每 3 秒取一次（`qq-bridge.json` 的 `initiationPollMs`，生产缺省 60 秒）；场景开头经 operator `/initiative/settings` 关掉安静时段、结尾恢复默认，所以任何时刻回放结果相同；回放前 staging agent 在 Authority 停着时删掉 `initiations` 状态（`reset_initiations`）。“对方先开口则作废”有时序竞争，由 `authority/test/initiations.test.js` 与 `capabilities/qq/test/initiation.test.js` 覆盖。
+- R 场景：回放时 QQ 桥每 3 秒取一次（`qq-bridge.json` 的 `initiationPollMs`，生产缺省 60 秒）；没有安静时段，任何时刻回放结果相同；回放前 staging agent 在 Authority 停着时删掉 `initiations` 状态（`reset_initiations`）。“对方先开口则作废”有时序竞争，由 `authority/test/initiations.test.js` 与 `capabilities/qq/test/initiation.test.js` 覆盖。
 - W 场景：假模型规则里的 `self` 让它在私下回合里按给定参数调一次 `companion_self`；回放前 staging agent 连同发起请求一起删掉 metadata 键 `initiative`、`initiative.log`（两个开关回到关、每人开关和找人记录清空、当天命中的保险解除），所以每次回放（和每一段）都从头开始。W5 必须排在 W 场景最后。假模型规则里的 `{label:MOCK-X}` 由运行器换成那个人的匿名标签；W 场景各自把“最近聊过多久不出卡”设成 0、把保险值调高（W5 把每小时上限设成 1），结尾恢复默认。理由文字不带 `{run}` 前缀：理由不能和候选者说过的话有连续 8 个字相同。场景开头先让主人在 QQ 上说一句：`wake` 只交给主人最近说话的那个渠道的桥，测试渠道 MOCK 的桥不会跑它。
 - J 场景：演示任务经 operator `/jobs/demo` 登记，永远在主人自己的会话里；回放前删掉 `media-data/jobs.json`。时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
 - K 场景与看图：staging 没有图片运行时（sharp）。Q1/Q2 的看图和搜索由运行器用 `gatewayCall` 直接打到网关的 inference socket；表情包场景要走 QQ 这条路，所以回放期间 staging agent 在 `content.json` 写入 `allowRawSmallPng: true`（不超过 512×512 的 PNG 原样送去看图），回放结束（`finally`）立刻删掉（旧版本不认这个键，随后的回退会用到同一份配置）；生产的配置生成不写它。假 OneBot 发的图是由种子生成的 1×1 PNG，种子带 `{run}`。回放前删掉 `media-data/describe-cache.json` 和 `media-data/stickers/`。
@@ -346,7 +346,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `gatewayCall`、`noteUsage`、`expectUsage`、`expectUsageMatchesSpend`、`expectVisionRequests`、
   `expectVideoCookie`（operator `/runtime` 里看视频的 Cookie 状态；回放时 staging 和本机测试在 `operator/secrets/` 放一份假 Cookie，回放后 staging 只删这份假的）、
   `providerKey`、`providerJob`、
-  `pause`、`quietHours`、`poke`、`expectInitiation`、`loseReceipts`、`expectLostSends`、`expectModelCalls`、
+  `pause`、`poke`、`expectInitiation`、`loseReceipts`、`expectLostSends`、`expectModelCalls`、
   `noteMessages`、`expectMessages`、`expectInitiatedPrefix`、
   `demoJob`、`expectJob`（带 `capability` 时看该能力最新的一个任务，用于她自己登记的任务）、`noteCompletions`、`expectCompletions`、
   `expectSticker`（operator `/stickers` 里描述含某段文字的那张表情包的级别和发过的人数，或 `absent`）、`stickerDecide`（主人在控制台的决定：`approve` / `reject` / `disable`），

@@ -20,7 +20,7 @@ const DAY = 86400000;
 const hash = value => createHash('sha256').update(value).digest('hex');
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-limits-'));
-  // 2027-01-15 16:00 in Beijing (a Friday, peak price): outside the quiet hours.
+  // 2027-01-15 16:00 in Beijing (a Friday, peak price).
   const clock = { now: 1_800_000_000_000 };
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
@@ -163,21 +163,17 @@ test('operator: the spend status passed through loses any tag; without the gatew
   assert.ok(!asked.includes('/spend/grant'));
 });
 
-test('a cap notice waits through the quiet hours and for a bridge, within its Beijing day; once handed out it never goes again', t => {
+test('a cap notice goes at any hour and waits for a bridge within its Beijing day; once handed out it never goes again', t => {
   const { a, clock } = fixture(t);
   const HOUR = 3600000, MINUTE = 60000, base = clock.now; // 2027-01-15 16:00 in Beijing
-  // In the quiet hours (02:00): held, nothing handed out; at 08:01 it goes, once.
+  // At 02:00 (once the quiet hours): handed out at once, once.
   clock.now = base + 10 * HOUR;
   a.limitsHit('qq', { streamId: stream(A), kind: 'budget_exhausted' });
-  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
-  clock.now = base + 15 * HOUR + 59 * MINUTE;
-  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
-  clock.now = base + 16 * HOUR + MINUTE;
   const { initiation } = a.initiationNext('qq');
   assert.deepEqual([initiation.kind, initiation.notice, initiation.fields], ['notice', 'budget_exhausted', undefined]);
   a.initiationAck('qq', { id: initiation.id, outcome: 'unknown' });
   assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
-  // Late in another day (23:40, quiet): it does not cross into the next day.
+  // Late in another day (23:40) with no bridge asking before midnight: it does not cross into the next day.
   clock.now = base + 7 * HOUR + 40 * MINUTE + 48 * HOUR;
   a.limitsHit('qq', { streamId: stream(A), kind: 'budget_exhausted' });
   clock.now = base + 16 * HOUR + MINUTE + 48 * HOUR;
@@ -190,14 +186,14 @@ test('a cap notice waits through the quiet hours and for a bridge, within its Be
   assert.deepEqual([late.kind, late.notice, late.fields], ['notice', 'budget_exhausted', undefined]);
   a.initiationAck('qq', { id: late.id, outcome: 'sent' });
   assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
-  // A held notice does not stand in the way of anything else, and only the bridge of its channel gets it.
+  // Only the bridge of its channel gets it.
   clock.now = base + 10 * HOUR + 3 * 24 * HOUR;
   a.limitsHit('qq', { streamId: stream(B), kind: 'budget_exhausted' });
   assert.deepEqual(a.initiationNext('wechat'), { initiation: null, reason: 'idle' });
   assert.equal(a.initiationLog().items[0].status, 'waiting');
 });
 
-test('a fuse notice keeps its own rules: void in the quiet hours and after its fifteen minutes', t => {
+test('a fuse notice keeps its own rule: void after its fifteen minutes; at night it goes like by day', t => {
   const { a, clock } = fixture(t);
   const HOUR = 3600000, base = clock.now;
   const put = (at, expiresAt) => {
@@ -207,8 +203,9 @@ test('a fuse notice keeps its own rules: void in the quiet hours and after its f
   };
   clock.now = base + 10 * HOUR; // 02:00
   put(clock.now, clock.now + 15 * 60000);
-  assert.deepEqual(a.initiationNext('qq'), { initiation: null, reason: 'idle' });
-  assert.equal(a.initiationLog().items[0].outcome, 'dropped:quiet_hours');
+  const night = a.initiationNext('qq').initiation;
+  assert.deepEqual([night.kind, night.notice], ['notice', 'fuse']);
+  a.initiationAck('qq', { id: night.id, outcome: 'sent' });
   clock.now = base + 18 * HOUR; // 10:00
   put(clock.now, clock.now + 15 * 60000);
   clock.now += 16 * 60000;

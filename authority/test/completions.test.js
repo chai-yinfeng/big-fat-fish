@@ -18,7 +18,7 @@ const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR;
 const stream = uid => `qq:${SELF}:private:${uid}`, person = uid => uid === OWNER ? 'person:owner' : `person:qq:${uid}`;
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-done-'));
-  // 2027-01-15 16:00 in Beijing: outside the quiet hours.
+  // 2027-01-15 16:00 in Beijing.
   const clock = { now: 1_800_000_000_000 };
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
@@ -173,7 +173,7 @@ test('carried: a result she could not start a turn about rides on the registrant
   for (const body of [{}, { streamId: 7 }, { streamId: stream(A), jobRef: own.id }]) assert.throws(() => a.initiationCarry('qq', body, [own]), { code: 'VALIDATION_ERROR' });
 });
 
-test('when she may not start a turn about a finished job it becomes carry-only: a pause, two hours, the quiet hours without a recent message', t => {
+test('when she may not start a turn about a finished job it becomes carry-only: a pause, two hours; at night she starts one like by day', t => {
   const { a, clock, job, next, carry, notices, say } = fixture(t);
   // Paused: nothing is handed out by either road, and nothing is made up for after the world resumes.
   const paused = job(A);
@@ -191,19 +191,15 @@ test('when she may not start a turn about a finished job it becomes carry-only: 
   assert.deepEqual([next([old]), notices()], [{ initiation: null, reason: 'busy' }, [{ id: old.id, state: 'carry', outcome: 'dropped:expired' }]]);
   const recent = job(B, j => { j.endedAt = clock.now - INITIATION.completionMs + MINUTE; });
   next([recent]); assert.deepEqual(notices(), []);
-  // Quiet hours (02:00 Beijing): held unless that person wrote in the last ten minutes; someone else's message does not count.
+  // 02:00 Beijing (once the quiet hours): handed out like by day, though nobody wrote lately.
   clock.now += 10 * HOUR;
   // (What was handed out above and never reported has meanwhile ended as unknown.)
   a.initiationLog(); notices();
-  const night = job(OWNER);
-  say(A, 'MOCK 夜里的话'); say(OWNER, 'MOCK 十一分钟前', clock.now - 11 * MINUTE);
-  assert.deepEqual([next([night]).initiation, notices()], [null, [{ id: night.id, state: 'carry', outcome: 'dropped:quiet_hours' }]]);
-  const chatting = job(OWNER);
-  say(OWNER, 'MOCK 还在聊', clock.now - 9 * MINUTE);
-  // (The request to A handed out above is still out: close it first.)
   for (const item of a.initiationLog().items.filter(item => item.status === 'issued')) a.initiationAck('qq', { id: item.id, outcome: 'failed' });
   notices();
-  assert.deepEqual([next([chatting]).initiation.streamId, notices()], [stream(OWNER), [{ id: chatting.id, state: 'issued' }]]);
+  const night = job(OWNER);
+  say(OWNER, 'MOCK 一小时前', clock.now - HOUR);
+  assert.deepEqual([next([night]).initiation.streamId, notices()], [stream(OWNER), [{ id: night.id, state: 'issued' }]]);
 });
 
 test('the two kinds keep their own rule: a poke still reaches only the owner, goes first, and a completion never widens it', t => {

@@ -84,7 +84,7 @@ test('fake provider: the timeline is deterministic and passes through every acti
   assert.throws(() => fixture('dancing'));
 });
 
-// What Authority hands its own projection (authority/src/room.js): the world's pause, the quiet hours, the content
+// What Authority hands its own projection (authority/src/room.js): the world's pause, her night (fixed), the content
 // service's job rows and recent message times. The job rows are filled with things a room must not show.
 const snapshot = ({ quiet = false, lastAt = NOON - 3600000, jobs = [], paused = false, now = NOON } = {}) => ({
   now, paused, quiet: { now: quiet, fromMinute: 23 * 60 + 30 },
@@ -92,7 +92,7 @@ const snapshot = ({ quiet = false, lastAt = NOON - 3600000, jobs = [], paused = 
   lastAts: [lastAt, NOON - 7200000, null],
 });
 
-test('authority projection: quiet hours, running jobs and recent conversation become categories', () => {
+test('authority projection: her night, running jobs and recent conversation become categories', () => {
   assert.deepEqual(roomProjection(snapshot()), roomState({ source: 'authority', at: NOON, since: NOON - 3600000, activity: 'idle' }));
   const replying = roomProjection(snapshot({ lastAt: NOON - 20000 }));
   assert.equal(replying.activity, 'replying'); assert.equal(replying.pose, 'phone'); assert.equal(replying.since, NOON - 20000);
@@ -101,11 +101,11 @@ test('authority projection: quiet hours, running jobs and recent conversation be
   const working = roomProjection(snapshot({ jobs: [{ status: 'queued' }, { status: 'running', startedAt: NOON - 60000 }, { status: 'done', startedAt: NOON - 900000 }] }));
   assert.equal(working.activity, 'working'); assert.equal(working.since, NOON - 60000);
   assert.equal(roomProjection(snapshot({ jobs: [{ status: 'queued' }, { status: 'done' }] })).activity, 'idle');
-  // Quiet hours: asleep since they began (23:30 the evening before, seen from 03:00), a job does not show, a message wakes her.
+  // Her night: asleep since it began (23:30 the evening before, seen from 03:00), a job does not show, a message wakes her.
   const night = Date.UTC(2026, 10, 17, 19, 0, 0), asleep = roomProjection(snapshot({ now: night, quiet: true, jobs: [{ status: 'running', startedAt: night - 1000 }] }));
   assert.equal(asleep.activity, 'sleeping'); assert.equal(asleep.since, night - 3.5 * 3600000); assert.equal(asleep.lamp, 'off'); assert.equal(asleep.clock.phase, 'night');
   assert.equal(roomProjection({ ...snapshot({ now: night, quiet: true }), lastAts: [night - 5000] }).activity, 'replying');
-  // A paused world does nothing; quiet hours still read as sleep.
+  // A paused world does nothing; her night still reads as sleep.
   assert.equal(roomProjection(snapshot({ paused: true, lastAt: NOON - 1000, jobs: [{ status: 'running', startedAt: NOON - 1000 }] })).activity, 'idle');
   assert.equal(roomProjection(snapshot({ paused: true, quiet: true })).activity, 'sleeping');
 });
@@ -133,7 +133,7 @@ test('page text: captions and drawers are fixed sentences chosen by category', (
   assert.deepEqual(drawer('activity', roomState({ source: 'fake', at: NOON, since: NOON - 12 * 60000, activity: 'replying', mood: 'cheerful' })), { title: '看手机', lines: ['她在看手机。', '已经 12 分钟', '看起来开心。'] });
   // The phone pose says she is on her phone, not that she is answering anyone.
   for (const text of Object.values(ACTIVITY_TEXT).flat()) assert.ok(!/回消息|回复|聊天|消息/.test(text), text);
-  assert.deepEqual(drawer('activity', roomState({ source: 'fake', at: NOON, since: NOON - 5 * 3600000, activity: 'sleeping' })).lines, ['她睡了，安静时段不打扰。', '已经 5 小时多']);
+  assert.deepEqual(drawer('activity', roomState({ source: 'fake', at: NOON, since: NOON - 5 * 3600000, activity: 'sleeping' })).lines, ['她睡了。', '已经 5 小时多']);
   assert.deepEqual(drawer('lamp', fixture('writing', NOON)), { title: '灯', lines: ['灯开着。'] });
   assert.deepEqual(drawer('clock', fixture('idle', NOON)).lines, ['北京时间 08:10，白天。']);
   assert.deepEqual(drawer('weather', fixture('writing', NOON)).lines, ['窗外下雪。']);
@@ -210,7 +210,7 @@ test('serve: fake mode has no state route; real mode hands on the contract and n
   assert.equal(response.status, 200);
   assert.equal(acceptLive(state), state);
   // This Authority runs on the real clock. The owner spoke an hour ago and the only job is queued: idle since that
-  // message, or asleep when the test happens to run in the quiet hours.
+  // message, or asleep when the test happens to run in her night (23:30-08:00 Beijing).
   assert.ok(state.activity === 'idle' ? state.at - state.since >= 3600000 : state.activity === 'sleeping', state.activity);
   assert.ok(Math.abs(Date.now() - state.at) < 60000);
   assert.deepEqual(Object.keys(state), ['version', 'source', 'at', 'since', 'clock', 'weather', 'lamp', 'activity', 'pose']);

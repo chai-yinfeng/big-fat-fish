@@ -35,7 +35,7 @@ function fixture(t) {
   a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
   a.bindActor({ capabilityId: 'reader', externalActorId: 'reader:author', personId: 'person:reader' });
   a.bindStream({ capabilityId: 'reader', streamId: 'reader:mock', personId: 'person:reader', audience: 'private' });
-  a.initiationSettings({ quietHours: { from: '00:00', to: '00:00' }, wake: { enabled: true }, reach: { enabled: true, people: { [opaquePerson(person(A))]: true } } });
+  a.initiationSettings({ wake: { enabled: true }, reach: { enabled: true, people: { [opaquePerson(person(A))]: true } } });
   let seq = 0;
   const say = (uid, text, { she = false } = {}) => a.observe('qq', { eventId: `e-${++seq}`, streamId: stream(uid), actorId: she ? 'qq:model' : actor(uid), role: she ? 'assistant' : 'user', text, at: clock.now }).observationId;
   const propose = (observationId, type, payload) => { const proposalId = `p-${++seq}`; a.submit('qq', { proposalId, observationId, type, payload }); a.processPending(); return a.getReceipt('qq', proposalId); };
