@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { review, validatePayload } from '../src/policies.js';
+import { review, validatePayload, SCREEN_OCR_MIN_CONFIDENCE } from '../src/policies.js';
 
 const observation = { id: 'o', streamId: 's', actorId: 'a', role: 'user', at: 1, text: 'I like tea and support.' };
 const identity = { confirmed: true, actor: { personId: 'p' }, stream: { personId: 'p', audience: 'private' } };
@@ -86,4 +86,23 @@ test('persona proposals require bounded plain JSON even though their decision is
   for (const patch of [null, { name: 'x', subject: 'p' }, { examples: [{ user: 'u', assistant: 'a', policy: 'x' }] }, { name: undefined }, { get name() { throw new Error('not evaluated'); } }]) {
     assert.throws(() => validatePayload('persona.change', { patch }));
   }
+});
+
+test('a text read off a screen is the person\'s own words only at or above the OCR confidence threshold', () => {
+  assert.equal(SCREEN_OCR_MIN_CONFIDENCE, 0.9);
+  const kinds = [['fact.report', { key: 'drink', value: 'tea', quote: 'tea' }], ['experience.remember', { summary: 'tea encounter', quote: 'tea' }], ['appraisal.record', { kind: 'support', quote: 'support' }], ['self.note', { text: 'self understanding', quote: 'tea', kind: 'outer' }], ['intent.note', { text: 'ask about tea', quote: 'tea' }]];
+  const read = extra => ({ observation: { ...observation, origin: 'screen-ocr', ...extra }, state: { appraisals: [], now: 1, openIntents: 0 } });
+  for (const [type, payload] of kinds) {
+    // High confidence: accepted like platform text; the threshold itself counts.
+    for (const confidence of [0.987, SCREEN_OCR_MIN_CONFIDENCE, 1]) assert.equal(decide(type, payload, read({ confidence })).status, 'accepted', `${type} ${confidence}`);
+    // Below it, or with no confidence at all (older observations), it is no evidence.
+    for (const extra of [{ confidence: 0.89 }, { confidence: 0 }, {}]) assert.deepEqual(decide(type, payload, read(extra)), { status: 'rejected', reason: 'ocr_confidence_low', effects: [] }, `${type} ${JSON.stringify(extra)}`);
+  }
+  // A message of several OCR lines carries one confidence, the minimum over its lines (capabilities/wechat/screen/ocr.py):
+  // one weak line makes the whole message no evidence, whatever line the quote is from.
+  const lines = { text: '明天去公园\n下午三点见', origin: 'screen-ocr', confidence: Math.min(0.99, 0.62) };
+  assert.equal(decide('fact.report', { key: '见面', value: '15:00', quote: '明天去公园' }, { observation: { ...observation, ...lines } }).reason, 'ocr_confidence_low');
+  // Platform text (no origin, e.g. QQ) and attachments are unchanged.
+  assert.equal(decide('fact.report', kinds[0][1]).status, 'accepted');
+  assert.equal(decide('fact.report', kinds[0][1], { observation: { ...observation, origin: 'attachment' } }).reason, 'authored_text_required');
 });

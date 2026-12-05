@@ -611,7 +611,7 @@ export class Authority extends ReflectionDomain {
     capability(this.store,capabilityId);
     closed(input,['eventId','streamId','actorId','role','text','at','origin','confidence'], ['eventId','streamId','actorId','role','text','at']);
     // `screen-ocr`: the text was read off a screen by OCR (a channel without platform text, e.g. WeChat); `confidence`
-    // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; nothing else reads it yet.
+    // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; review (policies.js) reads it.
     if (input.origin !== undefined) enumeration(input.origin, ['attachment','screen-ocr']);
     if (input.confidence !== undefined && (input.origin !== 'screen-ocr' || typeof input.confidence !== 'number' || !(input.confidence >= 0 && input.confidence <= 1))) fail('VALIDATION_ERROR','confidence is a number in 0..1, only with origin screen-ocr');
     for(const f of ['eventId','streamId','actorId'])identifier(input[f]);

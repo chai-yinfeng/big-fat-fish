@@ -27,6 +27,8 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   only while paused), which binds it to the owner; everyone else with a code is admitted on their first message.
 - It keeps no conversation text: per message an opaque hash with a status; per send its id, status, time and length.
 - A text is observed with `origin: 'screen-ocr'` and its `confidence`; below 0.8 her input marks it "可能识别错".
+  As memory evidence a screen read counts as the person's own words only at confidence 0.9 or above (Authority
+  `policies.js` `SCREEN_OCR_MIN_CONFIDENCE`); below that, or without a confidence, review rejects it (`ocr_confidence_low`).
   Pictures, voice, cards and stickers are fixed lines (`origin: 'attachment'`). A recall, a gap and a message sent
   from the phone are channel facts in her next turn: never observed, never anybody's words. A gap of the whole channel
   (account `*`, after a driver restart) goes to the next turn of each conversation within ten minutes.
