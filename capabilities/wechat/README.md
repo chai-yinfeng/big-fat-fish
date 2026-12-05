@@ -62,7 +62,7 @@ screen shows no ids, only the title and nicknames, so:
 - Heartbeat: every 30 s the bridge looks at each enabled group. When at least `heartbeatMinNew` (3) lines nobody called
   her with have come since her last turn and since the last heartbeat, the last heartbeat is `heartbeatIntervalMs`
   (3 min) ago, fewer than `heartbeatPerHour` (6) ran in the last hour and `heartbeatPerDay` (40) this Beijing day, no
-  call of hers is waiting or running there, the driver is logged in, the world is not paused and the spend tier has
+  call of hers is waiting or running there, the driver is logged in, the world is not paused and the daily cap has
   not stopped one in the last hour, she gets one group turn with those lines and no call (`input.heartbeat`, thinking
   off, counted as `group` spend). If she answers `<不说>`, nothing is sent and nothing is recorded anywhere (Authority,
   the executor's session): the lines stay in memory for her next turn. If she speaks, the lines are recorded as a

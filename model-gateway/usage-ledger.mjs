@@ -4,7 +4,9 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { beijingDay, yuan } from './spend.mjs';
 
-/** Why a call was refused before it ran. */
+/** Why a call was refused before it ran. `daily_limit` is no longer given (no capability has a daily count limit);
+ * it stays readable in the rows and history an older release wrote.
+ * `spend_tier`: the daily spend cap refused it. */
 export const DENIAL_REASONS = Object.freeze(['daily_limit', 'spend_tier', 'paused', 'quiet_hours', 'cooldown', 'not_configured', 'busy', 'blocked']);
 export const HISTORY_DAYS = 90;
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -32,28 +34,28 @@ async function writePrivate(file, text) {
 
 /**
  * Daily usage ledger (Beijing day): per declared capability, how often it was tried, how it ended,
- * why it was refused, its own units, what it cost and how long it took. It only observes and shows;
+ * why it was refused, its own units, what it cost and how long it took. It only observes and shows (it
+ * refuses nothing: no capability has a daily count limit);
  * money stays with the spend meter (spend.json), and a capability with a `legacyCounter` keeps its
  * daily count where it was (`external(day)` reads it).
  *
- * Files in `directory`: usage-ledger.json (today), usage-history.jsonl (one line per finished day,
- * the newest HISTORY_DAYS kept) and usage-limits.json (operator overrides of daily limits). No older
- * release reads them. An unreadable or invalid file is started afresh: it never stops the gateway.
+ * Files in `directory`: usage-ledger.json (today) and usage-history.jsonl (one line per finished day,
+ * the newest HISTORY_DAYS kept). An unreadable or invalid file is started afresh: it never stops the
+ * gateway. usage-limits.json (an older release's daily limits) is neither read nor touched.
  */
-export function createUsageLedger({ directory, capabilities, defaults = {}, external = () => ({}), clock = Date.now }) {
-  const stateFile = path.join(directory, 'usage-ledger.json'), historyFile = path.join(directory, 'usage-history.jsonl'), limitsFile = path.join(directory, 'usage-limits.json');
+export function createUsageLedger({ directory, capabilities, external = () => ({}), clock = Date.now }) {
+  const stateFile = path.join(directory, 'usage-ledger.json'), historyFile = path.join(directory, 'usage-history.jsonl');
   const declared = new Map(capabilities.map(item => [item.id, item]));
   const emptyRow = () => ({ calls: 0, ok: 0, failed: 0, reserved: 0, denied: {}, units: {}, costMicros: 0, busyMs: 0 });
   const fresh = day => ({ schema: 1, day, rows: {} });
-  let state = fresh(beijingDay(clock())), overrides = {}, queue = Promise.resolve();
+  let state = fresh(beijingDay(clock())), queue = Promise.resolve();
   const serial = operation => { const next = queue.then(operation); queue = next.catch(() => {}); return next; };
-  const adjustable = id => declared.get(id)?.meter.dailyLimit != null;
-  const limitOf = id => !adjustable(id) ? null : overrides[id] ?? defaults[id] ?? declared.get(id).meter.dailyLimit;
-  /** One capability's numbers as shown: `used` is what counts against `limit`. */
+  /** One capability's numbers as shown: `used` is the day's count (vision and web: their counter in capability-usage.json). */
   function shown(id, row = emptyRow(), day = state.day) {
-    const { meter } = declared.get(id), limit = limitOf(id);
-    const used = meter.legacyCounter ? external(day)[id] ?? 0 : limit === null ? row.calls : row.reserved;
-    return { used, limit, calls: row.calls, ok: row.ok, failed: row.failed, denied: { ...row.denied }, units: { ...row.units }, costMicros: row.costMicros, busyMs: row.busyMs };
+    const { meter } = declared.get(id);
+    // A capability that takes slots before it runs (sticker, video-frame, a provider operation…) shows the slots taken.
+    const used = meter.legacyCounter ? external(day)[id] ?? 0 : Math.max(row.reserved, row.calls);
+    return { used, calls: row.calls, ok: row.ok, failed: row.failed, denied: { ...row.denied }, units: { ...row.units }, costMicros: row.costMicros, busyMs: row.busyMs };
   }
   function storedRow(value) {
     if (!object(value) || !['calls', 'ok', 'failed', 'reserved', 'costMicros', 'busyMs'].every(key => count(value[key])) || !object(value.denied) || !object(value.units)) return null;
@@ -104,28 +106,17 @@ export function createUsageLedger({ directory, capabilities, defaults = {}, exte
       for (const [unit, value] of Object.entries(entry.units)) row.units[unit] = Math.round(((row.units[unit] ?? 0) + value) * 1000) / 1000;
     }));
   }
-  /** One of today's slots of `id`: refused (and counted as daily_limit) once its daily limit is reached. */
-  const slot = id => serial(async () => {
-    const taken = await update(id, row => {
-      const limit = limitOf(id);
-      if (limit !== null && row.reserved >= limit) { row.denied.daily_limit = (row.denied.daily_limit ?? 0) + 1; return false; }
-      row.reserved++; return true;
-    });
-    if (!taken) throw failure('BUDGET_EXHAUSTED', 'The daily capability budget is exhausted');
-  });
+  /** One of today's slots of `id`: counted, never refused. */
+  const slot = id => serial(() => update(id, row => { row.reserved++; }));
   const view = () => ({
     day: state.day, timezone: 'Asia/Shanghai',
     rows: [...declared.values()].map(({ id, title, meter }) => {
       const { costMicros, ...row } = shown(id, state.rows[id]);
-      return { id, title, kind: meter.kind, unit: meter.unit, ...row, limitDefault: adjustable(id) ? defaults[id] ?? meter.dailyLimit : null, costYuan: yuan(costMicros), spendCategory: meter.spendCategory, stopTier: meter.stopTier };
+      return { id, title, kind: meter.kind, unit: meter.unit, ...row, costYuan: yuan(costMicros), spendCategory: meter.spendCategory };
     }),
   });
   return {
     async start() {
-      try {
-        const stored = JSON.parse(await readPrivate(limitsFile, 16384));
-        if (stored?.schema === 1 && object(stored.limits)) overrides = Object.fromEntries(Object.entries(stored.limits).filter(([id, value]) => adjustable(id) && count(value) && value <= 1000));
-      } catch {}
       try {
         const stored = JSON.parse(await readPrivate(stateFile, 262144));
         if (stored?.schema === 1 && typeof stored.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(stored.day) && object(stored.rows)) {
@@ -136,8 +127,6 @@ export function createUsageLedger({ directory, capabilities, defaults = {}, exte
       } catch {}
       await serial(() => roll().catch(() => {}));
     },
-    /** Today's effective daily limit of a capability (null: none). */
-    limit: limitOf,
     /** Counted by the gateway itself at its own exits. `costMicros` is what the spend meter charged. */
     record,
     /** What another process reports about a capability it runs (`source: 'reported'`); it cannot report money. */
@@ -146,7 +135,7 @@ export function createUsageLedger({ directory, capabilities, defaults = {}, exte
       const { capability, ...entry } = input;
       return record(capability, entry);
     },
-    /** Take one of today's slots of a reported capability with a daily limit; BUDGET_EXHAUSTED when none is left. */
+    /** Take one of today's slots of a reported capability (counted before it runs; never refused). */
     reserve(id) {
       if (declared.get(id)?.meter.source !== 'reported') return Promise.reject(invalid());
       return slot(id);
@@ -155,16 +144,6 @@ export function createUsageLedger({ directory, capabilities, defaults = {}, exte
     take(id) {
       if (declared.get(id)?.meter.source !== 'gateway' || declared.get(id).meter.legacyCounter) return Promise.reject(invalid());
       return slot(id);
-    },
-    /** `{ id: integer 0–1000 | null }`; null returns a capability to its default. Only capabilities declared with a daily limit. */
-    setLimits(input) {
-      return serial(async () => {
-        if (!object(input) || !Object.keys(input).length || Object.entries(input).some(([id, value]) => !adjustable(id) || value !== null && !(count(value) && value <= 1000))) throw failure('INVALID_REQUEST', 'Invalid usage limits');
-        const next = { ...overrides };
-        for (const [id, value] of Object.entries(input)) { if (value === null) delete next[id]; else next[id] = value; }
-        await writePrivate(limitsFile, JSON.stringify({ schema: 1, limits: next }, null, 2));
-        overrides = next;
-      });
     },
     status: () => serial(async () => { await roll().catch(() => {}); return view(); }),
     /** The newest `days` finished days, newest first. */

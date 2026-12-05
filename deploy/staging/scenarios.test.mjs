@@ -749,7 +749,7 @@ async function stack(t) {
   return { runner, data, files, fake, base, restart };
 }
 
-test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and a limit can be set to what is used', async () => {
+test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and the cap can be set to what is spent', async () => {
   const row = (id, extra = {}) => ({ id, used: 0, calls: 0, ok: 0, failed: 0, denied: {}, costYuan: 0, spendCategory: null, ...extra });
   let usage = { day: '2026-11-12', rows: [row('chat', { spendCategory: 'conversation' }), row('vision', { used: 4, calls: 4, ok: 4, denied: { paused: 1 }, costYuan: 0.04, spendCategory: 'vision' }), row('speech-tts')] };
   let spend = { day: '2026-11-12', spentYuan: 0.04, byTier: { conversation: 0, maintenance: 0, vision: 0.04, web: 0 } };
@@ -776,9 +776,9 @@ test('usage steps: a row must change by exactly what was expected, the ledger mu
   await assert.rejects(STEPS.expectUsageMatchesSpend(run, ctx, { minPaidRows: 3, timeoutMs: 0 }), /disagree/);
   await assert.rejects(STEPS.expectUsageMatchesSpend({ ...run, poll: run.poll, operator: async (_method, route) => route === '/usage' ? usage : { ...spend, spentYuan: 0.05 } }, ctx, { timeoutMs: 0 }), /"total":\[42000,50000\]/);
   await assert.rejects(STEPS.expectUsageMatchesSpend({ ...run, poll: run.poll, operator: async (_method, route) => route === '/usage' ? usage : { ...spend, day: '2026-11-13' } }, ctx, { timeoutMs: 0 }), /"day":\["2026-11-12","2026-11-13"\]/);
-  // Limits go through the operator route; "used" is the row's count so far.
-  await STEPS.usageLimit(run, ctx, { capability: 'vision', limit: 'used' }); await STEPS.usageLimit(run, ctx, { capability: 'vision', limit: null }); await STEPS.usageLimit(run, ctx, { capability: 'web', limit: 3 });
-  assert.deepEqual(posted, [['/usage/limits', { limits: { vision: 4 } }], ['/usage/limits', { limits: { vision: null } }], ['/usage/limits', { limits: { web: 3 } }]]);
+  // The cap goes through the operator route; "spent" is the day's spend so far, down to the fen.
+  await STEPS.spendSettings(run, ctx, { dailyCapYuan: 'spent' }); await STEPS.spendSettings(run, ctx, { dailyCapYuan: 'spent', headroomYuan: 0.01 }); await STEPS.spendSettings(run, ctx, { dailyCapYuan: 5 });
+  assert.deepEqual(posted, [['/spend/settings', { dailyCapYuan: 0.04 }], ['/spend/settings', { dailyCapYuan: 0.06 }], ['/spend/settings', { dailyCapYuan: 5 }]]);
   // gatewayCall posts what the content service would, and holds the answer against the expectation.
   await STEPS.gatewayCall(run, ctx, { kind: 'search', text: 'MOCK-搜' });
   await STEPS.gatewayCall(run, ctx, { kind: 'vision', text: 'MOCK-看', expect: 'BUDGET_EXHAUSTED' });

@@ -47,10 +47,10 @@ const small = (file, max) => { try { const stat = fs.lstatSync(file); return sta
 
 /**
  * `store`: the media ArtifactStore. `speech`: the local speech runner. `summarize({ messages, maxTokens, signal })`
- * -> `{ content }`: one model completion through the gateway (it throws when the spend tier refuses or the call
+ * -> `{ content }`: one model completion through the gateway (it throws when the daily cap refuses or the call
  * fails; the note is then filed without a summary). `describeFrame({ imageBase64, mime, question, signal })` ->
  * `{ description }`: one still looked at through the gateway's vision route marked `purpose: 'frame'` (rejects with
- * CONTENT_BUDGET_EXHAUSTED or CONTENT_SPEND_RESTRICTED when the day's stills or the spend tier refuse it; absent: no
+ * CONTENT_BUDGET_EXHAUSTED or CONTENT_SPEND_RESTRICTED when the daily cap refuses it; absent: no
  * stills). `jobs()`: the background jobs (resolved late: they are created with this provider's runners). `workRoot`
  * must be inside one of the speech runner's input roots. `cookieFile` (optional): the operator's cookies
  * (operator/secrets/video-cookies.txt); while it is usable each job works with its own copy (./source.js copyCookies).
@@ -171,7 +171,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
     return { segments, speechMs, engine };
   }
 
-  /** The model's summary of the sections, or null (refused by the spend tier, failed, or not the JSON asked for). */
+  /** The model's summary of the sections, or null (refused by the daily cap, failed, or not the JSON asked for). */
   async function summarized(meta, sections, stage, outer, person) {
     const requests = summaryRequests({ meta, sections });
     if (!requests.length) return null;
@@ -250,7 +250,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
       const { id: _id, chapters: _chapters, ...described } = meta;
       let note = renderNote({ meta: described, source: state, engine: heard?.engine, sections, summary, pages: pages.length });
       // No usable voice: the picture is all there is to go on, so a few stills are looked at without being asked.
-      // Whatever stops them (no video stream, the day's stills used up, the spend tier) leaves the note as it is.
+      // Whatever stops them (no video stream, the daily cap) leaves the note as it is.
       let frames = null;
       if (state === 'empty_unconfirmed' && describeFrame) {
         try {

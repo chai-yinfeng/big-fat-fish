@@ -247,7 +247,7 @@ test('limits: messages per hour, turns queued, and a group turn never takes the 
   assert.deepEqual([f.bridge.groupActive, f.bridge.active], [0, 0]);
 });
 
-test('the spend tier, a pause and a group switched off are silence: no reply, no notice to the owner, nothing retried', async t => {
+test('the daily cap, a pause and a group switched off are silence: no reply, no notice to the owner, nothing retried', async t => {
   const f = await fixture(t);
   f.executor.reply = () => { throw Object.assign(new Error('BUDGET_EXHAUSTED'), { code: 'BUDGET_EXHAUSTED' }); };
   await f.call(301, [at(SELF), text('预算紧的时候')]);

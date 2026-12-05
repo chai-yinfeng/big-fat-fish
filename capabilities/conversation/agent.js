@@ -273,8 +273,8 @@ export function createConversationExecutor({ authority, content, store, model, s
     const last = added.at(-1);
     if (signal.aborted || last?.stopReason === 'aborted') throw fail(signal.reason?.code || 'EXECUTION_CANCELLED');
     if (failure) throw fail(failure);
-    // The day's cap, or this person's own share of it.
-    if (gatewayFailure === 'BUDGET_EXHAUSTED' || gatewayFailure === 'PERSON_SPEND_LIMIT') throw fail(gatewayFailure);
+    // The day's cap used up.
+    if (gatewayFailure === 'BUDGET_EXHAUSTED') throw fail(gatewayFailure);
     if (last?.role !== 'assistant' || last.stopReason !== 'stop') throw fail('MODEL_UNAVAILABLE');
     let raw = last.content.filter(block => block.type === 'text').map(block => block.text).join('');
     // In her private wake-up nothing has to be said: after what she wrote down with the tool, no words are a rest.

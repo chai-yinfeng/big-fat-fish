@@ -395,11 +395,12 @@ export const STEPS = {
     if (run.modelLog(ctx).some(entry => entry.userText.includes(userText))) fail(`the model received ${JSON.stringify(userText)}`);
   },
   /** `times` turns with one person, one at a time: `text` is said (`{n}` = the turn number) and the reply
-   * awaited. `pad`: that many filler characters are appended, to make runs of a known size. */
+   * awaited (without `reply` nothing is awaited: the day's cap stops replies). `pad`: that many filler characters
+   * are appended, to make runs of a known size. */
   async converse(run, ctx, { from, text, times, reply, pad = 0 }) {
     for (let n = 1; n <= times; n++) {
       await STEPS.say(run, ctx, { from, text: text.replaceAll('{n}', String(n)) + '。'.repeat(pad) });
-      await STEPS.expectReply(run, ctx, { to: from, contains: reply });
+      if (reply !== undefined) await STEPS.expectReply(run, ctx, { to: from, contains: reply });
     }
   },
   /** Injection trace (operator GET /memory/trace) against what the model was really sent, for the run whose
@@ -1196,8 +1197,14 @@ export const STEPS = {
       if (++cuts > trims) fail(`${what}: the history start moved ${cuts} times in ${chain.length} requests`);
     }
   },
-  /** Daily cap / tiers through the real operator route (POST /spend/settings). */
-  async spendSettings(run, _ctx, settings) { await run.operator('POST', '/spend/settings', settings); },
+  /** The daily cap through the real operator route (POST /spend/settings): a number, or "spent" (what is spent so
+   * far today, down to the fen and at least ¥0.01, so that the next paid call is refused); with `headroomYuan`,
+   * "spent" is that much more, up to the fen (the next calls run until one costs more than that). */
+  async spendSettings(run, _ctx, { dailyCapYuan, headroomYuan = 0 }) {
+    const spent = dailyCapYuan === 'spent' ? (await run.operator('GET', '/spend')).spentYuan : 0;
+    const cap = dailyCapYuan !== 'spent' ? dailyCapYuan : Math.max(0.01, headroomYuan ? Math.ceil((spent + headroomYuan) * 100) / 100 : Math.floor(spent * 100) / 100);
+    await run.operator('POST', '/spend/settings', { dailyCapYuan: cap });
+  },
   async expectSpend(run, _ctx, { tier, timeoutMs = 10000 }) {
     await run.poll(async () => (await run.operator('GET', '/spend')).tier === tier, timeoutMs, `spend tier never became ${tier}`);
   },
@@ -1264,11 +1271,6 @@ export const STEPS = {
       return usage.day === spend.day && Object.entries(categories).every(([category, amount]) => amount === micros(spend.byTier[category])) && seen.total[0] === seen.total[1] && paid.filter(row => row.costYuan > 0).length >= minPaidRows;
     };
     try { await run.poll(agree, timeoutMs, 'timeout'); } catch (error) { if (error.message !== 'timeout') throw error; fail(`the usage ledger and the spend meter disagree: ${JSON.stringify(seen)}`); }
-  },
-  /** A capability's daily limit through the real operator route (POST /usage/limits): a number, null (back to its
-   * default), or "used" (what is used so far today, so that the next call is refused). */
-  async usageLimit(run, _ctx, { capability, limit }) {
-    await run.operator('POST', '/usage/limits', { limits: { [capability]: limit === 'used' ? (await usageRows(run))[capability].used : limit } });
   },
   /** One reply sent as several messages: the not-yet-matched messages delivered to `to`, in the order they
    * were sent, must be `minParts`..`maxParts` messages of at most `maxChars` characters each that together

@@ -12,8 +12,8 @@
 //   accepted it (`source: 'reach'`, wake.js) names the private conversation that person last spoke in: the owner or
 //   an admitted person whose switch the operator turned on, never a group. Authority builds its event block (her
 //   reason, that person's intents and soft facts, nothing of anyone else) and hands it out with the request.
-// - `notice`: a fixed line to the owner that a high fuse was hit, or that a spend limit stopped her (`queueOwnerNotice`;
-//   its only slot, `fields.label`, names the person: name and account, limits.js noticeLabel). No model is asked; the bridge holds the text.
+// - `notice`: a fixed line to the owner that a high fuse was hit, or that the day's cap stopped her (`queueOwnerNotice`).
+//   No model is asked; the bridge holds the text.
 // - `completion`: a background job of the content service finished (capabilities/media/jobs.js). It goes to the
 //   conversation the job was registered in and to nobody else: the job record names it, Authority checks it against
 //   its own bindings every time, and neither the bridge nor the model can name another. A finished job is told
@@ -28,7 +28,6 @@ import { capability, closed, enumeration, fail, identifier } from './identity.js
 import { OpenDiaryDomain } from './open-diary.js';
 import { opaquePerson } from './context.js';
 import { roomProjection } from './room.js';
-import { markDecisionNoticed } from './limits.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
@@ -239,10 +238,8 @@ export class InitiationDomain extends OpenDiaryDomain {
         const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId && !(entry.source === 'limit' && quietHours(now, quiet)));
         if (item) {
           item.status = 'issued'; item.issuedAt = now;
-          // Handed out: the owner's decision records that the chat notice went (whatever the bridge reports later).
-          if (item.decisionId) markDecisionNoticed(this.store.db, item.decisionId);
           initiation = { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt };
-          if (item.kind === 'notice') { initiation.notice = item.notice; if (item.fields) initiation.fields = item.fields; }
+          if (item.kind === 'notice') initiation.notice = item.notice;
           // A request from a wake-up carries its event block, built now from this one person's material: her reason
           // as it was kept, her unsettled intents about them, the soft facts about them. Those of the intents whose
           // day has come (or that have none) are remembered: they are settled once the turn is delivered. `light`:
@@ -515,27 +512,30 @@ export class InitiationDomain extends OpenDiaryDomain {
     this.#skip(log, `fuse:${name}`, now);
     if (own.fuse?.day === day) return;
     own.fuse = { day, name, at: now };
-    this.#ownerNotice(items, 'fuse', 'fuse', {}, now, world);
+    this.#ownerNotice(items, 'fuse', 'fuse', now, world);
   }
   /** A fixed notice to the owner, waiting for the bridge of the private conversation the owner last spoke in; none
    * when the owner has none. It goes out once or not at all, like every request here. A fuse notice is void after
    * REACH.ttlMs and in the quiet hours; a spend-limit one (`source: 'limit'`) waits through both, until its Beijing
    * day ends. */
-  #ownerNotice(items, notice, source, { fields, decisionId } = {}, now, world) {
+  #ownerNotice(items, notice, source, now, world) {
     const target = this.#recentStream(OWNER);
     if (target) items.push({
-      id: randomUUID(), kind: 'notice', source, notice, ...(fields ? { fields } : {}), ...(decisionId ? { decisionId } : {}), capabilityId: target.capabilityId, streamId: target.streamId, personId: OWNER, entityId: target.entityId,
+      id: randomUUID(), kind: 'notice', source, notice, capabilityId: target.capabilityId, streamId: target.streamId, personId: OWNER, entityId: target.entityId,
       memoryEpoch: this.streamEpoch(this.entity(target.entityId), target.capabilityId, target.streamId), worldRevision: world.revision, createdAt: now,
       expiresAt: source === 'limit' ? beijingMidnight(now) + DAY : now + REACH.ttlMs, status: 'waiting',
     });
   }
-  /** A spend limit stopped her (limits.js): one fixed notice to the owner about the decision `decisionId`. `notice`
-   * names the bridge's text; `fields` fill its slots and are only ever `{label}` (how the person is named, limits.js noticeLabel).
-   * Call inside a transaction. */
-  queueOwnerNotice(notice, fields, decisionId) {
-    const state = this.#state();
-    this.#ownerNotice(state.items, notice, 'limit', { fields, decisionId }, this.now(), this.worldStatus());
+  /** The day's cap stopped her (limits.js): one fixed notice to the owner (`notice` names the bridge's text) once a
+   * Beijing day; the day it was queued is kept with the requests (`limitNotices`). Returns whether this call queued it
+   * (true also when the owner has no conversation to send it to). Call inside a transaction. */
+  queueOwnerNotice(notice) {
+    const state = this.#state(), now = this.now(), day = beijingDay(now);
+    if (state.limitNotices?.[notice] === day) return false;
+    state.limitNotices = { ...state.limitNotices, [notice]: day };
+    this.#ownerNotice(state.items, notice, 'limit', now, this.worldStatus());
     this.#save(state);
+    return true;
   }
   /** A request from a wake-up was closed: what that means for the lasting record. One that went out (or may have:
    * `unknown`) counts as a reach-out to that person; one that was delivered settles the intents it showed her that

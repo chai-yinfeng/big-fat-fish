@@ -353,18 +353,21 @@
     },
     {
       "id": "M12",
-      "title": "budget-gates-consolidation: at the restricted spend tier no consolidation request is made and nothing moves; afterwards it catches up; a conversation gets two batches a day",
+      "title": "budget-gates-consolidation: the turn that first moves dialogue out of the window (the third) reaches the daily cap; from then on no consolidation request is made and nothing moves; once the cap is raised it catches up; a conversation gets two batches a day",
       "model": [
+        { "match": "MOCK-M12-{run} 第3轮", "reply": "MOCK-REPLY-M12 好", "usage": { "prompt_tokens": 30000, "completion_tokens": 10000 } },
         { "match": "MOCK-M12", "reply": "MOCK-REPLY-M12 好" },
         { "match": "MOCK-M12-{run}", "consolidate": { "summary": "MOCK-DIGEST-M12-{run} 一段闲聊" } }
       ],
       "steps": [
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 0.0005, "restrictedPercent": 0.001 } },
-        { "converse": { "from": "MOCK-F", "text": "MOCK-M12-{run} 第{n}轮", "times": 4, "reply": "MOCK-REPLY-M12 好", "pad": 6000 } },
-        { "expectSpend": { "tier": "restricted" } },
-        { "expectConsolidation": { "person": "MOCK-F", "paused": "spend", "calls": 0, "waitingMin": 4, "steadyMs": 12000 } },
+        { "converse": { "from": "MOCK-F", "text": "MOCK-M12-{run} 第{n}轮", "times": 2, "reply": "MOCK-REPLY-M12 好", "pad": 6000 } },
+        { "expectConsolidation": { "person": "MOCK-F", "calls": 0, "waitingMin": 0 } },
+        { "spendSettings": { "dailyCapYuan": "spent", "headroomYuan": 0.01 } },
+        { "converse": { "from": "MOCK-F", "text": "MOCK-M12-{run} 第3轮", "times": 1, "reply": "MOCK-REPLY-M12 好", "pad": 6000 } },
+        { "expectSpend": { "tier": "exhausted" } },
+        { "expectConsolidation": { "person": "MOCK-F", "paused": "spend", "calls": 0, "waitingMin": 2, "steadyMs": 12000 } },
         { "expectConsolidationInput": { "contains": "MOCK-M12-{run}", "count": 0 } },
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80 } },
+        { "spendSettings": { "dailyCapYuan": 5 } },
         { "expectSpend": { "tier": "normal" } },
         { "expectDigest": { "person": "MOCK-F", "contains": "MOCK-DIGEST-M12-{run}", "covers": "MOCK-M12-{run} 第1轮" } },
         { "expectConsolidation": { "person": "MOCK-F", "calls": 1, "waitingMin": 0 } },
@@ -375,7 +378,7 @@
         { "expectConsolidationInput": { "contains": "MOCK-M12-{run}", "count": 2 } }
       ],
       "finally": [
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80 } }
+        { "spendSettings": { "dailyCapYuan": 5 } }
       ]
     },
     {
@@ -952,7 +955,7 @@
       "title": "budget-gates-reflection: at the restricted spend tier no reflection request reaches the model and the batch is given back; once the tier is back it is made up for, and the day's batches on the status card go up by one",
       "model": [
         {"match": "私下时间", "self": {"note": "MOCK-随笔SR6-{run} 想到了很远的地方"}, "reply": "<休息>"},
-        {"match": "MOCK-SR6", "reply": "MOCK-REPLY-SR6 好"},
+        {"match": "MOCK-SR6", "reply": "MOCK-REPLY-SR6 好", "usage": {"prompt_tokens": 30000, "completion_tokens": 10000}},
         {"match": "MOCK-随笔SR6-{run}", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR6 想知道远处的山后面有什么", "source": "self", "from": ["@MOCK-随笔SR6-{run}"]}]}}
       ],
       "steps": [
@@ -965,13 +968,13 @@
         {"expectWake": {"outcome": "done", "did": {"note": "accepted", "rested": false}, "cards": 0}},
         {"wake": {"enabled": false}},
         {"noteBatches": {}},
-        {"spendSettings": {"dailyCapYuan": 5, "reducedPercent": 0.0005, "restrictedPercent": 0.001}},
-        {"expectSpend": {"tier": "restricted"}},
+        {"spendSettings": {"dailyCapYuan": "spent"}},
+        {"expectSpend": {"tier": "exhausted"}},
         {"triggerReflection": {}},
         {"expectReflectionDeferred": {}},
         {"expectReflectionInput": {"contains": "MOCK-随笔SR6-{run}", "count": 0, "afterMs": 8000}},
         {"expectSelfItem": {"contains": "MOCK-自省SR6", "count": 0}},
-        {"spendSettings": {"dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80}},
+        {"spendSettings": {"dailyCapYuan": 5}},
         {"expectSpend": {"tier": "normal"}},
         {"expectReflection": {"added": 1, "refreshed": 0, "doc": null, "rejected": {}}},
         {"expectReflectionInput": {"contains": "MOCK-随笔SR6-{run}", "count": 1}},
@@ -979,7 +982,7 @@
         {"expectBatches": {"added": 1}}
       ],
       "finally": [
-        {"spendSettings": {"dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80}},
+        {"spendSettings": {"dailyCapYuan": 5}},
         {"wake": {"enabled": false}},
         {"quietHours": {"window": "default"}}
       ]
@@ -1182,25 +1185,26 @@
     },
     {
       "id": "G9",
-      "title": "group-stops-at-restricted: at the restricted spend tier a call in a group reaches no model and gets silence, counted as a spend_tier refusal of group work, with no notice to the owner; the owner's private chat goes on",
-      "model": [{"match": "MOCK-G9-{run} 群里问", "reply": "MOCK-REPLY-G9 不该出现"}, {"match": "MOCK-G9-{run}", "reply": "MOCK-REPLY-G9-{run} 私聊照常"}],
+      "title": "group-stops-at-cap: at the daily cap a call in a group reaches no model and gets silence, counted as a spend_tier refusal of group work; once the cap is raised the owner's private chat goes on",
+      "model": [{"match": "MOCK-G9-{run} 群里问", "reply": "MOCK-REPLY-G9 不该出现"}, {"match": "MOCK-G9-{run}", "reply": "MOCK-REPLY-G9-{run} 私聊照常", "usage": {"prompt_tokens": 30000, "completion_tokens": 10000}}],
       "steps": [
         {"groupEnable": {"group": "MOCK-GROUP-L"}},
-        {"spendSettings": {"dailyCapYuan": 5, "reducedPercent": 0.0004, "restrictedPercent": 0.0005}},
         {"say": {"from": "MOCK-OWNER", "text": "MOCK-G9-{run} 先聊一句"}},
         {"expectReply": {"to": "MOCK-OWNER", "contains": "MOCK-REPLY-G9-{run} 私聊照常"}},
-        {"expectSpend": {"tier": "restricted"}},
+        {"spendSettings": {"dailyCapYuan": "spent"}},
+        {"expectSpend": {"tier": "exhausted"}},
         {"noteUsage": {}},
         {"groupSay": {"group": "MOCK-GROUP-L", "from": "MOCK-OWNER", "text": "MOCK-G9-{run} 群里问", "at": ["self"]}},
         {"expectGroupSilence": {"group": "*", "afterMs": 6000}},
         {"expectSilence": {"to": "*", "afterMs": 0}},
         {"expectModelCalls": {"userText": "MOCK-G9-{run} 群里问", "count": 0}},
         {"expectUsage": {"capability": "group-chat", "denied": {"spend_tier": 1}}},
+        {"spendSettings": {"dailyCapYuan": 5}},
         {"say": {"from": "MOCK-OWNER", "text": "MOCK-G9-{run} 私聊再聊"}},
         {"expectReply": {"to": "MOCK-OWNER", "contains": "MOCK-REPLY-G9-{run} 私聊照常"}}
       ],
       "finally": [
-        {"spendSettings": {"dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80}}
+        {"spendSettings": {"dailyCapYuan": 5}}
       ]
     },
     {
@@ -1421,30 +1425,31 @@
     },
     {
       "id": "Q2",
-      "title": "ledger-records-denials: once the day's pictures are used up, the next one is refused, counted as daily_limit, and never reaches the model",
+      "title": "ledger-records-denials: at the daily cap a picture is refused, counted as a spend_tier refusal, and never reaches the model; once the cap is raised the next one goes through",
       "model": [],
       "steps": [
         { "noteUsage": {} },
-        { "usageLimit": { "capability": "vision", "limit": "used" } },
-        { "gatewayCall": { "kind": "vision", "text": "MOCK-Q2-{run} 图里有什么", "expect": "BUDGET_EXHAUSTED" } },
-        { "expectUsage": { "capability": "vision", "denied": { "daily_limit": 1 } } },
+        { "gatewayCall": { "kind": "vision", "text": "MOCK-Q2A-{run} 先看一张" } },
+        { "spendSettings": { "dailyCapYuan": "spent" } },
+        { "expectSpend": { "tier": "exhausted" } },
+        { "gatewayCall": { "kind": "vision", "text": "MOCK-Q2-{run} 图里有什么", "expect": "SPEND_RESTRICTED" } },
+        { "expectUsage": { "capability": "vision", "used": 1, "calls": 1, "ok": 1, "denied": { "spend_tier": 1 } } },
         { "expectNoModelCall": { "userText": "MOCK-Q2-{run}" } },
-        { "usageLimit": { "capability": "vision", "limit": null } },
-        { "gatewayCall": { "kind": "vision", "text": "MOCK-Q2-{run} 恢复上限后再看" } },
-        { "expectUsage": { "capability": "vision", "used": 1, "calls": 1, "ok": 1, "denied": { "daily_limit": 1 } } },
+        { "spendSettings": { "dailyCapYuan": 5 } },
+        { "gatewayCall": { "kind": "vision", "text": "MOCK-Q2B-{run} 恢复上限后再看" } },
+        { "expectUsage": { "capability": "vision", "used": 2, "calls": 2, "ok": 2, "denied": { "spend_tier": 1 } } },
         { "expectUsageMatchesSpend": {} }
       ],
       "finally": [
-        { "usageLimit": { "capability": "vision", "limit": null } }
+        { "spendSettings": { "dailyCapYuan": 5 } }
       ]
     },
     {
       "id": "P1",
-      "title": "provider-adapter-round-trip: the mock provider is refused without a key; with one, a job is submitted, polled and fetched, a sync call answers at once, both land in the usage row and the spend meter, and the daily limit refuses the next",
+      "title": "provider-adapter-round-trip: the mock provider is refused without a key; with one, a job is submitted, polled and fetched, a sync call answers at once, both land in the usage row and the spend meter",
       "model": [],
       "steps": [
         { "providerKey": { "provider": "mock", "action": "clear" } },
-        { "usageLimit": { "capability": "mock", "limit": 100 } },
         { "noteUsage": {} },
         { "providerJob": { "operation": "mock.generate", "prompt": "MOCK-P1-{run}", "expect": "UNCONFIGURED" } },
         { "expectUsage": { "capability": "mock", "denied": { "not_configured": 1 } } },
@@ -1452,14 +1457,7 @@
         { "providerJob": { "operation": "mock.generate", "prompt": "MOCK-P1-{run}" } },
         { "providerJob": { "operation": "mock.sketch", "prompt": "MOCK-P1-{run}" } },
         { "expectUsage": { "capability": "mock", "used": 2, "calls": 2, "ok": 2, "denied": { "not_configured": 1 } } },
-        { "expectUsageMatchesSpend": {} },
-        { "usageLimit": { "capability": "mock", "limit": "used" } },
-        { "providerJob": { "operation": "mock.sketch", "prompt": "MOCK-P1-{run}", "expect": "BUDGET_EXHAUSTED" } },
-        { "expectUsage": { "capability": "mock", "used": 2, "calls": 2, "ok": 2, "denied": { "not_configured": 1, "daily_limit": 1 } } },
         { "expectUsageMatchesSpend": {} }
-      ],
-      "finally": [
-        { "usageLimit": { "capability": "mock", "limit": null } }
       ]
     },
     {
@@ -1497,14 +1495,14 @@
     },
     {
       "id": "R2",
-      "title": "initiation-stops-at-reduced: at the reduced spend tier a poke reaches no model and sends nothing, is recorded as deferred:budget and counted as a spend_tier refusal; an ordinary reply still goes out",
-      "model": [{ "match": "MOCK-R2-{run}", "reply": "MOCK-REPLY-R2-{run} 好" }, { "match": "后台事件", "reply": "MOCK-INIT-R2-{run} 不该出现" }],
+      "title": "initiation-stops-at-cap: at the daily cap a poke reaches no model and sends nothing, is recorded as deferred:budget and counted as a spend_tier refusal; once the cap is raised an ordinary reply goes out",
+      "model": [{ "match": "MOCK-R2-{run}", "reply": "MOCK-REPLY-R2-{run} 好", "usage": { "prompt_tokens": 30000, "completion_tokens": 10000 } }, { "match": "后台事件", "reply": "MOCK-INIT-R2-{run} 不该出现" }],
       "steps": [
         { "quietHours": { "window": "none" } },
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 0.0005, "restrictedPercent": 99 } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-R2-{run} 先聊一句" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-R2-{run} 好" } },
-        { "expectSpend": { "tier": "reduced" } },
+        { "spendSettings": { "dailyCapYuan": "spent" } },
+        { "expectSpend": { "tier": "exhausted" } },
         { "noteUsage": {} },
         { "poke": {} },
         { "expectInitiation": { "outcome": "deferred:budget" } },
@@ -1512,12 +1510,13 @@
         { "expectModelCalls": { "userText": "后台事件", "count": 0 } },
         { "expectLostSends": { "to": "MOCK-OWNER", "count": 0 } },
         { "expectUsage": { "capability": "proactive", "denied": { "spend_tier": 1 } } },
+        { "spendSettings": { "dailyCapYuan": 5 } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-R2-{run} 普通回复照常" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-R2-{run} 好" } },
         { "expectSentCount": { "to": "MOCK-OWNER", "count": 2 } }
       ],
       "finally": [
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80 } },
+        { "spendSettings": { "dailyCapYuan": 5 } },
         { "quietHours": { "window": "default" } }
       ]
     },
@@ -1656,18 +1655,18 @@
     },
     {
       "id": "J2",
-      "title": "person-speaks-first-carries: a finished job she could not start a turn about (the spend tier refused that run, without a model request) rides on the owner's next message as an event block after their words; it is reported carried, and no turn of her own follows",
+      "title": "person-speaks-first-carries: a finished job she could not start a turn about (the daily cap refused that run, without a model request; the cap is raised before the owner writes) rides on the owner's next message as an event block after their words; it is reported carried, and no turn of her own follows",
       "model": [
         { "match": "MOCK-J2-{run} 在吗", "reply": "MOCK-CARRY-J2-{run} 在的，顺便说一下演示做完了" },
-        { "match": "MOCK-J2-{run}", "reply": "MOCK-REPLY-J2-{run} 好" },
+        { "match": "MOCK-J2-{run}", "reply": "MOCK-REPLY-J2-{run} 好", "usage": { "prompt_tokens": 30000, "completion_tokens": 10000 } },
         { "match": "演示任务完成", "reply": "MOCK-INIT-J2-{run} 不该出现" }
       ],
       "steps": [
         { "quietHours": { "window": "none" } },
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 0.0005, "restrictedPercent": 99 } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-J2-{run} 先聊一句" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-J2-{run} 好" } },
-        { "expectSpend": { "tier": "reduced" } },
+        { "spendSettings": { "dailyCapYuan": "spent" } },
+        { "expectSpend": { "tier": "exhausted" } },
         { "noteUsage": {} },
         { "noteCompletions": {} },
         { "demoJob": { "seconds": 2 } },
@@ -1677,6 +1676,8 @@
         { "expectModelCalls": { "userText": "演示任务完成", "count": 0 } },
         { "expectUsage": { "capability": "proactive", "denied": { "spend_tier": 1 } } },
         { "expectCompletions": { "outcomes": ["deferred:budget"] } },
+        { "spendSettings": { "dailyCapYuan": 5 } },
+        { "expectSilence": { "to": "*", "afterMs": 4000 } },
         { "noteMessages": { "person": "MOCK-OWNER" } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-J2-{run} 在吗" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-CARRY-J2-{run} 在的" } },
@@ -1701,13 +1702,13 @@
         { "expectPrompt": { "userText": "MOCK-J2-{run} 之后一句", "absent": "那一段不是对方说的话", "in": "context" } }
       ],
       "finally": [
-        { "spendSettings": { "dailyCapYuan": 5, "reducedPercent": 60, "restrictedPercent": 80 } },
+        { "spendSettings": { "dailyCapYuan": 5 } },
         { "quietHours": { "window": "default" } }
       ]
     },
     {
       "id": "J3",
-      "title": "job-quota-and-queue: with the day's limit used up a demo job is refused as daily_limit; with two of the owner's jobs waiting a third is refused as busy; both refusals are in the usage ledger and on the job list; the two accepted jobs run one after the other and each is told once",
+      "title": "job-quota-and-queue: with two of the owner's jobs waiting a third is refused as busy (no job is refused for a daily count); the refusal is in the usage ledger and on the job list; the two accepted jobs run one after the other and each is told once",
       "model": [
         { "match": "演示任务完成", "reply": "MOCK-DONE-J3-{run} 做完了" }
       ],
@@ -1715,28 +1716,22 @@
         { "quietHours": { "window": "none" } },
         { "noteUsage": {} },
         { "noteCompletions": {} },
-        { "usageLimit": { "capability": "demo", "limit": "used" } },
-        { "demoJob": { "seconds": 2, "expect": "daily_limit" } },
-        { "expectJob": { "status": "rejected", "notice": "none", "code": "daily_limit" } },
-        { "expectUsage": { "capability": "demo", "denied": { "daily_limit": 1 } } },
-        { "usageLimit": { "capability": "demo", "limit": null } },
         { "demoJob": { "seconds": 4 } },
         { "demoJob": { "seconds": 4 } },
         { "demoJob": { "seconds": 2, "expect": "busy" } },
         { "expectJob": { "status": "rejected", "notice": "none", "code": "busy" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-J3-{run} 做完了" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-J3-{run} 做完了" } },
+        { "expectJob": { "job": 1, "status": "done", "notice": "sent" } },
         { "expectJob": { "job": 2, "status": "done", "notice": "sent" } },
-        { "expectJob": { "job": 3, "status": "done", "notice": "sent" } },
         { "expectCompletions": { "outcomes": ["sent", "sent"] } },
         { "expectSilence": { "to": "*", "afterMs": 8000 } },
         { "expectSentCount": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-J3-{run}", "count": 2 } },
         { "expectModelCalls": { "userText": "演示任务完成", "count": 2 } },
-        { "expectUsage": { "capability": "demo", "used": 2, "calls": 2, "ok": 2, "denied": { "daily_limit": 1, "busy": 1 } } },
+        { "expectUsage": { "capability": "demo", "used": 2, "calls": 2, "ok": 2, "denied": { "busy": 1 } } },
         { "expectCompletions": { "outcomes": ["sent", "sent"] } }
       ],
       "finally": [
-        { "usageLimit": { "capability": "demo", "limit": null } },
         { "quietHours": { "window": "default" } }
       ]
     },
@@ -1752,7 +1747,6 @@
       ],
       "steps": [
         { "quietHours": { "window": "none" } },
-        { "usageLimit": { "capability": "video", "limit": 1000 } },
         { "noteUsage": {} },
         { "noteCompletions": {} },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-V1-{run} 帮我看看这个 https://video.mock.invalid/v/MOCKSLOWISHV1{run}" } },
@@ -1787,24 +1781,21 @@
         { "expectSentCount": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-V1-{run}", "count": 1 } }
       ],
       "finally": [
-        { "usageLimit": { "capability": "video", "limit": null } },
         { "quietHours": { "window": "default" } }
       ]
     },
     {
       "id": "V2",
-      "title": "video-refusals: a link of a site that is not listed is refused before anything is fetched; a friend's share in the friend's own private conversation is watched like the owner's, and only the friend is told when it is done; a removed video ends the job with a fixed code and she is told once that it did not work; with the day's count used up the next share is refused as daily_limit and is in the ledger",
+      "title": "video-refusals: a link of a site that is not listed is refused before anything is fetched; a friend's share in the friend's own private conversation is watched like the owner's, and only the friend is told when it is done; a removed video ends the job with a fixed code and she is told once that it did not work",
       "model": [
         { "match": "MOCK-V2-{run} 别的网站", "activity": { "capability": "video", "action": "watch", "input": { "url": "https://elsewhere.mock.invalid/v/MOCKX" } }, "reply": "MOCK-NO-V2-{run} 这个网站我看不了" },
         { "match": "MOCK-V2-{run} 朋友发的", "activity": { "capability": "video", "action": "watch", "input": { "url": "https://video.mock.invalid/v/MOCKSLOWISHV2{run}" } }, "reply": "MOCK-FRIEND-V2-{run} 我去看看" },
         { "match": "MOCK 视频 MOCKSLOWISHV2{run}", "reply": "MOCK-DONE-V2-{run} 看完了" },
         { "match": "MOCK-V2-{run} 这个被删了", "activity": { "capability": "video", "action": "watch", "input": { "url": "https://video.mock.invalid/v/MOCKSLOWISHGONE" } }, "reply": "MOCK-ACK-V2-{run} 我去看看" },
-        { "match": "MOCK-V2-{run} 今天第二个", "activity": { "capability": "video", "action": "watch", "input": { "url": "https://video.mock.invalid/v/MOCKSLOWISHV2B{run}" } }, "reply": "MOCK-LIMIT-V2-{run} 今天看不了了" },
         { "match": "没有做成", "reply": "MOCK-FAIL-V2-{run} 这个打不开" }
       ],
       "steps": [
         { "quietHours": { "window": "none" } },
-        { "usageLimit": { "capability": "video", "limit": 1000 } },
         { "noteUsage": {} },
         { "noteCompletions": {} },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-V2-{run} 别的网站 https://elsewhere.mock.invalid/v/MOCKX" } },
@@ -1825,18 +1816,11 @@
         { "expectPrompt": { "userText": "没有做成", "contains": "[后台事件 · 这不是对方发来的话] 你之前答应对方去做的事（看视频）没有做成（原因代码：unavailable）" } },
         { "expectCompletions": { "outcomes": ["not-the-owner:sent", "sent"] } },
         { "expectUsage": { "capability": "video", "used": 2, "calls": 2, "ok": 1, "failed": 1 } },
-        { "usageLimit": { "capability": "video", "limit": "used" } },
-        { "say": { "from": "MOCK-OWNER", "text": "MOCK-V2-{run} 今天第二个 https://video.mock.invalid/v/MOCKSLOWISHV2B{run}" } },
-        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-LIMIT-V2-{run} 今天看不了了" } },
-        { "expectToolResult": { "userText": "MOCK-V2-{run} 今天第二个", "nth": 1, "contains": "\"status\":\"failed\",\"code\":\"daily_limit\"" } },
-        { "expectJob": { "capability": "video", "status": "rejected", "notice": "none", "code": "daily_limit" } },
-        { "expectUsage": { "capability": "video", "used": 2, "calls": 2, "ok": 1, "failed": 1, "denied": { "daily_limit": 1 } } },
         { "expectSilence": { "to": "*", "afterMs": 8000 } },
         { "expectCompletions": { "outcomes": ["not-the-owner:sent", "sent"] } },
         { "expectSentCount": { "to": "MOCK-OWNER", "contains": "MOCK-FAIL-V2-{run}", "count": 1 } }
       ],
       "finally": [
-        { "usageLimit": { "capability": "video", "limit": null } },
         { "quietHours": { "window": "default" } }
       ]
     },
@@ -1853,8 +1837,6 @@
       ],
       "steps": [
         { "quietHours": { "window": "none" } },
-        { "usageLimit": { "capability": "video", "limit": 1000 } },
-        { "usageLimit": { "capability": "video-frame", "limit": 1000 } },
         { "noteUsage": {} },
         { "noteCompletions": {} },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-V3-{run} 帮我看看这个 https://video.mock.invalid/v/MOCKSLOWISHV3{run}" } },
@@ -1885,8 +1867,6 @@
         { "expectSentCount": { "to": "MOCK-OWNER", "contains": "MOCK-FRAMES-DONE-V3-{run}", "count": 1 } }
       ],
       "finally": [
-        { "usageLimit": { "capability": "video-frame", "limit": null } },
-        { "usageLimit": { "capability": "video", "limit": null } },
         { "quietHours": { "window": "default" } }
       ]
     },
@@ -1903,7 +1883,6 @@
       ],
       "steps": [
         { "quietHours": { "window": "none" } },
-        { "usageLimit": { "capability": "video", "limit": 1000 } },
         { "noteUsage": {} },
         { "noteCompletions": {} },
         { "expectVideoCookie": { "state": "configured" } },
@@ -1930,7 +1909,6 @@
         { "expectSentCount": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-V4-{run}", "count": 1 } }
       ],
       "finally": [
-        { "usageLimit": { "capability": "video", "limit": null } },
         { "quietHours": { "window": "default" } }
       ]
     },
@@ -2022,25 +2000,13 @@
     },
     {
       "id": "K7",
-      "title": "sticker-quota-is-separate: a first look at a sticker counts in its own row, not vision's; with that row used up a new sticker is not looked at and she is told so",
-      "model": [
-        { "match": "MOCK-K7-{run}", "reply": "MOCK-REPLY-K7-{run} 嗯" }
-      ],
+      "title": "sticker-quota-is-separate: a first look at a sticker counts in its own row, not vision's",
+      "model": [],
       "steps": [
         { "noteUsage": {} },
         { "gatewayCall": { "kind": "sticker", "text": "MOCK-K7-{run} 这是什么表情" } },
         { "expectUsage": { "capability": "sticker", "used": 1, "calls": 1, "ok": 1 } },
-        { "expectUsage": { "capability": "vision" } },
-        { "usageLimit": { "capability": "sticker", "limit": "used" } },
-        { "say": { "from": "MOCK-C", "text": "MOCK-K7-{run} 这个呢", "image": { "seed": "K7-{run}", "as": "sticker" } } },
-        { "expectReply": { "to": "MOCK-C", "contains": "MOCK-REPLY-K7-{run} 嗯" } },
-        { "expectPrompt": { "userText": "MOCK-K7-{run} 这个呢", "contains": "收到一张没见过的表情包，今天没有识别。不要编造它的内容。" } },
-        { "expectVisionRequests": { "contains": "这是一张聊天表情包", "count": 0 } },
-        { "expectUsage": { "capability": "sticker", "used": 1, "calls": 1, "ok": 1, "denied": { "daily_limit": 1 } } },
         { "expectUsage": { "capability": "vision" } }
-      ],
-      "finally": [
-        { "usageLimit": { "capability": "sticker", "limit": null } }
       ]
     },
     {
@@ -2426,7 +2392,6 @@
       ],
       "steps": [
         {"quietHours": {"window": "none"}},
-        {"usageLimit": {"capability": "video", "limit": 1000}},
         {"say": {"from": "MOCK-OWNER", "text": "MOCK-F1-{run} 请记住再帮我看看：我的暗号是珊瑚灯-{run} https://video.mock.invalid/v/MOCKSLOWISHF1{run}", "image": {"seed": "F1-{run}"}}},
         {"expectReply": {"to": "MOCK-OWNER", "contains": "MOCK-ACK-F1-{run} 记下了，我去看看"}},
         {"expectMemory": {"person": "MOCK-OWNER", "contains": "珊瑚灯-{run}"}},
@@ -2444,7 +2409,6 @@
       ],
       "finally": [
         {"resume": {}},
-        {"usageLimit": {"capability": "video", "limit": null}},
         {"quietHours": {"window": "default"}}
       ]
     },

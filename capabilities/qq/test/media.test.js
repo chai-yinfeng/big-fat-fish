@@ -83,18 +83,6 @@ test('a picture she cannot look at does not stop the turn: she is told she did n
   assert.equal(f.executions.length, 5);
 });
 
-test('a person over their share of the spend cap gets silence: no reply, no notice to the owner, no attachment notice', async t => {
-  const f = fixture(t); await f.bridge.connection(true);
-  const over = async () => { throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); };
-  f.executor.execute = over;
-  // Their picture is refused by the gateway as well (the content service says so as a spend refusal).
-  f.service.vision = async () => { throw Object.assign(new Error('CONTENT_SPEND_RESTRICTED'), { code: 'CONTENT_SPEND_RESTRICTED' }); };
-  await f.bridge.receive(f.event(41, [{ type: 'text', data: { text: '在吗' } }]));
-  await f.bridge.receive(f.event(42, [{ type: 'image', data: { file: 'trusted-onebot-image-reference' } }]));
-  assert.deepEqual([f.sent.length, Object.values(f.bridge.state.records).map(item => item.status), f.bridge.state.budgetNotice], [0, ['budget_person', 'budget_person'], undefined]);
-  assert.equal(f.observed.filter(item => item.role === 'user').length, 2);
-});
-
 test('with media: only the text of a reply is split; a voice reply and an attachment stay one message each', async t => {
   const f = fixture(t), gaps = []; await f.bridge.connection(true); f.bridge.sleep = async ms => { gaps.push(ms); }; const now = Date.now(); f.bridge.clock = () => now;
   const sentence = n => `这是第${n}句话，它的长度刚好让两句放不进同一条消息里面去，所以一句一条。`, long = sentence(1) + sentence(2);

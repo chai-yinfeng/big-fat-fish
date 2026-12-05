@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validDecisions, decisionPayload, validSpendPeople } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -157,11 +157,12 @@ export function WorldConsole({ t, standalone = false }) {
   // Consolidation status and the source lines read for single items (appended, same reason). Never stored in the browser.
   const [consolidation, setConsolidation] = useState(null);
   const [memorySources, setMemorySources] = useState({});
-  // Quota page (appended, same reason): today's usage with spend and consolidation, the open row, its history, limit drafts.
+  // Quota page (appended, same reason): today's usage with spend and consolidation, the open row, its history.
   const [quota, setQuota] = useState(null);
   const [quotaOpen, setQuotaOpen] = useState(null);
   const [quotaHistory, setQuotaHistory] = useState(null);
-  const [limitDraft, setLimitDraft] = useState({});
+  // Unused: the daily count limits it held are gone; the slot stays so the hooks after it keep their order.
+  useState(null);
   // Provider keys (appended, same reason): who holds a key, the row whose clearing awaits confirmation, the key inputs.
   // A typed key lives only in its uncontrolled input until it is sent; it is never state and never read back.
   const [providers, setProviders] = useState(null);
@@ -223,8 +224,6 @@ export function WorldConsole({ t, standalone = false }) {
   const [memoryTab, setMemoryTab] = useState('memory');
   const [memoryPick, setMemoryPick] = useState(null);
   const [diaryPick, setDiaryPick] = useState(null);
-  // "待你决定" on the overview (GET /owner/decisions; appended, same reason): null until read or when it cannot be read.
-  const [decisions, setDecisions] = useState(null);
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -247,7 +246,7 @@ export function WorldConsole({ t, standalone = false }) {
     clearAudio(); clearReferenceInputs();
     setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
     setPalette(null); setDrawer(false); setPeople(null); setSpendDraft(null); setMemoryFilter('');
-    setQuota(null); setQuotaOpen(null); setQuotaHistory(null); setLimitDraft({});
+    setQuota(null); setQuotaOpen(null); setQuotaHistory(null);
     setProviders(null); setProviderClear(null);
     setInitiations(null); setJobs(null);
     setCards(null); setCardEdit(null); setCardMeta(null); setCardNew(CARD_NEW); setCardConfirm(null); setIntentConfirm(null); setCardSync(null);
@@ -255,7 +254,7 @@ export function WorldConsole({ t, standalone = false }) {
     stickerLoaded.current = new Set(); setStickers(null); setStickerImages({}); setStickerEdit(null); setStickerNew(STICKER_NEW); setStickerThreshold(''); setStickerShown(STICKER_PAGE);
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
     setSelfView(null); setSelfConfirm(null); setCardInbox(null);
-    setMemoryTab('memory'); setMemoryPick(null); setDiaryPick(null); setDecisions(null);
+    setMemoryTab('memory'); setMemoryPick(null); setDiaryPick(null);
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -336,21 +335,14 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadQuota(credential = token) {
     const current = generation.current, usage = await request('/usage', undefined, credential);
     if (!validUsage(usage)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    // The spend bar, the consolidation batches, spend by person and the day's decisions have their own routes; without
-    // any of them the table still shows.
+    // The spend bar, the consolidation batches and spend by person have their own routes; without any of them the
+    // table still shows.
     const spend = await request('/spend', undefined, credential).catch(() => null), batches = await request('/memory/consolidation', undefined, credential).catch(() => null);
-    const byPerson = await request('/spend/people', undefined, credential).catch(() => null), decided = await request('/owner/decisions', undefined, credential).catch(() => null);
+    const byPerson = await request('/spend/people', undefined, credential).catch(() => null);
     if (!mounted.current || generation.current !== current) return;
     setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null,
-      people: validSpendPeople(byPerson) ? byPerson : null, decisions: validDecisions(decided) ? decided : null });
+      people: validSpendPeople(byPerson) ? byPerson : null });
     setQuotaHistory(null);
-  }
-  // What a spend limit stopped, for the owner to decide on. Read when the overview opens; an Authority that cannot
-  // answer (or an older one without the route) leaves the overview as it is.
-  async function loadDecisions(credential = token) {
-    const current = generation.current, value = await request('/owner/decisions', undefined, credential).catch(caught => { if (caught.code === 'authorization_required') throw caught; return null; });
-    if (!mounted.current || generation.current !== current) return;
-    setDecisions(validDecisions(value) ? value : null);
   }
   // Who holds a key; a gateway that cannot answer leaves the card saying so, the rest of the page still shows.
   async function loadProviders(credential = token) {
@@ -413,8 +405,6 @@ export function WorldConsole({ t, standalone = false }) {
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'persona') void run(async () => loadInbox(await loadCards(token), token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'quota') void run(() => loadQuota(token)); }, [token, tab]);
-  // Outside `run`: the world's own read on opening must not wait for it, and its failure changes nothing else.
-  useEffect(() => { if (token && tab === 'overview') void loadDecisions(token).catch(() => {}); }, [token, tab]);
   useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); if (standalone) await loadRuntime(token); }); }, [tab]);
   // Shell effects: theme attribute, toast lifetime, scroll reset, global shortcuts.
   useEffect(() => {
@@ -444,24 +434,22 @@ export function WorldConsole({ t, standalone = false }) {
     text(`${base}.intro`),
     ...sections.map(([section, entries]) => h('div', { key: section ?? 'all', className: 'bff-stack-sm' }, section ? h('h3', null, t(`${base}.section.${section}`)) : null,
       h('dl', { className: 'bff-guide-list' }, ...entries.flatMap(([keys, id]) => [h('dt', { key: `t:${id}` }, keys.map(key => key.startsWith('=') ? key.slice(1) : t(key)).join(' / ')), h('dd', { key: `d:${id}` }, t(`${base}.entry.${id}`))]))))));
-  // Who a spend entry is about: the name a limit report gave (QQ remark or nickname, WeChat remark code) or else the
-  // opaque label, with the channel and the partly masked account when the People page's data (already loaded) knows
-  // the person. The person ID itself is never shown.
-  const decisionWho = (personId, label, name) => {
+  // Who a row of spend by person is: the opaque label, with the channel and the partly masked account when the People
+  // page's data (already loaded) knows the person. The person ID itself is never shown.
+  const personWho = (personId, label) => {
     const person = people?.people?.find(entry => entry.personId === personId), accounts = person && !person.owner ? person.actors.map(actor => `${actor.capabilityId === 'qq' ? 'QQ' : actor.capabilityId} ${maskAccount(actor.externalActorId)}`) : [];
-    const who = name || label;
-    return accounts.length ? `${who}（${accounts.join('、')}）` : who;
+    return accounts.length ? `${label}（${accounts.join('、')}）` : label;
   };
   const effectiveTheme = theme === 'system' ? (systemDark() ? 'dark' : 'light') : theme;
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   function go(key) {
     if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setConsolidation(null); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); setMemoryPick(null); setDiaryPick(null); }
     setSelfConfirm(null);
-    if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); setLimitDraft({}); }
+    if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); }
     if (key !== 'persona') setCardConfirm(null);
     setTab(key); setDrawer(false);
   }
-  const refreshAll = () => run(async () => { await load(); if (tab === 'overview') await loadDecisions(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadInbox(await loadCards()); });
+  const refreshAll = () => run(async () => { await load(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadInbox(await loadCards()); });
   function field(key, multiline = false) {
     return h('label', { key }, h('span', null, t(key)), h(multiline ? 'textarea' : 'input', {
       name: key, value: draft[key], disabled: busy, rows: multiline ? 3 : undefined, onChange: event => setDraft({ ...draft, [key]: event.target.value }),
@@ -477,37 +465,8 @@ export function WorldConsole({ t, standalone = false }) {
   // What the channel's declaration says it can carry (capabilities/channels), when the API sends it.
   const channelFeatures = channel => channel.expression ? [...['voice', 'images', 'faces', 'split'].filter(key => channel.expression[key]).map(key => t(`channelFeatures.${key}`)), channel.friends ? t('channelFeatures.friends') : null, t(`channelFeatures.receipts.${channel.receipts === 'reliable' ? 'reliable' : 'unreliable'}`)].filter(Boolean).join(' · ') : '';
   const channelTone = channel => ['ready', 'available'].includes(channel.status) ? 'ok' : ['disconnected', 'error'].includes(channel.status) ? 'danger' : channel.status === 'waiting_login' ? 'warn' : '';
-  // "待你决定": one plain line per open entry with its buttons; nothing at all without one.
-  function decisionsCard() {
-    const open = decisions ? decisions.decisions.filter(entry => entry.status === 'open') : [];
-    if (!open.length) return null;
-    const fill = (key, values) => Object.entries(values).reduce((line, [name, value]) => line.replaceAll(`{${name}}`, value), t(key));
-    const percent = decisions.spend?.personPercent;
-    const line = entry => entry.kind === 'person_share'
-      ? fill(entry.usage ? 'decisions.personShare' : 'decisions.personShareNoUsage', { who: decisionWho(entry.personId, entry.label ?? '—', entry.name), yuan: entry.usage?.yuan.toFixed(2), percent: Number.isFinite(percent) ? percent : entry.usage?.percentOfCap })
-      : fill(entry.usage ? 'decisions.budget' : 'decisions.budgetNoUsage', { spent: entry.usage?.totalYuan.toFixed(2), cap: entry.usage?.capYuan });
-    return h('section', { className: 'bff-card' }, cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('alert')), h('h2', null, t('decisions.title')))),
-      ...open.map(entry => h('div', { key: entry.id, className: 'bff-list-row bff-decision' },
-        h('div', { className: 'bff-grow' }, h('p', null, line(entry)), entry.noticed === false ? badge(t('decisions.notNoticed'), 'warn') : null),
-        h('div', { className: 'bff-actions' }, ...(entry.kind === 'person_share'
-          ? [button('decisions.grant', () => decide(entry.id, 'grant'), { className: 'bff-primary bff-sm', key: 'grant' }), button('decisions.keep', () => decide(entry.id, 'keep'), { className: 'bff-ghost bff-sm', key: 'keep' })]
-          : [button('decisions.ack', () => decide(entry.id, 'keep'), { className: 'bff-ghost bff-sm', key: 'keep' })])))));
-  }
-  // A decision, then the list again. The gateway down (503), an entry no longer open (409) or a choice it does not take
-  // (400) is said in one plain sentence; nothing changed.
-  const decide = (id, decision) => run(async () => {
-    let said = t('saved');
-    try { await request('/owner/decisions/decide', decisionPayload(id, decision)); }
-    catch (caught) {
-      const key = { 503: 'decisions.unavailable', 409: 'decisions.stale', 400: 'decisions.refused' }[caught.status];
-      if (!key || caught.code === 'authorization_required') throw caught;
-      said = t(key);
-    }
-    await loadDecisions(); if (tab === 'quota') await loadQuota(); setNotice(said);
-  });
   function overview() {
     return h(React.Fragment, null,
-      decisionsCard(),
       h('section', { className: 'bff-card bff-world-card' },
         h('div', { className: 'bff-spread' },
           h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile bff-logo' }, h('img', { src: '/icon.svg', alt: '' })),
@@ -542,14 +501,12 @@ export function WorldConsole({ t, standalone = false }) {
   function spendCard() {
     const spend = validSpend(data.spend) ? data.spend : null;
     const head = cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('wallet')), h('h2', null, t('spend.title'))),
-      spend && badge(t(`spend.tier.${spend.tier}`), { normal: 'ok', reduced: 'primary', restricted: 'warn', exhausted: 'danger' }[spend.tier], h('span', { className: 'bff-dot' })));
+      spend && badge(t(`spend.tier.${spend.tier}`), spend.tier === 'exhausted' ? 'danger' : 'ok', h('span', { className: 'bff-dot' })));
     if (!spend) return h('section', { className: 'bff-card' }, head, text('spend.unavailable'));
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`;
     // Today's token totals; absent from a gateway that does not report them.
     const tokens = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
-    // One person's share of the cap and how many have used theirs; absent from a gateway without it.
-    const person = Number.isFinite(spend.person?.percent) && Number.isFinite(spend.person?.over) ? spend.person : null;
-    const current = { dailyCapYuan: String(spend.capYuan), reducedPercent: String(spend.thresholds.reducedPercent), restrictedPercent: String(spend.thresholds.restrictedPercent), ...(person ? { personPercent: String(person.percent) } : {}) };
+    const current = { dailyCapYuan: String(spend.capYuan) };
     const draftValue = spendDraft || current;
     return h('section', { className: 'bff-card' }, head,
       h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}`), h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan}`)),
@@ -563,12 +520,10 @@ export function WorldConsole({ t, standalone = false }) {
         h('dt', null, t(`spend.tokens.${key}`)), h('dd', { className: 'bff-mono' }, value)))),
       tokens && text('spend.tokens.hint'),
       text('spend.hint'),
-      person && h('p', { className: 'bff-small' }, `${t('spend.personOver')} ${person.over}`),
-      person && text('spend.personHint'),
       h('form', { onSubmit: event => { event.preventDefault(); void run(async () => {
         await request('/spend/settings', spendPayload(draftValue)); setSpendDraft(null); await load(); setNotice(t('saved'));
       }); } },
-      h('div', { className: 'bff-form-grid' }, ...[['dailyCapYuan', 0.01, 1000, 0.01], ['reducedPercent', 1, 98, 1], ['restrictedPercent', 2, 99, 1], ...(person ? [['personPercent', 1, 100, 1]] : [])].map(([key, min, max, step]) => h('label', { key },
+      h('div', { className: 'bff-form-grid' }, ...[['dailyCapYuan', 0.01, 1000, 0.01]].map(([key, min, max, step]) => h('label', { key },
         h('span', null, t(`spend.${key}`)), h('input', { name: key, type: 'number', min, max, step, required: true, value: draftValue[key], disabled: busy, onChange: event => setSpendDraft({ ...draftValue, [key]: event.target.value }) })))),
       text('spend.settingsHint'),
       h('button', { type: 'submit', disabled: busy }, icon('save'), t('spend.save'))));
@@ -581,18 +536,20 @@ export function WorldConsole({ t, standalone = false }) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`, number = value => value.toLocaleString('en-US');
     const duration = ms => ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${Math.round(ms / 100) / 10} s` : `${Math.round(ms / 6000) / 10} min`;
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
-    const TIERS = ['normal', 'reduced', 'restricted', 'exhausted'], nowrap = { whiteSpace: 'nowrap' };
+    const nowrap = { whiteSpace: 'nowrap' };
     const refusals = denied => Object.values(denied).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
     const reasons = denied => Object.entries(denied).map(([reason, n]) => `${named(`quotaPanel.reason.${reason}`, reason)} ${n}`).join(' · ');
-    const amount = row => row.limit === null ? number(row.used) : `${number(row.used)} / ${number(row.limit)}`;
+    const amount = row => number(row.used);
     const measured = row => Object.entries(row.units).map(([unit, value]) => `${named(`quotaPanel.units.${unit}`, unit)} ${number(value)}`);
     const refused = row => [refusals(row.denied) ? `${t('quotaPanel.denied')} ${refusals(row.denied)}` : '', row.failed ? `${t('quotaPanel.failed')} ${row.failed}` : ''].filter(Boolean).join(' · ') || '—';
     const elapsed = row => !row.calls ? '—' : [`${t('quotaPanel.average')} ${duration(row.busyMs / row.calls)}`, row.kind === 'local' ? `${t('quotaPanel.total')} ${duration(row.busyMs)}` : '',
       row.kind === 'local' && row.units.audioSeconds > 0 ? `${t('quotaPanel.realtime')} ${Math.round(row.busyMs / 10 / row.units.audioSeconds) / 100}×` : ''].filter(Boolean).join(' · ');
     const extras = row => [row.id === 'consolidation' && batches ? `${t('quotaPanel.batches')} ${batches.calls} / ${batches.limits.perDay}` : '', ...measured(row)].filter(Boolean).join(' · ');
     function status(row) {
-      if (row.limit !== null && row.used >= row.limit || row.id === 'consolidation' && batches?.paused === 'daily') return badge(t('quotaPanel.status.limitReached'), 'warn');
-      if (spend && row.stopTier && TIERS.indexOf(spend.tier) >= TIERS.indexOf(row.stopTier)) return badge(t(`quotaPanel.status.stopped.${row.stopTier}`), 'danger');
+      // Consolidation's own batches a day (Authority's) are the one count that still stops anything.
+      if (row.id === 'consolidation' && batches?.paused === 'daily') return badge(t('quotaPanel.status.limitReached'), 'warn');
+      // The day's cap used up stops every capability that costs money.
+      if (spend?.tier === 'exhausted' && row.kind === 'paid') return badge(t('quotaPanel.status.stopped'), 'danger');
       return row.kind === 'local' ? badge(t('quotaPanel.status.local')) : badge(t('quotaPanel.status.normal'), 'ok');
     }
     // The finished days are read once, when a row is first opened.
@@ -601,22 +558,10 @@ export function WorldConsole({ t, standalone = false }) {
       setQuotaOpen(id);
       if (!quotaHistory) void run(async () => { const value = await request('/usage/history'); if (!validUsageHistory(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' }); setQuotaHistory(value); });
     };
-    const saveLimit = (row, value) => run(async () => {
-      const next = await request('/usage/limits', limitsPayload(row.id, value));
-      if (!validUsage(next)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-      setQuota({ ...quota, usage: next }); setLimitDraft({ ...limitDraft, [row.id]: undefined }); setNotice(t('saved'));
-    });
     function detail(row) {
-      const draftValue = limitDraft[row.id] ?? String(row.limit ?? '');
       const days = quotaHistory ? quotaHistory.days.slice(0, 7).filter(day => day.rows[row.id]) : null;
       return h('div', { className: 'bff-quota-detail' },
         refusals(row.denied) ? h('p', { className: 'bff-small' }, `${t('quotaPanel.deniedToday')}: ${reasons(row.denied)}`) : null,
-        row.limitDefault !== null && h('form', { className: 'bff-row', onSubmit: event => { event.preventDefault(); void saveLimit(row, draftValue); } },
-          h('label', null, h('span', null, `${t('quotaPanel.limit')} (${t('quotaPanel.limitDefault')} ${row.limitDefault})`),
-            h('input', { name: `limit-${row.id}`, type: 'number', min: 0, max: 1000, step: 1, required: true, value: draftValue, disabled: busy, onChange: event => setLimitDraft({ ...limitDraft, [row.id]: event.target.value }) })),
-          h('button', { type: 'submit', disabled: busy }, icon('save'), t('quotaPanel.limitSave')),
-          row.limit !== row.limitDefault && button('quotaPanel.limitReset', () => saveLimit(row, null), { className: 'bff-ghost bff-sm', icon: 'reset' })),
-        row.limitDefault !== null && text('quotaPanel.limitHint'),
         h('h3', null, t('quotaPanel.history')),
         !days ? text('loading') : !days.length ? text('quotaPanel.historyEmpty') : h('div', { className: 'bff-table' }, h('table', null,
           h('thead', null, h('tr', null, ...['day', 'usage', 'outcome', 'cost', 'time', 'refused'].map(key => h('th', { key, scope: 'col' }, t(`quotaPanel.columns.${key}`))))),
@@ -631,14 +576,12 @@ export function WorldConsole({ t, standalone = false }) {
     const tokens = spend && ['cacheHit', 'cacheMiss'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
     return h(React.Fragment, null,
       h('section', { className: 'bff-card' }, cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('wallet')), h('h2', null, t('quotaPanel.spendTitle'))),
-        spend && badge(t(`spend.tier.${spend.tier}`), { normal: 'ok', reduced: 'primary', restricted: 'warn', exhausted: 'danger' }[spend.tier], h('span', { className: 'bff-dot' })),
+        spend && badge(t(`spend.tier.${spend.tier}`), spend.tier === 'exhausted' ? 'danger' : 'ok', h('span', { className: 'bff-dot' })),
         button('refresh', () => run(loadQuota), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
         !spend ? text('spend.unavailable') : h(React.Fragment, null,
           h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}${tokens && tokens.cacheHit + tokens.cacheMiss ? ` · ${t('spend.tokens.hitRate')} ${Math.round(tokens.cacheHit / (tokens.cacheHit + tokens.cacheMiss) * 1000) / 10}%` : ''}`),
             h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan} (${spend.percent}%)`)),
-          h('div', { className: `bff-progress bff-ticks ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } }),
-            ...[spend.thresholds.reducedPercent, spend.thresholds.restrictedPercent].map(percent => h('b', { key: percent, style: { left: `${percent}%` } }))),
-          h('p', { className: 'bff-small bff-muted' }, `${spend.thresholds.reducedPercent}% ${t('spend.tier.reduced')} · ${spend.thresholds.restrictedPercent}% ${t('spend.tier.restricted')} · 100% ${t('spend.tier.exhausted')}`)),
+          h('div', { className: `bff-progress ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } }))),
         text('quotaPanel.spendHint')),
       h('section', { className: 'bff-card' }, h('h2', null, `${t('quotaPanel.title')} · ${usage.day}`), text('quotaPanel.hint'),
         h('div', { className: 'bff-table' }, h('table', null,
@@ -647,38 +590,27 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', { style: nowrap }, h('strong', null, named(`quotaPanel.rows.${row.id}`, row.title))), h('td', { style: nowrap }, t(`quotaPanel.kind.${row.kind}`)),
             h('td', null, h('span', { className: 'bff-mono' }, `${amount(row)} ${named(`quotaPanel.unit.${row.unit}`, '')}`.trim()), extras(row) ? h('p', { className: 'bff-small bff-muted' }, extras(row)) : null),
             h('td', { className: 'bff-mono', style: nowrap }, row.kind === 'paid' ? yuanText(row.costYuan) : '—'), h('td', null, elapsed(row)), h('td', null, refused(row)),
-            // The status is the quota's (count and spend tier); a capability that failed today says so beside it.
+            // The status is the quota's (the day's cap); a capability that failed today says so beside it.
             h('td', { style: nowrap }, h('div', { className: 'bff-row' }, status(row), row.failed > 0 ? badge(`${t('quotaPanel.failedToday')} ${row.failed}`, 'danger') : null)),
             h('td', { style: nowrap }, h('button', { type: 'button', className: 'bff-ghost bff-sm', disabled: busy, 'aria-expanded': quotaOpen === row.id, onClick: () => open(row.id) }, icon(quotaOpen === row.id ? 'up' : 'down'), t(quotaOpen === row.id ? 'quotaPanel.less' : 'quotaPanel.more')))),
           quotaOpen === row.id ? h('tr', { key: `${row.id}:detail` }, h('td', { colSpan: 8 }, detail(row))) : null].filter(Boolean)))))),
-      peopleSpendCard(quota.people, quota.decisions));
+      peopleSpendCard(quota.people));
   }
-  // Today's spend by person (GET /spend/people): one row each, then what matches nobody now and the rest; below it the
-  // day's settled decisions, folded. A gateway that cannot answer leaves one sentence.
-  function peopleSpendCard(view, decided) {
+  // Today's spend by person (GET /spend/people): one row each, then what matches nobody now and the rest. Counted
+  // only: nobody is stopped for their own spend. A gateway that cannot answer leaves one sentence.
+  function peopleSpendCard(view) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`, nowrap = { whiteSpace: 'nowrap' };
-    const settled = decided ? decided.decisions.filter(entry => entry.status !== 'open') : [];
-    // A person's name, from the newest decision about them that carries one.
-    const nameOf = personId => decided?.decisions.find(entry => entry.personId === personId && entry.name)?.name;
-    const outcome = entry => t(entry.status === 'granted' ? 'decisions.granted' : entry.status === 'expired' ? 'decisions.expired' : entry.kind === 'person_share' ? 'decisions.kept' : 'decisions.acknowledged');
-    const row = (key, who, yuan, extra = ['', '', '']) => h('tr', { key }, h('td', null, who), h('td', { className: 'bff-mono', style: nowrap }, yuanText(yuan)), ...extra.map((value, index) => h('td', { key: index, className: index === 1 ? '' : 'bff-mono' }, value)));
-    return h(React.Fragment, null, guideCard('quotaGuide', [[null, [[['spendPeople.share'], 'share'], [['decisions.grant'], 'grant'], [['spendPeople.restShort'], 'rest']]]]),
+    const row = (key, who, yuan, extra = ['']) => h('tr', { key }, h('td', null, who), h('td', { className: 'bff-mono', style: nowrap }, yuanText(yuan)), ...extra.map((value, index) => h('td', { key: index, className: 'bff-mono' }, value)));
+    return h(React.Fragment, null, guideCard('quotaGuide', [[null, [[['spendPeople.restShort'], 'rest']]]]),
       h('section', { className: 'bff-card' }, h('h2', null, t('spendPeople.title')),
       !view ? text('spendPeople.unavailable') : h(React.Fragment, null,
-        h('p', { className: 'bff-small bff-muted' }, `${t('spendPeople.share')}: ${view.personPercent}% · ¥${(view.capYuan * view.personPercent / 100).toFixed(2)} · ${t('spendPeople.total')} ${yuanText(view.totalYuan)} / ¥${view.capYuan}`),
+        h('p', { className: 'bff-small bff-muted' }, `${t('spendPeople.total')} ${yuanText(view.totalYuan)} / ¥${view.capYuan}`),
         h('div', { className: 'bff-table bff-scroll' }, h('table', null,
-          h('thead', null, h('tr', null, ...['who', 'yuan', 'percent', 'share', 'grants'].map(key => h('th', { key, scope: 'col' }, t(`spendPeople.columns.${key}`))))),
+          h('thead', null, h('tr', null, ...['who', 'yuan', 'percent'].map(key => h('th', { key, scope: 'col' }, t(`spendPeople.columns.${key}`))))),
           h('tbody', null,
-            ...view.people.map(person => row(person.personId, decisionWho(person.personId, person.label, nameOf(person.personId)), person.yuan, [`${person.percentOfCap}%`, person.over ? badge(t('spendPeople.over'), 'warn') : '—', person.grants ? String(person.grants) : '—'])),
+            ...view.people.map(person => row(person.personId, personWho(person.personId, person.label), person.yuan, [`${person.percentOfCap}%`])),
             view.unmatchedYuan > 0 ? row('unmatched', t('spendPeople.unmatched'), view.unmatchedYuan) : null,
-            row('rest', t('spendPeople.rest'), view.rest))))),
-      settled.length ? h('details', { className: 'bff-fold' }, h('summary', null, `${t('decisions.settled')} (${settled.length})`),
-        h('div', { className: 'bff-table bff-scroll' }, h('table', null,
-          h('thead', null, h('tr', null, ...['time', 'who', 'result'].map(key => h('th', { key, scope: 'col' }, t(`decisions.columns.${key}`))))),
-          h('tbody', null, ...settled.map(entry => h('tr', { key: entry.id },
-            h('td', { style: nowrap }, time(entry.decidedAt ?? entry.createdAt)),
-            h('td', null, entry.kind === 'person_share' ? decisionWho(entry.personId, entry.label ?? '—', entry.name) : t('decisions.wholeDay')),
-            h('td', null, outcome(entry)))))))) : null));
+            row('rest', t('spendPeople.rest'), view.rest)))))));
   }
   // "The same person": an account that was admitted as someone new (a second channel of somebody already known) is
   // moved, with its private conversation, to that person. Options carry indexes and opaque labels, never an account.
@@ -1780,7 +1712,7 @@ export function WorldConsole({ t, standalone = false }) {
       if (item && !busy) { event.preventDefault(); go(item.id); }
     }
   };
-  const noticeWarn = notice === t('modelTestFailed') || [t('decisions.unavailable'), t('decisions.stale'), t('decisions.refused')].includes(notice) || typeof notice === 'string' && notice.startsWith(t('memoryCleanupPending'));
+  const noticeWarn = notice === t('modelTestFailed') || typeof notice === 'string' && notice.startsWith(t('memoryCleanupPending'));
   const toasts = h('div', { className: 'bff-toasts', 'aria-live': 'polite' }, notice ? h('div', { className: 'bff-toast', role: 'status', key: notice },
     h('span', { style: noticeWarn ? { color: 'var(--bff-warn)', display: 'flex' } : { display: 'flex' } }, icon(noticeWarn ? 'alert' : 'check')), h('p', null, notice),
     h('button', { type: 'button', className: 'bff-icon-btn', 'aria-label': t('shell.dismiss'), onClick: () => setNotice('') }, icon('x'))) : null);

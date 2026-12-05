@@ -341,30 +341,28 @@ test('a send the driver says is in progress is asked again with the same sendId 
   assert.equal(f.driver.calls.filter(call => call.account === 'Z03').length, 1);
 });
 
-test('a spend limit stopping a private turn is reported to Authority once a Beijing day per conversation (the person gets silence); its notice goes to the owner with the label filled', async t => {
+test('the daily cap stopping a private turn is reported to Authority once a Beijing day per conversation (the person gets silence); its notice goes to the owner as fixed text', async t => {
   const f = await fixture(t);
-  f.executor.reply = request => { throw Object.assign(new Error('limit'), { code: request.scope.streamId.endsWith('Z05') ? 'PERSON_SPEND_LIMIT' : 'BUDGET_EXHAUSTED' }); };
+  f.executor.reply = () => { throw Object.assign(new Error('limit'), { code: 'BUDGET_EXHAUSTED' }); };
   f.say('Z05', '在吗'); await f.exchange();
   f.say('Z05', '在吗'); await f.exchange();
   f.say('Z01', '在吗'); await f.exchange();
-  assert.deepEqual(f.authority.limits, [{ streamId: 'wechat:private:Z05', kind: 'person_share' }, { streamId: 'wechat:private:Z01', kind: 'budget_exhausted' }]);
+  assert.deepEqual(f.authority.limits, [{ streamId: 'wechat:private:Z05', kind: 'budget_exhausted' }, { streamId: 'wechat:private:Z01', kind: 'budget_exhausted' }]);
   assert.deepEqual(f.driver.sent, []);
-  assert.deepEqual(f.records().map(item => item.status).sort(), ['budget_exhausted', 'budget_person', 'budget_person']);
+  assert.deepEqual(f.records().map(item => item.status).sort(), ['budget_exhausted', 'budget_exhausted', 'budget_exhausted']);
   // The next Beijing day, once more.
   f.tick(86400000);
   f.say('Z05', '在吗'); await f.exchange();
   assert.equal(f.authority.limits.length, 3);
-  // Authority's notice: fixed text, the label its only slot; bad fields drop it, nothing is sent.
+  // Authority's notice: fixed text; a notice this release does not have, or one with fields, is dropped and nothing sent.
   f.executor.reply = () => '好';
-  f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'person_share', fields: { label: 'Z05\u0000（微信）\u200b' }, streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
+  f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'budget_exhausted', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
   await f.bridge.pollInitiations(); await f.settle();
-  // Authority names a WeChat person by the remark code (authority/src/limits.js noticeLabel); control characters go.
-  assert.equal(f.driver.sent.at(-1).text, '今天 Z05（微信） 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。');
-  f.authority.initiations.push({ id: 'n2', kind: 'notice', notice: 'budget_exhausted', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
-  await f.bridge.pollInitiations(); await f.settle();
-  assert.equal(f.driver.sent.at(-1).text, '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。');
+  assert.equal(f.driver.sent.at(-1).text, '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。');
   const sent = f.driver.sent.length;
-  f.authority.initiations.push({ id: 'n3', kind: 'notice', notice: 'person_share', fields: { label: 'x'.repeat(49) }, streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
+  f.authority.initiations.push({ id: 'n2', kind: 'notice', notice: 'person_share', fields: { label: 'Z05（微信）' }, streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
   await f.bridge.pollInitiations(); await f.settle();
-  assert.deepEqual([f.driver.sent.length, f.acks.map(ack => ack.outcome)], [sent, ['sent', 'sent', 'dropped:unsupported']]);
+  f.authority.initiations.push({ id: 'n3', kind: 'notice', notice: 'budget_exhausted', fields: { label: 'x' }, streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual([f.driver.sent.length, f.acks.map(ack => ack.outcome)], [sent, ['sent', 'dropped:unsupported', 'dropped:unsupported']]);
 });

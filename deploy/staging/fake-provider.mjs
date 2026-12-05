@@ -19,7 +19,7 @@ const prompt = input => { if (typeof input.prompt !== 'string' || !input.prompt.
 export const FAKE_CAPABILITY = {
   id: 'mock', title: 'MOCK 生成',
   actions: [{ name: 'generate', mode: 'background', model: false }, { name: 'sketch', mode: 'sync', model: false }],
-  meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: ['files'], dailyLimit: 3, spendCategory: 'generation', stopTier: 'restricted', perPerson: false },
+  meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: ['files'], spendCategory: 'generation', perPerson: false },
   credentials: [{ name: 'provider API key', location: 'model-data/providers.json', holder: 'model-gateway' }],
   visibility: 'private',
   outputs: [{ type: 'file', derived: 'generated' }],
