@@ -375,7 +375,7 @@ test('too little voice drops the transcript; no recognizer means nothing is down
   const slow = fixture(t, { speech: { fail: 'SPEECH_TIMEOUT' } });
   await slow.watch('MOCK001');
   assert.deepEqual([(await slow.settled()).failureCode, slow.cache(), slow.work()], ['timeout', [], []]);
-  // The summary is refused (spend tier) or is not what was asked for: the note says it is not summarized.
+  // The summary is refused (daily cap) or is not what was asked for: the note says it is not summarized.
   for (const summarize of [async () => { throw Object.assign(new Error('x'), { code: 'CONTENT_SPEND_RESTRICTED' }); }, async () => ({ content: 'OK' })]) {
     const f = fixture(t, { summarize });
     await f.watch('MOCK001'); const job = await f.settled();
@@ -541,7 +541,7 @@ test('frames are only for the video this very conversation watched; the per-vide
   await f.provider.call(owner(), { activity: 'frames' });
   await until(() => f.list()[0].capability === 'video-frames' && f.list()[0].status === 'done', 'one still');
   assert.deepEqual([f.looked.length, f.cache()[0].frames.length, f.list()[0].result.split('\n').length], [1, 1, 3]);
-  // The day's stills used up (or the spend tier) before any was looked at: the job fails with that code, nothing cached.
+  // The day's stills used up (or the daily cap) before any was looked at: the job fails with that code, nothing cached.
   for (const [code, expected] of [['CONTENT_BUDGET_EXHAUSTED', 'daily_limit'], ['CONTENT_SPEND_RESTRICTED', 'spend_tier']]) {
     const g = fixture(t, { describeFrame: async () => { throw Object.assign(new Error('x'), { code }); } });
     await g.watch('MOCK001'); await g.settled();

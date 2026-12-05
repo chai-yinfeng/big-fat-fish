@@ -193,24 +193,24 @@ test('vision and read-only web capabilities use fixed provider schemas, bounded 
   assert.equal(JSON.parse(await fs.readFile(f.settingsFile, 'utf8')).model, 'deepseek-v4-pro');
 });
 
-test('failed capability attempts retain their daily reservations across gateway restart without reflecting provider errors', async t => {
+test('failed capability attempts are counted across a gateway restart, never refused for the count, without reflecting provider errors', async t => {
   let calls = 0;
+  // An older release's daily count limits in the configuration change nothing.
   const f = await fixture(t, async () => { calls++; return new Response('PRIVATE_PROVIDER_RESPONSE', { status: 401 }); }, { budgets: { web: 1, vision: 1 } });
   await f.control('/model', { model: 'deepseek-flash', apiKey: 'synthetic-key' }); f.pause(false);
   const bad = await f.capability('/v1/web/search', { query: 'private synthetic input' });
   assert.equal(bad.status, 502); assert.equal(bad.text.includes('PRIVATE_PROVIDER'), false); assert.equal(bad.text.includes('private synthetic input'), false);
-  assert.equal((await f.capability('/v1/web/fetch', { url: 'https://example.com' })).status, 429);
+  assert.equal((await f.capability('/v1/web/fetch', { url: 'https://example.com' })).status, 502);
   assert.equal((await f.capability('/v1/vision/describe', { imageBase64: png, mime: 'image/png' })).status, 502);
-  assert.equal(calls, 2);
+  assert.equal(calls, 3);
   await f.gateway.close();
-  const reopened = createModelGateway({ settingsFile: f.settingsFile, usageFile: f.usageFile, inferenceSocket: f.inferenceSocket, controlSocket: f.controlSocket, inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), budgets: { web: 1, vision: 1 }, worldStatus: async () => ({ paused: false }), fetchImpl: async () => { calls++; throw Error('must not call'); } });
+  const reopened = createModelGateway({ settingsFile: f.settingsFile, usageFile: f.usageFile, inferenceSocket: f.inferenceSocket, controlSocket: f.controlSocket, inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), worldStatus: async () => ({ paused: false }), fetchImpl: async () => { calls++; return new Response(JSON.stringify({ results: [] })); } });
   await reopened.start();
   try {
-    assert.equal((await request(f.inferenceSocket, '/v1/web/search', { query: 'retry' }, infer)).status, 429);
-    assert.equal((await request(f.inferenceSocket, '/v1/vision/describe', { imageBase64: png, mime: 'image/png' }, infer)).status, 429);
-    assert.equal(calls, 2);
+    assert.equal((await request(f.inferenceSocket, '/v1/web/search', { query: 'retry' }, infer)).status, 200);
+    assert.equal(calls, 4);
   } finally { await reopened.close(); }
-  const saved = JSON.parse(await fs.readFile(f.usageFile, 'utf8')); assert.equal(saved.webCalls, 1); assert.equal(saved.visionCalls, 1);
+  const saved = JSON.parse(await fs.readFile(f.usageFile, 'utf8')); assert.equal(saved.webCalls, 3); assert.equal(saved.visionCalls, 1);
 });
 
 test('capability credentials and public-only inputs are checked before budget reservation or provider traffic', async t => {
@@ -226,42 +226,46 @@ test('capability credentials and public-only inputs are checked before budget re
   assert.equal(calls, 0); await assert.rejects(fs.access(f.usageFile), { code: 'ENOENT' });
 });
 
-test('a spend-tier refusal of vision/web is SPEND_RESTRICTED; the daily call count stays BUDGET_EXHAUSTED', async t => {
+test('vision/web refused by the daily cap is SPEND_RESTRICTED; at 50% of the cap they still run; the daily count never refuses', async t => {
   let calls = 0;
-  const f = await fixture(t, async () => { calls++; return new Response(JSON.stringify({ results: [] })); }, { budgets: { web: 1, vision: 1 }, clock: () => Date.parse('2026-11-09T02:00:00Z') });
+  const f = await fixture(t, async () => { calls++; return new Response(JSON.stringify({ results: [] })); }, { clock: () => Date.parse('2026-11-09T02:00:00Z') });
   await f.control('/model', { model: 'deepseek-flash', apiKey: 'synthetic-key' }); f.pause(false);
   assert.equal((await f.capability('/v1/web/search', { query: 'x' })).status, 200);
-  const counted = await f.capability('/v1/web/search', { query: 'x' });
-  assert.deepEqual([counted.status, counted.json().error.code], [429, 'BUDGET_EXHAUSTED']);
-  // One web call cost 0.005 of a 0.01 cap: 50%, restricted once that tier starts at 40%.
-  assert.equal((await f.control('/spend/settings', { dailyCapYuan: 0.01, reducedPercent: 30, restrictedPercent: 40 })).json().value.tier, 'restricted');
+  // One web call cost 0.005 of a 0.01 cap: 50%. Below the cap, everything still runs.
+  const status = (await f.control('/spend/settings', { dailyCapYuan: 0.01 })).json().value;
+  assert.deepEqual([status.tier, status.percent], ['normal', 50]);
+  assert.equal((await f.capability('/v1/web/search', { query: 'x' })).status, 200);
+  // Now 100%: refused before the provider is asked.
   for (const [route, body] of [['/v1/vision/describe', { imageBase64: png, mime: 'image/png' }], ['/v1/web/search', { query: 'x' }], ['/v1/web/fetch', { url: 'https://example.com' }]]) {
     const refused = await f.capability(route, body);
     assert.deepEqual([refused.status, refused.json().error.code], [429, 'SPEND_RESTRICTED'], route);
   }
-  assert.equal(calls, 1);
-  const saved = JSON.parse(await fs.readFile(f.usageFile, 'utf8')); assert.equal(saved.visionCalls, 0, 'a spend refusal does not consume the daily count');
+  assert.equal(calls, 2);
+  const saved = JSON.parse(await fs.readFile(f.usageFile, 'utf8')); assert.deepEqual([saved.visionCalls, saved.webCalls], [0, 2], 'a spend refusal is not counted as a call');
 });
 
 test('daily vision/web counts roll over at Beijing midnight; a usage file with a UTC day from an older release still loads', async t => {
   let now = Date.parse('2026-11-09T15:30:00Z'), calls = 0; // 23:30 Monday in Beijing, still the 9th in UTC too
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-model-')), usageFile = path.join(directory, 'capability-usage.json');
-  // Written by the previous release at 23:30 Beijing time: day is the UTC date, both counters at their limit.
-  await fs.writeFile(usageFile, JSON.stringify({ schema: 1, day: '2026-11-09', webCalls: 1, visionCalls: 1, inputTokens: 5, outputTokens: 7, unreportedUsageResponses: 0 }), { mode: 0o600 });
+  // Written by the previous release at 23:30 Beijing time: day is the UTC date, both counters at its old limit.
+  await fs.writeFile(usageFile, JSON.stringify({ schema: 1, day: '2026-11-09', webCalls: 40, visionCalls: 30, inputTokens: 5, outputTokens: 7, unreportedUsageResponses: 0 }), { mode: 0o600 });
   await fs.writeFile(path.join(directory, 'settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-key' }), { mode: 0o600 });
-  const gateway = createModelGateway({ settingsFile: path.join(directory, 'settings.json'), usageFile, inferenceSocket: path.join(directory, 'infer.sock'), controlSocket: path.join(directory, 'control.sock'), inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), budgets: { web: 1, vision: 1 }, clock: () => now, worldStatus: async () => ({ paused: false }), fetchImpl: async () => { calls++; return new Response(JSON.stringify({ results: [] })); } });
+  const gateway = createModelGateway({ settingsFile: path.join(directory, 'settings.json'), usageFile, inferenceSocket: path.join(directory, 'infer.sock'), controlSocket: path.join(directory, 'control.sock'), inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), clock: () => now, worldStatus: async () => ({ paused: false }), fetchImpl: async () => { calls++; return new Response(JSON.stringify({ results: [] })); } });
   // The directory goes only after the gateway has closed: a call is written down after its response.
   await gateway.start(); t.after(async () => { await gateway.close(); assert.equal(path.dirname(directory), os.tmpdir()); await fs.rm(directory, { recursive: true }); });
   const search = () => request(path.join(directory, 'infer.sock'), '/v1/web/search', { query: 'x' }, infer);
-  assert.equal((await search()).status, 429, 'same day in both calendars: the stored count still applies');
+  assert.equal((await search()).status, 200, 'same day in both calendars: the stored count goes on, and is no limit');
+  let saved = JSON.parse(await fs.readFile(usageFile, 'utf8'));
+  assert.deepEqual([saved.day, saved.webCalls, saved.visionCalls], ['2026-11-09', 41, 30]);
   now = Date.parse('2026-11-09T16:00:00Z'); // 00:00 Tuesday in Beijing, 16:00 Monday UTC
   assert.equal((await search()).status, 200, 'the Beijing day changed');
-  assert.equal((await search()).status, 429);
-  let saved = JSON.parse(await fs.readFile(usageFile, 'utf8'));
+  saved = JSON.parse(await fs.readFile(usageFile, 'utf8'));
   assert.deepEqual([saved.day, saved.webCalls, saved.visionCalls, saved.inputTokens], ['2026-11-10', 1, 0, 0]);
   now = Date.parse('2026-11-10T00:30:00Z'); // UTC midnight passed: still Tuesday in Beijing, no reset
-  assert.equal((await search()).status, 429);
-  assert.equal(calls, 1);
+  assert.equal((await search()).status, 200);
+  saved = JSON.parse(await fs.readFile(usageFile, 'utf8'));
+  assert.deepEqual([saved.day, saved.webCalls], ['2026-11-10', 2]);
+  assert.equal(calls, 3);
 });
 
 test('a failed capability call logs one line: status, code, time and short upstream enums; never a URL, query, content or key', async t => {
@@ -274,7 +278,7 @@ test('a failed capability call logs one line: status, code, time and short upstr
     () => new Response(JSON.stringify({ error: { code: 'rate limit/' + 'x'.repeat(100) } }), { status: 429 }),
     () => new Response('PRIVATE', { status: 500 }),
   ];
-  const f = await fixture(t, async () => replies.shift()(), { budgets: { web: 50, vision: 50 }, log: line => lines.push(line) });
+  const f = await fixture(t, async () => replies.shift()(), { log: line => lines.push(line) });
   await f.control('/model', { model: 'deepseek-flash', apiKey: 'synthetic-key-not-a-real-secret' }); f.pause(false);
   for (let i = 0; i < 5; i++) assert.equal((await f.capability('/v1/web/fetch', { url: 'https://secret.example/page?q=private-query' })).status >= 500, true);
   assert.equal((await f.capability('/v1/web/search', { query: 'private-query' })).status, 502);

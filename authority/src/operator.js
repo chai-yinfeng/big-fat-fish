@@ -200,11 +200,6 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         if (!value) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
         respond(200, { ok: true, value }); return;
       }
-      // "待你决定": what a spend limit stopped, for the owner to decide on; open ones with today's numbers when the gateway answers.
-      if (req.method === 'GET' && req.url === '/owner/decisions') {
-        const view = modelControl ? await modelControl('/spend/people', undefined, req.headers.authorization).catch(() => null) : null;
-        respond(200, { ok: true, value: authority.ownerDecisions(view) }); return;
-      }
       // Today's usage per capability and the finished days before it, from the model gateway's ledger (same proxying as /spend).
       if (req.method === 'GET' && (req.url === '/usage' || url.pathname === '/usage/history')) {
         const days = req.url === '/usage' ? null : Number(url.searchParams.get('days') ?? 7);
@@ -349,29 +344,14 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Whether everyday chat thinks; runs she starts herself think regardless. Applies from the next run on.
         value = authority.setConversationSettings(object(body, ['chatThinking']));
       } else if (req.url === '/initiative/settings') {
-        value = authority.initiationSettings(object(body, ['quietHours', 'wake', 'reach']));
+        value = authority.initiationSettings(object(body, ['wake', 'reach']));
       } else if (req.url === '/initiative/wake') {
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));
-      } else if (req.url === '/owner/decisions/decide') {
-        // `grant`: settled here first, then the gateway gives that person's tag one more share today; if it cannot, the
-        // entry is open again and the operation fails. The tag never leaves this process except to the gateway.
-        object(body, ['id', 'decision']);
-        if (body.decision === 'grant' && !modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
-        const { tag, ...decided } = authority.ownerDecide(body);
-        if (tag) {
-          try { await modelControl('/spend/grant', { tag }, req.headers.authorization); }
-          catch (error) { authority.ownerDecisionReopen(decided.id); throw error; }
-        }
-        value = decided;
       } else if (req.url === '/spend/settings') {
-        object(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent', 'personPercent']);
+        object(body, ['dailyCapYuan']);
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
         value = await modelControl('/spend/settings', body, req.headers.authorization);
-      } else if (req.url === '/usage/limits') {
-        object(body, ['limits']);
-        if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
-        value = await modelControl('/usage/limits', body, req.headers.authorization);
       } else if (req.url === '/providers/key' || req.url === '/providers/clear') {
         object(body, req.url === '/providers/key' ? ['provider', 'apiKey'] : ['provider']);
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });

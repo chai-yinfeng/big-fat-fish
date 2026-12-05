@@ -20,7 +20,7 @@ const OWNER_PERSON = 'person:owner', person = uid => `person:qq:${uid}`;
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-channels-'));
-  // 2027-01-15 16:00 in Beijing: outside the quiet hours.
+  // 2027-01-15 16:00 in Beijing.
   const clock = { now: 1_800_000_000_000 };
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });

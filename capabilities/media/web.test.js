@@ -134,7 +134,7 @@ test('her own conversation (bound to person:self) may search and read through th
   core.bindStream({ capabilityId: 'qq', streamId: 'private', personId: 'person:owner', audience: 'private' });
   core.observe('qq', { streamId: 'private', eventId: 'asked', actorId: 'owner', role: 'user', text: '读一下 ' + URL_, at: now });
   // Her own conversation exists once she has woken: Authority binds it to the reserved person, who is nobody.
-  core.initiationSettings({ quietHours: { from: '00:00', to: '00:00' }, wake: { enabled: true } });
+  core.initiationSettings({ wake: { enabled: true } });
   core.initiativeWake();
   const { initiation } = core.initiationNext('qq', {});
   assert.deepEqual([initiation.kind, initiation.streamId], ['wake', 'qq:self']);

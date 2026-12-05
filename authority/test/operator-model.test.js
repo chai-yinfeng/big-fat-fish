@@ -34,7 +34,7 @@ test('human model configuration crosses the private control socket without enter
   assert.equal((await call('/world/pause', { paused: true, expectedRevision: 2 })).value.paused, true);
 });
 
-test('operator proxies the gateway usage ledger: today, history and daily limits, like /spend', async t => {
+test('operator proxies the gateway usage ledger: today and history, like /spend; there are no daily limits to change', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'world-model-'));
   const authority = new Authority({ file: path.join(dir, 'world.sqlite'), initialPaused: true });
   const token = 'operator'.repeat(6), inferenceToken = 'inference'.repeat(6);
@@ -53,11 +53,9 @@ test('operator proxies the gateway usage ledger: today, history and daily limits
   assert.equal(usage.status, 200);
   assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'demo', 'video', 'video-note', 'video-frame']]);
   assert.equal((await call('/usage', undefined, 'x'.repeat(48))).status, 401);
-  // A daily limit is changed through the operator route; unknown fields never reach the gateway.
-  const changed = await call('/usage/limits', { limits: { vision: 3 } });
-  assert.deepEqual([changed.status, changed.value.rows.find(row => row.id === 'vision').limit], [200, 3]);
-  assert.equal((await call('/usage/limits', { limits: { vision: 3 }, extra: 1 })).status, 400);
-  assert.equal((await call('/usage/limits', { limits: { chat: 3 } })).status, 400);
+  // Daily count limits are gone: the route is unknown, and no row carries a limit.
+  assert.equal((await call('/usage/limits', { limits: { vision: 3 } })).status, 404);
+  assert.ok(usage.value.rows.every(row => !('limit' in row) && !('limitDefault' in row)));
   // The content process reports a local run; the next Beijing day it is a history line the operator can read.
   assert.equal((await send('infer.sock', '/v1/usage/record', { capability: 'speech-tts', outcome: 'ok', busyMs: 3000, units: { chars: 12, audioSeconds: 2.5 } }, inferenceToken)).status, 200);
   assert.deepEqual((await call('/usage/history')).value.days, []);
@@ -70,7 +68,7 @@ test('operator proxies the gateway usage ledger: today, history and daily limits
   // Without a gateway the routes answer 503 instead of failing the console.
   const alone = createOperatorServer({ authority, socketPath: path.join(dir, 'op2.sock'), tokenHash: hash(token), origins: [] });
   await alone.start(); t.after(() => alone.close());
-  for (const [route, body] of [['/usage'], ['/usage/history'], ['/usage/limits', { limits: { vision: 3 } }]]) assert.equal((await send('op2.sock', route, body, token)).status, 503, route);
+  for (const [route, body] of [['/usage'], ['/usage/history']]) assert.equal((await send('op2.sock', route, body, token)).status, 503, route);
 });
 
 test('operator proxies the provider key routes: listed, set and cleared without the key ever coming back', async t => {

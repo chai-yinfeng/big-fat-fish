@@ -495,11 +495,11 @@ def reset_consolidation(database):
 
 def reset_initiations(database):
     """Deterministic reruns of the initiation scenarios, while Authority is stopped: no request of an earlier
-    replay is still open (one that was out when its replay died would hold the next ones back for minutes) and
-    the quiet hours are the default again. Her private wake-up starts over as well (its switch off, no wake-up of an
+    replay is still open (one that was out when its replay died would hold the next ones back for minutes), and
+    the quiet hours an older release kept there are gone too. Her private wake-up starts over as well (its switch off, no wake-up of an
     earlier replay counted against the day, no fuse still hit, every person's switch and reach-out record, her moods, notes and wake log gone,
-    and so are what she read on her own and its count of the day). The owner's decisions about spend limits go too:
-    they hold the once-a-day notice to the owner that the bridge's own state used to (authority/src/limits.js).
+    and so are what she read on her own and its count of the day, and the day the cap notice went to the owner).
+    An older release's owner decisions about spend limits (`ownerDecisions`, where it keeps that notice) go too.
     Returns whether there was anything to remove."""
     if not Path(database).exists():
         return False
