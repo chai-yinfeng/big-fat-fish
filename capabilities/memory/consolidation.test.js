@@ -41,6 +41,11 @@ test('the summary is a neutral record that every persona card shares; the person
   // The feeling keeps her tone, and only it.
   const feeling = CONSOLIDATION_PROMPT.slice(CONSOLIDATION_PROMPT.indexOf('\nfeeling：'), CONSOLIDATION_PROMPT.indexOf('\nfacts：'));
   assert.match(feeling, /第一人称.*语气符合 persona；我的语气和感受只写在这里/);
+  // An intent is shared by every card too: a neutral to-do saying for whom, what and when, in none of her tone.
+  const intents = CONSOLIDATION_PROMPT.slice(CONSOLIDATION_PROMPT.indexOf('\nintents：'));
+  assert.match(intents, /写成中立、陈述式的一句待办（写清对谁、什么事、什么时候/);
+  assert.match(intents, /不带我的语气、语气词和口头禅/);
+  assert.doesNotMatch(intents, /用我自己的话|语气符合 persona/);
   // Still one request, the persona in it.
   assert.equal(JSON.parse(consolidationMessages(task())[1].content).persona, 'MOCK 人设');
 });
