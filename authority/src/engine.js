@@ -6,7 +6,7 @@ import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
-import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, initialLibrary } from './cards.js';
+import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
@@ -723,7 +723,9 @@ export class Authority extends ReflectionDomain {
           collection,...effect
         })=>{
           const entry={
-            ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at
+            ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at,
+            // A note about herself (self.note) is subjective: it carries the persona card it was written under (cards.js).
+            ...(collection==='notes'&&SELF_NOTE_KINDS.includes(effect.kind)?{cardId:this.currentCardId(row.entity_id)}:{})
           };
            if(collection==='facts')for(const old of this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND json_extract(body,'$.key')=? AND status='active'").all(row.entity_id,entry.personId,entry.key)){
             this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(entry.id,old.id);

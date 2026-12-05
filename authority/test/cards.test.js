@@ -196,6 +196,43 @@ test('her feeling in a digest is read back to the card it was written under only
   assert.ok(!context(a, { query: 'MOCK-摘要1 MOCK-摘要2 MOCK-摘要3', windowFromAt: clock.now, exclude: [old, late, own] }).text.includes('MOCK-感受'));
 });
 
+test('a note about herself (self.note) carries the card it was written under and is read back to that card only; one without a card id is the default card\'s', t => {
+  const f = fixture(t), { a, clock } = f;
+  let seq = 0;
+  const note = (text, kind = 'outer') => {
+    const observationId = a.observe('qq', { eventId: `n-${++seq}`, streamId: STREAM, actorId: 'qq:model', role: 'assistant', text: `MOCK-原话${seq}`, at: clock.now }).observationId;
+    a.submit('qq', { proposalId: `MOCK-note-${seq}`, observationId, type: 'self.note', payload: { text, quote: `MOCK-原话${seq}`, kind } });
+    a.processPending();
+    return a.store.db.prepare("SELECT id,body FROM memory_items WHERE json_extract(body,'$.proposalId')=?").get(`MOCK-note-${seq}`);
+  };
+  const cardOf = row => JSON.parse(a.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(row.id).body).cardId;
+  // Everything a conversation can get at: the context, a search, a read of each note.
+  const reads = rows => JSON.stringify([context(a, { query: 'MOCK-ZISHENG' }).text, a.memorySearch('qq', { streamId: STREAM, query: 'MOCK-ZISHENG', limit: 32 }).items, rows.map(row => a.memoryRead('qq', { streamId: STREAM, id: row.id }).item)]);
+  const old = note('MOCK-ZISHENG 没有卡号的旧自省');
+  assert.equal(cardOf(old), DEFAULT_CARD_ID);
+  a.store.db.prepare("UPDATE memory_items SET body=json_remove(body,'$.cardId') WHERE id=?").run(old.id);
+  assert.equal(cardOf(old), undefined);
+  const mine = note('MOCK-ZISHENG 默认卡的自省'), inner = note('MOCK-ZISHENG 默认卡的心里话', 'inner');
+  assert.deepEqual([cardOf(mine), cardOf(inner)], [DEFAULT_CARD_ID, DEFAULT_CARD_ID]);
+  const { id } = a.createPersonaCard({ title: 'MOCK-乙卡' });
+  a.activatePersonaCard({ id, reason: REASON });
+  const other = note('MOCK-ZISHENG 乙卡的自省');
+  assert.equal(cardOf(other), id);
+  const rows = [old, mine, inner, other];
+  // Card B: only its own note; neither the default card's nor the untagged old one.
+  assert.match(reads(rows), /乙卡的自省/);
+  assert.doesNotMatch(reads(rows), /旧自省|默认卡的/);
+  // Back on the default card: its notes (the untagged old one included), not card B's; an inner note is in no conversation.
+  a.activatePersonaCard({ id: DEFAULT_CARD_ID, reason: REASON });
+  assert.match(reads(rows), /没有卡号的旧自省/);
+  assert.match(reads(rows), /默认卡的自省/);
+  assert.doesNotMatch(reads(rows), /乙卡的自省|心里话/);
+  // And on card B again the same as before.
+  a.activatePersonaCard({ id, reason: REASON });
+  assert.match(reads(rows), /乙卡的自省/);
+  assert.doesNotMatch(reads(rows), /旧自省|默认卡的/);
+});
+
 test('a database written by this release still opens for a reader that knows no cards: one extra metadata row, no schema change', t => {
   const f = fixture(t, { persona: MOCK_PERSONA });
   const shape = () => { const db = new DatabaseSync(f.file, { readOnly: true }); try { return JSON.stringify([db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all(), db.prepare('PRAGMA user_version').get()]); } finally { db.close(); } };

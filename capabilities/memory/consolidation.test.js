@@ -29,6 +29,27 @@ test('the request is the fixed instruction plus one JSON message: dialogue is qu
   assert.throws(() => consolidationMessages(task({ observations: [] })), { code: 'INVALID_MEMORY_BATCH' });
 });
 
+test('the summary is a neutral record that every persona card shares; the persona only sets the tone of the feeling', () => {
+  // The persona is in the request for the feeling alone.
+  assert.match(CONSOLIDATION_PROMPT, /persona 是“我”的人设，只用来写 feeling/);
+  // The summary: who said what and what happened, in none of her tone, wording or judgement.
+  const summary = CONSOLIDATION_PROMPT.slice(CONSOLIDATION_PROMPT.indexOf('\nsummary：'), CONSOLIDATION_PROMPT.indexOf('\nfeeling：'));
+  assert.match(summary, /像旁观者做的记录那样，用中立的陈述句写清谁说了什么、发生了什么/);
+  assert.match(summary, /“我”和“对方”只是说话人的称呼/);
+  assert.match(summary, /不带我的语气、口头禅、语气词、表情和评价，不写我的感受和看法，不模仿 persona 的说话方式/);
+  assert.doesNotMatch(summary, /从我的角度|语气符合 persona|第一人称/);
+  // The feeling keeps her tone, and only it.
+  const feeling = CONSOLIDATION_PROMPT.slice(CONSOLIDATION_PROMPT.indexOf('\nfeeling：'), CONSOLIDATION_PROMPT.indexOf('\nfacts：'));
+  assert.match(feeling, /第一人称.*语气符合 persona；我的语气和感受只写在这里/);
+  // An intent is shared by every card too: a neutral to-do saying for whom, what and when, in none of her tone.
+  const intents = CONSOLIDATION_PROMPT.slice(CONSOLIDATION_PROMPT.indexOf('\nintents：'));
+  assert.match(intents, /写成中立、陈述式的一句待办（写清对谁、什么事、什么时候/);
+  assert.match(intents, /不带我的语气、语气词和口头禅/);
+  assert.doesNotMatch(intents, /用我自己的话|语气符合 persona/);
+  // Still one request, the persona in it.
+  assert.equal(JSON.parse(consolidationMessages(task())[1].content).persona, 'MOCK 人设');
+});
+
 test('the answer is shaped, never trusted: fenced JSON is read, malformed facts are dropped, a cut-off answer is unusable', () => {
   const fact = { key: '猫', value: 'MOCK-煤球', quote: '我家的猫叫MOCK-煤球', ref: 'o1' };
   assert.deepEqual(parseConsolidation('```json\n' + JSON.stringify({ summary: ' MOCK-摘要 ', feeling: 'MOCK-感受', facts: [fact, { ...fact, extra: 'x' }, { key: '猫' }, { ...fact, ref: 'obs-1' }, fact, fact, fact], note: 'x' }) + '\n```'),
