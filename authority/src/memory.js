@@ -5,7 +5,7 @@ import { normalizePersona, renderPersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
 import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
-import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
+import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, intentState } from './intents.js';
 import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
 import { channel } from '../../capabilities/channels/index.js';
@@ -122,8 +122,13 @@ export class MemoryDomain {
    * A learning note (kind 'learning', owned by nobody) is read by the learning capability and in her own conversation
    * only: no person's private conversation and no group reads one.
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
-   * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below. */
-  visibility(scope,policy,{digestsBefore}={}){
+   * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
+   * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
+  visibility(scope,policy,options={}){
+    const v=this.#visibility(scope,policy,options);
+    return{sql:`${CARD_BOUND_SQL} AND ${v.sql}`,args:[this.currentCardId(scope.entityId),...v.args]};
+  }
+  #visibility(scope,policy,{digestsBefore}={}){
     if(scope.audience==='shared'){
       const open=NOT_SELF+" AND m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
       if(digestsBefore!==undefined&&policy==='conversation.v1'&&scope.personId.startsWith(GROUP_PREFIX))return{
