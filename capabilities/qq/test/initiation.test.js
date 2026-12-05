@@ -124,18 +124,20 @@ test('a send without a receipt is unknown and is never sent again, even if the s
 });
 
 const sentence = n => `这是第${n}句话，它的长度刚好让两句放不进同一条消息里面去，所以一句一条。`;
+/** A sentence as one message goes out: without the full stop at its end (split.js). */
+const said = n => sentence(n).slice(0, -1);
 test('a long reply is split, each message with its own receipt; the first without one stops the rest and only delivered text is hers', async t => {
   const f = await fixture(t);
   f.reply = [1, 2, 3].map(sentence).join(''); f.offers.push(offer('mock-1'));
   await f.bridge.pollInitiations();
-  assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [1, 2, 3].map(n => ['200', sentence(n)]));
+  assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [1, 2, 3].map(n => ['200', said(n)]));
   assert.deepEqual(f.record('mock-1').receipts.map(receipt => receipt.messageId), ['501', '502', '503']);
   assert.equal(f.acks[0].outcome, 'sent');
   f.sendError = count => count === 5; f.offers.push(offer('mock-2'));
   await f.bridge.pollInitiations();
   assert.equal(f.sends.length, 5);
   assert.deepEqual([f.record('mock-2').status, f.record('mock-2').receipts.length, f.acks[1].outcome], ['unknown', 1, 'unknown']);
-  assert.deepEqual(f.observations.map(o => o.text), [...[1, 2, 3, 1].map(sentence), [sentence(2), '[送达情况：这条回复的发送状态未知，不确定对方有没有收到]', sentence(3), '[送达情况：这条回复没有发出]'].join('\n')]);
+  assert.deepEqual(f.observations.map(o => o.text), [...[1, 2, 3, 1].map(said), [said(2), '[送达情况：这条回复的发送状态未知，不确定对方有没有收到]', said(3), '[送达情况：这条回复没有发出]'].join('\n')]);
   await f.bridge.pollInitiations();
   assert.equal(f.sends.length, 5);
 });
@@ -313,4 +315,19 @@ test('a turn she starts never sends more than four messages: the split stops the
   f.offers.push(offer('reach-long', { streamId: FRIEND_STREAM, event: EVENT, light: true }));
   await f.bridge.pollInitiations();
   assert.deepEqual([f.sends.length <= 4, f.acks.at(-1).outcome], [true, 'sent']);
+});
+
+test('a spend-limit notice is fixed text with only the label Authority gave filled in; fields that are not just a fit label drop it', async t => {
+  const f = await fixture(t);
+  const offer = (id, extra) => ({ id, kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, ...extra });
+  f.offers.push(offer('limit-1', { notice: 'person_share', fields: { label: 'p-0a1b2c' } }));
+  await f.bridge.pollInitiations();
+  assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['200', '今天 p-0a1b2c 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。']]);
+  f.offers.push(offer('limit-2', { notice: 'budget_exhausted' }));
+  await f.bridge.pollInitiations();
+  assert.equal(f.sends.at(-1).message[0].data.text, '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。');
+  for (const [id, extra] of Object.entries({ 'limit-3': { notice: 'person_share' }, 'limit-4': { notice: 'person_share', fields: { label: 'p', yuan: 3 } }, 'limit-5': { notice: 'budget_exhausted', fields: { label: 'p' } }, 'limit-6': { notice: 'person_share', fields: { label: '一二三四五六七八九十'.repeat(4) + '一二三四五六七八九' } } })) {
+    f.offers.push(offer(id, extra)); await f.bridge.pollInitiations();
+  }
+  assert.deepEqual([f.sends.length, f.runs.length, f.observations.length, f.acks.map(ack => ack.outcome)], [2, 0, 0, ['sent', 'sent', 'dropped:unsupported', 'dropped:unsupported', 'dropped:unsupported', 'dropped:unsupported']]);
 });

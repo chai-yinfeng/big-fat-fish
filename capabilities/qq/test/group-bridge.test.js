@@ -161,7 +161,7 @@ test('several people calling at once are answered by one turn; a long reply is a
   assert.equal(f.sends.length, 2);
   assert.deepEqual(f.sends.map(send => [send.action, send.message[0].type === 'reply' ? send.message[0].data.id : null]), [['send_group_msg', String(second.id)], ['send_group_msg', null]]);
   const sentText = f.sends.map(send => send.message.filter(segment => segment.type === 'text').map(segment => segment.data.text).join('')).join('');
-  assert.equal(sentText.replace(/\s/g, ''), f.executor.reply().replace(/\s/g, ''));
+  assert.equal(sentText.replace(/\s|。/g, ''), f.executor.reply().replace(/\s|。/g, ''));
   assert.deepEqual(f.records().map(record => record.status), ['sent', 'sent']);
   // The line that came after the calls waits for the next turn.
   assert.deepEqual(f.bridge.groups.get(STREAM).buffer.lines.map(line => line.text), ['路人的闲话']);

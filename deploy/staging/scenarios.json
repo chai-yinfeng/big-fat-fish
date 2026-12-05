@@ -86,12 +86,13 @@
         { "match": "MOCK-S3 第一条", "reply": "MOCK-REPLY-S3 到顶前的最后一条", "usage": { "prompt_tokens": 30000, "completion_tokens": 10000 } }
       ],
       "steps": [
+        { "quietHours": { "window": "none" } },
         { "spendSettings": { "dailyCapYuan": 0.01 } },
         { "say": { "from": "MOCK-A", "text": "MOCK-S3 第一条：把今天的额度用完" } },
         { "expectReply": { "to": "MOCK-A", "contains": "MOCK-REPLY-S3 到顶前的最后一条" } },
         { "expectSpend": { "tier": "exhausted" } },
         { "say": { "from": "MOCK-B", "text": "MOCK-S3 第二条：到顶后还有回复吗" } },
-        { "expectReply": { "to": "MOCK-OWNER", "contains": "每日上限" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "今天的额度用完了" } },
         { "expectSilence": { "to": "*", "observedFrom": ["MOCK-B"], "afterMs": 3000 } },
         { "say": { "from": "MOCK-A", "text": "MOCK-S3 第三条" } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-S3 第四条（主人自己）" } },
@@ -106,7 +107,8 @@
         { "expectNoModelCall": { "userText": "MOCK-S3 第五条" } }
       ],
       "finally": [
-        { "spendSettings": { "dailyCapYuan": 5 } }
+        { "spendSettings": { "dailyCapYuan": 5 } },
+        { "quietHours": { "window": "default" } }
       ]
     },
     {

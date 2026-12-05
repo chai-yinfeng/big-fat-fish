@@ -149,7 +149,12 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   it from `spend-settings.json` when its spend settings are saved (the next upgrade then starts from 40).
 - Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,thresholds,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,person:{percent,over},tokens:{requests,cacheHit,cacheMiss,output,reasoning}}`
   (`tokens`: the day's reported chat/maintenance usage, observation only);
-  (`person.over`: how many tags have used their share today; no tag is ever answered);
+  (`person.over`: how many tags have used their share today; no tag is ever answered there);
+  `GET /spend/people` → `{day,capYuan,personPercent,totalYuan,tags:[{tag,yuan,grants,over}]}`: the day by tag, for
+  Authority to match to people (it holds the key; the gateway still knows nobody); `POST /spend/grant {tag}` gives one tag
+  one more `personPercent` share for the rest of its Beijing day (its limit is `personPercent × (1 + grants)`, at most
+  10 extra; kept in `spend.json` `grants`, emptied with the day; the tiers still apply). A release without this ignores
+  `grants`. Both only on the control socket, which only Authority's operator server calls, with the operator's token;
   `POST /spend/settings {dailyCapYuan?,reducedPercent?,restrictedPercent?,personPercent?}` validates
   0.01 ≤ cap ≤ 1000 and 0 < reduced < restricted < 100, persists atomically and
   applies to the next reservation without restart or pause.

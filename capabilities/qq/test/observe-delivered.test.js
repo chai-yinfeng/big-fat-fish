@@ -13,6 +13,8 @@ import { observationFromOneBot } from '../source.js';
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };
 const UNKNOWN = '[送达情况：这条回复的发送状态未知，不确定对方有没有收到]', UNSENT = '[送达情况：这条回复没有发出]';
 const sentence = n => `这是第${n}句话，它的长度刚好让两句放不进同一条消息里面去，所以一句一条。`;
+/** A sentence as one message goes out: without the full stop at its end (split.js). */
+const said = n => sentence(n).slice(0, -1);
 
 test('an observation of hers says what became of the part, in the words of her replayed history; text that went out whole is unchanged', () => {
   const text = (status, extra = {}) => ({ kind: 'text', status, chars: 4, ...extra });
@@ -59,7 +61,7 @@ async function fixture(t, { failAt = 0, reply = [1, 2, 3].map(sentence).join('')
 test('the night consolidation reads her reply as it went out: delivered text unchanged, the rest with what became of it', async t => {
   const f = await fixture(t, { failAt: 2 });
   await f.bridge.receive(f.event);
-  assert.deepEqual(f.texts, [sentence(1), sentence(2)]);
+  assert.deepEqual(f.texts, [said(1), said(2)]);
   const requestId = qqRequestId(observationFromOneBot(f.event, { expectedSelfId: '100' }));
   assert.deepEqual(f.hers().map(([eventId]) => eventId), ['qq:sent:501', 'qq:undelivered:' + requestId]);
   // The dialogue leaves the replay window; the next batch is what the model is asked to read.
@@ -67,11 +69,11 @@ test('the night consolidation reads her reply as it went out: delivered text unc
   const { task } = f.core.consolidationNext(DEFAULT_ENTITY_ID);
   assert.deepEqual(task.observations.map(row => [row.role, row.text]), [
     ['user', '我下周搬去MOCK-杭州'],
-    ['assistant', sentence(1)],
-    ['assistant', [sentence(2), UNKNOWN, sentence(3), UNSENT].join('\n')],
+    ['assistant', said(1)],
+    ['assistant', [said(2), UNKNOWN, said(3), UNSENT].join('\n')],
   ]);
   const messages = JSON.parse(consolidationMessages(task)[1].content).messages;
-  assert.deepEqual(messages.map(([, speaker, , text]) => [speaker, text]).slice(1), [['我', sentence(1)], ['我', [sentence(2), UNKNOWN, sentence(3), UNSENT].join('\n')]]);
+  assert.deepEqual(messages.map(([, speaker, , text]) => [speaker, text]).slice(1), [['我', said(1)], ['我', [said(2), UNKNOWN, said(3), UNSENT].join('\n')]]);
   // Her lines are hers ("我"): a fact must still cite the person's own message (policies.js real_user_required).
   assert.equal(messages[0][1], '对方');
 });
@@ -79,7 +81,7 @@ test('the night consolidation reads her reply as it went out: delivered text unc
 test('a reply sent whole is observed exactly as sent, once; a reply cut off by a pause is not written back', async t => {
   const f = await fixture(t, { reply: '好呀，路上小心。' });
   await f.bridge.receive(f.event);
-  assert.deepEqual(f.hers(), [['qq:sent:501', '好呀，路上小心。']]);
+  assert.deepEqual(f.hers(), [['qq:sent:501', '好呀，路上小心']]);
   // The world is paused after the reply is written and before anything is sent: nothing went out, and nothing of hers
   // is observed (a paused world or a new memory epoch is not written to).
   const g = await fixture(t);

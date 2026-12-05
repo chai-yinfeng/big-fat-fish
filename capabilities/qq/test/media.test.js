@@ -73,7 +73,7 @@ test('a picture she cannot look at does not stop the turn: she is told she did n
   }
   await f.bridge.receive(f.event(14, image));
   await f.bridge.receive(f.event(15, [{ type: 'image', data: { file: 'trusted-onebot-image-reference', emoji_id: 'fixture' } }]));
-  assert.deepEqual(f.sent.map(item => item.message[0].data.text), Array(5).fill('我在。'));
+  assert.deepEqual(f.sent.map(item => item.message[0].data.text), Array(5).fill('我在'));
   for (const { input } of f.executions) { assert.match(input.text, /这次没能看图，你没有看到它的内容。不要编造它的内容。/); assert.doesNotMatch(input.text, /机器描述|合成测试表情图/); }
   assert.match(f.executions[0].input.text, /^看看这张/);
   assert.match(f.executions[4].input.text, /表情包 media:[\w-]+：这次没能看图/);
@@ -108,10 +108,10 @@ test('with media: only the text of a reply is split; a voice reply and an attach
   assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), [long]); assert.deepEqual(gaps, []);
   f.executor.execute = async request => { const image = f.store.records().find(r => r.kind === 'image'); await f.content.call({ action: 'attach', streamId: 'qq:100:private:200', memoryEpoch: 0, requestId: request.requestId, ref: image.id }); return long; };
   await f.bridge.receive(f.event(23, [{ type: 'text', data: { text: '把这张图发回来' } }, { type: 'image', data: { file: 'trusted-image-reference' } }]));
-  assert.deepEqual(f.sent.slice(2).map(p => p.message[0].type === 'text' ? p.message[0].data.text : p.message[0].type), [sentence(1), sentence(2), 'image']);
-  assert.deepEqual(gaps, [10250, 8000]);
+  assert.deepEqual(f.sent.slice(2).map(p => p.message[0].type === 'text' ? p.message[0].data.text : p.message[0].type), [sentence(1), sentence(2), 'image'].map(text => text.replace(/。$/, '')));
+  assert.deepEqual(gaps, [10000, 8000]);
   assert.equal(Object.values(f.bridge.state.records).at(-1).receipts.length, 3);
-  assert.deepEqual(f.observed.slice(-3, -1).map(o => o.text), [sentence(1), sentence(2)]);
+  assert.deepEqual(f.observed.slice(-3, -1).map(o => o.text), [sentence(1), sentence(2)].map(text => text.replace(/。$/, '')));
 });
 
 test('a voice reply is synthesized without bracketed asides and emoticons; the recorded reply keeps them', async t => {
@@ -337,7 +337,7 @@ test('delivery report: after a turn the executor is told what really went out, p
   const sentence = n => `这是第${n}句话，它的长度刚好让两句放不进同一条消息里面去，所以一句一条。`, call = f.bridge.onebot.call;
   let sends = 0;
   f.bridge.onebot.call = async (action, params) => { if (action === 'send_private_msg' && ++sends === 2) throw new Error('ONEBOT_DELIVERY_UNKNOWN'); return call(action, params); };
-  assert.deepEqual(await say(89, '说长一点', sentence(1) + sentence(2) + sentence(3) + '[表情:合成测试表情]'), [{ kind: 'text', status: 'sent', chars: sentence(1).length }, { kind: 'text', status: 'unknown', chars: sentence(2).length }, { kind: 'text', status: 'unsent', chars: sentence(3).length }, { kind: 'sticker', status: 'unsent', marker: '[表情:合成测试表情]', description: '一张合成测试表情图', machine: true }]);
+  assert.deepEqual(await say(89, '说长一点', sentence(1) + sentence(2) + sentence(3) + '[表情:合成测试表情]'), [{ kind: 'text', status: 'sent', chars: sentence(1).length - 1 }, { kind: 'text', status: 'unknown', chars: sentence(2).length - 1 }, { kind: 'text', status: 'unsent', chars: sentence(3).length - 1 }, { kind: 'sticker', status: 'unsent', marker: '[表情:合成测试表情]', description: '一张合成测试表情图', machine: true }]);
   assert.equal(Object.values(f.bridge.state.records).at(-1).status, 'partial_unknown');
   f.bridge.onebot.call = call;
   // The reply was made but the conversation moved on before anything was sent (a new memory epoch): nothing went out.
@@ -373,7 +373,7 @@ test('delivery echo: what she writes in imitation of her replayed delivery lines
   assert.deepEqual(await say(102, '在呢［表情包:开心］[表情包 : 没发出]［送达情况:拆成 2 条发］'), ['在呢']);
   assert.equal(f.sent.at(-1).message.length, 1);
   // A paragraph that was only such a piece is not sent as an empty message.
-  assert.deepEqual(await say(103, '第一段。\n\n[送达情况：这条回复没有发出]\n\n第二段。'), ['第一段。', '第二段。']);
+  assert.deepEqual(await say(103, '第一段。\n\n[送达情况：这条回复没有发出]\n\n第二段。'), ['第一段', '第二段']);
   // Nothing else in the reply: nothing is sent, and the report says so.
   assert.deepEqual(await say(104, '[表情包：已发出，没有描述]'), []);
   assert.deepEqual(logs, ['qq delivery echo stripped']);

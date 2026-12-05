@@ -110,6 +110,35 @@ export class AuthorityClient {
     if (!text(value.streamId)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/initiations/carry', value);
   }
+  /** A conversation channel's credential: a spend limit (`kind`: `person_share` or `budget_exhausted`) stopped a turn
+   * in this conversation of the channel. Authority tells the owner once a day; the answer is only `{recorded}`.
+   * `name` (person_share only): how the bridge knows the person, for the owner's notice and the console only. */
+  async limitsHit(value) {
+    closed(value, ['streamId', 'kind', 'name'], ['streamId', 'kind']);
+    if (!text(value.streamId) || !['person_share', 'budget_exhausted'].includes(value.kind)) throw fail('INVALID_REQUEST');
+    if (value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 64 || value.kind !== 'person_share')) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/limits/hit', value);
+  }
+  /** A conversation channel's credential, before a turn of one of its conversations: `{granted:true, leaseId, ttlMs}`
+   * (leaseId null for a group conversation, which takes no lease) or `{granted:false, retryAfterMs}` while the same
+   * person has a turn under way elsewhere. */
+  async turnBegin(value) {
+    closed(value, ['streamId', 'requestId'], ['streamId', 'requestId']);
+    if (!text(value.streamId) || !text(value.requestId)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/begin', value);
+  }
+  /** The lease is still needed: `{renewed}`. */
+  async turnRenew(value) {
+    closed(value, ['leaseId'], ['leaseId']);
+    if (!text(value.leaseId, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/renew', value);
+  }
+  /** The turn has ended: `{released}` (the same lease again: false). */
+  async turnEnd(value) {
+    closed(value, ['leaseId'], ['leaseId']);
+    if (!text(value.leaseId, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/end', value);
+  }
   async initiationAck(value) {
     closed(value, ['id', 'outcome'], ['id', 'outcome']);
     if (!text(value.id) || !text(value.outcome, 64)) throw fail('INVALID_REQUEST');

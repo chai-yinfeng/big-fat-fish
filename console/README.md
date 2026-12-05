@@ -56,9 +56,13 @@ The persona page starts with the card library (`GET /persona/cards`, read when t
 
 The editor is the same form as before (all persona fields, examples, server-side preview, JSON import/export) plus the card's name, tags (typed on one line, separated by commas or 、) and summary. Saving posts `POST /persona/cards/update`; for the current card it carries `expectedRevision` and is a persona revision, for another card it changes only that card. While the editor has unsaved changes the library's buttons are disabled, because picking another card replaces the editor's content. If the library cannot be read the page falls back to editing the persona in force through `POST /persona`.
 
+## Memory page layout
+
+Three tabs (segmented buttons): Memory, Diary, Consolidation & her own. Memory and Diary are a compact list (one row an item, or one row a day; the list scrolls on its own, "load older" at its foot) beside a fixed-height detail pane that holds the picked entry whole with all its actions; below 860px the pane sits under the list and is scrolled into view on a pick. Items and diaries page back on their own cursors (each list's oldest revision): Authority's `more` covers the items only, so a full page of diaries (its default 50) offers older diaries. Entries carry short marks only; a folded "how to read this page" card at the top explains every mark, state and term once (`MEMORY_GUIDE` in `view.js`, text under `memoryGuide` in the locales). The consolidation table, her items and the folded self documents scroll within a bounded height, as do the moods, notes and wake log on the channels page. Tests: `memory-pane-ui.test.mjs`.
+
 ## Diaries
 
-On the memory page, after the memory items (read only on the explicit "read" click, like the rest of the page). Her private diaries of the current format are grouped by Beijing day, newest first, one card a day; each shows the persona card it was written under (its name, or its id once the card is deleted). No open diary is written yet, so none is shown. Diaries of the old format follow one by one, the private ones marked "old automatic diary". The forget preview says how many diaries will be removed and how many of them also hold other content, and lists the diaries that stay but may still speak of what is forgotten, each with a button that asks for a new preview with that diary added.
+On the memory page's Diary tab (read only on the explicit "read" click, like the rest of the page). Her private diaries of the current format are grouped by Beijing day, newest first, one row (and one pane) a day; each shows the persona card it was written under (its name, or its id once the card is deleted). No open diary is written yet, so none is shown. Diaries of the old format follow one by one, the private ones marked "old automatic diary". The forget preview says how many diaries will be removed and how many of them also hold other content, and lists the diaries that stay but may still speak of what is forgotten, each with a button that asks for a new preview with that diary added.
 
 ## Provider keys
 
@@ -81,6 +85,10 @@ Pictures are read one at a time after the list (`GET /stickers/image?hash=`), on
 ## Quota page
 
 Read-only apart from one setting. It shows the day's spend (`GET /spend`: amount, tier, the reduced/restricted marks, price window, cache hit rate) and one row per declared capability from the gateway's usage ledger (`GET /usage`): usage against its daily limit, cost, time, refusals and failures, status. The consolidation row adds today's batches from `GET /memory/consolidation`. A row opens to its refusals by reason and its last 7 days (`GET /usage/history`, read once on first open). A row with a daily limit (vision, web) has a number field that posts `POST /usage/limits`; the answer replaces the table. Rows come from the ledger, so a capability declared later appears without a page change; none is shown before it exists.
+
+## Owner decisions and spend by person
+
+The overview has a "待你决定" card (`GET /owner/decisions`, read when the overview opens; an Authority without the route leaves the overview as it is): one line per open entry a spend limit stopped today, a person's share (by the opaque label, with today's amount and percentage of the cap while the gateway answers) or the day's cap, and a mark when the chat notice has not reached the owner yet. A person's share offers "today one more share" (`POST /owner/decisions/decide {id, decision:'grant'}`; Authority then asks the gateway's `/spend/grant`, and reopens the entry if that fails) or "keep paused" (`keep`); the day's cap is only acknowledged (`keep`; the cap itself is changed in the spend card). The quota page adds "今天谁用了多少" (`GET /spend/people`): each person's spend today, percentage of the cap, whether they reached their share and how many extra shares they got, plus what matches nobody and the rest (the owner's own chats, groups, her own runs, background work), and the day's settled decisions folded below. Amounts are read from the gateway only for these requests, with the operator's token; Authority keeps none.
 
 ## Real operations retained
 

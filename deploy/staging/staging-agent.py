@@ -498,13 +498,14 @@ def reset_initiations(database):
     replay is still open (one that was out when its replay died would hold the next ones back for minutes) and
     the quiet hours are the default again. Her private wake-up starts over as well (its switch off, no wake-up of an
     earlier replay counted against the day, no fuse still hit, every person's switch and reach-out record, her moods, notes and wake log gone,
-    and so are what she read on her own and its count of the day).
+    and so are what she read on her own and its count of the day). The owner's decisions about spend limits go too:
+    they hold the once-a-day notice to the owner that the bridge's own state used to (authority/src/limits.js).
     Returns whether there was anything to remove."""
     if not Path(database).exists():
         return False
     db = sqlite3.connect(str(database))
     try:
-        removed = db.execute("DELETE FROM metadata WHERE key IN ('initiations','initiative','initiative.log')").rowcount > 0
+        removed = db.execute("DELETE FROM metadata WHERE key IN ('initiations','initiative','initiative.log','ownerDecisions')").rowcount > 0
         db.commit()
         return removed
     finally:

@@ -328,16 +328,20 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
   async function control(req, res) {
     if (req.method === 'GET' && req.url === '/model') { send(res, 200, { ok: true, value: state() }); return; }
     if (req.method === 'GET' && req.url === '/spend') { send(res, 200, { ok: true, value: spend.status() }); return; }
+    // The day's spend by person tag (opaque; Authority matches them to people) and the extra shares given.
+    if (req.method === 'GET' && req.url === '/spend/people') { send(res, 200, { ok: true, value: spend.people() }); return; }
     if (req.method === 'GET' && req.url === '/usage') { send(res, 200, { ok: true, value: await ledger.status() }); return; }
     const history = req.method === 'GET' ? /^\/usage\/history(?:\?days=([1-9]\d?))?$/.exec(req.url) : null;
     if (history) { send(res, 200, { ok: true, value: await ledger.history(history[1] === undefined ? 7 : Number(history[1])) }); return; }
     // Who holds a key: DeepSeek (set with POST /model) and each provider adapter. Never a key or a part of one.
     if (req.method === 'GET' && req.url === '/providers') { send(res, 200, { ok: true, value: { providers: [{ id: 'deepseek', title: 'DeepSeek', configured: Boolean(settings.apiKey), operations: [], managed: 'model' }, ...exits.list().map(item => ({ ...item, managed: 'providers' }))] } }); return; }
-    if (req.method !== 'POST' || !['/model', '/model/test', '/cancel', '/spend/settings', '/usage/limits', '/providers/key', '/providers/clear'].includes(req.url)) throw failure('NOT_FOUND');
+    if (req.method !== 'POST' || !['/model', '/model/test', '/cancel', '/spend/settings', '/spend/grant', '/usage/limits', '/providers/key', '/providers/clear'].includes(req.url)) throw failure('NOT_FOUND');
     const body = await bodyOf(req, 16384);
     if (req.url === '/cancel') { closed(body, []); cancel(); send(res, 200, { ok: true, value: { cancelled: true } }); return; }
     // Cap and tier changes apply to the next reservation; no restart or pause needed.
     if (req.url === '/spend/settings') { closed(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent', 'personPercent']); await spend.updateSettings(body); send(res, 200, { ok: true, value: spend.status() }); return; }
+    // One more share of the cap for one tag, for the rest of its day: from the next reservation on.
+    if (req.url === '/spend/grant') { closed(body, ['tag']); await spend.grant(body.tag); send(res, 200, { ok: true, value: spend.people() }); return; }
     // A daily limit applies from the next call on, like the spend settings.
     if (req.url === '/usage/limits') { closed(body, ['limits']); await ledger.setLimits(body.limits); send(res, 200, { ok: true, value: await ledger.status() }); return; }
     // An adapter's key applies to its next call; unlike the chat model it needs no pause.

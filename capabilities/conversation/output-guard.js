@@ -12,6 +12,13 @@ const EVENT = new RegExp(`(^|\\n)[ \\t\\u3000]*[\\[［]${GAP}后台事件[^]*?(?
 // Nothing but bracketed asides: （…） or (…), one or more.
 const ASIDES = /^(?:\s*[（(][^（）()]*[）)])+\s*$/u;
 
+// A bracketed aside in her words: （笑） or (歪头), one to ASIDE_MAX_CHARS characters inside, none of them a digit or an
+// ASCII letter (so no URL, no "(3点)", no "(Yorushika)"). Code, URLs and square-bracket spans (a sticker marker
+// [表情:…], a face [微笑], a delivery line) are held aside first and never touched.
+export const ASIDE_MAX_CHARS = 12;
+const ASIDE = new RegExp(`[（(]([^（）()\\n]{1,${ASIDE_MAX_CHARS}})[）)]`, 'gu');
+const KEPT = /```[\s\S]*?(?:```|$)|`[^`\n]+`|https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+|[\[［][^\[\]［］\n]*[\]］]/gu;
+
 // Markdown a chat shows as it is. Code blocks and URLs are left alone (a URL's own trailing `*` is not part of it).
 const FENCE = /```[\s\S]*?(?:```|$)/g, URL = /https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+?(?=\**(?:[\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]|$))/giu;
 const HOLD = /\ue000(\d+)\ue001/g;
@@ -35,6 +42,23 @@ function withoutMarkdown(text) {
   return changed ? out : null;
 }
 
+/** Her text without bracketed asides (ASIDE), or null when there were none. A line left with nothing but white space
+ * goes; spaces left behind are tidied. */
+function withoutAsides(text) {
+  const held = [];
+  const masked = text.replace(KEPT, value => `\ue000${held.push(value) - 1}\ue001`);
+  let changed = false;
+  const lines = [];
+  for (const line of masked.split('\n')) {
+    const next = line.replace(ASIDE, (match, inside) => /[0-9０-９A-Za-z\ue000]/u.test(inside) ? match : '');
+    if (next === line) { lines.push(line); continue; }
+    changed = true;
+    if (!next.trim()) continue;
+    lines.push(next.replace(/[ \t\u3000]{2,}/g, ' ').replace(/[ \t\u3000]+(?=[，。！？、；：…,.!?~～])/g, '').trim());
+  }
+  return changed ? lines.join('\n').replace(HOLD, (_, i) => held[Number(i)]) : null;
+}
+
 /** Her text with every note block taken out: from an opening delimiter to the next closing one (or to the end), and,
  * for a closing delimiter with no opening one before it, everything before it. */
 function withoutNotes(text) {
@@ -55,6 +79,9 @@ function withoutNotes(text) {
  * - Markdown a chat would show as it is (bold, a heading or list mark at a line start, inline-code backticks): the
  *   marks taken out, the words kept; code blocks and URLs untouched.
  * - In a run she starts herself (`initiated`), a reply of bracketed asides only (（想了想还是没打扰）) is not speaking.
+ * - Short bracketed asides beside her words ((笑), （歪头）) are taken out: they read as a machine's stage directions. A
+ *   reply that would be left empty by that keeps them.
+ * - A full stop (。) at the very end is taken out; ？ ！ and …… stay.
  * Nothing left to say is DECLINE_MARK: the channel sends nothing. `kinds` names what was done (empty: unchanged).
  */
 export function guardOutput(text, { initiated = false } = {}) {
@@ -65,9 +92,14 @@ export function guardOutput(text, { initiated = false } = {}) {
   EVENT.lastIndex = 0;
   if (EVENT.test(out)) { EVENT.lastIndex = 0; out = out.replace(EVENT, '$1'); kinds.push('event'); }
   if (kinds.length) out = out.replace(/\n[ \t　]*(?:\n[ \t　]*)+/g, '\n\n').trim();
+  // Before markdown: inline code still has its backticks, so an aside inside it is recognized as code.
+  const asides = withoutAsides(out);
+  if (asides !== null && asides.trim()) { out = asides; kinds.push('paren'); }
   const markdown = withoutMarkdown(out);
   if (markdown !== null) { out = markdown; kinds.push('markdown'); }
   if (initiated && ASIDES.test(out)) { out = ''; kinds.push('aside'); }
   if (kinds.length && !out.trim()) { out = DECLINE_MARK; kinds.push('silent'); }
+  const stop = /。+\s*$/u.exec(out);
+  if (stop && out.slice(0, stop.index).trim()) { out = out.slice(0, stop.index); kinds.push('period'); }
   return { text: kinds.length ? out : text, kinds };
 }

@@ -6,6 +6,8 @@ export const SPLIT_MAX_PARTS = 3;
 
 const SENTENCE = '。！？…～!?~.', CLOSERS = '”’」』）)】》', COMMA = '，、；：,;';
 const PAIRS = { '（': '）', '(': ')', '【': '】', '[': ']', '《': '》', '「': '」', '『': '』', '“': '”', '‘': '’', '"': '"' };
+/** A message without the full stop (。) at its very end: people rarely end a chat message with one. ？ ！ …… stay. */
+const unstopped = text => { const stop = /。+\s*$/u.exec(text); return stop && text.slice(0, stop.index).trim() ? text.slice(0, stop.index) : text; };
 const digit = ch => ch >= '0' && ch <= '9', space = ch => ch !== undefined && /\s/.test(ch);
 
 /** Where no cut may fall. `atomic[i]` / `locked[i]`: no cut right after text[i]. Atomic: code and URLs, never cut.
@@ -47,10 +49,10 @@ function pause(text, i) {
  * too long is cut at the last line break that fits, else sentence end, else comma, else space; never
  * inside code or a URL, and not inside brackets or quotes that fit in one message. A stretch with no
  * such place is cut at the limit. Past SPLIT_MAX_PARTS the rest stays in the last message. Only the
- * white space at the cuts is dropped.
+ * white space at the cuts and a full stop (。) at the end of each message are dropped.
  */
 export function splitReply(text) {
-  if (text.length <= SPLIT_MAX_CHARS && !/\n[ \t\r]*\n/.test(text)) return [text];
+  if (text.length <= SPLIT_MAX_CHARS && !/\n[ \t\r]*\n/.test(text)) return [unstopped(text)];
   const { atomic, locked } = protect(text), ranges = [];
   const bounds = [...text.matchAll(/\n[ \t\r]*\n/g)].filter(match => !locked[match.index]).map(match => match.index + 1);
   let from = 0;
@@ -74,5 +76,5 @@ export function splitReply(text) {
     from = to;
   }
   if (ranges.length > SPLIT_MAX_PARTS) ranges.splice(SPLIT_MAX_PARTS - 1, Infinity, [ranges[SPLIT_MAX_PARTS - 1][0], ranges.at(-1)[1]]);
-  return ranges.length > 1 ? ranges.map(([start, stop]) => text.slice(start, stop).trimEnd()) : [text];
+  return ranges.length > 1 ? ranges.map(([start, stop]) => unstopped(text.slice(start, stop).trimEnd())) : [unstopped(text)];
 }
