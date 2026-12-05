@@ -39,25 +39,49 @@ function fixture(t) {
 
 test('a limit report: Authority says who from its own binding, keeps one entry a person (or a kind) a Beijing day, and queues one notice to the owner', t => {
   const { a, clock, decisions } = fixture(t);
-  assert.deepEqual(a.limitsHit('qq', { streamId: stream(A), kind: 'person_share' }), { recorded: true });
-  assert.deepEqual(a.limitsHit('qq', { streamId: stream(A), kind: 'person_share' }), { recorded: false });
+  assert.deepEqual(a.limitsHit('qq', { streamId: stream(A), kind: 'person_share', name: '小明' }), { recorded: true });
+  assert.deepEqual(a.limitsHit('qq', { streamId: stream(A), kind: 'person_share', name: '别名' }), { recorded: false });
   assert.deepEqual(a.limitsHit('qq', { streamId: stream(B), kind: 'person_share' }), { recorded: true });
   // The day's cap: one entry whichever conversation reported it (the owner's own too).
   assert.deepEqual(a.limitsHit('qq', { streamId: stream(OWNER), kind: 'budget_exhausted' }), { recorded: true });
   assert.deepEqual(a.limitsHit('wechat', { streamId: 'wechat:private:Z01', kind: 'budget_exhausted' }), { recorded: false });
   assert.deepEqual(decisions().map(entry => [entry.kind, entry.personId ?? null, entry.status, entry.day]), [
     ['person_share', `person:qq:${A}`, 'open', '2027-01-15'], ['person_share', `person:qq:${B}`, 'open', '2027-01-15'], ['budget_exhausted', null, 'open', '2027-01-15']]);
-  // One notice each, to the owner's own conversation, the label the only field; nothing else of anyone.
+  // One notice each, to the owner's own conversation, the label the only field: the name the bridge gave (if any) and
+  // the QQ number of Authority's own binding; nothing else of anyone.
   const handed = [];
   for (let i = 0; i < 4; i++) { const { initiation } = a.initiationNext('qq'); if (!initiation) break; handed.push(initiation); a.initiationAck('qq', { id: initiation.id, outcome: 'sent' }); }
   assert.deepEqual(handed.map(item => [item.kind, item.notice, item.streamId, item.fields ?? null]), [
-    ['notice', 'person_share', stream(OWNER), { label: opaquePerson(`person:qq:${A}`) }], ['notice', 'person_share', stream(OWNER), { label: opaquePerson(`person:qq:${B}`) }], ['notice', 'budget_exhausted', stream(OWNER), null]]);
-  assert.doesNotMatch(JSON.stringify(handed), new RegExp(`${A}|${B}`));
+    ['notice', 'person_share', stream(OWNER), { label: `小明（QQ ${A}）` }], ['notice', 'person_share', stream(OWNER), { label: `QQ ${B}` }], ['notice', 'budget_exhausted', stream(OWNER), null]]);
   // The next Beijing day: yesterday's open entries expire, and a new report is a new entry with a new notice.
   clock.now += DAY;
   assert.deepEqual(a.limitsHit('qq', { streamId: stream(A), kind: 'person_share' }), { recorded: true });
   assert.deepEqual(decisions().map(entry => entry.status), ['expired', 'expired', 'expired', 'open']);
-  assert.equal(a.initiationNext('qq').initiation.fields.label, opaquePerson(`person:qq:${A}`));
+  assert.equal(a.initiationNext('qq').initiation.fields.label, `QQ ${A}`);
+});
+
+test('a limit report\'s name: cleaned and cut for the notice, kept in the entry for the console; on WeChat the remark code; never in her context or the operator\'s request log', t => {
+  const { a, decisions } = fixture(t);
+  a.limitsHit('qq', { streamId: stream(A), kind: 'person_share', name: ` 小\u0000明\u202e\n的${'长'.repeat(40)}` });
+  a.limitsHit('qq', { streamId: stream(B), kind: 'person_share', name: '\u0007\u200b ' });
+  a.limitsHit('wechat', { streamId: 'wechat:private:Z01', kind: 'person_share' });
+  const name = `小 明 的${'长'.repeat(11)}`;
+  assert.equal([...name].length, 16);
+  assert.deepEqual(decisions().map(entry => [entry.personId, entry.name ?? null]), [[`person:qq:${A}`, name], [`person:qq:${B}`, null], ['person:wechat:Z01', 'Z01']]);
+  const view = a.ownerDecisions(null).decisions;
+  assert.deepEqual(view.map(entry => [entry.label, entry.name ?? null]), [[opaquePerson('person:wechat:Z01'), 'Z01'], [opaquePerson(`person:qq:${B}`), null], [opaquePerson(`person:qq:${A}`), name]]);
+  const labels = [];
+  for (let i = 0; i < 2; i++) { const { initiation } = a.initiationNext('qq'); labels.push(initiation.fields.label); a.initiationAck('qq', { id: initiation.id, outcome: 'sent' }); }
+  // The WeChat person's notice goes to the owner's conversation, here on QQ.
+  const { initiation } = a.initiationNext('qq'); labels.push(initiation.fields.label);
+  assert.deepEqual(labels, [`${name}（QQ ${A}）`, `QQ ${B}`, 'Z01（微信）']);
+  assert.ok(labels.every(label => [...label].length <= 48));
+  // Her context and the operator's list of requests carry no name and no account.
+  const context = JSON.stringify(a.context('qq', { streamId: stream(OWNER), query: '小明', budgetChars: 4000 })), log = JSON.stringify(a.initiationLog());
+  for (const value of [context, log]) assert.ok(!value.includes(name) && !value.includes(A) && !value.includes('Z01（'), value.slice(0, 200));
+  // A name is a short string, and only with a share.
+  for (const input of [{ streamId: stream(A), kind: 'person_share', name: 3 }, { streamId: stream(A), kind: 'person_share', name: 'x'.repeat(65) }, { streamId: stream(A), kind: 'budget_exhausted', name: '小明' }])
+    assert.throws(() => a.limitsHit('qq', input), { code: 'VALIDATION_ERROR' }, JSON.stringify(input).slice(0, 80));
 });
 
 test('a limit report names only a conversation of the caller\'s own channel; a share is only another person\'s private conversation', t => {
@@ -215,7 +239,7 @@ test('a limit notice waits through the quiet hours and for a bridge, within its 
   assert.equal(a.ownerDecisions(null).decisions[0].noticed, false);
   clock.now = base + 16 * HOUR + MINUTE;
   const { initiation } = a.initiationNext('qq');
-  assert.deepEqual([initiation.kind, initiation.notice, initiation.fields], ['notice', 'person_share', { label: opaquePerson(`person:qq:${A}`) }]);
+  assert.deepEqual([initiation.kind, initiation.notice, initiation.fields], ['notice', 'person_share', { label: `QQ ${A}` }]);
   assert.deepEqual(noticed(), [true]);
   assert.equal(a.ownerDecisions(null).decisions[0].noticed, true);
   a.initiationAck('qq', { id: initiation.id, outcome: 'unknown' });

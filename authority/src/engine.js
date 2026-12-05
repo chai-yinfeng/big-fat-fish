@@ -12,7 +12,7 @@ import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 import { TurnLeases } from './turns.js';
-import { LIMIT_KINDS, OWNER_DECISIONS_KEY, expireDecisions, spendByPerson, spendView, trimDecisions } from './limits.js';
+import { LIMIT_KINDS, NAME_REPORTED_CHARS, OWNER_DECISIONS_KEY, cleanName, expireDecisions, noticeLabel, spendByPerson, spendView, trimDecisions } from './limits.js';
 export {
   DEFAULT_ENTITY_ID
 }
@@ -895,11 +895,15 @@ export class Authority extends ReflectionDomain {
    * own channel. `person_share`: that conversation's person (Authority's binding says who; the caller names nobody)
    * has used their share of the day's cap; only a private conversation of someone other than the owner. `budget_exhausted`:
    * the day's cap is used up. The first report of a kind (and person) a Beijing day keeps one entry for the owner to
-   * decide on and queues one fixed notice to the owner; any later one changes nothing. The answer says only that. */
+   * decide on and queues one fixed notice to the owner; any later one changes nothing. The answer says only that.
+   * `name` (optional, `person_share` only): how the bridge knows the person (limits.js cleanName); the notice names
+   * them by it and by the account of Authority's binding on this channel (noticeLabel), kept in the entry for the
+   * console. Neither reaches her context, a trace or an audit line. */
   limitsHit(capabilityId,input){
-    closed(input,['streamId','kind'],['streamId','kind']);
+    closed(input,['streamId','kind','name'],['streamId','kind']);
     identifier(input.streamId);
     enumeration(input.kind,LIMIT_KINDS);
+    if(input.name!==undefined&&(typeof input.name!=='string'||input.name.length>NAME_REPORTED_CHARS||input.kind!=='person_share'))fail('VALIDATION_ERROR','name is a short string, with person_share only',400,{field:'name'});
     if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Limits are reported by conversation channels',403);
     const scope=contextScope(this.store,capabilityId,input.streamId);
     const person=input.kind==='person_share';
@@ -911,9 +915,13 @@ export class Authority extends ReflectionDomain {
         return{recorded:false};
       }
       const id=randomUUID();
-      list.push({id,kind:input.kind,day,...(person?{personId:scope.personId}:{}),status:'open',createdAt:now,noticed:false});
+      // The account of this person's binding on the reporting channel (its last segment: a QQ number, a WeChat remark
+      // code). On WeChat that code is the name the owner gave them.
+      const actor=person?this.store.db.prepare('SELECT actor_id AS actorId FROM actors WHERE capability_id=? AND person_id=? ORDER BY rowid DESC LIMIT 1').get(capabilityId,scope.personId):null;
+      const account=/:([^:]+)$/.exec(actor?.actorId??'')?.[1]??null,name=capabilityId==='wechat'?account:cleanName(input.name);
+      list.push({id,kind:input.kind,day,...(person?{personId:scope.personId,...(name?{name}:{})}:{}),status:'open',createdAt:now,noticed:false});
       this.#saveDecisions(list);
-      this.queueOwnerNotice(input.kind,person?{label:opaquePerson(scope.personId)}:undefined,id);
+      this.queueOwnerNotice(input.kind,person?{label:noticeLabel(capabilityId,account,name)??opaquePerson(scope.personId)}:undefined,id);
       return{recorded:true};
     });
   }
@@ -947,7 +955,7 @@ export class Authority extends ReflectionDomain {
     return{
       day:beijingDay(this.now()),
       decisions:[...list].reverse().map(entry=>({id:entry.id,kind:entry.kind,day:entry.day,status:entry.status,createdAt:entry.createdAt,decidedAt:entry.decidedAt??null,noticed:entry.noticed===true,
-        ...(entry.personId?{personId:entry.personId,label:opaquePerson(entry.personId)}:{}),...usage(entry)})),
+        ...(entry.personId?{personId:entry.personId,label:opaquePerson(entry.personId),...(entry.name?{name:entry.name}:{})}:{}),...usage(entry)})),
       spend,
     };
   }

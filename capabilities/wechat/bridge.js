@@ -35,21 +35,22 @@ export const EVENTS_WAIT_S = 25;
 export const IN_PROGRESS_ASKS = 3;
 const INITIATION_PREFIX = 'wechat:init:';
 const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
-// The only slot, `{label}`, is filled from Authority's `fields.label` (a person's console label), checked by noticeText.
+// The only slot, `{label}`, is filled from Authority's `fields.label` (the person's name and account, authority/src/limits.js
+// noticeLabel), checked by noticeText.
 const NOTICES = {
   fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
   person_share: '今天 {label} 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。',
   budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。',
 };
 /** A notice's text with its slot filled, or null when the code is unknown or its fields are not exactly what the
- * text needs: a label of 1–20 characters once control and format characters are taken out (as on QQ). */
+ * text needs: a label of 1–48 characters once control and format characters are taken out (as on QQ). */
 export function noticeText(code, fields) {
   if (typeof code !== 'string' || !Object.hasOwn(NOTICES, code)) return null;
   const template = NOTICES[code], slot = template.includes('{label}');
   if (!slot) return fields === undefined ? template : null;
   if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).join() !== 'label' || typeof fields.label !== 'string') return null;
   const label = fields.label.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim();
-  return label && [...label].length <= 20 ? template.replace('{label}', label) : null;
+  return label && [...label].length <= 48 ? template.replace('{label}', label) : null;
 }
 const MAX_INITIATED_MESSAGES = 4;
 /** Her own conversation on this channel (authority/src/wake.js `selfStream`): where a private wake-up runs. */

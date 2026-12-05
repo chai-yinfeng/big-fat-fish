@@ -326,7 +326,7 @@ test('a spend-limit notice is fixed text with only the label Authority gave fill
   f.offers.push(offer('limit-2', { notice: 'budget_exhausted' }));
   await f.bridge.pollInitiations();
   assert.equal(f.sends.at(-1).message[0].data.text, '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。');
-  for (const [id, extra] of Object.entries({ 'limit-3': { notice: 'person_share' }, 'limit-4': { notice: 'person_share', fields: { label: 'p', yuan: 3 } }, 'limit-5': { notice: 'budget_exhausted', fields: { label: 'p' } }, 'limit-6': { notice: 'person_share', fields: { label: '一二三四五六七八九十一二三四五六七八九十一' } } })) {
+  for (const [id, extra] of Object.entries({ 'limit-3': { notice: 'person_share' }, 'limit-4': { notice: 'person_share', fields: { label: 'p', yuan: 3 } }, 'limit-5': { notice: 'budget_exhausted', fields: { label: 'p' } }, 'limit-6': { notice: 'person_share', fields: { label: '一二三四五六七八九十'.repeat(4) + '一二三四五六七八九' } } })) {
     f.offers.push(offer(id, extra)); await f.bridge.pollInitiations();
   }
   assert.deepEqual([f.sends.length, f.runs.length, f.observations.length, f.acks.map(ack => ack.outcome)], [2, 0, 0, ['sent', 'sent', 'dropped:unsupported', 'dropped:unsupported', 'dropped:unsupported', 'dropped:unsupported']]);

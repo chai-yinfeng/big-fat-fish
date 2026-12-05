@@ -213,6 +213,7 @@ export function validDecisions(value) {
   return typeof value?.day === 'string' && Array.isArray(value.decisions) && value.decisions.every(entry => typeof entry?.id === 'string' && ['person_share', 'budget_exhausted'].includes(entry.kind)
     && typeof entry.day === 'string' && ['open', 'granted', 'kept', 'expired'].includes(entry.status) && Number.isFinite(entry.createdAt) && (entry.decidedAt == null || Number.isFinite(entry.decidedAt))
     && (entry.label === undefined || LABEL.test(entry.label)) && (entry.personId === undefined || typeof entry.personId === 'string')
+    && (entry.name === undefined || typeof entry.name === 'string' && entry.name.length >= 1 && entry.name.length <= 64)
     && (entry.noticed === undefined || typeof entry.noticed === 'boolean') && usage(entry))
     && (value.spend == null || typeof value.spend === 'object');
 }

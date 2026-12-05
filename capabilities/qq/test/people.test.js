@@ -10,7 +10,9 @@ import { PACING } from '../pacing.js';
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };
 
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r; }); return { promise, resolve }; };
-async function fixture(t, { friends = ['300', '400', '500'] } = {}) {
+// How the friend list names them: 300 has a remark from the owner, 400 only a nickname, 500 neither.
+const FRIEND_NAMES = { 300: { remark: '小明', nickname: 'ming' }, 400: { remark: '', nickname: '阿四' }, 500: { remark: ' ', nickname: '' } };
+async function fixture(t, { friends = ['300', '400', '500'], names = FRIEND_NAMES } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-people-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const world = { paused: true, revision: 1 }, sends = [], admitted = [], admissions = [], executions = [], limits = [];
@@ -19,7 +21,7 @@ async function fixture(t, { friends = ['300', '400', '500'] } = {}) {
     limitsHit: async request => { limits.push(request); if (authority.refuseLimits) throw Object.assign(new Error('UNAVAILABLE'), { code: 'UNAVAILABLE' }); return { recorded: true }; } };
   const onebot = { call: async (action, args) => {
     if (action === 'get_login_info') return { user_id: 100 };
-    if (action === 'get_friend_list') { friendCalls++; return friends.map(user_id => ({ user_id: Number(user_id), nickname: 'n' })); }
+    if (action === 'get_friend_list') { friendCalls++; return friends.map(user_id => ({ user_id: Number(user_id), ...(names[user_id] ?? { nickname: 'n' }) })); }
     sends.push({ action, ...args }); return { message_id: ++messageId };
   } };
   const executor = { execute: async request => { executions.push(request.scope.streamId); return (executor.reply ?? (async () => 'hi'))(request); } };
@@ -123,9 +125,12 @@ test('notice texts: fixed, the one slot filled only from a checked label', () =>
   assert.equal(noticeText('person_share', { label: ' p-0a\u00001b\u202e2c\n ' }), '今天 p-0a1b2c 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。');
   assert.equal(noticeText('budget_exhausted'), '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。');
   assert.match(noticeText('fuse'), /^\[系统提醒\]/);
-  for (const [code, fields] of [['person_share', undefined], ['person_share', { label: '' }], ['person_share', { label: '\u0000\u200b' }], ['person_share', { label: 'x'.repeat(21) }], ['person_share', { label: 'p', yuan: 1 }],
+  for (const [code, fields] of [['person_share', undefined], ['person_share', { label: '' }], ['person_share', { label: '\u0000\u200b' }], ['person_share', { label: 'x'.repeat(49) }], ['person_share', { label: 'p', yuan: 1 }],
     ['person_share', { label: 3 }], ['person_share', ['p']], ['budget_exhausted', { label: 'p' }], ['budget_exhausted', {}], ['fuse', { label: 'p' }], ['nope', undefined], [undefined, undefined], ['toString', undefined]]) assert.equal(noticeText(code, fields), null, JSON.stringify([code, fields]));
-  assert.equal(noticeText('person_share', { label: '字'.repeat(20) }).includes('字'.repeat(20)), true);
+  assert.equal(noticeText('person_share', { label: '字'.repeat(48) }).includes('字'.repeat(48)), true);
+  // A name and a QQ number (authority/src/limits.js noticeLabel), as the owner reads it.
+  assert.equal(noticeText('person_share', { label: '小明（QQ 12345678）' }), '今天 小明（QQ 12345678） 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。');
+  assert.equal(noticeText('person_share', { label: '小\u0007明\u200b（QQ 12345678）' }), '今天 小明（QQ 12345678） 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。');
 });
 
 test('an admission names the account and, in QQ\'s own terms, the actor and the conversation the message came in', async t => {
@@ -146,7 +151,7 @@ test('over their own share of the spend cap a friend gets one fixed line a Beiji
   assert.deepEqual(texts(), [['300', PERSON_SHARE_NOTICE], ['200', 'hi']]);
   assert.equal(f.bridge.state.budgetNotice, undefined);
   // Authority is told once (it alone knows who that is and tells the owner); the owner, who has no share, never reported.
-  assert.deepEqual(f.limits, [{ streamId: 'qq:100:private:300', kind: 'person_share' }]);
+  assert.deepEqual(f.limits, [{ streamId: 'qq:100:private:300', kind: 'person_share', name: '小明' }]);
   // A restart reads the mark back from the state file.
   f.bridge.state = JSON.parse(fs.readFileSync(f.bridge.stateFile, 'utf8'));
   await f.bridge.receive(f.event('300'));
@@ -165,4 +170,16 @@ test('over their own share of the spend cap a friend gets one fixed line a Beiji
   assert.deepEqual(texts().slice(2), [['300', PERSON_SHARE_NOTICE]]);
   assert.equal(f.bridge.state.personNotices.day, '2026-11-09');
   assert.deepEqual(f.limits.map(hit => hit.streamId), ['qq:100:private:300', 'qq:100:private:400', 'qq:100:private:300']);
+  // Named from the friend list: the owner's remark first, else the nickname.
+  assert.deepEqual(f.limits.map(hit => hit.name), ['小明', '阿四', '小明']);
+});
+
+test('a share report names the friend only when the friend list does (remark, else nickname, trimmed and cut to 64); no new call to QQ for it', async t => {
+  const f = await fixture(t, { names: { ...FRIEND_NAMES, 400: { remark: ` ${'长'.repeat(70)} `, nickname: 'x' } } });
+  f.executor.reply = async () => { throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); };
+  const calls = f.friendCalls();
+  await f.bridge.receive(f.event('500'));
+  await f.bridge.receive(f.event('400'));
+  assert.deepEqual(f.limits, [{ streamId: 'qq:100:private:500', kind: 'person_share' }, { streamId: 'qq:100:private:400', kind: 'person_share', name: '长'.repeat(64) }]);
+  assert.equal(f.friendCalls(), calls);
 });

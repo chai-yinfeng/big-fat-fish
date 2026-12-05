@@ -156,6 +156,36 @@ test('quota page: who used how much today, then the rest and what matches nobody
   assert.ok(failing.calls.some(([, path]) => path === '/spend/people') && failing.calls.some(([, path]) => path === '/owner/decisions'));
 });
 
+test('a name the limit report gave stands in for the opaque label on both cards; without one the label stays', async () => {
+  // The overview card: one entry with a name, one without; the masked account as before.
+  const states = ['operator-test', '', world, {}, 'overview'];
+  const h = await harness(states, () => [200, null]);
+  states[PEOPLE] = people;
+  states[DECISIONS] = { ...open(share('a', { name: '小明' }), share('b', { personId: 'person:qq:2', label: 'p-bbbbbb' })), spend: null };
+  const lines = h.nodes(h.card()).filter(node => node.props.className === 'bff-list-row bff-decision').map(row => h.textOf(row));
+  assert.ok(lines[0].startsWith('小明（QQ 99********11） 今天到了每人份额') && !lines[0].includes('p-aaaaaa'), lines[0]);
+  assert.ok(lines[1].startsWith('p-bbbbbb 今天到了每人份额'), lines[1]);
+  // Without the People page's data: the name alone.
+  states[PEOPLE] = null;
+  assert.ok(h.textOf(h.card()).includes('小明 今天到了每人份额'));
+  // The quota page: the row of a person named in any of the day's entries (the newest that has a name), and the folded list.
+  const quota = ['operator-test', '', world, {}, 'quota'];
+  const view = { day: '2026-12-04', capYuan: 5, personPercent: 20, totalYuan: 2, unmatchedYuan: 0, rest: 0.25,
+    people: [{ personId: 'person:qq:999900000011', label: 'p-aaaaaa', yuan: 1.25, percentOfCap: 25, over: true, grants: 0 }, { personId: 'person:qq:2', label: 'p-bbbbbb', yuan: 0.5, percentOfCap: 10, over: false, grants: 0 }] };
+  quota[QUOTA] = { usage: { day: '2026-12-04', rows: [] }, spend: null, consolidation: null, people: view, decisions: open(share('n', { status: 'kept', decidedAt: AT, name: '小明' }), share('o', { status: 'expired', day: '2026-12-03', name: '旧名' })) };
+  quota[PEOPLE] = people;
+  const q = await harness(quota, () => [200, null]);
+  const section = h.nodes(q.render()).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.nodes(node).some(part => part.type === 'h2' && h.textOf(part) === '今天谁用了多少'));
+  const rows = h.nodes(h.nodes(section).find(node => node.type === 'table').children[1]).filter(node => node.type === 'tr').map(row => h.textOf(row.children[0]));
+  assert.deepEqual(rows.slice(0, 2), ['小明（QQ 99********11）', 'p-bbbbbb']);
+  const handled = h.nodes(h.nodes(section).find(node => node.type === 'details')).filter(node => node.type === 'tr' && node.children[0]?.type === 'td').map(row => h.textOf(row.children[1]));
+  assert.deepEqual(handled, ['小明（QQ 99********11）', '旧名（QQ 99********11）']);
+  assert.ok(!h.textOf(q.render()).includes('999900000011') && !h.textOf(q.render()).includes('person:'));
+  // The answer's check: a name is a short string.
+  assert.equal(validDecisions(open(share('a', { name: '小明' }))), true);
+  for (const name of ['', 3, 'x'.repeat(65)]) assert.equal(validDecisions(open(share('a', { name }))), false, String(name).slice(0, 10));
+});
+
 test('the new strings exist in both locales', async () => {
   for (const name of ['zh', 'en']) {
     const flat = {}, walk = (value, prefix) => { for (const [key, entry] of Object.entries(value)) { const path = prefix ? `${prefix}.${key}` : key; if (typeof entry === 'string') flat[path] = entry; else walk(entry, path); } };
