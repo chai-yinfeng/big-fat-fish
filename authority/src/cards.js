@@ -11,9 +11,12 @@
 // Until the library is first written an entity has one card, the default card, holding the persona it
 // already had: nothing is rewritten for it and the persona block keeps its bytes.
 //
-// Subjective memory (her feeling in a digest, a note about herself she made in a conversation) carries the id of
+// Subjective memory (her feeling in a digest, a note about herself she made in a conversation, her own items of
+// self-items.js) carries the id of
 // the card it was written under and is read back to that card only; what carries no card id was written before
 // cards existed (or before that kind carried one) and belongs to the default card.
+
+import { SELF_ITEM_KINDS } from './self-items.js';
 
 export const CARDS_KEY = 'personaCards';
 export const DEFAULT_CARD_ID = 'card:default';
@@ -31,8 +34,9 @@ export function initialLibrary() {
 
 /** Her notes about herself made in a conversation (proposal `self.note`): subjective, of the card they were written under. */
 export const SELF_NOTE_KINDS = Object.freeze(['outer', 'inner']);
-/** SQL over memory_items `m`: the row is not subjective, or it is of the card bound (one `?`: the card now current). */
-export const CARD_BOUND_SQL = `(COALESCE(m.kind,'') NOT IN (${SELF_NOTE_KINDS.map(kind => `'${kind}'`).join(',')}) OR COALESCE(json_extract(m.body,'$.cardId'),'${DEFAULT_CARD_ID}')=?)`;
+/** SQL over memory_items `m`: the row is not subjective (a self note or one of her own items), or it is of the card
+ * bound (one `?`: the card now current). */
+export const CARD_BOUND_SQL = `(COALESCE(m.kind,'') NOT IN (${[...SELF_NOTE_KINDS, ...SELF_ITEM_KINDS].map(kind => `'${kind}'`).join(',')}) OR COALESCE(json_extract(m.body,'$.cardId'),'${DEFAULT_CARD_ID}')=?)`;
 
 /** Her feeling in a memory entry, for the card now current: '' when it was written under another card. */
 export function feelingFor(entry, cardId) {
