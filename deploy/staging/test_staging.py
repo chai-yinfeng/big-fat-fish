@@ -403,7 +403,7 @@ class InitiationReplayTests(unittest.TestCase):
             db.commit()
             self.assertTrue(sa.reset_initiations(database))
             self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])
-            # The owner's decisions about spend limits hold the once-a-day owner notice: they start over as well.
+            # An older release's owner decisions about spend limits hold its once-a-day owner notice: they start over as well.
             db.execute("INSERT INTO metadata VALUES('ownerDecisions',?)", ('[{"id":"MOCK","kind":"budget_exhausted","status":"open"}]',))
             db.commit()
             self.assertTrue(sa.reset_initiations(database))

@@ -110,13 +110,11 @@ export class AuthorityClient {
     if (!text(value.streamId)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/initiations/carry', value);
   }
-  /** A conversation channel's credential: a spend limit (`kind`: `person_share` or `budget_exhausted`) stopped a turn
-   * in this conversation of the channel. Authority tells the owner once a day; the answer is only `{recorded}`.
-   * `name` (person_share only): how the bridge knows the person, for the owner's notice and the console only. */
+  /** A conversation channel's credential: the day's cap (`kind`: `budget_exhausted`) stopped a turn in this
+   * conversation of the channel. Authority tells the owner once a day; the answer is only `{recorded}`. */
   async limitsHit(value) {
-    closed(value, ['streamId', 'kind', 'name'], ['streamId', 'kind']);
-    if (!text(value.streamId) || !['person_share', 'budget_exhausted'].includes(value.kind)) throw fail('INVALID_REQUEST');
-    if (value.name !== undefined && (typeof value.name !== 'string' || value.name.length > 64 || value.kind !== 'person_share')) throw fail('INVALID_REQUEST');
+    closed(value, ['streamId', 'kind'], ['streamId', 'kind']);
+    if (!text(value.streamId) || value.kind !== 'budget_exhausted') throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/limits/hit', value);
   }
   /** A conversation channel's credential, before a turn of one of its conversations: `{granted:true, leaseId, ttlMs}`

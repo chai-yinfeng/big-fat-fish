@@ -6,7 +6,7 @@ import path from 'node:path';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
-import { INITIATION, quietHours } from '../src/initiations.js';
+import { INITIATION } from '../src/initiations.js';
 import { createAuthorityServer } from '../src/server.js';
 import { createOperatorServer } from '../src/operator.js';
 
@@ -18,7 +18,7 @@ const MINUTE = 60000, HOUR = 60 * MINUTE;
 const stream = uid => `qq:${SELF}:private:${uid}`;
 function fixture(t, options = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-init-'));
-  // 2027-01-15 16:00 in Beijing: outside the quiet hours.
+  // 2027-01-15 16:00 in Beijing.
   const clock = { now: 1_800_000_000_000 };
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now, ...options });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
@@ -120,19 +120,24 @@ test('paused: a poke is closed at once, a waiting one is dropped by a pause, and
   assert.equal(outcomes()[0], 'dropped:paused');
 });
 
-test('quiet hours (23:30 to 08:00 Beijing), expiry and the person speaking first each close a request with the reason', t => {
+test('no quiet hours: late at night a poke goes out like by day; expiry and the person speaking first each close a request with the reason', t => {
   const { a, clock, say, next, outcomes } = fixture(t);
   const beijing = (hour, minute) => Date.UTC(2027, 0, 15, hour - 8, minute);
-  assert.deepEqual([[23, 29], [23, 30], [0, 0], [7, 59], [8, 0], [16, 0]].map(([hour, minute]) => quietHours(beijing(hour, minute))), [false, true, true, true, false, false]);
-  assert.deepEqual(INITIATION.quiet, { fromMinute: 23 * 60 + 30, toMinute: 8 * 60 });
+  assert.equal(INITIATION.quiet, undefined);
+  // 23:40 Beijing (once the quiet hours): waiting, handed out, sent.
   clock.now = beijing(23, 40);
-  assert.equal(a.initiationPoke().outcome, 'dropped:quiet_hours');
-  assert.equal(a.initiationLog().quietHours.now, true);
-  // Registered at 23:27, fetched at 23:31: the quiet hours win.
-  clock.now = beijing(23, 27); a.initiationPoke(); clock.now = beijing(23, 31);
-  assert.deepEqual(next(), { initiation: null, reason: 'idle' });
-  assert.equal(outcomes()[0], 'dropped:quiet_hours');
-  clock.now = beijing(16, 0) + 24 * HOUR;
+  assert.equal(a.initiationPoke().status, 'waiting');
+  assert.equal(a.initiationLog().quietHours, undefined);
+  const night = next().initiation;
+  assert.equal(night.kind, 'proactive');
+  a.initiationAck('qq', { id: night.id, outcome: 'sent' });
+  // Registered at 23:27, fetched at 03:00 within its five minutes' reach of the clock: still handed out.
+  clock.now = beijing(23, 27) + 24 * HOUR; a.initiationPoke(); clock.now += 4 * MINUTE;
+  const late = next().initiation;
+  assert.equal(late.kind, 'proactive');
+  a.initiationAck('qq', { id: late.id, outcome: 'sent' });
+  assert.deepEqual(outcomes().slice(0, 2), ['sent', 'sent']);
+  clock.now = beijing(16, 0) + 48 * HOUR;
   a.initiationPoke(); clock.now += INITIATION.ttlMs;
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
   assert.equal(outcomes()[0], 'dropped:expired');
@@ -152,23 +157,18 @@ test('quiet hours (23:30 to 08:00 Beijing), expiry and the person speaking first
   assert.equal(outcomes()[0], 'dropped:epoch');
 });
 
-test('the quiet hours can be moved or switched off by the operator; the default stays 23:30 to 08:00', t => {
+test('there are no quiet hours to set: the setting is refused, and one an older release stored is kept and not read', t => {
   const { a, clock, next, outcomes } = fixture(t);
   const beijing = (hour, minute) => Date.UTC(2027, 0, 15, hour - 8, minute);
-  assert.deepEqual(a.initiationLog().quietHours, { from: '23:30', to: '08:00', timezone: 'Asia/Shanghai', now: false });
-  for (const bad of [{}, { quietHours: {} }, { quietHours: { from: '24:00', to: '08:00' } }, { quietHours: { from: '7:00', to: '08:00' } }, { quietHours: { from: 1410, to: 480 } }, { quietHours: { from: '23:30', to: '08:00', zone: 'UTC' } }, { quietHours: { from: '23:30', to: '08:00' }, target: stream(A) }]) assert.throws(() => a.initiationSettings(bad), { code: 'VALIDATION_ERROR' }, JSON.stringify(bad));
-  // A window that does not pass midnight, around the present (16:00).
-  assert.deepEqual(a.initiationSettings({ quietHours: { from: '15:00', to: '17:00' } }), { quietHours: { from: '15:00', to: '17:00', timezone: 'Asia/Shanghai', now: true } });
-  assert.equal(a.initiationPoke().outcome, 'dropped:quiet_hours');
-  clock.now = beijing(17, 0) + 24 * 3600000;
+  for (const bad of [{}, { quietHours: { from: '23:30', to: '08:00' } }, { quietHours: { from: '00:00', to: '00:00' } }, { quietHours: { from: '23:30', to: '08:00' }, wake: { enabled: true } }]) assert.throws(() => a.initiationSettings(bad), { code: 'VALIDATION_ERROR' }, JSON.stringify(bad));
+  // An older release's quiet hours (all day long) under the same metadata key: a poke at 03:00 goes out all the same.
+  const old = { items: [], quiet: { fromMinute: 0, toMinute: 1439 } };
+  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(old));
+  clock.now = beijing(3, 0) + 24 * HOUR;
   assert.equal(a.initiationPoke().status, 'waiting');
-  a.initiationAck('qq', { id: next().initiation.id, outcome: 'sent' });
-  // Equal ends: no quiet hours, at any time of day.
-  a.initiationSettings({ quietHours: { from: '00:00', to: '00:00' } });
-  clock.now = beijing(3, 0) + 48 * 3600000;
-  assert.deepEqual([a.initiationLog().quietHours.now, a.initiationPoke().status], [false, 'waiting']);
   assert.equal(next().initiation.kind, 'proactive');
-  assert.deepEqual(outcomes(), ['issued', 'sent', 'dropped:quiet_hours']);
+  assert.deepEqual(outcomes(), ['issued']);
+  assert.deepEqual(JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiations'").get().value).quiet, old.quiet);
 });
 
 test('the operator list holds labels and times only, is bounded, and an idle poll writes nothing', t => {
@@ -232,9 +232,9 @@ test('transport: the QQ capability fetches and reports with an empty or fixed bo
   assert.equal((await call('api.sock', tokens.qq, 'POST', '/v1/initiations/ack', { id: poked.value.id, outcome: 'sent', streamId: stream(A) })).status, 400);
   assert.equal((await call('api.sock', tokens.maintenance, 'POST', '/v1/initiations/ack', { id: poked.value.id, outcome: 'sent' })).status, 403);
   assert.deepEqual((await call('api.sock', tokens.qq, 'POST', '/v1/initiations/ack', { id: poked.value.id, outcome: 'sent' })).value, { status: 'recorded' });
-  assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { quietHours: { from: '23:30', to: '08:00' }, streamId: stream(A) })).status, 400);
-  assert.deepEqual((await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { quietHours: { from: '22:00', to: '07:30' } })).value.quietHours.from, '22:00');
-  assert.equal((await call('api.sock', tokens.qq, 'POST', '/initiative/settings', { quietHours: { from: '00:00', to: '00:00' } })).status, 404);
+  assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { enabled: false }, streamId: stream(A) })).status, 400);
+  assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { quietHours: { from: '22:00', to: '07:30' } })).status, 400);
+  assert.equal((await call('api.sock', tokens.qq, 'POST', '/initiative/settings', { wake: { enabled: false } })).status, 404);
   const log = await call('op.sock', tokens.operator, 'GET', '/initiative/log');
   assert.deepEqual([log.status, log.value.items.length, log.value.items[0].outcome], [200, 1, 'sent']);
   for (const account of [SELF, OWNER]) assert.ok(!JSON.stringify(log.value).includes(account));

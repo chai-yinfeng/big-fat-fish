@@ -6,10 +6,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, SPEND_CATEGORIES, SPEND_STOP, GATEWAY_DEFAULT_LIMITS, CONFIGS, FORGET_OWNERS } from './index.js';
+import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
 import { TOOL_RULES } from '../conversation/tool-rules.js';
 import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, SCOPE_TOOL_SCHEMA, SELF_TOOL_SCHEMA, createCompanionTools, createSelfTools } from '../conversation/tools.js';
-import { CATEGORIES, STOP, RESERVED_STOP } from '../../model-gateway/spend.mjs';
+import { CATEGORIES, RESERVED_CATEGORIES } from '../../model-gateway/spend.mjs';
 import { CONTENT_SERVICE_ACTIONS, checkContentActions } from '../media/service.js';
 import { CHANNELS } from '../channels/index.js';
 
@@ -52,7 +52,7 @@ test('declarations: the new fields have one closed shape, and `rules` only picks
       assert.deepEqual(Object.keys(item.meter.via), ['capability', 'purpose'], item.id);
       const route = CAPABILITIES.find(other => other.id === item.meter.via.capability);
       // Borrowing a route keeps the money where the route's is.
-      assert.deepEqual([route?.meter.source, route?.meter.spendCategory, route?.meter.stopTier], ['gateway', item.meter.spendCategory, item.meter.stopTier], item.id);
+      assert.deepEqual([route?.meter.source, route?.meter.spendCategory], ['gateway', item.meter.spendCategory], item.id);
     }
     if (item.config !== null) assert.deepEqual(Object.keys(item.config), ['file', 'module', 'load'], item.id);
     assert.equal(item.config?.file ?? null, item.operatorConfig, `${item.id}: config.file is the operatorConfig file`);
@@ -231,33 +231,25 @@ test('content service (media/service.js, main.mjs, video/provider.js): what is d
   assert.deepEqual(runners.filter(kind => !DECLARATIONS.some(item => item.id === kind)), named);
 });
 
-test('model gateway (server.mjs): purposes and default daily limits are read from the derived tables', () => {
+test('model gateway (server.mjs): purposes are read from the derived tables; no daily count limit is left', () => {
   const server = source('model-gateway/server.mjs');
   assert.ok(server.includes('const PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.vision });'), 'PURPOSES from GATEWAY_PURPOSES');
   assert.deepEqual(Object.keys(GATEWAY_PURPOSES), ['vision']);
-  assert.ok(server.includes('budgets = GATEWAY_DEFAULT_LIMITS,') && server.includes('const limits = { ...GATEWAY_DEFAULT_LIMITS, ...budgets };'), 'default limits from GATEWAY_DEFAULT_LIMITS');
-  assert.doesNotMatch(server, /web: 20|vision: 12/, 'no hand-written default limit left');
+  assert.doesNotMatch(server, /web: 20|vision: 12|web: 40|vision: 30|budgets/, 'no daily count limit left');
   // The values the gateway had written by hand before it read the tables: the same, so nothing it decides changes.
   assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame' });
-  assert.deepEqual({ ...GATEWAY_DEFAULT_LIMITS }, { web: 40, vision: 30 });
   // Every row the gateway counts itself is named in it as a literal.
   for (const item of CAPABILITIES.filter(item => item.meter.source === 'gateway')) assert.ok(server.includes(`'${item.id}'`), `${item.id}: counted by the gateway`);
 });
 
-test('model gateway (spend.mjs): categories and stop tiers are the derived ones plus the reserved `generation`', () => {
+test('model gateway (spend.mjs): categories are the derived ones plus the reserved `generation`; no stop tiers', () => {
   const spend = source('model-gateway/spend.mjs');
-  assert.doesNotMatch(spend, /const STOP = \{ /, 'no hand-written stop table left');
-  assert.deepEqual(CATEGORIES, [...SPEND_CATEGORIES.map(row => row.category), ...Object.keys(RESERVED_STOP)]);
-  assert.deepEqual({ ...STOP }, { ...SPEND_STOP, ...RESERVED_STOP });
-  // A reserved category has no declaration charged to it; a declaration that claims it moves it out of RESERVED_STOP.
-  assert.deepEqual(Object.keys(RESERVED_STOP), ['generation']);
-  assert.deepEqual(Object.keys(RESERVED_STOP).filter(category => Object.hasOwn(SPEND_STOP, category)), []);
-  // The tables spend.mjs had written by hand before it read the declarations: the same categories and stop tiers, and
-  // `group` (group chat), declared since.
+  assert.doesNotMatch(spend, /STOP|stopTier|reducedPercent|restrictedPercent|personPercent/, 'no stop tier or person share left');
+  assert.deepEqual(CATEGORIES, [...SPEND_CATEGORIES.map(row => row.category), ...RESERVED_CATEGORIES]);
+  // A reserved category has no declaration charged to it; a declaration that claims it moves it out of RESERVED_CATEGORIES.
+  assert.deepEqual([...RESERVED_CATEGORIES], ['generation']);
+  assert.deepEqual(RESERVED_CATEGORIES.filter(category => SPEND_CATEGORIES.some(row => row.category === category)), []);
   assert.deepEqual(sorted(CATEGORIES), sorted(['conversation', 'maintenance', 'vision', 'web', 'generation', 'proactive', 'group', 'activity']));
-  assert.deepEqual({ ...STOP }, { proactive: 'reduced', group: 'restricted', maintenance: 'restricted', vision: 'restricted', web: 'restricted', generation: 'restricted', activity: 'restricted', conversation: 'exhausted' });
-  // One category, one stop tier, whichever capability is charged to it.
-  for (const item of CAPABILITIES.filter(item => item.meter.spendCategory)) assert.equal(item.meter.stopTier, SPEND_STOP[item.meter.spendCategory], item.id);
 });
 
 test('console (view.js, locale): the spend card lists the categories the gateway reports, titled by their capabilities', () => {

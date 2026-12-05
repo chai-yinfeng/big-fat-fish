@@ -4,22 +4,22 @@
 // Which channel: the private conversation in which that person last spoke. A bridge is only ever handed requests
 // of its own channel (the capability of the credential it calls with) and can only report on those.
 // A request that cannot go out is closed with the reason, never kept for later: nothing is sent after a
-// pause, in the quiet hours or once the person has spoken, and a request that went out is never handed out
-// again, whatever became of it.
+// pause or once the person has spoken, and a request that went out is never handed out again, whatever became
+// of it. There are no quiet hours: the time of day holds nothing back.
 // Two kinds, each with its own rule for whom it may reach:
 // - `proactive`: she decides to speak. Two sources. The operator's "try it on me" (`source: 'poke'`) may only name the
 //   owner's own private conversation (the one they last spoke in). A wake-up in which she named a person and Authority
 //   accepted it (`source: 'reach'`, wake.js) names the private conversation that person last spoke in: the owner or
 //   an admitted person whose switch the operator turned on, never a group. Authority builds its event block (her
 //   reason, that person's intents and soft facts, nothing of anyone else) and hands it out with the request.
-// - `notice`: a fixed line to the owner that a high fuse was hit, or that a spend limit stopped her (`queueOwnerNotice`;
-//   its only slot, `fields.label`, names the person: name and account, limits.js noticeLabel). No model is asked; the bridge holds the text.
+// - `notice`: a fixed line to the owner that a high fuse was hit, or that the day's cap stopped her (`queueOwnerNotice`).
+//   No model is asked; the bridge holds the text.
 // - `completion`: a background job of the content service finished (capabilities/media/jobs.js). It goes to the
 //   conversation the job was registered in and to nobody else: the job record names it, Authority checks it against
 //   its own bindings every time, and neither the bridge nor the model can name another. A finished job is told
 //   once: in a turn she starts, or with the person's next message (`carried`), never both and never again.
-// Storage (no schema change): everything lives under the metadata key 'initiations': the requests and, once the
-// operator has changed them, the quiet hours.
+// Storage (no schema change): everything lives under the metadata key 'initiations': the requests and the day the
+// cap notice was queued. The quiet hours an older release kept there (`quiet`) are left as they are and not read.
 // A third kind is handed out through the same `next` and reported through the same `ack`, and reaches nobody:
 // - `wake`: her private wake-up (wake.js). It runs in her own conversation, sends nothing, and is kept apart from the
 //   requests above (metadata keys 'initiative' and 'initiative.log').
@@ -27,14 +27,13 @@ import { randomUUID } from 'node:crypto';
 import { capability, closed, enumeration, fail, identifier } from './identity.js';
 import { OpenDiaryDomain } from './open-diary.js';
 import { opaquePerson } from './context.js';
-import { roomProjection } from './room.js';
-import { markDecisionNoticed } from './limits.js';
+import { roomNight, roomProjection, ROOM_NIGHT } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
 import { ACTIVITY, REACH, SELF_PERSON, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
 
-const MINUTE = 60000, BEIJING = 8 * 3600000, DAY = 24 * 3600000;
+const MINUTE = 60000, DAY = 24 * 3600000;
 /** The most the operator may set a high fuse to. */
 const FUSE_MAX = 1000;
 export const INITIATION = Object.freeze({
@@ -42,14 +41,10 @@ export const INITIATION = Object.freeze({
   ttlMs: 5 * MINUTE,
   /** A fetched request the bridge never reported on is closed as `unknown` after this (a run takes at most 10 minutes). */
   reportMs: 20 * MINUTE,
-  /** Default quiet hours, Beijing wall clock, from 23:30 until 08:00: nothing is initiated. */
-  quiet: Object.freeze({ fromMinute: 23 * 60 + 30, toMinute: 8 * 60 }),
   /** Closed requests kept for the operator's list. */
   kept: 50,
   /** She may start a turn about a finished job this long after it ended; later it only rides on the person's next message. */
   completionMs: 120 * MINUTE,
-  /** In the quiet hours a finished job is still told when the person wrote within this time; otherwise it waits for their next message. */
-  recentMs: 10 * MINUTE,
 });
 /** How a fetched request may end, as the bridge reports it; besides these, `dropped:<reason>`. */
 export const INITIATION_OUTCOMES = Object.freeze(['sent', 'partial', 'unknown', 'failed', 'declined', 'deferred:budget', 'carried']);
@@ -65,11 +60,6 @@ const RECORD_LISTS = Object.freeze({ mood: 'moods', note: 'notes' });
 /** What the owner may delete one by one: her moods and notes, and a page she read on her own (an activity record). */
 const DELETABLE_LISTS = Object.freeze({ ...RECORD_LISTS, activity: 'activities' });
 
-/** Is `at` inside the quiet hours (minutes of the Beijing day; a window may pass midnight; equal ends mean none)? */
-export function quietHours(at, { fromMinute, toMinute } = INITIATION.quiet) {
-  const minute = Math.floor((at + BEIJING) / MINUTE) % 1440;
-  return fromMinute < toMinute ? minute >= fromMinute && minute < toMinute : fromMinute > toMinute && (minute >= fromMinute || minute < toMinute);
-}
 const clock = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const validMinute = value => Number.isInteger(value) && value >= 0 && value < 1440;
 
@@ -89,15 +79,13 @@ export class InitiationDomain extends OpenDiaryDomain {
     state.items = state.items.filter(item => !dropped.has(item));
     this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
   }
-  /** The quiet hours in force: the operator's, else the default. */
-  #quiet(state) { return validMinute(state.quiet?.fromMinute) && validMinute(state.quiet.toMinute) ? state.quiet : INITIATION.quiet; }
   #close(item, outcome, now) { item.status = 'closed'; item.outcome = outcome; item.endedAt = now; }
   /** Closes what can no longer go out: a waiting request that is refused now, and a fetched request without a
    * report (its delivery is unknown, and it is never handed out again). */
   #settle(state, world, now) {
     for (const item of state.items) {
       if (item.status === 'issued' && now - item.issuedAt >= INITIATION.reportMs) { this.#close(item, 'unknown', now); item.unreported = true; if (item.jobRef) this.#notices.push({ id: item.jobRef, state: 'closed', outcome: 'unknown' }); }
-      else if (item.status === 'waiting') { const refusal = this.#refusal(item, world, now, this.#quiet(state)); if (refusal) this.#close(item, refusal, now); }
+      else if (item.status === 'waiting') { const refusal = this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
       else continue;
       if (item.status === 'closed' && item.source === 'reach') this.#reachEnded(state, item, now, world);
     }
@@ -113,7 +101,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       ORDER BY spoke IS NULL,spoke DESC,s.rowid DESC LIMIT 1`).get(personId) ?? null;
   }
   /** Why a waiting request may not go out now (`dropped:<reason>`), or null. */
-  #refusal(item, world, now, quiet) {
+  #refusal(item, world, now) {
     // Paused now, or paused and resumed since it was registered: nothing is made up for afterwards.
     if (world.paused || world.revision !== item.worldRevision) return 'dropped:paused';
     if (now >= item.expiresAt) return 'dropped:expired';
@@ -126,8 +114,6 @@ export class InitiationDomain extends OpenDiaryDomain {
     const target = this.#recentStream(item.personId);
     if (!target || target.capabilityId !== item.capabilityId || target.streamId !== item.streamId || target.entityId !== item.entityId) return 'dropped:target';
     if (this.streamEpoch(this.entity(item.entityId), item.capabilityId, item.streamId) !== item.memoryEpoch) return 'dropped:epoch';
-    // A spend-limit notice is held through the quiet hours (and for want of a bridge) until its Beijing day ends.
-    if (quietHours(now, quiet)) return item.source === 'limit' ? null : 'dropped:quiet_hours';
     if (item.kind === 'notice') return null;
     // The forced rules of reaching out, as they stand now (a switch turned off meanwhile, a fuse hit, the spend tier).
     if (reach) { const refused = this.#reachRefusal(this.#initiative(), item.entityId, item.personId, now); if (refused) return `dropped:${refused}`; }
@@ -153,11 +139,10 @@ export class InitiationDomain extends OpenDiaryDomain {
     return null;
   }
   /** Why she may not start a turn about a finished job now, or null. Held back, the result is not lost: it rides on
-   * the person's next message and on nothing else (nothing is made up for after a pause or in the quiet hours). */
-  #jobHold(job, capabilityId, world, now, quiet) {
+   * the person's next message and on nothing else (nothing is made up for after a pause). */
+  #jobHold(job, world, now) {
     if (world.paused || world.revision !== job.worldRevision) return 'dropped:paused';
     if (now - job.endedAt >= INITIATION.completionMs) return 'dropped:expired';
-    if (quietHours(now, quiet) && !this.store.db.prepare("SELECT 1 FROM observations WHERE capability_id=? AND stream_id=? AND forgotten=0 AND json_extract(body,'$.role')='user' AND json_extract(body,'$.at')>=? LIMIT 1").get(capabilityId, job.scope.streamId, now - INITIATION.recentMs)) return 'dropped:quiet_hours';
     return null;
   }
   /** The finished jobs of one channel that may still be told, out of what the content service listed as untold. A
@@ -209,7 +194,7 @@ export class InitiationDomain extends OpenDiaryDomain {
         memoryEpoch: this.streamEpoch(this.entity(target.entityId), target.capabilityId, target.streamId), worldRevision: world.revision,
         afterRow: this.store.db.prepare('SELECT MAX(rowid) AS n FROM observations').get().n ?? 0, createdAt: now, expiresAt: now + INITIATION.ttlMs, status: 'waiting',
       };
-      const refusal = this.#refusal(item, world, now, this.#quiet(state));
+      const refusal = this.#refusal(item, world, now);
       if (refusal) this.#close(item, refusal, now);
       state.items.push(item);
       this.#save(state);
@@ -229,20 +214,18 @@ export class InitiationDomain extends OpenDiaryDomain {
       this.#settle(state, world, now);
       let initiation = null, reason = world.paused ? 'paused' : 'idle';
       // A finished job she may not start a turn about now becomes carry-only, whether or not anything is handed out.
-      const quiet = this.#quiet(state), ready = this.#untold(state, jobs, capabilityId).filter(job => job.notice !== 'carry').filter(job => {
-        const hold = this.#jobHold(job, capabilityId, world, now, quiet);
+      const ready = this.#untold(state, jobs, capabilityId).filter(job => job.notice !== 'carry').filter(job => {
+        const hold = this.#jobHold(job, world, now);
         if (hold) this.#notices.push({ id: job.id, state: 'carry', outcome: hold });
         return !hold;
       });
       if (state.items.some(item => item.status === 'issued' && item.capabilityId === capabilityId)) reason = 'busy';
       else {
-        const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId && !(entry.source === 'limit' && quietHours(now, quiet)));
+        const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId);
         if (item) {
           item.status = 'issued'; item.issuedAt = now;
-          // Handed out: the owner's decision records that the chat notice went (whatever the bridge reports later).
-          if (item.decisionId) markDecisionNoticed(this.store.db, item.decisionId);
           initiation = { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt };
-          if (item.kind === 'notice') { initiation.notice = item.notice; if (item.fields) initiation.fields = item.fields; }
+          if (item.kind === 'notice') initiation.notice = item.notice;
           // A request from a wake-up carries its event block, built now from this one person's material: her reason
           // as it was kept, her unsettled intents about them, the soft facts about them. Those of the intents whose
           // day has come (or that have none) are remembered: they are settled once the turn is delivered. `light`:
@@ -256,7 +239,7 @@ export class InitiationDomain extends OpenDiaryDomain {
         } else if (ready.length) initiation = this.#issue(state, ready[0], capabilityId, now, false);
         // Nothing for anybody: her own wake-up may be due (a request to a person always goes first).
         else {
-          const wake = this.#wakeNext(capabilityId, { busy: input.busy === true, quiet, world, now, state });
+          const wake = this.#wakeNext(capabilityId, { busy: input.busy === true, world, now, state });
           if (wake === 'out') reason = 'busy'; else if (wake) initiation = wake;
         }
       }
@@ -326,9 +309,9 @@ export class InitiationDomain extends OpenDiaryDomain {
    * last 64 observations to arrive, which bounds the read whatever the history's size. */
   roomState(listing) {
     this.store.check();
-    const now = this.now(), quiet = this.#quiet(this.#state());
+    const now = this.now();
     const lastAts = this.store.db.prepare("SELECT json_extract(body,'$.at') AS at FROM observations ORDER BY rowid DESC LIMIT 64").all().map(row => row.at);
-    return roomProjection({ now, paused: this.worldStatus().paused, quiet: { now: quietHours(now, quiet), fromMinute: quiet.fromMinute }, jobs: listing?.jobs, lastAts });
+    return roomProjection({ now, paused: this.worldStatus().paused, quiet: { now: roomNight(now), fromMinute: ROOM_NIGHT.fromMinute }, jobs: listing?.jobs, lastAts });
   }
   /** Operator only: the newest requests and how each ended. Opaque labels and times, no text, no account.
    * Reading it also closes what can no longer go out, so the list never shows a dead request as waiting. */
@@ -337,30 +320,23 @@ export class InitiationDomain extends OpenDiaryDomain {
       const state = this.#state(), stored = JSON.stringify(state), now = this.now();
       this.#settle(state, this.worldStatus(), now);
       if (JSON.stringify(state) !== stored) this.#save(state);
-      const quiet = this.#quiet(state);
       return {
-        quietHours: { from: clock(quiet.fromMinute), to: clock(quiet.toMinute), timezone: 'Asia/Shanghai', now: quietHours(now, quiet) }, deferredAt: state.deferredAt ?? null,
+        deferredAt: state.deferredAt ?? null,
         items: state.items.map(item => this.#view(item)).reverse(),
       };
     });
   }
-  /** Operator only; any of:
-   * - `quietHours:{from:'HH:MM',to:'HH:MM'}`: Beijing wall-clock times (equal ends mean no quiet hours; no console
-   *   form uses it yet: scenario replay does, to run at any hour).
+  /** Operator only; any of (there are no quiet hours to set: `quietHours` is refused like any unknown key):
    * - `wake:{enabled?,times?}`: her private wake-up (off until the operator turns it on) and its one or two times of
    *   day `['HH:MM',...]`.
    * - `reach:{enabled?,people?,recentMinutes?,fuses?}`: whether a wake-up may lead to a turn she starts (off until
    *   turned on); `people` `{<opaque label>: boolean}`, one person's switch (off for everyone but the owner until
    *   turned on); how recent a chat keeps a person out (0..1440 minutes); the four high fuses of wake.js (1..1000). */
   initiationSettings(input) {
-    closed(input, ['quietHours', 'wake', 'reach'], []);
-    if (input.quietHours === undefined && input.wake === undefined && input.reach === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
+    closed(input, ['wake', 'reach'], []);
+    if (input.wake === undefined && input.reach === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
     const minuteOf = value => { const match = typeof value === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value) : null; if (!match) fail('VALIDATION_ERROR', 'Times are HH:MM'); return Number(match[1]) * 60 + Number(match[2]); };
-    let minutes = null, times = null;
-    if (input.quietHours !== undefined) {
-      closed(input.quietHours, ['from', 'to']);
-      minutes = ['from', 'to'].map(key => minuteOf(input.quietHours[key]));
-    }
+    let times = null;
     if (input.wake !== undefined) {
       closed(input.wake, ['enabled', 'times'], []);
       if (input.wake.enabled !== undefined && typeof input.wake.enabled !== 'boolean') fail('VALIDATION_ERROR', 'enabled must be boolean');
@@ -379,8 +355,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (reach.people !== undefined) { closed(reach.people, Object.keys(reach.people ?? {})); if (Object.values(reach.people).some(value => typeof value !== 'boolean')) fail('VALIDATION_ERROR', 'A person switch must be boolean'); }
     }
     return this.store.transaction(() => {
-      const state = this.#state(), now = this.now();
-      if (minutes) { state.quiet = { fromMinute: minutes[0], toMinute: minutes[1] }; this.#save(state); }
+      const now = this.now();
       const own = this.#initiative();
       if (input.wake) {
         own.wake = { enabled: input.wake.enabled ?? this.#wakeSettings(own).enabled, minutes: times ?? this.#wakeSettings(own).minutes };
@@ -402,9 +377,8 @@ export class InitiationDomain extends OpenDiaryDomain {
         }
       }
       if (input.wake || reach) this.#saveInitiative(own);
-      const quiet = this.#quiet(state), wake = this.#wakeSettings(own);
+      const wake = this.#wakeSettings(own);
       return {
-        quietHours: { from: clock(quiet.fromMinute), to: clock(quiet.toMinute), timezone: 'Asia/Shanghai', now: quietHours(now, quiet) },
         ...(input.wake ? { wake: { enabled: wake.enabled, times: wake.minutes.map(clock) } } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
       };
     });
@@ -515,27 +489,29 @@ export class InitiationDomain extends OpenDiaryDomain {
     this.#skip(log, `fuse:${name}`, now);
     if (own.fuse?.day === day) return;
     own.fuse = { day, name, at: now };
-    this.#ownerNotice(items, 'fuse', 'fuse', {}, now, world);
+    this.#ownerNotice(items, 'fuse', 'fuse', now, world);
   }
   /** A fixed notice to the owner, waiting for the bridge of the private conversation the owner last spoke in; none
    * when the owner has none. It goes out once or not at all, like every request here. A fuse notice is void after
-   * REACH.ttlMs and in the quiet hours; a spend-limit one (`source: 'limit'`) waits through both, until its Beijing
-   * day ends. */
-  #ownerNotice(items, notice, source, { fields, decisionId } = {}, now, world) {
+   * REACH.ttlMs; a spend-limit one (`source: 'limit'`) waits for a bridge to ask until its Beijing day ends. */
+  #ownerNotice(items, notice, source, now, world) {
     const target = this.#recentStream(OWNER);
     if (target) items.push({
-      id: randomUUID(), kind: 'notice', source, notice, ...(fields ? { fields } : {}), ...(decisionId ? { decisionId } : {}), capabilityId: target.capabilityId, streamId: target.streamId, personId: OWNER, entityId: target.entityId,
+      id: randomUUID(), kind: 'notice', source, notice, capabilityId: target.capabilityId, streamId: target.streamId, personId: OWNER, entityId: target.entityId,
       memoryEpoch: this.streamEpoch(this.entity(target.entityId), target.capabilityId, target.streamId), worldRevision: world.revision, createdAt: now,
       expiresAt: source === 'limit' ? beijingMidnight(now) + DAY : now + REACH.ttlMs, status: 'waiting',
     });
   }
-  /** A spend limit stopped her (limits.js): one fixed notice to the owner about the decision `decisionId`. `notice`
-   * names the bridge's text; `fields` fill its slots and are only ever `{label}` (how the person is named, limits.js noticeLabel).
-   * Call inside a transaction. */
-  queueOwnerNotice(notice, fields, decisionId) {
-    const state = this.#state();
-    this.#ownerNotice(state.items, notice, 'limit', { fields, decisionId }, this.now(), this.worldStatus());
+  /** The day's cap stopped her (limits.js): one fixed notice to the owner (`notice` names the bridge's text) once a
+   * Beijing day; the day it was queued is kept with the requests (`limitNotices`). Returns whether this call queued it
+   * (true also when the owner has no conversation to send it to). Call inside a transaction. */
+  queueOwnerNotice(notice) {
+    const state = this.#state(), now = this.now(), day = beijingDay(now);
+    if (state.limitNotices?.[notice] === day) return false;
+    state.limitNotices = { ...state.limitNotices, [notice]: day };
+    this.#ownerNotice(state.items, notice, 'limit', now, this.worldStatus());
     this.#save(state);
+    return true;
   }
   /** A request from a wake-up was closed: what that means for the lasting record. One that went out (or may have:
    * `unknown`) counts as a reach-out to that person; one that was delivered settles the intents it showed her that
@@ -576,15 +552,15 @@ export class InitiationDomain extends OpenDiaryDomain {
     entry.counts[reason] = (entry.counts[reason] ?? 0) + 1; entry.at = now;
   }
   /** What would stop a wake-up as things stand (the bridge being busy aside), or null. */
-  #wakeBlocked(own, world, quiet, now) {
+  #wakeBlocked(own, world, now) {
     const today = beijingDay(now);
-    return world.paused ? 'paused' : quietHours(now, quiet) ? 'quiet_hours' : own.deferredDay === today ? 'budget' : own.fuse?.day === today ? 'fuse' : null;
+    return world.paused ? 'paused' : own.deferredDay === today ? 'budget' : own.fuse?.day === today ? 'fuse' : null;
   }
   /** Is her wake-up due on this channel, and may it happen now? Returns the request to hand out, 'out' while one is
    * out, or null. Only the channel the owner last spoke on carries wake-ups (so one bridge runs them). Decided here
    * and nowhere else: the caller only says whether it has turns queued. A wake-up that is due and may not happen is
    * counted with its reason and not made up for (a busy bridge only puts it off by a few minutes). */
-  #wakeNext(capabilityId, { busy, quiet, world, now, state }) {
+  #wakeNext(capabilityId, { busy, world, now, state }) {
     const target = this.#recentStream(OWNER);
     if (!target || target.capabilityId !== capabilityId) return null;
     const own = this.#initiative(), stored = JSON.stringify(own), log = this.#wakeLog(), logged = JSON.stringify(log), random = this.random ?? Math.random;
@@ -612,7 +588,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     delete own.holdUntil;
     const streamId = selfStream(capabilityId), reason = manual ? 'manual' : 'schedule';
     const bound = this.store.db.prepare('SELECT person_id AS personId,audience,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId);
-    const blocked = this.#wakeBlocked(own, world, quiet, now) ?? (busy ? 'busy' : bound && (bound.personId !== SELF_PERSON || bound.audience !== 'private') ? 'target' : null);
+    const blocked = this.#wakeBlocked(own, world, now) ?? (busy ? 'busy' : bound && (bound.personId !== SELF_PERSON || bound.audience !== 'private') ? 'target' : null);
     if (blocked === 'busy') { this.#skip(log, blocked, now); own.holdUntil = now + WAKE.busyRetryMs; return done(null); }
     // From here on what was due is used up, whether or not she wakes.
     delete own.manualAt; if (scheduled) delete own.nextAt;
@@ -925,8 +901,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       return { kind: input.kind, id: input.id, deleted: true, selfItemIds, revision };
     });
   }
-  /** Operator only: wake her now. Every rule still applies when the bridge next asks (the switch, a pause, the quiet
-   * hours, the spend tier, a fuse hit today, a busy bridge); `blocked` is what would stop it as things stand. The
+  /** Operator only: wake her now. Every rule still applies when the bridge next asks (the switch, a pause, the spend
+   * cap, a fuse hit today, a busy bridge); `blocked` is what would stop it as things stand. The
    * request names nothing and nobody. */
   initiativeWake(input = {}) {
     closed(input, [], []);
@@ -934,7 +910,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       const own = this.#initiative(), now = this.now();
       own.manualAt = now;
       this.#saveInitiative(own);
-      return { scheduledAt: now, blocked: !this.#wakeSettings(own).enabled ? 'off' : this.#wakeBlocked(own, this.worldStatus(), this.#quiet(this.#state()), now) };
+      return { scheduledAt: now, blocked: !this.#wakeSettings(own).enabled ? 'off' : this.#wakeBlocked(own, this.worldStatus(), now) };
     });
   }
   /** What the operator sees of the two switches and of each person (opaque labels, times and counts; no text). */

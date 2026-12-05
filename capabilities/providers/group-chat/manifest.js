@@ -4,10 +4,9 @@ export default {
   // A turn in a group conversation she was called in: driven by the channel, not called by the model.
   actions: [{ name: 'turn', mode: 'sync', model: false, content: null }],
   // Counted by the model gateway, one per chat-completion request of a group run (the executor marks them), with the
-  // tokens the provider reported. Its own spend category: refused from the 80% tier on, before the provider is
-  // contacted, so a busy group cannot use up what private chat needs. dailyLimit null: how often she answers in a
-  // group is the bridge's to bound (capabilities/qq/group.js).
-  meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], dailyLimit: null, spendCategory: 'group', stopTier: 'restricted', perPerson: false },
+  // tokens the provider reported. Its own spend category; refused only once the daily cap is used up. How often she
+  // answers in a group is the bridge's to bound (capabilities/qq/group.js).
+  meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], spendCategory: 'group', perPerson: false },
   credentials: [
     { name: 'provider API key', location: 'model-data/settings.json', holder: 'model-gateway' },
     { name: 'inference token', location: 'service-config/inference.token', holder: 'companion-conversation' },

@@ -21,7 +21,7 @@ export function unixJson({ socketPath, route, tokenFile, token, body, timeoutMs 
         if (finished) return;
         try {
           const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-          if (res.statusCode !== 200 || value.ok !== true || !Object.hasOwn(value, 'value')) { rejectOnce(res.statusCode === 429 ? (['SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED', 'PERSON_SPEND_LIMIT'].includes(value?.error?.code) ? 'CONTENT_SPEND_RESTRICTED' : 'CONTENT_BUDGET_EXHAUSTED') : res.statusCode === 403 ? 'CONTENT_FORBIDDEN' : 'CONTENT_OPERATION_UNAVAILABLE'); return; }
+          if (res.statusCode !== 200 || value.ok !== true || !Object.hasOwn(value, 'value')) { rejectOnce(res.statusCode === 429 ? (['SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED'].includes(value?.error?.code) ? 'CONTENT_SPEND_RESTRICTED' : 'CONTENT_BUDGET_EXHAUSTED') : res.statusCode === 403 ? 'CONTENT_FORBIDDEN' : 'CONTENT_OPERATION_UNAVAILABLE'); return; }
           finished = true; resolve(value.value);
         } catch { rejectOnce('CONTENT_RESPONSE_INVALID'); }
       });
@@ -65,7 +65,7 @@ export function capabilityGateway({ socketPath, tokenFile }) {
     describeFrame: ({ imageBase64, mime, question, signal, person }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal, headers: forPerson(person) }) };
 }
 /** `({ messages, maxTokens, signal }) -> { content }` through the gateway's /v1/activity/completions. Rejects with
- * CONTENT_SPEND_RESTRICTED when the spend tier refused it (no provider call was made), else CONTENT_OPERATION_UNAVAILABLE. */
+ * CONTENT_SPEND_RESTRICTED when the daily cap refused it (no provider call was made), else CONTENT_OPERATION_UNAVAILABLE. */
 export function activityCompletion({ socketPath, tokenFile }) {
   return ({ messages, maxTokens, signal, person }) => new Promise((resolve, reject) => {
     let token;

@@ -66,7 +66,7 @@ test('the production entrypoint cannot be handed an adapter, a capability or a f
 });
 
 test('an adapter that does not have the declared shape stops the gateway from being built', () => {
-  const meter = { kind: 'paid', source: 'gateway', unit: 'calls', units: [], dailyLimit: 2, spendCategory: 'generation', stopTier: 'restricted', perPerson: false };
+  const meter = { kind: 'paid', source: 'gateway', unit: 'calls', units: [], spendCategory: 'generation', perPerson: false };
   const capabilities = [...CAPABILITIES, { id: 'image', title: 'x', meter }], fn = () => ({});
   const good = { id: 'example', title: 'Example', hosts: ['api.example.com'], proxy: true, operations: { 'image.generate': { mode: 'sync', estimate: fn, submit: fn, submitted: fn } } };
   const build = adapters => createProviders({ directory: '/nonexistent', adapters, capabilities, spend: {}, ledger: {}, world: fn, fetchImpl: fn, track: fn });
@@ -84,15 +84,14 @@ test('an adapter that does not have the declared shape stops the gateway from be
   assert.throws(() => build([good, good]), /Invalid provider adapters/);
 });
 
-test('ledger: a gateway exit takes daily slots, and a row this release does not declare is kept for the day', async t => {
+test('ledger: a gateway exit takes daily slots (counted, never refused), and a row this release does not declare is kept for the day', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-ledger-'));
   t.after(() => fs.rmSync(directory, { recursive: true }));
   const now = Date.parse('2026-11-12T04:00:00Z');
-  const meter = { kind: 'paid', source: 'gateway', unit: 'calls', units: [], dailyLimit: 2, spendCategory: 'generation', stopTier: 'restricted', perPerson: false };
+  const meter = { kind: 'paid', source: 'gateway', unit: 'calls', units: [], spendCategory: 'generation', perPerson: false };
   const newer = createUsageLedger({ directory, capabilities: [...CAPABILITIES, { id: 'image', title: 'x', meter }], clock: () => now });
   await newer.start();
-  await newer.take('image'); await newer.take('image');
-  await assert.rejects(newer.take('image'), { code: 'BUDGET_EXHAUSTED' });
+  await newer.take('image'); await newer.take('image'); await newer.take('image');
   // Not for a capability counted elsewhere: vision keeps its legacy counter, speech is reported by its own process.
   for (const id of ['vision', 'speech-tts', 'nothing']) await assert.rejects(newer.take(id), { code: 'INVALID_REQUEST' });
   await newer.close();
@@ -104,9 +103,9 @@ test('ledger: a gateway exit takes daily slots, and a row this release does not 
   await older.close();
   const again = createUsageLedger({ directory, capabilities: [...CAPABILITIES, { id: 'image', title: 'x', meter }], clock: () => now });
   await again.start();
-  const row = (await again.status()).rows.find(item => item.id === 'image');
-  assert.deepEqual([row.used, row.limit, row.denied], [2, 2, { daily_limit: 1 }]);
-  await assert.rejects(again.take('image'), { code: 'BUDGET_EXHAUSTED' });
+  await again.take('image');
+  const raw = JSON.parse(fs.readFileSync(path.join(directory, 'usage-ledger.json'), 'utf8'));
+  assert.deepEqual([raw.rows.image.reserved, (await again.status()).rows.find(item => item.id === 'image').denied], [4, {}]);
   await again.close();
 });
 

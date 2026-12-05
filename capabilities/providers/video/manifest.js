@@ -21,9 +21,9 @@ export default {
     { name: 'frames', mode: 'background', job: 'video-frames', content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' }, model: { tool: 'companion_activity',
       description: 'looks at a few stills of that same video (only when asked about the picture, or there is nothing else to go on; background work unless looked at before)', input: {}, rules: ['scopeBound', 'worldGuard', 'notInitiated', 'neutralizeExternalText', 'derivedNotEvidence'] } },
   ],
-  // Local work. The content service takes one of the day's slots before a new video is queued (refused:
-  // `daily_limit`); a video already in the cache takes none. The money of the summary is the `video-note` row's.
-  meter: { kind: 'local', source: 'reported', unit: 'calls', units: [], dailyLimit: 6, spendCategory: null, stopTier: null, perPerson: false },
+  // Local work. The content service takes one of the day's slots before a new video is queued (counted, never
+  // refused); a video already in the cache takes none. The money of the summary is the `video-note` row's.
+  meter: { kind: 'local', source: 'reported', unit: 'calls', units: [], spendCategory: null, perPerson: false },
   credentials: [],
   visibility: 'private',
   outputs: [{ type: 'note', derived: 'machine-note' }, { type: 'transcript', derived: 'machine-transcript' }],

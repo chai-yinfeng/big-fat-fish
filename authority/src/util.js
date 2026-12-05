@@ -81,15 +81,6 @@ export function systemLocalParts(now) {
   };
 }
 
-/** Quiet hours are [start, end); equal start/end disables them. */
-export function inQuietHours(hour, quietHours) {
-  if (!quietHours) return false;
-  const { start, end } = quietHours;
-  if (start === end) return false;
-  if (start < end) return hour >= start && hour < end;
-  return hour >= start || hour < end;
-}
-
 export function isPeak(parts, windows) {
   if (!Array.isArray(windows)) return false;
   return windows.some(

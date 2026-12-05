@@ -14,10 +14,10 @@ export const KEYS = Object.freeze({
   operatorTokenHash: { required: true, range: '64 hex sha256', since: '0.10.0' },
   authority: { required: true, range: 'object { socketPath, tokenFile }', since: '0.10.0', keys: ['socketPath', 'tokenFile'] },
   usageFile: { required: false, range: 'absolute path; default <settingsFile dir>/capability-usage.json', since: '0.10.0' },
-  budgets: { required: false, range: 'object { web?, vision? }, integers 0..1000', since: '0.10.0', keys: ['web', 'vision'] },
+  // The daily web/vision count limits of older releases. Nothing reads it any more (only the daily spend cap stops
+  // calls); a file that carries it is still checked as before and passes, and an older release rolled back to reads it.
+  budgets: { required: false, range: 'ignored; object { web?, vision? }, integers 0..1000', since: '0.10.0', keys: ['web', 'vision'] },
 });
-/** Defaults of the optional keys (usageFile's default depends on settingsFile, see KEYS). */
-export const defaults = Object.freeze({ budgets: Object.freeze({ web: 40, vision: 30 }) });
 
 const MAX_BYTES = 32768;
 const fail = (code, fields) => Object.assign(new Error(code), { code, ...(fields ? { fields } : {}) });

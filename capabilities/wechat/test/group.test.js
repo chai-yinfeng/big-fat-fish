@@ -170,7 +170,7 @@ test('heartbeat limits: the interval, the hourly and the daily count; a call of 
   assert.deepEqual([heartbeatHeld({ pending: 9, lastHeartbeatAt: 0, busy: true }, { hour: 0, day: 0 }, GROUP, 1e9), heartbeatHeld({ pending: 3, lastHeartbeatAt: -Infinity, busy: false }, { hour: 0, day: 0 }, GROUP, 0)], ['busy', null]);
 });
 
-test('no heartbeat while the world is paused, the driver is logged out, the group is switched off, or after the spend tier refused one', async t => {
+test('no heartbeat while the world is paused, the driver is logged out, the group is switched off, or after the daily cap refused one', async t => {
   const f = await enabled(t);
   const lines = async () => { for (const text of ['一', '二', '三']) f.groupSay(TITLE, 'MOCK-小明', text); await f.poll(); };
   await lines();
@@ -184,7 +184,7 @@ test('no heartbeat while the world is paused, the driver is logged out, the grou
   await f.bridge.refreshGroups();
   await lines(); f.tick(GROUP.heartbeatIntervalMs);
   assert.equal(await f.beat(), 0);
-  // The gateway's spend tier stops group work: nothing recorded, and heartbeats rest for an hour.
+  // The gateway's daily cap stops group work: nothing recorded, and heartbeats rest for an hour.
   f.authority.groupStreams = [STREAM]; await f.bridge.refreshGroups();
   f.executor.reply = () => { throw Object.assign(new Error('BUDGET_EXHAUSTED'), { code: 'BUDGET_EXHAUSTED' }); };
   await lines(); await lines();

@@ -5,8 +5,9 @@ import { normal, groupCode, groupStream, memberActor, MAX_TITLE_CHARS, MAX_NICK_
 /** A remark code: the account of a WeChat conversation (channel declaration `account`). */
 export const ACCOUNT = new RegExp(channel('wechat').account, 'u');
 export const actorOf = account => `wechat:user:${account}`, streamOf = account => `wechat:private:${account}`;
-/** Below this OCR confidence a message is marked "may be misread" in her input. */
-export const LOW_CONFIDENCE = 0.8;
+/** Below this OCR confidence a message is marked "may be misread" in her input. Keep it equal to Authority's
+ * SCREEN_OCR_MIN_CONFIDENCE (authority/src/policies.js), below which a screen read is no memory evidence. */
+export const LOW_CONFIDENCE = 0.9;
 /** Longest message text taken from the driver. */
 export const MAX_TEXT_CHARS = 4000;
 const KINDS = ['text', 'image', 'voice', 'card', 'sticker', 'recall', 'self_sent_elsewhere', 'gap'];

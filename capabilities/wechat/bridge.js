@@ -35,22 +35,14 @@ export const EVENTS_WAIT_S = 25;
 export const IN_PROGRESS_ASKS = 3;
 const INITIATION_PREFIX = 'wechat:init:';
 const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
-// The only slot, `{label}`, is filled from Authority's `fields.label` (the person's name and account, authority/src/limits.js
-// noticeLabel), checked by noticeText.
+// Fixed notices to the owner (as on QQ); none has a slot to fill.
 const NOTICES = {
   fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
-  person_share: '今天 {label} 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。',
-  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少在控制台“待你决定”里。',
+  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。',
 };
-/** A notice's text with its slot filled, or null when the code is unknown or its fields are not exactly what the
- * text needs: a label of 1–48 characters once control and format characters are taken out (as on QQ). */
+/** A notice's text, or null when the code is unknown or anything else comes with it (an older Authority's `fields`). */
 export function noticeText(code, fields) {
-  if (typeof code !== 'string' || !Object.hasOwn(NOTICES, code)) return null;
-  const template = NOTICES[code], slot = template.includes('{label}');
-  if (!slot) return fields === undefined ? template : null;
-  if (!fields || typeof fields !== 'object' || Array.isArray(fields) || Object.keys(fields).join() !== 'label' || typeof fields.label !== 'string') return null;
-  const label = fields.label.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, '').trim();
-  return label && [...label].length <= 48 ? template.replace('{label}', label) : null;
+  return typeof code === 'string' && Object.hasOwn(NOTICES, code) && fields === undefined ? NOTICES[code] : null;
 }
 const MAX_INITIATED_MESSAGES = 4;
 /** Her own conversation on this channel (authority/src/wake.js `selfStream`): where a private wake-up runs. */
@@ -60,7 +52,7 @@ const TARGET = /^wechat:private:(Z\d{2})$/;
 const MAX_FACTS = 20;
 const DECLINED = new RegExp(`[<＜]\\s*${DECLINE_MARK.slice(1, -1)}\\s*[>＞]`, 'u');
 const HOUR_MS = 3600000;
-/** Gateway answers that mean the day's spend tier stops group work: heartbeats rest for an hour after one. */
+/** Gateway answers that mean the day's cap is used up: group heartbeats rest for an hour after one. */
 const SPEND_CODES = ['BUDGET_EXHAUSTED', 'SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED'];
 const textPart = text => ({ kind: 'text', status: 'unsent', chars: text.length });
 const markerParts = reply => stickerMarkers(reply).map(({ marker }) => ({ kind: 'sticker', status: 'unsent', reason: 'none', ...(marker.length <= MAX_DELIVERY_MARKER_CHARS ? { marker } : {}) }));
@@ -100,7 +92,7 @@ export class WeChatBridge {
     this.facts = new Map(); this.wide = []; this.wideTaken = new Map();
     // Groups, in memory only: the enabled ones (each with the lines kept until her next turn there), the groups seen
     // lately with their titles (for the operator's list; nothing of what was said), codes two titles share, the names
-    // she answers to, the sliding-window limits, and until when heartbeats rest after the spend tier stopped one.
+    // she answers to, the sliding-window limits, and until when heartbeats rest after the daily cap stopped one.
     this.groupSettings = group; this.groups = new Map(); this.seenGroups = new Map(); this.collided = new Set(); this.callNames = [];
     this.groupLimits = new Limiter(); this.groupActive = 0; this.groupWaiting = []; this.groupProbe = null; this.heartbeatsRestUntil = 0;
     const startedAt = clock();
@@ -341,9 +333,9 @@ export class WeChatBridge {
       end(await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report.parts, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) }));
     } catch (error) {
       const sending = item.status === 'sending';
-      end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : 'failed');
-      // A spend limit stopped this turn: Authority is told and tells the owner (the person gets silence, as before).
-      if (!sending && !item.receipts?.length && ['BUDGET_EXHAUSTED', 'PERSON_SPEND_LIMIT'].includes(error?.code)) await this.limitHit(streamId, error.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'person_share');
+      end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'failed');
+      // The daily cap stopped this turn: Authority is told and tells the owner (the person gets silence, as before).
+      if (!sending && !item.receipts?.length && error?.code === 'BUDGET_EXHAUSTED') await this.limitHit(streamId, 'budget_exhausted');
     } finally {
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
     }
@@ -467,7 +459,7 @@ export class WeChatBridge {
   /** One round of heartbeats (a timer, every HEARTBEAT_CHECK_MS): each enabled group where enough new lines nobody
    * called her with have come (heartbeatMinNew), whose last heartbeat is long enough ago and whose hourly and daily
    * heartbeats are not used up, and where no call of hers is waiting or running, gets one. Nothing while the owner's
-   * conversation is not configured, the driver is not logged in, the world is paused, or the spend tier stopped one
+   * conversation is not configured, the driver is not logged in, the world is paused, or the daily cap stopped one
    * lately. -> the heartbeats started (promises; tests wait on them). */
   async heartbeatTick() {
     const cfg = this.settings, started = [];
@@ -595,7 +587,7 @@ export class WeChatBridge {
   async reportInitiations() {
     for (const [key, item] of Object.entries(this.state.records)) {
       if (!key.startsWith(INITIATION_PREFIX) || item.reported || ['queued', 'processing', 'sending'].includes(item.status)) continue;
-      // A run a restart cut off before sending is `failed`; a person's spend share used up is `failed` there too.
+      // A run a restart cut off before sending is `failed`; so is `budget_person`, left in the state by an older release.
       const outcome = ['interrupted', 'budget_person'].includes(item.status) ? 'failed' : item.status;
       try { await this.authority.initiationAck({ id: key.slice(INITIATION_PREFIX.length), outcome }); }
       catch (error) { if (error?.status !== 409 && error?.status !== 400) continue; }
@@ -640,8 +632,8 @@ export class WeChatBridge {
       await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
-  /** A spend limit stopped a turn in `streamId`: Authority is told (`kind`); it alone decides who that is and whether
-   * the owner hears of it. Once a Beijing day per kind and conversation from here; a failed report is made again. */
+  /** The daily cap stopped a turn in `streamId`: Authority is told (`kind`); it alone decides whether the owner hears
+   * of it. Once a Beijing day per kind and conversation from here; a failed report is made again. */
   async limitHit(streamId, kind) {
     const day = beijingDay(this.clock());
     if (this.limitReports?.day !== day) this.limitReports = { day, keys: new Set() };
@@ -693,7 +685,7 @@ export class WeChatBridge {
       end({ sent_unobserved: 'sent', partial_unknown: 'partial', paused: 'dropped:stale', held: 'dropped:offline' }[status] ?? status);
     } catch (error) {
       const sending = item.status === 'sending';
-      end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
+      end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
     } finally {
       if (report) { await this.tellDelivery(scope, requestId, report); await this.undelivered(cfg, stream, item, requestId, report, meant); }
     }

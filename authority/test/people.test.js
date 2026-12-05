@@ -157,7 +157,9 @@ test('QQ capability admits through the UDS route; operator lists people, convers
   assert.equal((await call('/conversations')).value.length, 2);
   assert.deepEqual((await call('/spend')).value, spend);
   assert.deepEqual((await call('/world')).value.spend, spend);
-  assert.equal((await call('/spend/settings', { dailyCapYuan: 2, reducedPercent: 50, restrictedPercent: 70 })).value.capYuan, 2);
-  assert.deepEqual(posted, [{ dailyCapYuan: 2, reducedPercent: 50, restrictedPercent: 70 }]);
-  assert.equal((await call('/spend/settings', { dailyCapYuan: 2, extra: 1 })).status, 400);
+  assert.equal((await call('/spend/settings', { dailyCapYuan: 2 })).value.capYuan, 2);
+  assert.deepEqual(posted, [{ dailyCapYuan: 2 }]);
+  // Only the cap: an old tier or share field, or anything else, is refused before the gateway is asked.
+  for (const extra of [{ extra: 1 }, { reducedPercent: 50 }, { restrictedPercent: 70 }, { personPercent: 40 }]) assert.equal((await call('/spend/settings', { dailyCapYuan: 2, ...extra })).status, 400);
+  assert.equal(posted.length, 1);
 });

@@ -6,7 +6,7 @@ export default {
   actions: [{ name: 'describe', mode: 'sync', model: { tool: 'companion_content', input: { ref: { required: true }, question: { required: false } }, rules: ['scopeBound', 'worldGuard', 'derivedNotEvidence'] }, content: { action: 'describe', fields: ['ref', 'question'], source: 'none' } }],
   // The daily count is still kept in the gateway's capability-usage.json (`legacyCounter`), which the
   // previous release also reads; the ledger shows that number and adds outcome, cost and time.
-  meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: [], dailyLimit: 30, legacyCounter: 'visionCalls', spendCategory: 'vision', stopTier: 'restricted', perPerson: false },
+  meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: [], legacyCounter: 'visionCalls', spendCategory: 'vision', perPerson: false },
   credentials: [
     { name: 'provider API key', location: 'model-data/settings.json', holder: 'model-gateway' },
     { name: 'inference token', location: 'service-config/inference.token', holder: 'companion-content' },

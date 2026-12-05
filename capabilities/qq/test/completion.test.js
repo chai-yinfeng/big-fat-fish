@@ -104,7 +104,7 @@ test('a completion is told once: the same request again does nothing, a send wit
   // Or answers with something that is not a finished job.
   f.result = { title: 'MOCK 任务', status: 'running', text: null }; f.offers.push(offer('done-3', 201)); await f.bridge.pollInitiations();
   assert.deepEqual([f.sends.length, f.runs.length, f.acks.slice(1)], [1, 1, [{ id: 'done-2', outcome: 'failed' }, { id: 'done-3', outcome: 'failed' }]]);
-  // The spend tier refusing the run: nothing sent, reported as deferred (the result then waits for the person's next message).
+  // The daily cap refusing the run: nothing sent, reported as deferred (the result then waits for the person's next message).
   f.result = { title: 'MOCK 任务', status: 'done', text: 'MOCK-RESULT' };
   f.reply = () => { throw Object.assign(new Error('BUDGET_EXHAUSTED'), { code: 'BUDGET_EXHAUSTED' }); };
   f.offers.push(offer('done-4', 201)); await f.bridge.pollInitiations();

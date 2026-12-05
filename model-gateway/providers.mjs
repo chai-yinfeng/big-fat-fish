@@ -215,7 +215,7 @@ export function createProviders({ directory, adapters, capabilities, spend, ledg
       if (!micros(estimate) || !object(request)) throw failure('UNAVAILABLE');
       await sweep();
       if (jobs.size >= MAX_JOBS) { denied('busy'); throw failure('UNAVAILABLE'); }
-      // The spend tier refuses first, then the capability's own daily limit; a slot stays taken when the provider fails.
+      // Only the daily cap refuses; the call is counted in its row (still counted when the provider fails).
       const reservation = await spend.reserve(meter.spendCategory, () => estimate).catch(error => { if (error.code !== 'BUDGET_EXHAUSTED') throw error; denied('spend_tier'); throw failure('SPEND_RESTRICTED'); });
       const job = { id: randomUUID(), provider: adapter.id, operation, task: null, at: clock(), state: 'pending', reservation };
       let result, sent = false;

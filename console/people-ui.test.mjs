@@ -4,25 +4,27 @@ import { loadConsole } from './test-harness.mjs';
 import { operatorRequest, spendPayload, maskAccount, validSpend } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
-const spend = { day: '2026-11-09', timezone: 'Asia/Shanghai', spentYuan: 1.2345, reservedYuan: 0.01, capYuan: 5, percent: 24.9, tier: 'normal', thresholds: { reducedPercent: 60, restrictedPercent: 80, exhaustedPercent: 100 }, byTier: { conversation: 1.2, maintenance: 0.0345, vision: 0, web: 0, proactive: 0.002, activity: 0.5, generation: 0 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file',
+const spend = { day: '2026-11-09', timezone: 'Asia/Shanghai', spentYuan: 1.2345, reservedYuan: 0.01, capYuan: 5, percent: 24.9, tier: 'normal', byTier: { conversation: 1.2, maintenance: 0.0345, vision: 0, web: 0, proactive: 0.002, activity: 0.5, generation: 0 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file',
   categories: [{ category: 'conversation', capabilities: [{ id: 'chat', title: '聊天' }] }, { category: 'vision', capabilities: [{ id: 'vision', title: '看图' }, { id: 'sticker', title: '表情识别' }] }, { category: 'proactive', capabilities: [{ id: 'proactive', title: '主动开口' }] }, { category: 'activity', capabilities: [{ id: 'video-note', title: '视频摘要' }] }] };
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' }, spend };
 const people = { people: [{ personId: 'person:owner', label: 'p-aaaaaa', owner: true, actors: [{ capabilityId: 'qq', externalActorId: 'qq:100:user:123456789' }], conversations: 1 }, { personId: 'person:qq:987654321', label: 'p-bbbbbb', owner: false, actors: [{ capabilityId: 'qq', externalActorId: 'qq:100:user:987654321' }], conversations: 1 }], limit: 40, admitted: 1, qq: { friends: 5 } };
 const conversations = [{ capabilityId: 'qq', streamId: 'qq:100:private:987654321', personId: 'person:qq:987654321', audience: 'private', messages: 4, lastAt: 1, memoryEpoch: 2, label: 'p-bbbbbb', owner: false }];
 
-test('people/spend operator paths: GETs stay GET, settings must POST validated numbers', async () => {
+test('people/spend operator paths: GETs stay GET, settings must POST a validated cap (the only setting)', async () => {
   const seen = [];
   const fetchImpl = async (url, options) => { seen.push([url, options.method]); return { ok: true, status: 200, json: async () => ({ ok: true, value: {} }) }; };
   for (const path of ['/people', '/conversations', '/spend']) await operatorRequest({ location, token: 'operator-test', path, fetchImpl });
-  await operatorRequest({ location, token: 'operator-test', path: '/spend/settings', payload: spendPayload({ dailyCapYuan: '3', reducedPercent: '50', restrictedPercent: '70' }), fetchImpl });
+  await operatorRequest({ location, token: 'operator-test', path: '/spend/settings', payload: spendPayload({ dailyCapYuan: '3' }), fetchImpl });
   assert.deepEqual(seen.map(([url, method]) => `${method} ${url.slice(url.indexOf('3082') + 4)}`), ['GET /people', 'GET /conversations', 'GET /spend', 'POST /spend/settings']);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/spend/settings', fetchImpl }), /operator_post_required/);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people', payload: {}, fetchImpl }), /operator_get_required/);
-  assert.deepEqual(spendPayload({ dailyCapYuan: '0.01', reducedPercent: '1', restrictedPercent: '99' }), { dailyCapYuan: 0.01, reducedPercent: 1, restrictedPercent: 99 });
-  for (const bad of [{ dailyCapYuan: '0', reducedPercent: '60', restrictedPercent: '80' }, { dailyCapYuan: '5', reducedPercent: '80', restrictedPercent: '80' }, { dailyCapYuan: '5', reducedPercent: '60', restrictedPercent: '100' }, { dailyCapYuan: 'x', reducedPercent: '60', restrictedPercent: '80' }, { dailyCapYuan: '5', reducedPercent: '0', restrictedPercent: '80' }])
+  // Only the cap is sent, whatever else a draft holds.
+  assert.deepEqual(spendPayload({ dailyCapYuan: '0.01', reducedPercent: '1', restrictedPercent: '99', personPercent: '40' }), { dailyCapYuan: 0.01 });
+  for (const bad of [{ dailyCapYuan: '0' }, { dailyCapYuan: '1000.5' }, { dailyCapYuan: 'x' }, {}])
     assert.throws(() => spendPayload(bad), error => error.code === 'invalid_spend_settings');
   assert.equal(maskAccount('qq:100:user:987654321'), '98*****21');
-  assert.equal(validSpend(spend), true); assert.equal(validSpend({ ...spend, tier: 'x' }), false);
+  assert.equal(validSpend(spend), true); assert.equal(validSpend({ ...spend, tier: 'exhausted' }), true);
+  for (const tier of ['x', 'reduced', 'restricted']) assert.equal(validSpend({ ...spend, tier }), false, tier);
 });
 
 function harness(states, responses) {
@@ -41,7 +43,7 @@ function harness(states, responses) {
     });
 }
 
-test('overview shows today’s spend and saves validated cap/tier settings', async () => {
+test('overview shows today’s spend and saves a validated cap, the only setting', async () => {
   const states = ['operator-test', '', world, {}, 'overview'];
   const { render, nodes, calls } = await harness(states, url => url.endsWith('/world') ? world : spend);
   let tree = render();
@@ -52,19 +54,22 @@ test('overview shows today’s spend and saves validated cap/tier settings', asy
   const lines = nodes(tree).filter(n => n.type === 'dt').map(n => n.children.join('')).filter(title => !title.startsWith('spend.tokens.'));
   assert.deepEqual(lines.slice(lines.indexOf('spend.reserved')), ['spend.reserved', '聊天', '看图 · 表情识别', '主动开口', '视频摘要']);
   assert.ok(text.includes('¥0.5000') && text.includes('¥0.0020'));
-  const inputs = Object.fromEntries(nodes(tree).filter(n => n.type === 'input' && ['dailyCapYuan', 'reducedPercent', 'restrictedPercent'].includes(n.props.name)).map(n => [n.props.name, n]));
-  assert.deepEqual(Object.values(inputs).map(n => n.props.value), ['5', '60', '80']);
-  inputs.dailyCapYuan.props.onChange({ target: { value: '2.5' } });
+  // One input: the cap. No tiers, no share per person.
+  assert.deepEqual(nodes(tree).filter(n => n.type === 'input' && n.props.type === 'number').map(n => [n.props.name, n.props.value]), [['dailyCapYuan', '5']]);
+  nodes(tree).find(n => n.type === 'input' && n.props.name === 'dailyCapYuan').props.onChange({ target: { value: '2.5' } });
   tree = render();
   nodes(tree).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
   await new Promise(setImmediate);
-  assert.deepEqual(calls[0], { url: 'http://127.0.0.1:3082/spend/settings', method: 'POST', payload: { dailyCapYuan: 2.5, reducedPercent: 60, restrictedPercent: 80 } });
-  // Invalid tiers never reach the operator API.
-  nodes(render()).find(n => n.type === 'input' && n.props.name === 'reducedPercent').props.onChange({ target: { value: '90' } });
+  assert.deepEqual(calls[0], { url: 'http://127.0.0.1:3082/spend/settings', method: 'POST', payload: { dailyCapYuan: 2.5 } });
+  // An invalid cap never reaches the operator API.
+  nodes(render()).find(n => n.type === 'input' && n.props.name === 'dailyCapYuan').props.onChange({ target: { value: '0' } });
   nodes(render()).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
   await new Promise(setImmediate);
   assert.equal(calls.filter(c => c.url.endsWith('/spend/settings')).length, 1);
   assert.equal(states[6], 'errors.invalid_spend_settings');
+  // At the cap the badge says so.
+  states[22] = null; states[2] = { ...world, spend: { ...spend, percent: 100, tier: 'exhausted' } };
+  assert.ok(JSON.stringify(render()).includes('spend.tier.exhausted'));
   // Without a gateway the card says so instead of failing the overview.
   states[2] = { ...world, spend: null }; states[22] = null;
   assert.ok(JSON.stringify(render()).includes('spend.unavailable'));
@@ -135,18 +140,4 @@ test('channels page: one row per channel the API lists, with what its declaratio
   assert.ok(text.includes('qqChannelStatus.ready') && text.includes('"available"') && text.includes('"unknown"'));
   assert.equal(text.split('privateConversation').length - 1, 2);
   for (const raw of ['987654321', 'MOCK-SECOND-ACCOUNT']) assert.ok(!text.includes(raw), raw);
-});
-
-test('the spend card shows one person\'s share and how many have used it, and saves it with the tiers', async () => {
-  const states = ['operator-test', '', { ...world, spend: { ...spend, person: { percent: 40, over: 2 } } }, {}, 'overview'];
-  const { render, nodes, calls } = await harness(states, url => url.endsWith('/world') ? world : spend);
-  const tree = render();
-  assert.ok(JSON.stringify(tree).includes('spend.personOver 2') && JSON.stringify(tree).includes('spend.personHint'));
-  const input = nodes(tree).find(n => n.type === 'input' && n.props.name === 'personPercent');
-  assert.equal(input.props.value, '40');
-  input.props.onChange({ target: { value: '25' } });
-  nodes(render()).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
-  await new Promise(setImmediate);
-  assert.deepEqual(calls[0].payload, { dailyCapYuan: 5, reducedPercent: 60, restrictedPercent: 80, personPercent: 25 });
-  assert.throws(() => spendPayload({ dailyCapYuan: '5', reducedPercent: '60', restrictedPercent: '80', personPercent: '0' }), error => error.code === 'invalid_spend_settings');
 });

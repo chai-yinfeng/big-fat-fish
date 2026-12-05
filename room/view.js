@@ -10,7 +10,7 @@ export const ACTIVITY_TEXT = Object.freeze({
   watching: ['看视频', '她在看视频。'],
   writing: ['写日记', '她在写日记。'],
   working: ['忙自己的事', '她在后台忙一件事。'],
-  sleeping: ['睡觉', '她睡了，安静时段不打扰。'],
+  sleeping: ['睡觉', '她睡了。'],
 });
 export const WEATHER_TEXT = Object.freeze({ clear: '晴', cloudy: '多云', rain: '下雨', snow: '下雪' });
 export const PHASE_TEXT = Object.freeze({ dawn: '清晨', day: '白天', dusk: '傍晚', night: '夜里' });

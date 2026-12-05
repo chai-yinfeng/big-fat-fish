@@ -5,7 +5,7 @@ export default {
   actions: [{ name: 'synthesize', mode: 'sync', model: false, content: { action: 'synthesize', fields: ['text', 'voiceProfile', 'sourceEventId'], source: 'required' } }],
   // Local and free: the content service reports each run to the ledger (count, characters spoken,
   // seconds of audio produced, elapsed time). Nothing is refused on its account.
-  meter: { kind: 'local', source: 'reported', unit: 'calls', units: ['chars', 'audioSeconds'], dailyLimit: null, spendCategory: null, stopTier: null, perPerson: false },
+  meter: { kind: 'local', source: 'reported', unit: 'calls', units: ['chars', 'audioSeconds'], spendCategory: null, perPerson: false },
   credentials: [{ name: 'voice reference recordings', location: 'speech-data/', holder: 'companion-content' }],
   visibility: 'private',
   outputs: [{ type: 'audio', derived: 'synthesized-speech' }],

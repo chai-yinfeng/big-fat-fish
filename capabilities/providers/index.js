@@ -8,7 +8,7 @@
 //
 // A capability served by a paid provider other than DeepSeek chat is reached through a provider adapter
 // (model-gateway/providers/index.mjs). The link is the name: an adapter operation `<capability id>.<action>`
-// is counted and limited by that capability's `meter` here (source 'gateway', a spendCategory), and its
+// is counted by that capability's `meter` here (source 'gateway', a spendCategory), and its
 // credential entry points at `model-data/providers.json`. None is declared yet.
 //
 // `proactive` is not something the model calls: it is the usage row and spend category of a run she starts herself.
@@ -18,7 +18,7 @@
 // it, the console's quota page, and by the executor (capabilities/conversation/tools.js): the whole definition of the
 // model tool `companion_activity` (ACTIVITY_TOOL_DEFINITION) and, for every model action of that tool and of
 // `companion_content`, its fields, the content action behind it and its named rules (MODEL_ACTIONS). The model gateway
-// reads GATEWAY_PURPOSES, SPEND_CATEGORIES, SPEND_STOP and GATEWAY_DEFAULT_LIMITS (server.mjs, spend.mjs), and the
+// reads GATEWAY_PURPOSES and SPEND_CATEGORIES (server.mjs, spend.mjs), and the
 // content service refuses to start unless its registry of actions is CONTENT_ACTIONS (capabilities/media/service.js
 // checkContentActions). Authority's /v1/content reads CONTENT_ACTIONS and CONTENT_FIELDS (authority/src/server.js), and
 // the console's spend card the SPEND_CATEGORIES the gateway's /spend reports. The texts of the two older model tools
@@ -113,17 +113,13 @@ export const CONTENT_FIELDS = frozen([...new Set([...CONTENT_SCOPE_FIELDS, ...CO
 /** A mark on another capability's gateway route -> the ledger row it is counted in instead.
  * -> { vision: { sticker: 'sticker', frame: 'video-frame' } } */
 export const GATEWAY_PURPOSES = frozen(CAPABILITIES.filter(item => item.meter.via).reduce((table, item) => ({ ...table, [item.meter.via.capability]: { ...table[item.meter.via.capability], [item.meter.via.purpose]: item.id } }), {}));
-/** The spend categories that have a declared capability, each with the tier that stops it and the ledger rows charged
- * to it (the console's spend card: one line per category). -> [{ category, stopTier, capabilities: [{ id, title }] }] */
+/** The spend categories that have a declared capability, each with the ledger rows charged to it (the console's spend
+ * card: one line per category). -> [{ category, capabilities: [{ id, title }] }] */
 export const SPEND_CATEGORIES = frozen([...CAPABILITIES.filter(item => item.meter.spendCategory).reduce((table, item) => {
-  const row = table.get(item.meter.spendCategory) ?? { category: item.meter.spendCategory, stopTier: item.meter.stopTier, capabilities: [] };
+  const row = table.get(item.meter.spendCategory) ?? { category: item.meter.spendCategory, capabilities: [] };
   row.capabilities.push({ id: item.id, title: item.title });
   return table.set(row.category, row);
 }, new Map()).values()]);
-/** Spend category -> the first tier at which it is refused. */
-export const SPEND_STOP = frozen(Object.fromEntries(SPEND_CATEGORIES.map(row => [row.category, row.stopTier])));
-/** The daily limits the gateway starts from for the rows still counted in capability-usage.json. */
-export const GATEWAY_DEFAULT_LIMITS = frozen(Object.fromEntries(CAPABILITIES.filter(item => item.meter.legacyCounter).map(item => [item.id, item.meter.dailyLimit])));
 
 /** The configuration files capabilities read, each with the module and export that loads and checks it.
  * -> [{ file, module, load, capabilities: [id...] }] */

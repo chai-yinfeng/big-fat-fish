@@ -41,6 +41,11 @@ export function quoteIsVerbatim(text, quote) {
   const wanted = loose(quote);
   return wanted.length > 0 && loose(text).includes(wanted);
 }
+// A text read off a screen (origin screen-ocr, e.g. WeChat) counts as the person's own words only at or above this OCR
+// confidence; below it, or with none, it is derived content and no memory evidence. Clean reads measured on 2026-12-03
+// were all at 0.987 or above; the driver reports a message's confidence as the minimum over its lines. Keep it equal to
+// the WeChat bridge's LOW_CONFIDENCE (capabilities/wechat/source.js), below which her input marks a text "may be misread".
+export const SCREEN_OCR_MIN_CONFIDENCE = 0.9;
 const LEARNING_PERSONAL = /user\s+(?:prefers?|likes?|wants?|needs?)|用户(?:偏好|喜欢|需要)|主人(?:偏好|喜欢)|永远(?:陪|爱)|只有我懂|承诺|promise|intimacy|relationship\s+(?:score|level)/iu;
 export function review({ policy, proposal, observation, identity, state }) {
   const { type, payload } = proposal;
@@ -66,6 +71,7 @@ export function review({ policy, proposal, observation, identity, state }) {
   }
   if (type === 'learning.note') return rejected('conversation_policy_kind_denied');
   if (observation.origin === 'attachment') return rejected('authored_text_required');
+  if (observation.origin === 'screen-ocr' && !(typeof observation.confidence === 'number' && observation.confidence >= SCREEN_OCR_MIN_CONFIDENCE)) return rejected('ocr_confidence_low');
   // Assistant authorship comes from trusted transport metadata, not a human
   // actor mapping. Only its person-bound private conversation gets that note.
   if (!(type === 'self.note' && observation.role === 'assistant') && !identity.confirmed) return rejected('unconfirmed_identity');

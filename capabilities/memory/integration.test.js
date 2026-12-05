@@ -70,13 +70,13 @@ test('rolled-out dialogue crosses real UDS/gateway into a digest and a quoted fa
   const server = createAuthorityServer({ authority, socketPath: coreSocket, credentials: [{ hash: hash('synthetic-maintenance-token-not-a-real-credential'), role: 'maintenance', entityId: DEFAULT_ENTITY_ID }] });
   const settingsFile = path.join(dir, 'model.json');
   fs.writeFileSync(settingsFile, JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-provider-key', status: 'configured' }), { mode: 0o600 });
-  // Any spend at all reaches the "restricted" tier: the first call is the only one the gateway lets through.
-  fs.writeFileSync(path.join(dir, 'spend-settings.json'), JSON.stringify({ dailyCapYuan: 0.01, reducedPercent: 0.001, restrictedPercent: 0.002 }), { mode: 0o600 });
+  // The first call alone uses up a cap of ¥0.01: it is the only one the gateway lets through.
+  fs.writeFileSync(path.join(dir, 'spend-settings.json'), JSON.stringify({ dailyCapYuan: 0.01 }), { mode: 0o600 });
   const requests = [];
   const gateway = createModelGateway({ settingsFile, inferenceSocket, controlSocket: path.join(dir, 'control.sock'), inferenceTokenHash: hash('synthetic-inference-token'), operatorTokenHash: hash('synthetic-operator'), worldStatus: async () => authority.worldStatus(), fetchImpl: async (_url, options) => {
     const request = JSON.parse(options.body); requests.push(request);
     const [ref, , , text] = JSON.parse(request.messages[1].content).messages[0];
-    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ summary: 'MOCK-摘要：对方说起自己养的仓鼠。', feeling: 'MOCK-感受', facts: [{ key: '宠物', value: 'MOCK-年糕', quote: text, ref }] }) } }], usage: { prompt_tokens: 900, completion_tokens: 200 } }));
+    return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ summary: 'MOCK-摘要：对方说起自己养的仓鼠。', feeling: 'MOCK-感受', facts: [{ key: '宠物', value: 'MOCK-年糕', quote: text, ref }] }) } }], usage: { prompt_tokens: 3000, completion_tokens: 3000 } }));
   } });
   t.after(async () => { await gateway.close(); await server.close(); authority.close(); assert.equal(path.dirname(dir), os.tmpdir()); assert.match(path.basename(dir), /^fish-memory-flow-/); fs.rmSync(dir, { recursive: true }); });
   await server.start(); await gateway.start();
@@ -90,7 +90,7 @@ test('rolled-out dialogue crosses real UDS/gateway into a digest and a quoted fa
   assert.deepEqual(items.map(item => [item.type, item.kind ?? null, item.source.machine, item.summary ?? item.value]).sort(), [['experiences', 'digest', 'digest', 'MOCK-摘要：对方说起自己养的仓鼠。'], ['facts', null, 'extracted', 'MOCK-年糕']]);
   assert.deepEqual(items.find(item => item.kind === 'digest').derivedFrom, [first, reply]);
   assert.ok(!authority.context('source', { streamId: 'private', query: 'MOCK-摘要 仓鼠' }).text.includes('MOCK-摘要'));
-  // More dialogue leaves the window, but today's spend is past the tier that stops maintenance.
+  // More dialogue leaves the window, but today's cap is used up.
   say('event-2', '它最爱吃MOCK-瓜子', 6000); say('reply-2', 'MOCK-REPLY 记住了', 7000, true);
   authority.context('source', { streamId: 'private', query: 'MOCK', windowFromAt: 9000 });
   const before = authority.consolidationState();

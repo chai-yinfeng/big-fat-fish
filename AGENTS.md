@@ -15,8 +15,9 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
   credentials to populate a new environment. The configured origin is public.
 - A generated/queued attachment is not delivery; require the platform receipt.
   If delivery status is unknown, do not blindly resend.
-- Machine transcripts/captions are derived content: label them as such and never
-  present them as the person's own words.
+- Platform-given text, and screen OCR read at high confidence, count as the person's
+  own words. Other machine output (transcripts, captions, low-confidence OCR) is
+  derived content: label it as such and never present it as the person's own words.
 - NapCat upstream is gone; never rebuild, re-pull or prune the NapCat container or
   image on home-agent; keep the frozen 4.18.42 image until it fails.
 

@@ -12,8 +12,13 @@ import { DriverClient } from '../driver-client.js';
 import { forget, forgetRecords } from '../dispatch-forget.js';
 import { validate, load } from '../config.js';
 import { startFakeDriver } from './fake-driver.mjs';
+import { SCREEN_OCR_MIN_CONFIDENCE } from '../../../authority/src/policies.js';
 
 const temp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+
+test('a text marked "may be misread" is exactly one Authority will not take as the person\'s own words', () => {
+  assert.equal(LOW_CONFIDENCE, SCREEN_OCR_MIN_CONFIDENCE);
+});
 
 test('driver events: only remark-coded accounts, the exact eventId, a known kind; texts carry their confidence, the rest fixed lines', () => {
   const at = '2026-12-02T08:00:00.000Z', now = Date.parse(at);

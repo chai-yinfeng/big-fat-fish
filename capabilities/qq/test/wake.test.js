@@ -64,7 +64,7 @@ test('a wake-up names her own conversation and nothing else; one that cannot run
   f.world.paused = false;
   assert.deepEqual(await dropped('epoch', { memoryEpoch: 3 }), { id: 'epoch', outcome: 'dropped:epoch' });
   assert.deepEqual([f.runs.length, f.sends.length, f.observations.length], [0, 0, 0]);
-  // The run itself failing: the spend tier refusing it is deferred (no notice to anyone), anything else failed.
+  // The run itself failing: the daily cap refusing it is deferred (no notice to anyone), anything else failed.
   f.reply = () => { throw Object.assign(new Error('x'), { code: 'BUDGET_EXHAUSTED' }); };
   assert.deepEqual(await dropped('budget'), { id: 'budget', outcome: 'deferred:budget' });
   f.reply = () => { throw Object.assign(new Error('x'), { code: 'WORLD_PAUSED' }); };

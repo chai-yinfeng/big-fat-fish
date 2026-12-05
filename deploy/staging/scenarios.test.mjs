@@ -749,7 +749,7 @@ async function stack(t) {
   return { runner, data, files, fake, base, restart };
 }
 
-test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and a limit can be set to what is used', async () => {
+test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and the cap can be set to what is spent', async () => {
   const row = (id, extra = {}) => ({ id, used: 0, calls: 0, ok: 0, failed: 0, denied: {}, costYuan: 0, spendCategory: null, ...extra });
   let usage = { day: '2026-11-12', rows: [row('chat', { spendCategory: 'conversation' }), row('vision', { used: 4, calls: 4, ok: 4, denied: { paused: 1 }, costYuan: 0.04, spendCategory: 'vision' }), row('speech-tts')] };
   let spend = { day: '2026-11-12', spentYuan: 0.04, byTier: { conversation: 0, maintenance: 0, vision: 0.04, web: 0 } };
@@ -776,9 +776,9 @@ test('usage steps: a row must change by exactly what was expected, the ledger mu
   await assert.rejects(STEPS.expectUsageMatchesSpend(run, ctx, { minPaidRows: 3, timeoutMs: 0 }), /disagree/);
   await assert.rejects(STEPS.expectUsageMatchesSpend({ ...run, poll: run.poll, operator: async (_method, route) => route === '/usage' ? usage : { ...spend, spentYuan: 0.05 } }, ctx, { timeoutMs: 0 }), /"total":\[42000,50000\]/);
   await assert.rejects(STEPS.expectUsageMatchesSpend({ ...run, poll: run.poll, operator: async (_method, route) => route === '/usage' ? usage : { ...spend, day: '2026-11-13' } }, ctx, { timeoutMs: 0 }), /"day":\["2026-11-12","2026-11-13"\]/);
-  // Limits go through the operator route; "used" is the row's count so far.
-  await STEPS.usageLimit(run, ctx, { capability: 'vision', limit: 'used' }); await STEPS.usageLimit(run, ctx, { capability: 'vision', limit: null }); await STEPS.usageLimit(run, ctx, { capability: 'web', limit: 3 });
-  assert.deepEqual(posted, [['/usage/limits', { limits: { vision: 4 } }], ['/usage/limits', { limits: { vision: null } }], ['/usage/limits', { limits: { web: 3 } }]]);
+  // The cap goes through the operator route; "spent" is the day's spend so far, down to the fen.
+  await STEPS.spendSettings(run, ctx, { dailyCapYuan: 'spent' }); await STEPS.spendSettings(run, ctx, { dailyCapYuan: 'spent', headroomYuan: 0.01 }); await STEPS.spendSettings(run, ctx, { dailyCapYuan: 5 });
+  assert.deepEqual(posted, [['/spend/settings', { dailyCapYuan: 0.04 }], ['/spend/settings', { dailyCapYuan: 0.06 }], ['/spend/settings', { dailyCapYuan: 5 }]]);
   // gatewayCall posts what the content service would, and holds the answer against the expectation.
   await STEPS.gatewayCall(run, ctx, { kind: 'search', text: 'MOCK-搜' });
   await STEPS.gatewayCall(run, ctx, { kind: 'vision', text: 'MOCK-看', expect: 'BUDGET_EXHAUSTED' });
@@ -799,10 +799,10 @@ test('usage steps: a row must change by exactly what was expected, the ledger mu
 test('initiation steps: a poke is an empty request about the owner, its outcome is read from the operator list, lost sends and model calls are counted', async t => {
   const dir = fs.realpathSync(fs.mkdtempSync('/tmp/fscn-init-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'requests.jsonl'), posted = [], data = shipped(), owner = data.people['MOCK-OWNER'].qq;
-  let poked = { id: 'i-1', owner: true, status: 'waiting', outcome: null }, items = [], lost = [], messages = 4, quietNow = false;
+  let poked = { id: 'i-1', owner: true, status: 'waiting', outcome: null }, items = [], lost = [], messages = 4;
   const run = new Runner({ data, modelLog: log, sleep: async () => {},
     operator: async (method, route, body) => {
-      if (method === 'POST') { posted.push([route, body]); return route === '/initiative/settings' ? { quietHours: { ...body.quietHours, now: quietNow } } : poked; }
+      if (method === 'POST') { posted.push([route, body]); return poked; }
       return route === '/conversations' ? [{ streamId: `qq:${data.bot.qq}:private:${owner}`, messages }] : { items };
     },
     onebot: async (method, route, body) => { if (method === 'POST') { posted.push([route, body]); return {}; } return { sent: [], lost }; } });
@@ -824,7 +824,7 @@ test('initiation steps: a poke is an empty request about the owner, its outcome 
   poked = { id: 'i-2', owner: true, status: 'closed', outcome: 'dropped:paused' };
   await assert.rejects(STEPS.poke(run, ctx, {}), /the poke is dropped:paused, expected waiting/);
   await STEPS.poke(run, ctx, { expect: 'dropped:paused' });
-  await assert.rejects(STEPS.poke(run, ctx, { expect: 'dropped:quiet_hours' }), /the poke is dropped:paused, expected dropped:quiet_hours/);
+  await assert.rejects(STEPS.poke(run, ctx, { expect: 'dropped:person_spoke' }), /the poke is dropped:paused, expected dropped:person_spoke/);
   // Sends without a receipt: exactly as many to that person, none to anyone else.
   await STEPS.expectLostSends(run, ctx, { to: 'MOCK-OWNER', count: 0 });
   lost = [{ user_id: owner, text: 'MOCK' }];
@@ -841,16 +841,6 @@ test('initiation steps: a poke is an empty request about the owner, its outcome 
   messages = 5;
   await STEPS.expectMessages(run, ctx, { person: 'MOCK-OWNER', added: 1, timeoutMs: 0 });
   await assert.rejects(STEPS.expectMessages(run, ctx, { person: 'MOCK-OWNER', added: 0, timeoutMs: 0 }), /Authority holds 1 more line\(s\) of MOCK-OWNER, expected 0/);
-  // Quiet hours go through the operator route, and the answer must agree with what was asked for.
-  await STEPS.quietHours(run, ctx, { window: 'none' }); await STEPS.quietHours(run, ctx, { window: 'default' });
-  assert.deepEqual(posted.slice(-2), [['/initiative/settings', { quietHours: { from: '00:00', to: '00:00' } }], ['/initiative/settings', { quietHours: { from: '23:30', to: '08:00' } }]]);
-  await assert.rejects(STEPS.quietHours(run, ctx, { window: 'now' }), /do not cover the present/);
-  quietNow = true; await STEPS.quietHours(run, ctx, { window: 'now' });
-  const { from, to } = posted.at(-1)[1].quietHours, minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
-  assert.equal((minutes(to) - minutes(from) + 1440) % 1440, 120);
-  await assert.rejects(STEPS.quietHours(run, ctx, { window: 'none' }), /cover the present/);
-  await assert.rejects(STEPS.quietHours(run, ctx, { window: 'never' }), /unknown window/);
-  await STEPS.quietHours(run, ctx, { window: 'default' }); // restoring the default only has to succeed, whatever the hour
 
   // Model calls and the prefix across an initiated run, from the logged requests.
   const system = 'MOCK system prompt', hub = text => `<<<记忆中枢附注开始>>>\n${text}\n<<<记忆中枢附注结束>>>\n`, EVENT = '[后台事件 · 这不是对方发来的话] 现在没有人给你发消息。', NOTE = '这一条不是对方发来的消息';

@@ -145,17 +145,19 @@ test('a gateway refusal at the daily cap surfaces as BUDGET_EXHAUSTED without an
   assert.equal(upstream, 0);
 });
 
-test('through the real model gateway: an initiated run is proactive spend, refused from the reduced tier with no provider call while a reply still goes through', async t => {
+test('through the real model gateway: an initiated run is proactive spend, still run below the cap (old tiers gone) and refused with no provider call once the cap is used up, like a reply and a poke', async t => {
   const root = tempRoot(t);
   const authority = await fakeAuthority(t, root);
   const inference = tokenFile(root, 'inference.token'), operator = 'operator-token-for-test-only-0000000000';
   let upstream = 0;
   fs.mkdirSync(path.join(root, 'model'), { mode: 0o700 });
   fs.writeFileSync(path.join(root, 'model/settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-key-not-a-real-secret' }), { mode: 0o600 });
+  // Each answer reports a large usage, so that a cap of at least ¥0.01 can be set at a chosen share of the day's spend.
+  const answer = () => { const chunks = reply('好的'); chunks.at(-1).usage = { prompt_tokens: 100000, completion_tokens: 1000, total_tokens: 101000 }; return chunks; };
   const gateway = createModelGateway({
     settingsFile: path.join(root, 'model/settings.json'), inferenceSocket: path.join(root, 'model/infer.sock'), controlSocket: path.join(root, 'model/control.sock'),
     inferenceTokenHash: sha(inference.token), operatorTokenHash: sha(operator), worldStatus: async () => ({ paused: false }),
-    fetchImpl: async () => { upstream++; return new Response(reply('好的').map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n'); },
+    fetchImpl: async () => { upstream++; return new Response(answer().map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n'); },
   });
   await gateway.start(); t.after(() => gateway.close());
   const control = (route, body) => new Promise((resolve, reject) => {
@@ -169,30 +171,36 @@ test('through the real model gateway: an initiated run is proactive spend, refus
   let spend = await control('/spend');
   assert.ok(spend.byTier.proactive > 0);
   assert.deepEqual([spend.byTier.conversation, upstream], [0, 1]);
-  // Any spend at all is now past the reduced tier of a tiny cap.
-  await control('/spend/settings', { dailyCapYuan: 1000, reducedPercent: 0.0000001, restrictedPercent: 99 });
-  assert.equal((await control('/spend')).tier, 'reduced');
-  await assert.rejects(run('qq:init:2', { text: 'MOCK-EVENT', initiated: true }), { code: 'BUDGET_EXHAUSTED' });
-  assert.equal(upstream, 1);
-  // A run she starts herself that is merely light (one she was woken towards) is still proactive work.
-  await assert.rejects(run('qq:init:3', { text: 'MOCK-EVENT', initiated: true, light: true }), { code: 'BUDGET_EXHAUSTED' });
-  // A poke is the person's doing: answered past the reduced tier and counted as ordinary chat.
-  const before = spend.byTier.proactive;
+  // At 70% and at 90% of the cap (past the old reduced and restricted tiers) a run she starts still goes out.
+  for (const [share, requestId] of [[0.7, 'qq:init:2'], [0.9, 'qq:init:3']]) {
+    await control('/spend/settings', { dailyCapYuan: Math.round(spend.spentYuan / share * 1e6) / 1e6 });
+    const status = await control('/spend');
+    assert.ok(status.tier === 'normal' && status.percent >= 60 && status.percent < 100, `${status.percent}`);
+    assert.equal(await run(requestId, { text: 'MOCK-EVENT', initiated: true, ...(requestId === 'qq:init:3' ? { light: true } : {}) }), '好的');
+    spend = await control('/spend');
+  }
+  assert.equal(upstream, 3);
+  // A poke is the person's doing: counted as ordinary chat.
+  await control('/spend/settings', { dailyCapYuan: 1000 });
   assert.equal(await run('qq:poke:1', { text: 'MOCK-EVENT 戳一戳', initiated: true, light: true, poke: true }), '好的');
   spend = await control('/spend');
   assert.ok(spend.byTier.conversation > 0);
-  assert.deepEqual([spend.byTier.proactive, upstream], [before, 2]);
-  assert.equal(await run('r-1', { text: '你好' }), '好的');
-  assert.equal(upstream, 3);
+  // The cap used up: a run she starts, a poke and a reply are all refused before the provider is asked.
+  await control('/spend/settings', { dailyCapYuan: Math.max(0.01, Math.floor(spend.spentYuan * 1e6) / 1e6) });
+  assert.equal((await control('/spend')).tier, 'exhausted');
+  await assert.rejects(run('qq:init:4', { text: 'MOCK-EVENT', initiated: true }), { code: 'BUDGET_EXHAUSTED' });
+  await assert.rejects(run('qq:poke:2', { text: 'MOCK-EVENT 戳一戳', initiated: true, light: true, poke: true }), { code: 'BUDGET_EXHAUSTED' });
+  await assert.rejects(run('r-1', { text: '你好' }), { code: 'BUDGET_EXHAUSTED' });
+  assert.equal(upstream, 4);
 });
 
-test('a person\'s spend tag goes with ordinary chat and a poke as a header and nowhere else; over their share the run fails with PERSON_SPEND_LIMIT', async t => {
+test('a person\'s spend tag goes with ordinary chat and a poke as a header and nowhere else (it only counts their use)', async t => {
   const root = tempRoot(t);
   const authority = await fakeAuthority(t, root);
   const tag = 'MOCK-TAG-0123456789-ab';
   authority.state.spendTag = tag;
   const inference = tokenFile(root, 'inference.token'), sent = [];
-  let answer = () => new Response(reply('好的').map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+  const answer = () => new Response(reply('好的').map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
   const socketPath = path.join(root, 'infer.sock');
   const server = http.createServer((req, res) => {
     let raw = ''; req.on('data', chunk => { raw += chunk; });
@@ -214,7 +222,5 @@ test('a person\'s spend tag goes with ordinary chat and a poke as a header and n
   authority.state.spendTag = 'person:qq:2';
   await run('r-2', { text: '在吗' });
   assert.equal(sent.at(-1).person, undefined);
-  answer = () => new Response(JSON.stringify({ ok: false, error: { code: 'PERSON_SPEND_LIMIT', message: 'x' } }), { status: 429, headers: { 'content-type': 'application/json' } });
-  await assert.rejects(run('r-3', { text: '还在吗' }), { code: 'PERSON_SPEND_LIMIT' });
   assert.doesNotMatch(logged.join('\n'), new RegExp(tag));
 });

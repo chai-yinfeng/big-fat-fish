@@ -6,13 +6,13 @@ import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
-import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, initialLibrary } from './cards.js';
+import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 import { TurnLeases } from './turns.js';
-import { LIMIT_KINDS, NAME_REPORTED_CHARS, OWNER_DECISIONS_KEY, cleanName, expireDecisions, noticeLabel, spendByPerson, spendView, trimDecisions } from './limits.js';
+import { LIMIT_KINDS, spendByPerson, spendView } from './limits.js';
 export {
   DEFAULT_ENTITY_ID
 }
@@ -611,7 +611,7 @@ export class Authority extends ReflectionDomain {
     capability(this.store,capabilityId);
     closed(input,['eventId','streamId','actorId','role','text','at','origin','confidence'], ['eventId','streamId','actorId','role','text','at']);
     // `screen-ocr`: the text was read off a screen by OCR (a channel without platform text, e.g. WeChat); `confidence`
-    // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; nothing else reads it yet.
+    // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; review (policies.js) reads it.
     if (input.origin !== undefined) enumeration(input.origin, ['attachment','screen-ocr']);
     if (input.confidence !== undefined && (input.origin !== 'screen-ocr' || typeof input.confidence !== 'number' || !(input.confidence >= 0 && input.confidence <= 1))) fail('VALIDATION_ERROR','confidence is a number in 0..1, only with origin screen-ocr');
     for(const f of ['eventId','streamId','actorId'])identifier(input[f]);
@@ -723,7 +723,9 @@ export class Authority extends ReflectionDomain {
           collection,...effect
         })=>{
           const entry={
-            ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at
+            ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at,
+            // A note about herself (self.note) is subjective: it carries the persona card it was written under (cards.js).
+            ...(collection==='notes'&&SELF_NOTE_KINDS.includes(effect.kind)?{cardId:this.currentCardId(row.entity_id)}:{})
           };
            if(collection==='facts')for(const old of this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND json_extract(body,'$.key')=? AND status='active'").all(row.entity_id,entry.personId,entry.key)){
             this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(entry.id,old.id);
@@ -846,8 +848,8 @@ export class Authority extends ReflectionDomain {
   /** The world's conversation settings: `chatThinking`, whether everyday chat thinks (off unless the operator turned
    * it on). Read by every context() call. */
   /** `scope` with `spendTag` for the person of a private conversation other than the owner: what the model gateway
-   * counts their share of the day's spend cap under. A keyed hash of the person and the Beijing day, so the gateway can
-   * neither tell who it is nor link two days. None for the owner (exempt), her own conversation or a group. */
+   * counts their spend under (for the owner's view by person only; it never stops them). A keyed hash of the person and the Beijing day, so the gateway can
+   * neither tell who it is nor link two days. None for the owner, her own conversation or a group. */
   tagged(scope){
     if(scope.audience!=='private'||scope.personId===OWNER||scope.personId===SELF_PERSON)return scope;
     return{...scope,spendTag:this.#spendTag(scope.personId,beijingDay(this.now()),true)};
@@ -862,13 +864,6 @@ export class Authority extends ReflectionDomain {
       row=read();
     }
     return createHmac('sha256',JSON.parse(row.value)).update(`${day}\u0000${personId}`).digest().subarray(0,16).toString('base64url');
-  }
-  #decisions(){
-    const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(OWNER_DECISIONS_KEY);
-    return row?JSON.parse(row.value):[];
-  }
-  #saveDecisions(list){
-    this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(OWNER_DECISIONS_KEY,JSON.stringify(trimDecisions(list)));
   }
   /** A conversation channel's credential, before a turn of `streamId` (a conversation of the caller's own channel)
    * starts: the person of that conversation, as Authority's binding says, has one turn at a time on all channels
@@ -891,39 +886,16 @@ export class Authority extends ReflectionDomain {
     if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
     return this.turnLeases.end(capabilityId,input.leaseId);
   }
-  /** A conversation channel's credential: a spend limit stopped a turn in `streamId`, a conversation of the caller's
-   * own channel. `person_share`: that conversation's person (Authority's binding says who; the caller names nobody)
-   * has used their share of the day's cap; only a private conversation of someone other than the owner. `budget_exhausted`:
-   * the day's cap is used up. The first report of a kind (and person) a Beijing day keeps one entry for the owner to
-   * decide on and queues one fixed notice to the owner; any later one changes nothing. The answer says only that.
-   * `name` (optional, `person_share` only): how the bridge knows the person (limits.js cleanName); the notice names
-   * them by it and by the account of Authority's binding on this channel (noticeLabel), kept in the entry for the
-   * console. Neither reaches her context, a trace or an audit line. */
+  /** A conversation channel's credential: the day's cap (`kind`: `budget_exhausted`, the only one) stopped a turn in
+   * `streamId`, a conversation of the caller's own channel. The first report of a Beijing day queues one fixed notice
+   * to the owner (initiations.js queueOwnerNotice); any later one changes nothing. The answer says only that. */
   limitsHit(capabilityId,input){
-    closed(input,['streamId','kind','name'],['streamId','kind']);
+    closed(input,['streamId','kind'],['streamId','kind']);
     identifier(input.streamId);
     enumeration(input.kind,LIMIT_KINDS);
-    if(input.name!==undefined&&(typeof input.name!=='string'||input.name.length>NAME_REPORTED_CHARS||input.kind!=='person_share'))fail('VALIDATION_ERROR','name is a short string, with person_share only',400,{field:'name'});
     if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Limits are reported by conversation channels',403);
-    const scope=contextScope(this.store,capabilityId,input.streamId);
-    const person=input.kind==='person_share';
-    if(person&&(scope.audience!=='private'||scope.personId===OWNER||scope.personId===SELF_PERSON))fail('FORBIDDEN','Only another person has a share',403);
-    return this.store.transaction(()=>{
-      const now=this.now(),day=beijingDay(now),list=this.#decisions(),changed=expireDecisions(list,day);
-      if(list.some(entry=>entry.day===day&&entry.kind===input.kind&&(!person||entry.personId===scope.personId))){
-        if(changed)this.#saveDecisions(list);
-        return{recorded:false};
-      }
-      const id=randomUUID();
-      // The account of this person's binding on the reporting channel (its last segment: a QQ number, a WeChat remark
-      // code). On WeChat that code is the name the owner gave them.
-      const actor=person?this.store.db.prepare('SELECT actor_id AS actorId FROM actors WHERE capability_id=? AND person_id=? ORDER BY rowid DESC LIMIT 1').get(capabilityId,scope.personId):null;
-      const account=/:([^:]+)$/.exec(actor?.actorId??'')?.[1]??null,name=capabilityId==='wechat'?account:cleanName(input.name);
-      list.push({id,kind:input.kind,day,...(person?{personId:scope.personId,...(name?{name}:{})}:{}),status:'open',createdAt:now,noticed:false});
-      this.#saveDecisions(list);
-      this.queueOwnerNotice(input.kind,person?{label:noticeLabel(capabilityId,account,name)??opaquePerson(scope.personId)}:undefined,id);
-      return{recorded:true};
-    });
+    contextScope(this.store,capabilityId,input.streamId);
+    return this.store.transaction(()=>({recorded:this.queueOwnerNotice(input.kind)}));
   }
   /** The people a spend tag may stand for: everyone bound on a channel, other than the owner and her. */
   #taggable(){
@@ -935,54 +907,6 @@ export class Authority extends ReflectionDomain {
     this.store.check();
     const checked=spendView(view);
     return checked?spendByPerson(checked,this.#taggable(),(personId,day)=>this.#spendTag(personId,day,false),opaquePerson):null;
-  }
-  /** Operator only: the owner's decisions, newest first. Open ones of an earlier Beijing day are expired here. With
-   * the gateway's day (`view`, as for spendByPerson), an open entry carries today's numbers: a person's spend, or the
-   * day's total and cap; `spend` is the whole of today by person. Without it, no numbers. */
-  ownerDecisions(view){
-    const spend=this.spendByPerson(view);
-    const list=this.store.transaction(()=>{
-      const list=this.#decisions();
-      if(expireDecisions(list,beijingDay(this.now())))this.#saveDecisions(list);
-      return list;
-    });
-    const usage=entry=>{
-      if(!spend||entry.status!=='open'||entry.day!==spend.day)return {};
-      if(entry.kind!=='person_share')return{usage:{totalYuan:spend.totalYuan,capYuan:spend.capYuan}};
-      const row=spend.people.find(person=>person.personId===entry.personId);
-      return row?{usage:{yuan:row.yuan,percentOfCap:row.percentOfCap,over:row.over,grants:row.grants}}:{};
-    };
-    return{
-      day:beijingDay(this.now()),
-      decisions:[...list].reverse().map(entry=>({id:entry.id,kind:entry.kind,day:entry.day,status:entry.status,createdAt:entry.createdAt,decidedAt:entry.decidedAt??null,noticed:entry.noticed===true,
-        ...(entry.personId?{personId:entry.personId,label:opaquePerson(entry.personId),...(entry.name?{name:entry.name}:{})}:{}),...usage(entry)})),
-      spend,
-    };
-  }
-  /** Operator only: `{id, decision}`. `keep` settles an open entry as it is. `grant` (a person's share only; a
-   * limit of the whole day is changed in the spend settings) settles it and gives back the person's tag for today,
-   * for the caller to ask the gateway for one more share with; should that fail, `ownerDecisionReopen`. */
-  ownerDecide(input){
-    closed(input,['id','decision'],['id','decision']);
-    identifier(input.id);
-    enumeration(input.decision,['grant','keep']);
-    return this.store.transaction(()=>{
-      const now=this.now(),list=this.#decisions();
-      expireDecisions(list,beijingDay(now));
-      const entry=list.find(item=>item.id===input.id);
-      if(!entry||entry.status!=='open')fail('CONFLICT','Decision is not open',409);
-      if(input.decision==='grant'&&entry.kind!=='person_share')fail('VALIDATION_ERROR','Only a person\'s share can be granted',400,{field:'decision',rule:'kind'});
-      entry.status=input.decision==='grant'?'granted':'kept';entry.decidedAt=now;
-      this.#saveDecisions(list);
-      return{id:entry.id,status:entry.status,...(entry.status==='granted'?{tag:this.#spendTag(entry.personId,entry.day,true)}:{})};
-    });
-  }
-  /** Operator only: the gateway did not take a grant; the entry is open again (if it is still today's and granted). */
-  ownerDecisionReopen(id){
-    return this.store.transaction(()=>{
-      const list=this.#decisions(),entry=list.find(item=>item.id===id);
-      if(entry?.status==='granted'&&entry.day===beijingDay(this.now())){entry.status='open';delete entry.decidedAt;this.#saveDecisions(list);}
-    });
   }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY);

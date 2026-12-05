@@ -100,10 +100,10 @@ test('a notice to the owner busy on another channel is not dropped: it waits for
   // The owner's lease is held on another channel; it ends after the bridge has asked three times. Meanwhile no slot is held.
   let held = f.other(), slots = [];
   f.host.onSleep = async () => { slots.push(f.bridge.active); if (f.sleeps.length === 3) f.leases.end('wechat', held.leaseId); };
-  offers.push(notice('notice-1', 'person_share', { label: 'MOCK 小明' }));
+  offers.push(notice('notice-1', 'budget_exhausted'));
   await f.bridge.pollInitiations();
   assert.deepEqual([f.sleeps.slice(0, 3), slots, f.runs.length], [[TURN_RETRY_AFTER_MS, TURN_RETRY_AFTER_MS, TURN_RETRY_AFTER_MS], [0, 0, 0], 0]);
-  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['今天 MOCK 小明 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。']);
+  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。']);
   assert.deepEqual(acks, [{ id: 'notice-1', outcome: 'sent' }]);
   assert.equal(f.other().granted, true);
   // A lease that never comes back (the other turn holds on): sent after one lease time, once.
@@ -136,15 +136,15 @@ test('a notice while the owner\'s message is queued in this conversation is not 
   offers.push({ id: 'proactive-1', kind: 'proactive', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000 });
   await f.bridge.pollInitiations();
   assert.deepEqual(acks, [{ id: 'proactive-1', outcome: 'dropped:person_spoke' }]);
-  offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'person_share', fields: { label: 'MOCK 小明' } });
+  offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'budget_exhausted' });
   const polled = f.bridge.pollInitiations();
   for (let i = 0; i < 20; i++) await new Promise(resolve => setTimeout(resolve, 1));
   assert.equal(f.sends.length, 0);
   answer(); await turn; await polled;
-  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['MOCK 回复', '今天 MOCK 小明 到了每人份额，我先不回 TA 了。用量和放开在控制台“待你决定”里。']);
+  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['MOCK 回复', '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。']);
   assert.deepEqual([f.runs.length, acks.at(-1)], [1, { id: 'notice-1', outcome: 'sent' }]);
   // The same notice again is not sent twice.
-  offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'person_share', fields: { label: 'MOCK 小明' } });
+  offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'budget_exhausted' });
   await f.bridge.pollInitiations();
   assert.equal(f.sends.length, 2);
 });
