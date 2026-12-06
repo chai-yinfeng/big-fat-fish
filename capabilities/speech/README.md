@@ -29,9 +29,9 @@ await speech.synthesize({ text: '你好。', outputFile: '/speech-work/new-outpu
 
 Sherpa configs fix `provider:'cpu'` and debug off. `numThreads` is 1–16; preparation writes 8, which was fastest on the production Ryzen 8845HS (8C/16T): llama-tts RTF ≈1.1, Qwen3-ASR RTF ≈0.1–0.15. SenseVoiceSmall (RTF ≈0.013, less accurate) was removed because Qwen3-ASR latency is acceptable; it can be re-added later as another `models.asr` entry. The pinned npm release is `sherpa-onnx-node@2.0.1`; npm installs the host's `sherpa-onnx-linux-x64` or `-arm64` native package.
 
-Qwen3-ASR output passes through `toSimplifiedChinese` (`text.js`), currently an identity hook. Stock Qwen3-ASR normally answers in Simplified; one benchmark clip came back Traditional with Chinese numerals, so a conversion may be added later.
+Qwen3-ASR output passes through `toSimplifiedChinese` (`text.js`), currently an identity hook. Stock Qwen3-ASR normally answers in Simplified; one benchmark clip came back Traditional with Chinese numerals.
 
-Possible future TTS backups (not implemented): CosyVoice 3 (cross-lingual mode) and VoxCPM2 (reference-only mode). Both worked on the production CPU at RTF ≈3–5. Adding one means a new `models.tts[<engine>]` entry plus a worker adapter.
+Not implemented: a real Traditional-to-Simplified conversion behind that hook; TTS backups CosyVoice 3 (cross-lingual mode) and VoxCPM2 (reference-only mode). Both worked on the production CPU at RTF ≈3–5. Adding one means a new `models.tts[<engine>]` entry plus a worker adapter.
 
 ## Long audio (VAD chunking)
 
@@ -111,9 +111,9 @@ After installation, register a voice in the console, audition it, and optionally
 ## CPU 与资源（中文，原在 ARCHITECTURE.md）
 
 - ASR：仅 Qwen3-ASR 0.6B sherpa int8，单次解码 ≤30 秒；装了 Silero VAD 时更长的音频按静音切成 ≤25 秒的段逐段转写再拼接（上限
-  maxAudioSeconds，默认 120、最大 600），没装 VAD 时超过 30 秒报 SPEECH_AUDIO_LIMIT，不回退其它引擎；SenseVoice 已移除，以后可再加。
+  maxAudioSeconds，默认 120、最大 600），没装 VAD 时超过 30 秒报 SPEECH_AUDIO_LIMIT，不回退其它引擎；SenseVoice 已移除。
 - TTS：Qwen3-TTS 1.7B Base Q4 + Q8 mmproj，经 llama.cpp，默认 Vulkan（iGPU）全卸载，不可用或失败时自动回落 CPU
-  （`models.tts['llama-tts'].device`，缺省 auto），只按参考音频条件生成；engine 字段留给以后的其它适配器（如 CosyVoice 3 / VoxCPM2，未实现）。
+  （`models.tts['llama-tts'].device`，缺省 auto），只按参考音频条件生成。
 - 单本地任务串行子进程，用完退出；合成 ≤120 字；线程数 1–16（生产主机 8 最快）。不同时常驻多个模型。
 - 文件已下载、编译完成、CPU 基准通过、真人试听是不同状态。
 - content 用户服务限 2 核/4GiB，不修改全局 GPU/Node/PATH。

@@ -216,7 +216,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 - 语音：纯本地文件 ASR/TTS，单请求只跑选中引擎；无麦克风、音箱、虚拟声卡、声纹身份或实时直播假设；不调用服务器的录音或播放设备。
 - 默认文字，用户明确要求才合成语音。本地失败不自动上传云。音色是 operator 配置里的注册表（voice id → 授权上传的参考录音、参考语言、
   usageScope），请求只能给 voice id（缺省用 defaultVoice），不能给路径；usageScope（private=家人朋友内部使用，含群聊；public=可公开发布）
-  目前只记录不强制，留给将来的公开发布渠道（B站/直播）。不从用户 QQ 语音提取音色。
+  目前只记录不强制。不从用户 QQ 语音提取音色。
 - 网页仅公网 search/fetch，无登录 cookies 或点击购买。Flash 视觉默认 512 缩图/动图首帧。
 - 后台任务的结果留在内容服务，由 Authority 来问、来回报通知结果；内容服务不就任务调 Authority（只读 Authority 的 `health()` 取世界状态）。
 

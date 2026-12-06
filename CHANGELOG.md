@@ -4,7 +4,7 @@
 
 ## Unreleased
 
-- 文档重排（只改文档；不改代码、表结构、数据、凭据、提示）：ARCHITECTURE.md 分成意图、边界契约、细节索引三层，加一张叫法表（摘要、后台整理、夜间自省、对话里的自省、主动行为＝醒来与主动找人、花费与每日上限、控制台三区）；实现细节下放到新建的 `capabilities/conversation/README.md`、`capabilities/qq/README.md`、`authority/README.md`，以及已有的 memory、model-gateway、speech、video README。顺带修正过时内容（“受限”档、每日次数上限、她先开口只有一个来源、表情卡片所在页、渠道说明书只是声明），DEV_WORKFLOW 只同步了叫法，Unreleased 各条压短。
+- 文档重排（只改文档；不改代码、表结构、数据、凭据、提示）：ARCHITECTURE.md 分成意图、边界契约、细节索引三层，加一张叫法表（摘要、后台整理、夜间自省、对话里的自省、主动行为＝醒来与主动找人、花费与每日上限、控制台三区）；实现细节下放到新建的 `capabilities/conversation/README.md`、`capabilities/qq/README.md`、`authority/README.md`，以及已有的 memory、model-gateway、speech、video README。顺带修正过时内容（已做完的“以后/后续”说法、“受限”档、每日次数上限、她先开口只有一个来源、表情卡片所在页、渠道说明书只是声明），DEV_WORKFLOW 只同步了叫法，Unreleased 各条压短。
 - 控制台分三区：系统状态（概览、花费、后台）、核心（人格、人、记忆、主动行为）、能力与渠道（能力、渠道）（只改控制台展示和导航；接口、表结构、数据、system 提示和工具都不变，控制台调用的 operator 路径集合不变）。概览加“连接”卡和折叠的“参数”面板，各走原有接口；记忆页分六类（事实与档案、摘要、随笔、日记、自我认识、对话里的自省），存储不变。验证：`test:console`。未验证：真实 Authority 下的页面、staging、生产。
 - 清理停用和演示性质的代码（不改表结构、不迁移、不删除任何已存数据；system 提示和工具定义不变，只有群聊整合的提示改了一句）：删掉演示任务（operator `POST /jobs/demo` 现为 404、控制台按钮、`demo-job.js`、`capabilities/providers/demo/`）、无调用方的 `POST /diary/draft`、旧维护任务和 Authority 的 `POST /v1/maintenance/batch`（现对所有凭据 403）、单一上限之后走不到的 `daily_limit` 等分支；记忆工具 `read` 只回调用方用到的字段；群聊整合摘要改为中立记录口吻；`deploy/qq/` 的测试加进 `test:deploy`。旧数据的显示保留，回退到 a6a636e 时旧版本照常读这些数据（`jobs.json` 里旧演示任务、账本当天演示任务行原样留着）。验证：见提交说明。未验证：home-agent-dev 上的 staging、生产。
 - 屏幕识字算原话的门槛（不改表结构、不迁移数据、不回填）：`origin:'screen-ocr'` 的观察只有 `confidence` ≥ 0.9 才能当记忆证据，低于或缺置信度拒收 `ocr_confidence_low`（已存的无置信度微信观察因此不能再被引用）；QQ 等平台文字、附件与其它派生内容的规则不变；微信桥“可能识别错”的界线由 0.8 提到 0.9。验证：`test:authority`、`test:wechat`、`test:memory`、`test:conversation`。未验证：真实驱动、staging、生产。
