@@ -55,7 +55,7 @@ test('quota page: who used how much today (counted, never stopped), then the res
   states.quota = { usage, spend: null, consolidation: null, people: view };
   states.people = people;
   const h = await harness(states, () => [200, null]);
-  const section = () => h.nodes(h.render()).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.nodes(node).some(part => part.type === 'h2' && h.textOf(part) === '今天谁用了多少'));
+  const section = () => h.nodes(h.render()).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.nodes(node).some(part => part.type === 'h2' && h.textOf(part) === '按人花费'));
   const table = h.nodes(section()).find(node => node.type === 'table');
   assert.deepEqual(h.nodes(table.children[0]).filter(node => node.type === 'th').map(node => h.textOf(node)), ['谁', '金额', '占上限']);
   const rows = h.nodes(table.children[1]).filter(node => node.type === 'tr').map(row => row.children.map(cell => h.textOf(cell)));

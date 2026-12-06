@@ -47,15 +47,16 @@ test('how a request stands: a result, and for a void or deferred one the reason 
   assert.deepEqual(shown('closed', 'dropped:<b>x</b>'), { result: 'dropped', reason: null });
 });
 
-test('the card sits on the channels page after the QQ settings: one button, the newest ten requests with result and reason, no account', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+test('the card sits on the initiative page after reaching out: one button, the newest ten requests with result and reason, no account', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.initiations = { items: [item('a', 'waiting'), item('b', 'closed', 'sent'), item('c', 'closed', 'dropped:quiet_hours'), item('d', 'closed', 'deferred:budget'), item('e', 'closed', 'unknown'), item('f', 'closed', 'declined'), item('g', 'closed', 'dropped:newer_reason'),
     ...Array.from({ length: 6 }, (_, index) => item('old-' + index, 'closed', 'sent'))] };
   const h = await harness(states, () => null);
   const tree = h.render(), section = card(h, tree);
   const titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
-  assert.ok(titles.includes('qqTitle'));
-  assert.equal(titles.indexOf('initiative.title'), titles.indexOf('qqTitle') + 1);
+  // (Nothing of her wake-ups is loaded here: their card says so, above this one.)
+  assert.ok(titles.includes('wake.title'));
+  assert.equal(titles.indexOf('initiative.title'), titles.length - 1);
   const buttons = h.nodes(section).filter(node => node.type === 'button').map(node => h.textOf(node).trim());
   assert.deepEqual(buttons, ['refresh', 'initiative.poke']);
   assert.deepEqual(h.nodes(section).filter(node => ['input', 'select', 'textarea', 'form'].includes(node.type)), []);
@@ -64,7 +65,7 @@ test('the card sits on the channels page after the QQ settings: one button, the 
   // As the owner reads it (zh): a result, and a reason or a short note; a reason this page has no words for shows as its code.
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
   assert.deepEqual(rowsOf(card(h, h.render(key => zh[key] || key), zh['initiative.title'])).slice(0, 8), [
-    ['等待 QQ 桥来取', '最多约一分钟'], ['已送达', '—'], ['作废', '安静时段'], ['推迟', '开销到了当天上限'],
+    ['等待 QQ 桥来取', '最多约一分钟'], ['已送达', '—'], ['作废', '安静时段'], ['推迟', '花费到了当天上限'],
     ['状态不明', '平台没有给回执，不会重发'], ['她选择不说', '没有发出任何消息'], ['作废', 'newer_reason'], ['已送达', '—'],
   ]);
   assert.ok(!JSON.stringify(section).includes('p-0a1b2c'));
@@ -80,7 +81,7 @@ test('the card sits on the channels page after the QQ settings: one button, the 
 });
 
 test('the button posts an empty body and reads the list again; the notice tells queued, already open and refused apart', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.initiations = { items: [] };
   let answer = item('a', 'waiting');
   const h = await harness(states, (url, options) => options.method === 'POST' ? answer : { items: [answer] });

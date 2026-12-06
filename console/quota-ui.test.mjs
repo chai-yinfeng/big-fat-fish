@@ -125,7 +125,7 @@ test('quota page: a row opens to its refusals by reason and the last 7 days; no 
 test('quota page strings exist in both locales, for every row, unit, reason and status the ledger can send', async () => {
   for (const locale of ['zh', 'en']) {
     const panel = JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8'));
-    assert.equal(typeof panel.quota, 'string');
+    assert.equal(typeof panel.page.quota, 'string');
     assert.deepEqual(Object.keys(panel.quotaPanel.rows), ['chat', 'consolidation', 'vision', 'web', 'speech-tts', 'speech-asr', 'proactive'], locale);
     assert.deepEqual(Object.keys(panel.quotaPanel.reason), ['daily_limit', 'spend_tier', 'paused', 'quiet_hours', 'cooldown', 'not_configured', 'busy', 'blocked'], locale);
     assert.deepEqual(Object.keys(panel.quotaPanel.units), ['inputTokens', 'outputTokens', 'chars', 'audioSeconds'], locale);

@@ -31,7 +31,7 @@ const settled = () => new Promise(resolve => setTimeout(resolve, 10));
 const card = (h, tree, title = 'stickers.title') => h.nodes(tree).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.textOf(node).includes(title));
 // State set by the page comes from the test loader's own context: compared by value.
 const plain = value => JSON.parse(JSON.stringify(value));
-const page = list => { const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' }; states.stickers = list; return states; };
+const page = list => { const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime' }; states.stickers = list; return states; };
 
 test('sticker paths: the list and one picture are GETs (the picture by its hash only); every change is a POST', async () => {
   const seen = [];
@@ -60,13 +60,13 @@ test('what the page checks before sending: a name and tags as typed, a picture b
   for (const bad of [null, { mime: 'text/html', data: 'AAAA' }, { mime: 'image/svg+xml', data: 'AAAA' }, { mime: 'image/png', data: '"><script>' }, { mime: 'image/png' }]) assert.throws(() => stickerDataUrl(bad), { code: 'invalid_response' });
 });
 
-test('the card is on the channels page: the pending queue with a number of senders and two decisions, the library with level and state, the upload form; nobody is named', async () => {
+test('the card is on the capabilities page: the pending queue with a number of senders and two decisions, the library with level and state, the upload form; nobody is named', async () => {
   const states = page(listing(sticker(1, 'pending', { senders: 2 }), sticker(2, 'pending', { description: undefined }), sticker(3, 'owner'), sticker(4, 'public', { senders: 3, status: 'disabled', machine: false })));
   states.stickerImages = { [hash(1)]: 'data:image/png;base64,AAAA' };
   const h = await harness(states, () => null);
   const tree = h.render(), section = card(h, tree);
   const titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
-  assert.ok(titles.indexOf('stickers.title') > titles.indexOf('qqTitle'), 'below the QQ settings');
+  assert.ok(titles.indexOf('stickers.title') > titles.indexOf('thinking.title') && titles.indexOf('stickers.title') < titles.indexOf('setup'), 'below the other capabilities, above the setup note');
   assert.deepEqual(h.nodes(section).filter(node => node.type === 'h3').map(node => h.textOf(node)), ['stickers.pendingTitle', 'stickers.libraryTitle', 'stickers.uploadTitle']);
   // A picture that was read is an <img> with a data URL; one not read yet is an empty box.
   assert.deepEqual(h.nodes(section).filter(node => node.type === 'img').map(node => [node.props.src, node.props.alt]), [['data:image/png;base64,AAAA', 'MOCK1']]);

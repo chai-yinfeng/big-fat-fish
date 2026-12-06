@@ -47,8 +47,9 @@ test('the card: one row a group with its state and what is recorded; enable asks
   const h = await harness(page(listing([row(G1, 'enabled'), row(G2, 'none'), row(G3, 'disabled'), row('999900009004', 'disabled', { present: false, name: '' })])), () => null);
   const tree = h.render(), section = card(h, tree);
   const titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
-  // Below the QQ settings and above the sticker library.
-  assert.ok(titles.indexOf('groups.title') > titles.indexOf('qqTitle') && titles.indexOf('groups.title') < titles.indexOf('stickers.title'));
+  // On the channels page, last: below the channels with their bindings and the QQ settings (the stickers are a capability).
+  assert.ok(titles.indexOf('groups.title') > titles.indexOf('bindingsTitle') && titles.indexOf('groups.title') > titles.indexOf('qqTitle') && titles.indexOf('groups.title') === titles.length - 1);
+  assert.ok(!titles.includes('stickers.title'));
   const rows = h.nodes(section).filter(node => node.type === 'tr').slice(1).map(tr => tr.children.map(cell => h.textOf(cell).replace(/\s+/g, ' ').trim()));
   assert.deepEqual(rows.map(cells => [cells[0], cells[1], cells[2], cells[4]]), [
     [`MOCK-群1 ${G1}`, '5', 'groups.states.enabled', 'groups.disable'], [`MOCK-群2 ${G2}`, '5', 'groups.states.none', 'groups.enable'],

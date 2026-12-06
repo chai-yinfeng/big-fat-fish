@@ -54,50 +54,65 @@ test('wake paths: the page is a GET, the switches and "wake now" are POSTs; the 
   for (const value of bad) assert.equal(validWake(value), false, JSON.stringify(value)?.slice(0, 120));
 });
 
-test('the card sits on the channels page after the jobs: both switches, the times, each person\'s switch, her moods and notes, and the log with whom she named and what became of it', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+test('the initiative page: waking (switch, times), its log with whom she named and what became of it, reaching out (switch, fuses, each person\'s switch), then the try-once list; her moods and notes are essays on the memory page', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.wake = view();
   const h = await harness(states, () => null);
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
   const tree = h.render(), titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
-  assert.equal(titles.indexOf('wake.title'), titles.indexOf('jobs.title') + 1);
-  const section = card(h, h.render(key => zh[key] || key), zh['wake.title']), shown = squeezed(h.textOf(section));
-  for (const part of ['让她自己醒来：已开启 · 允许她主动找人：已开启', '今天已醒 2', '时间点 10:00、19:00（±30 分钟）', 'MOCK 有点想出去走走', 'MOCK 随笔：窗外在下雨']) assert.ok(shown.includes(part), part);
-  const tables = h.nodes(section).filter(node => node.type === 'table'), cells = table => table.children[1].children.map(row => row.children.map(cell => squeezed(h.textOf(cell))));
+  assert.deepEqual(titles, ['wake.title', 'wake.log', 'wake.reachTitle', 'initiative.title']);
+  const read = key => card(h, h.render(key => zh[key] || key), zh[key]);
+  const section = read('wake.title'), shown = squeezed(h.textOf(section));
+  for (const part of ['让她自己醒来：已开启', '今天已醒 2', '时间点 10:00、19:00（±30 分钟）']) assert.ok(shown.includes(part), part);
+  const reach = read('wake.reachTitle'), reachShown = squeezed(h.textOf(reach));
+  for (const part of ['允许她主动找人：已开启', '保险', '每日主动找人保险 20', '每人每日保险 4', '每人每周保险 12', '每小时保险 3']) assert.ok(reachShown.includes(part), part);
+  const cells = table => table.children[1].children.map(row => row.children.map(cell => squeezed(h.textOf(cell))));
+  const people = h.nodes(reach).find(node => node.type === 'table');
   // Each person: the label, the switch, counts.
-  assert.deepEqual(cells(tables[0]).map(row => [row[0], ...row.slice(4)]), [['p-0a1b2c （主人）', '0', '1', '0'], ['p-3d4e5f', '0', '0', '2']]);
-  assert.deepEqual(h.nodes(tables[0]).filter(node => node.type === 'input').map(node => node.props.checked), [true, false]);
+  assert.deepEqual(cells(people).map(row => [row[0], ...row.slice(4)]), [['p-0a1b2c （主人）', '0', '1', '0'], ['p-3d4e5f', '0', '0', '2']]);
+  assert.deepEqual(h.nodes(people).filter(node => node.type === 'input').map(node => node.props.checked), [true, false]);
   // The log: cards given, what she did, and for each person she named the check, her reason and the outcome.
-  assert.deepEqual(cells(tables.at(-1)).map(row => row.slice(1)), [
+  assert.deepEqual(cells(h.nodes(read('wake.log')).find(node => node.type === 'table')).map(row => row.slice(1)), [
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '写了心情、点名人数 2', 'p-0a1b2c （主人） ： 通过 → 已发出 · 理由“MOCK 想问问近况” p-3d4e5f ： 没通过（理由涉及健康）'],
     ['主人点了“现在醒一次”', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '写了随笔（被拒收）、点名人数 2', 'p-3d4e5f ： 通过 → 等待发出 · 理由“MOCK 另一个人提到的事” ? ： 没通过（不是这次小卡上的人）'],
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '点名人数 1', 'p-3d4e5f ： 通过 → 没有发出（作废（对方先说话了）） · 理由“MOCK 想聊聊”'],
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '休息', '没有点名任何人'],
-    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '推迟（开销到了当天上限（当天不再醒））', '没有点名任何人'],
+    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '推迟（花费到了当天上限（当天不再醒））', '没有点名任何人'],
     ['有打算到期（旧版本）', '—', '—', '旧版本记录（当时只演算、不发送）'],
     ['没醒成或保险命中: 安静时段 ×2、保险：全局每小时次数 ×1'],
   ]);
   // Nothing of a person beyond opaque labels: no account-like number, no conversation ID.
-  assert.doesNotMatch(shown, /\d{7,}|private:|person:/);
+  assert.doesNotMatch(squeezed(h.textOf(h.render())), /\d{7,}|private:|person:/);
   // A fuse hit today is said at the top.
   states.wake = view({ fuse: { name: 'per_hour', at: AT } });
-  assert.ok(squeezed(h.textOf(card(h, h.render(key => zh[key] || key), zh['wake.title']))).includes('保险已触发，今天不再醒来、不再主动找人（明天自动恢复）：保险：全局每小时次数'));
+  assert.ok(squeezed(h.textOf(read('wake.reachTitle'))).includes('保险已触发，今天不再醒来、不再主动找人（明天自动恢复）：保险：全局每小时次数'));
+  // Her moods and notes: one list on the memory page (essays), newest first, each with its persona card.
+  states.tab = 'memory'; states.memoryTab = 'essays';
+  states.wake = view({ moods: [{ text: 'MOCK 有点想出去走走', at: AT, wakeId: 'w-2', cardId: 'card:default' }], notes: [{ text: 'MOCK 随笔：窗外在下雨', at: AT + 1, wakeId: 'w-2', cardId: 'card:default' }] });
+  const essays = h.nodes(h.render()).find(node => node.type === 'section' && h.nodes(node).some(part => part.type === 'h2' && h.textOf(part) === 'memoryPage.tab.essays'));
+  assert.deepEqual(h.nodes(essays).filter(node => node.type === 'tr').map(row => row.children.slice(1, 3).map(cell => squeezed(h.textOf(cell)))),
+    [['MOCK 随笔：窗外在下雨', 'diaryPanel.card: card:default'], ['MOCK 有点想出去走走', 'diaryPanel.card: card:default']]);
   // Off, unavailable and empty.
+  states.tab = 'initiative';
   states.wake = view({ wake: { enabled: false, times: ['10:00', '19:00'] }, reach: { enabled: false, people: [] }, nextAt: null, moods: [], notes: [], log: [] });
-  const off = h.textOf(card(h, h.render()));
-  for (const key of ['wake.off', 'wake.noPeople', 'wake.noMoods', 'wake.noNotes', 'wake.noLog', 'wake.next —']) assert.ok(off.includes(key), key);
-  states.wake = null;
+  const off = h.textOf(h.render());
+  for (const key of ['wake.off', 'wake.noPeople', 'wake.noLog', 'wake.next —']) assert.ok(off.includes(key), key);
+  states.tab = 'memory';
+  assert.ok(h.textOf(h.render()).includes('memoryPage.noEssays'));
+  states.tab = 'initiative'; states.wake = null;
   assert.ok(h.textOf(card(h, h.render())).includes('wake.unavailable'));
+  assert.deepEqual(h.nodes(h.render()).filter(node => node.type === 'h2').map(node => h.textOf(node)), ['wake.title', 'initiative.title']);
   assert.equal(h.nodes(card(h, h.render())).find(node => node.type === 'input'), undefined);
 });
 
 test('the switches, a person\'s switch, the times and "wake now" send what they say and read the page again; a blocked wake-up says why', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.wake = view({ wake: { enabled: false, times: ['10:00', '19:00'], maxTimes: 2 }, reach: { enabled: false, people } });
   let answer = { scheduledAt: AT, blocked: null };
   const h = await harness(states, (url, options) => options.method === 'POST' ? answer : view());
   const section = () => card(h, h.render());
-  const boxes = () => h.nodes(section()).filter(node => node.type === 'input' && node.props.type === 'checkbox');
+  // The page's switches in order: waking (its card), reaching out and each person's (the reaching-out card).
+  const boxes = () => h.nodes(h.render()).filter(node => node.type === 'input' && node.props.type === 'checkbox');
   const reread = { url: '/initiative', method: 'GET', payload: undefined };
   boxes()[0].props.onChange({ target: { checked: true } }); await settled();
   assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { wake: { enabled: true } } }, reread]);

@@ -48,8 +48,8 @@ test('how telling the person stands: a state, and for a held or void one the rea
   assert.deepEqual(shown('closed', 'dropped:<b>x</b>'), { state: 'dropped', reason: null });
 });
 
-test('the card sits on the channels page after "she speaks first": the newest ten jobs with state, refusal reason, telling and result, no account; completions stay out of the try-once list', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+test('the card heads the background page: the newest ten jobs with state, refusal reason, telling and result, no account; completions stay out of the try-once list', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'background' };
   states.initiations = { items: [{ id: 'i-1', kind: 'completion', source: 'job', person: 'p-0a1b2c', owner: true, status: 'closed', outcome: 'carried', createdAt: 1794000000000, issuedAt: null, endedAt: null }, { id: 'i-2', kind: 'proactive', source: 'poke', person: 'p-0a1b2c', owner: true, status: 'closed', outcome: 'sent', createdAt: 1794000000000, issuedAt: null, endedAt: null }] };
   states.jobs = { limits: { queued: 8, perPerson: 2 }, jobs: [
     job('a', 'running', { progress: { stage: 'wait', percent: 40 } }), job('b', 'queued'),
@@ -60,7 +60,7 @@ test('the card sits on the channels page after "she speaks first": the newest te
   const h = await harness(states, () => null);
   const tree = h.render(), section = card(h, tree);
   const titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
-  assert.equal(titles.indexOf('jobs.title'), titles.indexOf('initiative.title') + 1);
+  assert.deepEqual(titles, ['jobs.title', 'consolidation.title']);
   // A cancel per job still waiting or running; no field to name anybody.
   assert.deepEqual(h.nodes(section).filter(node => node.type === 'button').map(node => h.textOf(node).trim()), ['refresh', 'jobs.cancel', 'jobs.cancel']);
   assert.deepEqual(h.nodes(section).filter(node => ['input', 'select', 'textarea', 'form'].includes(node.type)), []);
@@ -69,14 +69,16 @@ test('the card sits on the channels page after "she speaks first": the newest te
   const rows = h.nodes(card(h, h.render(key => zh[key] || key), zh['jobs.title'])).filter(node => node.type === 'tr').slice(1).map(row => row.children.slice(2, 5).map(cell => squeeze(h.textOf(cell))));
   assert.deepEqual(rows, [
     ['运行中 40%', '—', '—'], ['排队中', '—', '—'],
-    ['完成', '她已开口告诉', 'MOCK-RESULT'], ['完成', '随你的下一条消息带上（开销到了当天上限）', 'MOCK-RESULT'],
+    ['完成', '她已开口告诉', 'MOCK-RESULT'], ['完成', '随你的下一条消息带上（花费到了当天上限）', 'MOCK-RESULT'],
     ['完成', '已随你的消息带上', 'MOCK-RESULT'], ['被拒 今日次数已用完', '—', '—'], ['被拒 队列已满或你已有 2 个任务', '—', '—'],
     ['失败 某一步超时', '等她开口，或随你的下一条消息', '—'], ['完成', '作废（会话已换代（有内容被忘记））', '—'], ['已取消', '—', '—'],
   ]);
   assert.ok(!JSON.stringify(section).includes('p-0a1b2c'));
-  // A completion is shown with its job, not in the try-once list.
-  const tries = h.nodes(card(h, tree, 'initiative.title')).filter(node => node.type === 'tr').slice(1);
+  // A completion is shown with its job, not in the try-once list (on the initiative page).
+  states.tab = 'initiative';
+  const tries = h.nodes(card(h, h.render(), 'initiative.title')).filter(node => node.type === 'tr').slice(1);
   assert.equal(tries.length, 1);
+  states.tab = 'background';
   // Nothing loaded or nothing yet: the card says so.
   states.jobs = null;
   assert.ok(h.textOf(card(h, h.render())).includes('jobs.unavailable'));
@@ -85,7 +87,7 @@ test('the card sits on the channels page after "she speaks first": the newest te
 });
 
 test('cancel names the job only and reads the list again', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'background' };
   states.jobs = { jobs: [job('a', 'queued')] };
   const h = await harness(states, (url, options) => options.method === 'POST' ? { id: 'job:a', capability: 'demo', status: 'cancelled', failureCode: null } : { jobs: [job('a', 'cancelled')] });
   h.nodes(card(h, h.render())).find(node => node.type === 'button' && h.textOf(node).includes('jobs.cancel')).props.onClick(); await settled();

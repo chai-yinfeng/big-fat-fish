@@ -52,8 +52,8 @@ test('overview shows today’s spend and saves a validated cap, the only setting
   const lines = nodes(tree).filter(n => n.type === 'dt').map(n => n.children.join('')).filter(title => !title.startsWith('spend.tokens.'));
   assert.deepEqual(lines.slice(lines.indexOf('spend.reserved')), ['spend.reserved', '聊天', '看图 · 表情识别', '主动开口', '视频摘要']);
   assert.ok(text.includes('¥0.5000') && text.includes('¥0.0020'));
-  // One input: the cap. No tiers, no share per person.
-  assert.deepEqual(nodes(tree).filter(n => n.type === 'input' && n.props.type === 'number').map(n => [n.props.name, n.props.value]), [['dailyCapYuan', '5']]);
+  // One input on the card: the cap. No tiers, no share per person. (The folded parameter panel's rows are `param-*`.)
+  assert.deepEqual(nodes(tree).filter(n => n.type === 'input' && n.props.type === 'number' && !n.props.name.startsWith('param-')).map(n => [n.props.name, n.props.value]), [['dailyCapYuan', '5']]);
   nodes(tree).find(n => n.type === 'input' && n.props.name === 'dailyCapYuan').props.onChange({ target: { value: '2.5' } });
   tree = render();
   nodes(tree).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
