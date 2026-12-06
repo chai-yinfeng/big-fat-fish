@@ -161,8 +161,6 @@ export function WorldConsole({ t, standalone = false }) {
   const [quota, setQuota] = useState(null);
   const [quotaOpen, setQuotaOpen] = useState(null);
   const [quotaHistory, setQuotaHistory] = useState(null);
-  // Unused: the daily count limits it held are gone; the slot stays so the hooks after it keep their order.
-  useState(null);
   // Provider keys (appended, same reason): who holds a key, the row whose clearing awaits confirmation, the key inputs.
   // A typed key lives only in its uncontrolled input until it is sent; it is never state and never read back.
   const [providers, setProviders] = useState(null);

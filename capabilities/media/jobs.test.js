@@ -114,21 +114,16 @@ test('one job runs at a time, first come first served; a person has at most two 
   assert.equal(f.pending().length, 8);
 });
 
-test('no slot left today: refused as daily_limit; a ledger that cannot be asked starts nothing', async t => {
+test('a ledger that cannot be asked starts nothing', async t => {
   const f = fixture(t);
-  f.reserveError = fail('CONTENT_BUDGET_EXHAUSTED');
-  const refused = await f.jobs.register(scope(), { capability: 'demo' });
-  assert.deepEqual([refused.status, refused.failureCode, f.list().length, f.steps.length], ['rejected', 'daily_limit', 1, 0]);
-  // The ledger counted that refusal itself; this service does not report it a second time.
-  assert.deepEqual(f.reported, []);
   f.reserveError = fail('CONTENT_TRANSPORT_UNAVAILABLE');
   await assert.rejects(f.jobs.register(scope(), { capability: 'demo' }), { code: 'MEDIA_JOB_UNAVAILABLE' });
-  assert.equal(f.list().length, 1);
+  assert.deepEqual([f.list().length, f.steps.length, f.reported], [0, 0, []]);
   f.reserveError = null;
   await assert.rejects(f.jobs.register(scope(), { capability: 'video' }), { code: 'MEDIA_ACTION_DENIED' });
   await assert.rejects(f.jobs.register(scope(), { capability: 'constructor' }), { code: 'MEDIA_ACTION_DENIED' });
   await assert.rejects(f.jobs.register({ streamId: 'qq:1:private:2' }, { capability: 'demo' }), { code: 'MEDIA_SCOPE_REQUIRED' });
-  assert.deepEqual([f.reserved, f.list().length], [[], 1]);
+  assert.deepEqual([f.reserved, f.list().length], [[], 0]);
 });
 
 test('a stage that takes too long fails the job with `timeout`; a job past its overall deadline expires; both are told like a result', async t => {
@@ -250,18 +245,21 @@ test('housekeeping: an untold result is dropped after seven days, a queued job p
   clock.now += 1;
   assert.deepEqual([f.pending(), f.job(job.id).notice.state, f.job(job.id).notice.outcome, f.job(job.id).result], [[], 'closed', 'expired', null]);
   // More settled records than are kept: the oldest go, the newest stay.
-  f.reserveError = fail('CONTENT_BUDGET_EXHAUSTED');
-  for (let n = 0; n < JOBS.kept + 5; n++) await f.jobs.register(scope(), { capability: 'demo' });
+  // (Refused as busy behind two jobs of another person, which then finish.)
+  const blockers = [await f.jobs.register(scope('MOCK-C'), { capability: 'demo' }), await f.jobs.register(scope('MOCK-C'), { capability: 'demo' })];
+  for (let n = 0; n < JOBS.kept + 5; n++) await f.jobs.register(scope('MOCK-C'), { capability: 'demo' });
+  await f.started(2); f.steps[1].resolve(); await f.status(blockers[0].id, 'done');
+  await f.started(3); f.steps[2].resolve(); await f.status(blockers[1].id, 'done');
   f.jobs.sweep();
-  assert.deepEqual([f.list().length, f.job(job.id)], [JOBS.kept, undefined]);
+  // The two blockers' results are still to be told: kept beside the newest settled records.
+  assert.deepEqual([f.list().length, f.job(job.id), f.job(blockers[0].id).status], [JOBS.kept + 2, undefined, 'done']);
   // Still queued when its deadline passes (the one ahead of it is taking long): it expires without ever running.
-  f.reserveError = null;
   const ahead = await f.jobs.register(scope(), { capability: 'demo' }), behind = await f.jobs.register(scope(), { capability: 'demo' });
-  await f.started(2);
+  await f.started(4);
   clock.now += 60001; f.jobs.sweep();
   assert.deepEqual([f.job(behind.id).status, f.job(behind.id).failureCode, f.job(behind.id).attempts, f.job(ahead.id).status], ['expired', 'deadline', 0, 'running']);
-  f.steps[1].resolve(); await f.status(ahead.id, 'done');
-  assert.equal(f.steps.length, 2);
+  f.steps[3].resolve(); await f.status(ahead.id, 'done');
+  assert.equal(f.steps.length, 4);
 });
 
 test('the control socket: /jobs answers its one credential only; a job is registered and read through the scoped content route; the records sit beside the media files unseen by the artifact store', async t => {

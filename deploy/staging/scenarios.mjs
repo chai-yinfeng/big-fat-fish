@@ -735,7 +735,7 @@ export const STEPS = {
     const page = await run.operator('GET', '/initiative'), found = [...page.moods, ...page.notes].find(item => item.text.includes(contains));
     if (found) fail(`her page still shows ${JSON.stringify(found.text.slice(0, 60))}`);
   },
-  /** The reflection asked for by `triggerReflection` is held back by the spend tier (operator GET
+  /** The reflection asked for by `triggerReflection` is held back by the daily spend cap (operator GET
    * /memory/consolidation): the gateway refused the call, the batch was given back (`paused: 'spend'`) and the day is
    * still to be reflected on. */
   async expectReflectionDeferred(run, _ctx, { timeoutMs = 60000 } = {}) {
@@ -844,7 +844,7 @@ export const STEPS = {
     if (!steadyMs) return;
     await run.sleep(steadyMs);
     if (holds(seen = await read())) return;
-    // A batch is counted when handed out and uncounted when the spend tier refuses it: look once more.
+    // A batch is counted when handed out and uncounted when the daily spend cap refuses it: look once more.
     await run.sleep(1000);
     if (!holds(seen = await read())) fail(`consolidation of ${person} became ${JSON.stringify(seen)}, expected it to stay ${wanted}`);
   },

@@ -8,7 +8,7 @@ const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 const job = (id, status, extra = {}) => ({ id: 'job:' + id, capability: 'demo', title: '演示任务', status, failureCode: null, progress: null, person: 'p-0a1b2c', owner: true, createdAt: 1794000000000, notice: { state: 'none', outcome: null, at: 1 }, result: null, ...extra });
 // Hook position in view.js: the initiation list is state 32, the job list follows it.
-const INITIATIONS = 32, JOBS = 33;
+const INITIATIONS = 31, JOBS = 32;
 
 function harness(states, responses) {
   const refs = [], calls = [];

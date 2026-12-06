@@ -90,7 +90,7 @@ export class MemoryConsolidation {
   }
   async runOnce() {
     if (this.running) return this.status;
-    // The gateway's spend tier refused maintenance a while ago: leave the rest of the day's money to conversation.
+    // The gateway's spend cap refused maintenance a while ago: leave the rest of the day's money to conversation.
     if (this.clock() < this.deferUntil) return this.status = 'budget_deferred';
     this.running = true;
     try {

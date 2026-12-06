@@ -11,7 +11,7 @@ const library = (currentId, revision = 3) => ({ entityId: 'entity:big-fat-fish',
   { id: 'card:default', title: 'MOCK-默认卡', tags: [], summary: '', current: currentId === 'card:default', persona: persona('MOCK-甲'), createdAt: null, updatedAt: null },
   { id: 'card:b', title: 'MOCK-乙卡', tags: ['MOCK-外冷内热', 'MOCK-嘴直'], summary: 'MOCK-乙卡的一句话简介', current: currentId === 'card:b', persona: persona('MOCK-乙'), createdAt: 1, updatedAt: 2 }] });
 // Hook positions in view.js: the editor draft is state 3, the page error 6; the card states are 35-39.
-const DRAFT = 3, ERROR = 6, CARDS = 35, EDIT = 36, META = 37, NEW = 38, CONFIRM = 39;
+const DRAFT = 3, ERROR = 6, CARDS = 34, EDIT = 35, META = 36, NEW = 37, CONFIRM = 38;
 
 function harness(states, responses) {
   const refs = [], calls = [];
@@ -197,7 +197,7 @@ test('card library: a refused save names the field and the rule it broke, in bot
 const bundleCard = (title, name, extra = {}) => ({ title, tags: [], summary: '', persona: { name, userCallName: '你', identity: 'MOCK-身份', traits: [], boundaries: [], speechStyle: 's', principles: [], examples: [] }, ...extra });
 const bundleOf = cards => JSON.stringify({ kind: 'big-fat-fish/persona-cards', version: 1, cards });
 // Hook position of the bundle awaiting confirmation in view.js.
-const SYNC = 52;
+const SYNC = 51;
 const choose = async (h, source) => {
   h.nodes(h.render()).find(node => node.type === 'input' && node.props.name === 'bundleFile').props.onChange({ target: { value: 'x', files: [{ size: source.length, text: async () => source }] } });
   await settled();
@@ -262,7 +262,7 @@ test('card bundle: a library changed since the preview writes nothing; an unchan
 });
 
 // The persona inbox (GET /persona/inbox): hook position of what it holds in view.js.
-const INBOX = 58;
+const INBOX = 57;
 const SHA = 'a'.repeat(64), OTHER = 'b'.repeat(64);
 const pending = (source, sha256 = SHA) => ({ enabled: true, state: 'pending', sha256, mtime: 1_800_000_000_000, source });
 const refresh = async h => { h.press(h.render(), 'refresh'); await settled(); };

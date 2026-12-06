@@ -87,7 +87,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
   if (!path.isAbsolute(file)) throw fail('MEDIA_JOB_CONFIG');
   let state = { schema: 1, jobs: [] }, current = null, working = false, closed = false, registering = Promise.resolve();
   const sleepers = new Set();
-  // Whose share of the spend cap a job's paid calls count under, by job ID. In memory only: a tag is never written
+  // Whose per-person spend count a job's paid calls go under (counted only, never refused for it), by job ID. In memory only: a tag is never written
   // beside the person it stands for, so a job that a restart runs again is counted under nobody.
   const spendTags = new Map();
   const save = () => {
@@ -214,8 +214,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     gate,
     start: kick,
     /** A job for the person of `scope`, as Authority derived it. Returns `{ id, capability, status, failureCode }`:
-     * `queued`, or `rejected` with `busy` (the queue or this person's share is full) or `daily_limit` (no slot left
-     * today); both refusals are in the usage ledger. */
+     * `queued`, or `rejected` with `busy` (the queue or this person's share of it is full; counted in the usage ledger). */
     register(scope, { capability, input, source } = {}) {
       const next = registering.then(async () => {
         const owner = scopeOf(scope), runner = Object.hasOwn(runners, capability) ? runners[capability] : null;
@@ -237,10 +236,10 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
           if (metered(capability)) report({ capability, outcome: 'denied', reason: 'busy' });
           return reject('busy');
         }
-        // The ledger counts a refused slot itself. Without the ledger nothing is started: the daily limit is its to keep.
+        // The ledger counts the slot (it never refuses one). Without the ledger nothing is started.
         if (metered(capability)) {
           try { await usage.reserve(capability); }
-          catch (error) { if (error?.code === 'CONTENT_BUDGET_EXHAUSTED') return reject('daily_limit'); throw fail('MEDIA_JOB_UNAVAILABLE'); }
+          catch { throw fail('MEDIA_JOB_UNAVAILABLE'); }
         }
         if (scope.spendTag) spendTags.set(job.id, scope.spendTag);
         state.jobs.push(job); save(); kick();

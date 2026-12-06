@@ -60,23 +60,19 @@ test('a picture is looked at once, by the hash of its bytes, whoever sends it; t
   assert.equal(f.state.asked.length, 4);
 });
 
-test('a mall sticker is known by its platform name and never looked at; a sticker the day has no looks left for is not made up', async t => {
+test('a mall sticker is known by its platform name and never looked at; a sticker the daily cap refused is not made up', async t => {
   const f = fixture(t);
   const mall = await f.service.call(OWNER, { action: 'describe', ref: (await f.ingest(OWNER, png('MOCK-M'))).id, sticker: true, name: '狗头' });
   assert.deepEqual([mall.kind, mall.description, f.state.asked.length], ['mall', '商城表情「狗头」', 0]);
   for (const bad of [{ name: '' }, { name: '[狗头]' }, { name: '长'.repeat(13) }, { sticker: false }]) await assert.rejects(f.service.call(OWNER, { action: 'describe', ref: mall.sourceRef, ...bad }), { code: 'MEDIA_INPUT_INVALID' }, JSON.stringify(bad));
-  // The sticker row is used up: not looked at, said so, nothing cached, no description stored.
-  f.state.refuse = 'CONTENT_BUDGET_EXHAUSTED';
+  // The daily cap refused: not looked at, nothing cached, no description stored; the next day it is looked at as usual.
+  f.state.refuse = 'CONTENT_SPEND_RESTRICTED';
   const ref = (await f.ingest(OWNER, png('MOCK-N'))).id, records = f.store.records().length;
-  const result = await f.service.call(OWNER, { action: 'describe', ref, sticker: true });
-  assert.deepEqual([result.unrecognized, result.kind, result.description, result.ref, f.store.records().length], [true, 'sticker', undefined, undefined, records]);
-  // The next day it is looked at as usual. An ordinary picture over vision's count still fails as before.
+  await assert.rejects(f.service.call(OWNER, { action: 'describe', ref, sticker: true }), { code: 'CONTENT_SPEND_RESTRICTED' });
+  assert.equal(f.store.records().length, records);
+  await assert.rejects(f.service.call(OWNER, { action: 'describe', ref: (await f.ingest(OWNER, png('MOCK-O'))).id }), { code: 'CONTENT_SPEND_RESTRICTED' });
   f.state.refuse = null;
   assert.equal((await f.service.call(OWNER, { action: 'describe', ref, sticker: true })).cached, false);
-  f.state.refuse = 'CONTENT_BUDGET_EXHAUSTED';
-  await assert.rejects(f.service.call(OWNER, { action: 'describe', ref: (await f.ingest(OWNER, png('MOCK-O'))).id }), { code: 'CONTENT_BUDGET_EXHAUSTED' });
-  f.state.refuse = 'CONTENT_SPEND_RESTRICTED';
-  await assert.rejects(f.service.call(OWNER, { action: 'describe', ref: (await f.ingest(OWNER, png('MOCK-P'))).id, sticker: true }), { code: 'CONTENT_SPEND_RESTRICTED' });
 });
 
 test('the description of an ordinary picture is kept 30 days; an unreadable cache starts afresh', async t => {
