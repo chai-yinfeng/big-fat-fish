@@ -13,7 +13,7 @@ const listing = (...stickers) => ({ publicThreshold: 3, limits: { library: 500, 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64');
 const fileOf = bytes => ({ size: bytes.length, arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) });
 // Hook position in view.js: the sticker states follow the persona cards' (35–39).
-const STICKERS = 40, IMAGES = 41, EDIT = 42, NEW = 43, THRESHOLD = 44, SHOWN = 45;
+const STICKERS = 39, IMAGES = 40, EDIT = 41, NEW = 42, THRESHOLD = 43, SHOWN = 44;
 
 function harness(states, responses) {
   const refs = [], calls = [];

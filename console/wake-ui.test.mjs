@@ -8,7 +8,7 @@ import DICTIONARIES from './dictionaries.js';
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 // Hook positions in view.js: the wake-up states are the last two (appended after the memory page's type filter).
-const WAKE = 49, DRAFT = 50;
+const WAKE = 48, DRAFT = 49;
 const AT = 1794000000000;
 const entry = (id, extra = {}) => ({ id, type: 'wake', at: AT, endedAt: AT + 4000, reason: 'schedule', outcome: 'done', counts: { cards: 2, excluded: { switch: 1, recent: 1 }, diary: true, mood: true }, did: { rested: true }, reach: [], fuses: [], ...extra });
 // An entry as the release before this one logged it: a tier and a pick worked through, no `reach`.

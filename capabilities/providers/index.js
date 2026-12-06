@@ -42,7 +42,6 @@ import speechTts from './speech-tts/manifest.js';
 import speechAsr from './speech-asr/manifest.js';
 import proactive from './proactive/manifest.js';
 import groupChat from './group-chat/manifest.js';
-import demo from './demo/manifest.js';
 import video from './video/manifest.js';
 import videoNote from './video-note/manifest.js';
 import videoFrame from './video-frame/manifest.js';
@@ -52,7 +51,7 @@ import job from './job/manifest.js';
 
 const frozen = value => { if (value && typeof value === 'object') { Object.values(value).forEach(frozen); Object.freeze(value); } return value; };
 /** Every declaration, metered or not. */
-export const DECLARATIONS = frozen([chat, consolidation, vision, sticker, web, speechTts, speechAsr, proactive, groupChat, demo, video, videoNote, videoFrame, media, stickerLibrary, job]);
+export const DECLARATIONS = frozen([chat, consolidation, vision, sticker, web, speechTts, speechAsr, proactive, groupChat, video, videoNote, videoFrame, media, stickerLibrary, job]);
 /** Every metered capability (one ledger row each), in the order the quota page lists them. A declaration without a
  * `meter` has no row and is not in this list. */
 export const CAPABILITIES = frozen(DECLARATIONS.filter(item => item.meter));

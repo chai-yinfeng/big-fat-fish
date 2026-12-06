@@ -115,7 +115,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (!target || target.capabilityId !== item.capabilityId || target.streamId !== item.streamId || target.entityId !== item.entityId) return 'dropped:target';
     if (this.streamEpoch(this.entity(item.entityId), item.capabilityId, item.streamId) !== item.memoryEpoch) return 'dropped:epoch';
     if (item.kind === 'notice') return null;
-    // The forced rules of reaching out, as they stand now (a switch turned off meanwhile, a fuse hit, the spend tier).
+    // The forced rules of reaching out, as they stand now (a switch turned off meanwhile, a fuse hit, the daily spend cap).
     if (reach) { const refused = this.#reachRefusal(this.#initiative(), item.entityId, item.personId, now); if (refused) return `dropped:${refused}`; }
     // The person has spoken since: their message gets an ordinary reply instead.
     if (this.store.db.prepare("SELECT 1 FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND json_extract(body,'$.role')='user' LIMIT 1").get(item.capabilityId, item.streamId, item.afterRow)) return 'dropped:person_spoke';
@@ -285,19 +285,12 @@ export class InitiationDomain extends OpenDiaryDomain {
       }
       this.#close(item, input.outcome, now); delete item.unreported;
       if (item.jobRef) this.#notices.push({ id: item.jobRef, state: SETTLED.includes(input.outcome) ? 'closed' : 'carry', outcome: input.outcome });
-      // The gateway's spend tier refused the run (it stops this kind of work first): recorded, nothing is retried.
+      // The gateway's spend cap refused the run (it stops this kind of work first): recorded, nothing is retried.
       if (input.outcome === 'deferred:budget') state.deferredAt = now;
       if (item.source === 'reach') this.#reachEnded(state, item, now, this.worldStatus());
       this.#save(state);
       return { status: 'recorded' };
     });
-  }
-  /** Operator only: the scope of the owner's own private conversation (where the owner last spoke), for a job the operator registers there
-   * (the demonstration job). It takes no argument, so such a job can only ever belong to the owner. */
-  ownerContentScope() {
-    const target = this.#recentStream(OWNER);
-    if (!target) fail('CONFLICT', 'Bind the owner before registering a job', 409);
-    return this.contentScope(target.capabilityId, { streamId: target.streamId, memoryEpoch: this.streamEpoch(this.entity(target.entityId), target.capabilityId, target.streamId) });
   }
   /** Operator only: the content service's job list with each conversation replaced by an opaque person label. */
   jobList(listing) {
@@ -539,7 +532,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       WHERE s.audience='private' AND s.entity_id=? AND s.person_id IN (${personIds.map(() => '?').join(',')}) AND o.forgotten=0 AND json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=? ORDER BY o.rowid DESC LIMIT 400`)
       .all(entityId, ...personIds, now - REACH.chatterMs).map(row => row.text).filter(text => typeof text === 'string');
   }
-  /** Wake-ups that ran (or may have) on the Beijing day of `now`: one the spend tier refused or the bridge never started does not count. */
+  /** Wake-ups that ran (or may have) on the Beijing day of `now`: one the daily spend cap refused or the bridge never started does not count. */
   #wokeToday(log, now) {
     const day = beijingDay(now);
     return log.filter(entry => entry.type === 'wake' && beijingDay(entry.at) === day && entry.outcome !== 'deferred:budget' && !entry.outcome.startsWith('dropped:')).length;
@@ -658,7 +651,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       };
       state.items.push(request); shown.initiationId = request.id; shown.outcome = null;
     }
-    // The gateway's spend tier refused the run: no wake-up for the rest of that Beijing day.
+    // The gateway's spend cap refused the run: no wake-up for the rest of that Beijing day.
     if (outcome === 'deferred:budget') own.deferredDay = beijingDay(now);
     log.push(entry);
   }
@@ -698,7 +691,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    * A later `reach` in the same wake-up replaces the earlier one. Nothing is registered until the wake-up ends.
    * `activity`: what she wants to do on her own now, asked before the executor does it: `{action:'search',query,about?}`
    * or `{action:'read',url,about?}`. Answered `accepted` (a read also gets `activityId`) or `rejected:<reason>`: the
-   * spend tier refused her work today (`budget`), a fuse was hit today (`fuse`), `about` is not a ref of this wake-up's
+   * spend cap refused her work today (`budget`), a fuse was hit today (`fuse`), `about` is not a ref of this wake-up's
    * briefing (`about`), this wake-up has had its searches or its one read (`wake_limit`), today's reads are used up
    * (`daily_limit`), or the query does not pass the filter of her own items (wake.js `refusedSelfText`: it leaves her
    * space for a search provider, so it may carry nothing of a person). Authority cannot see where a link came from:

@@ -181,7 +181,7 @@ export class DiaryDomain extends ConsolidationDomain {
     });
   }
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer, 'invalid' (unusable answer) or
-   * 'deferred' (the gateway's spend tier refused the call: the reservation is returned). */
+   * 'deferred' (the gateway's daily spend cap refused the call: the reservation is returned). */
   diaryCommit(entityId, input) {
     closed(input, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
     identifier(input.taskId);

@@ -133,8 +133,8 @@ NapCat WebUI 6099 / OneBot WS 3001（部署后核查第 3 步用 ss 看它们是
   群摘要也不再进任何人的私聊，数据保留。卡片底部填她在群里的别名（2–12 字，最多 8 个，不接受单字）。没有“退群”按钮。
 - 语音识别在本地，但转写会进入 DeepSeek 对话，不是全本地对话。
 - 额度：“额度”页顶部是当日花费，下面每种能力一行（聊天、后台整合、看图、表情识别、联网、语音合成、语音识别、
-  主动开口、演示任务、看视频、视频摘要、视频静帧），可展开看被拒原因和最近 7 天；每行只计数，没有每日次数上限（唯一的限制是当天花费上限）。
-  每日金额上限和三档仍在“世界概览”的开销卡片里改。
+  主动开口、看视频、视频摘要、视频静帧），可展开看被拒原因和最近 7 天；每行只计数，没有每日次数上限（唯一的限制是当天花费上限）。
+  每日金额上限仍在“世界概览”的开销卡片里改。
 - 音色：暂停后在“音色”中上传参考 WAV 登记（ID、名称、参考语言、使用范围），可设默认、试听、移除。
   使用范围只是记录（“内部”=家人朋友间使用，私聊和群聊都可用；“可公开”=可公开发布）；没有默认音色时语音请求改回文字。
 - 暂停：冻结世界、拒绝新模型/记忆效果、取消在途请求；不补算停机期间、不补发消息。
@@ -300,7 +300,6 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 | H | H1–H4 | 长回复拆条、附注里是北京时间、被拒的提案告诉模型怎么改、换算后的日期当场入库 |
 | Q、P | Q1、Q2、P1 | 额度账本每个出口都记一行且与 `/spend` 对得上、被拒记原因；供应商适配骨架（假供应商 `mock`，提交—轮询—取回） |
 | R | R1–R6 | 她先开口：只到主人、到当天上限不调模型、回执丢失不重发、暂停时当场作废、`<不说>` 不发送、没有安静时段（什么时候都照发） |
-| J | J1–J3 | 后台任务：做完后只有主人收到一条、上限挡住时随下一条消息带上（上限调高后主人再说话）、排队上限 |
 | V | V1、V2 | 看视频：主人发链接 → 她用 `companion_activity` 去看并当场回一句 → 做完在主人的会话里说一句，笔记带“机器整理、不可信外部内容”标注；同一链接再发走缓存、不再登记任务；好友在自己的私聊里分享同样去看、做完只告诉这位好友；名单外站点、已删除的视频各自被拒 |
 | K | K1、K2、K4–K13 | 小表情（多个也照常回复；发送默认关闭时 `[微笑]` 原样当文字，她先开口时也一样）；表情包按哈希只看一次、商城表情用名字、表情识别单独计数；她的表情库（主人“收下这个”、`[表情:词]` 单独一条发送、匹配不到只发文字；下一回合的请求里那条回复的标记已换成送达结果）；从别人那里收集（K11–K13，用只在这三个场景里出现的 MOCK-P/Q/R/S）：好友发来的表情包待审时只发回给他、别人拿不到也读不到，主人在控制台通过后别人才收到；第 3 个不同的人发来后变公共；主人拒绝过的再发也不收、不再识别。忘记的级联不在回放里（回放不跑清理任务），由 `capabilities/media/stickers.test.js` 和 `purge-execution.test.mjs` 覆盖 |
 | B | B1 | 连发两条只回一次：两条都记下，模型一个回合按顺序读到两句（回放与 staging 把 `qq-bridge.json` 的 `pacing` 调短：等 0.5 秒、拆条不停） |
@@ -320,7 +319,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 - 场景文本里的 `{run}` 每次回放换成新标记（生命周期会回放两次）。M9 起每个场景用自己的人（MOCK-C…MOCK-H），因为每个会话每天只有 2 批整合。M1 起的场景排在 S3 之后（S3 要求当日开销从零开始）。M11（整合游标与崩溃重启）由 `authority/test/consolidation.test.js` 覆盖，运行器没有杀进程的手段。
 - R 场景：回放时 QQ 桥每 3 秒取一次（`qq-bridge.json` 的 `initiationPollMs`，生产缺省 60 秒）；没有安静时段，任何时刻回放结果相同；回放前 staging agent 在 Authority 停着时删掉 `initiations` 状态（`reset_initiations`）。“对方先开口则作废”有时序竞争，由 `authority/test/initiations.test.js` 与 `capabilities/qq/test/initiation.test.js` 覆盖。
 - W 场景：假模型规则里的 `self` 让它在私下回合里按给定参数调一次 `companion_self`；回放前 staging agent 连同发起请求一起删掉 metadata 键 `initiative`、`initiative.log`（两个开关回到关、每人开关和找人记录清空、当天命中的保险解除），所以每次回放（和每一段）都从头开始。W5 必须排在 W 场景最后。假模型规则里的 `{label:MOCK-X}` 由运行器换成那个人的匿名标签；W 场景各自把“最近聊过多久不出卡”设成 0、把保险值调高（W5 把每小时上限设成 1），结尾恢复默认。理由文字不带 `{run}` 前缀：理由不能和候选者说过的话有连续 8 个字相同。场景开头先让主人在 QQ 上说一句：`wake` 只交给主人最近说话的那个渠道的桥，测试渠道 MOCK 的桥不会跑它。
-- J 场景：演示任务经 operator `/jobs/demo` 登记，永远在主人自己的会话里；回放前删掉 `media-data/jobs.json`。时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
+- 后台任务：演示任务和它的 J 场景已删，回放里的后台任务只有 V 场景的看视频；回放前删掉 `media-data/jobs.json`。做完后告诉谁、上限挡住时随下一条消息带上、排队上限、时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
 - K 场景与看图：staging 没有图片运行时（sharp）。Q1/Q2 的看图和搜索由运行器用 `gatewayCall` 直接打到网关的 inference socket；表情包场景要走 QQ 这条路，所以回放期间 staging agent 在 `content.json` 写入 `allowRawSmallPng: true`（不超过 512×512 的 PNG 原样送去看图），回放结束（`finally`）立刻删掉（旧版本不认这个键，随后的回退会用到同一份配置）；生产的配置生成不写它。假 OneBot 发的图是由种子生成的 1×1 PNG，种子带 `{run}`。回放前删掉 `media-data/describe-cache.json` 和 `media-data/stickers/`。
 - V 场景：`fake-ytdlp.mjs` 冒充 yt-dlp（只认 MOCK 站点的假域名，不联网，无状态；特殊编号模拟被拦截、要登录、已删除、不应答等；编号里带 `SLOWISH` 的晚 4 秒应答，保证登记任务的那一回合先结束）。回放期间 staging agent 写入 `operator/providers/video.json`（站点条目取自 `fake-ytdlp.mjs --mock-site`，子进程照生产的方式放进 bubblewrap：只读挂 node 运行时和 tools 目录），回放结束（`finally`）删掉，回放前清掉 `media-data/video-cache/`。staging 没有语音模型，所以不下载、不转码、不摘要，笔记只有标题和简介；下载、切片、时间偏移、人声太少丢弃、摘要、被拦截后停用、忘记时清任务由 `capabilities/media/video.test.js` 与 `deploy/authority/purge-execution.test.mjs` 覆盖。视频编号带 `{run}`，每次回放都是新视频。
 - MOCK 场景：`fake-channel.mjs` 是只存在于 staging 的测试渠道 MOCK 的桥（纯文字、回执不可靠），用自己的 Authority 凭据（capability `mock`）和它自己启动的一个 release 对话执行器；staging 在回放前把 `mock` 的 capability、凭据和 `operator.allowTestChannels` 写进 staging 的 `authority.json`（没有这个开关 Authority 和部署预检都拒绝测试渠道；旧 release 不认识这个字段、照常启动）。涉及主人的 MOCK 场景在 `finally` 里让主人回到 QQ 说一句，之后的回放仍以 QQ 为最近渠道。
@@ -348,22 +347,22 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `providerKey`、`providerJob`、
   `pause`、`poke`、`expectInitiation`、`loseReceipts`、`expectLostSends`、`expectModelCalls`、
   `noteMessages`、`expectMessages`、`expectInitiatedPrefix`、
-  `demoJob`、`expectJob`（带 `capability` 时看该能力最新的一个任务，用于她自己登记的任务）、`noteCompletions`、`expectCompletions`、
+  `expectJob`（必须带 `capability`，看该能力最新的一个任务）、`noteCompletions`、`expectCompletions`、
   `expectSticker`（operator `/stickers` 里描述含某段文字的那张表情包的级别和发过的人数，或 `absent`）、`stickerDecide`（主人在控制台的决定：`approve` / `reject` / `disable`），
   第二渠道用 `mockFriends`、`mockSay`、`mockExpectReply`、`mockExpectSilence`、`mockExpectSentCount`、`mockLoseReceipts`、
   `mockExpectLostSends`、`mockAttach`（operator `/people/attach`）、`mockExpectAdmitted`、`expectChannel`（`noteMessages`/`expectMessages` 可带 `"channel": "mock"`）
   （含义见 `scenarios.mjs` 的 `STEPS`，缺的断言在那里加）。带 `consolidate` 的规则只应答记忆 worker 的整合请求
   （按该批对话里出现的 `match` 选规则，没有规则时回一段固定的合法摘要），不应答聊天；整合请求在请求日志里单独标记，
-  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 清掉日记位置标记，同一天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
+  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 把私密日记和每晚回看的位置标记设回“写到昨天”（明面日记的标记清掉），当天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
   operator 端口），不清理会话文件。所有人名必须是 `MOCK-xx`，QQ 号必须是
   9999 开头的 12 位假号，否则运行器拒绝。
 - 本机先跑：`node --test deploy/staging/scenarios.test.mjs` 用本 checkout 的真实 Authority、
   网关、执行器、QQ 桥和记忆 worker 进程回放同一份场景（静默等待缩短，worker 每秒一拍）。同样分段：段与段之间停掉所有服务进程、
-  用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第二遍是完整回放（每段之前都这样重置），不再挑场景。
+  用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第一遍开始前也先让世界运行、等记忆 worker 写出整合状态后照样重置一次；第二遍是完整回放（每段之前都这样重置），不再挑场景。
   两遍共约半小时，测试超时设为 60 分钟。
 - staging 的记忆 worker 每 5 秒一拍、被当天上限拒绝后 10 秒重试（memory-worker.json 的 `tickMs`、`consolidationDeferMs`；
   生产缺省 60 秒 / 30 分钟）。每次回放前，staging agent 在 Authority 停着的时候把每个私聊会话的整合游标放到它最新的一条
-  原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。
+  原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。私密日记和每晚回看的标记设为写到北京时间的昨天（不是删掉）：北京 06:00 前 Authority 会为还没写完昨天的这两项各留一批，删掉标记会让夜里回放只剩 22 批、白天 24 批（G6/G12 夜里失败）；这样回放在任何时间都是 24 批。
 - 在 staging 上单独重跑（沿用上一次生命周期留下的 release，会重置当日开销、主人提醒状态和上面的整合起点）：
   `node deploy/staging/run.mjs --scenarios`，或 `--scenarios --only S1,S3`（`--only` 跨段时按段分别跑，每段之前照样重置；只跑 SR5 之类依赖同段前面场景的不行）。
 

@@ -203,7 +203,7 @@ export class ConsolidationDomain extends MemoryDomain {
     });
   }
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer, 'invalid' (unusable answer)
-   * or 'deferred' (the gateway's spend tier refused the call: the reservation is returned). */
+   * or 'deferred' (the gateway's daily spend cap refused the call: the reservation is returned). */
   consolidationCommit(entityId, input) {
     closed(input, ['taskId', 'outcome', 'digest', 'facts', 'intents'], ['taskId', 'outcome']);
     identifier(input.taskId);
@@ -320,7 +320,7 @@ export class ConsolidationDomain extends MemoryDomain {
     return {
       entityId: e.id, day, timezone: 'Asia/Shanghai', calls, limits: { perDay: CONSOLIDATION.perDay, perStreamPerDay: CONSOLIDATION.perStreamPerDay },
       since, lastIssuedAt: own?.lastIssuedAt ?? null, lastCommittedAt: own?.lastCommittedAt ?? null, deferredAt,
-      // Why nothing is being handed out now, if so: the spend tier refused a call today and none has gone through since
+      // Why nothing is being handed out now, if so: the daily spend cap refused a call today and none has gone through since
       // (`deferredAt`), or today's batches are used up.
       paused: deferredAt !== null && beijingDay(deferredAt) === day ? 'spend' : calls >= CONSOLIDATION.perDay ? 'daily' : null,
       streams,

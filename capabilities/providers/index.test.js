@@ -6,7 +6,7 @@ import { DECLARATIONS, CAPABILITIES, ACTIVITIES } from './index.js';
 import { CATEGORIES } from '../../model-gateway/spend.mjs';
 
 test('the registry lists every declared capability once, as frozen dependency-free data', () => {
-  assert.deepEqual(CAPABILITIES.map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'demo', 'video', 'video-note', 'video-frame']);
+  assert.deepEqual(CAPABILITIES.map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame']);
   // One directory per capability, and none that the index forgot.
   const directories = fs.readdirSync(fileURLToPath(new URL('./', import.meta.url)), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
   // The declarations without a meter (content actions that are not counted) have a directory and no ledger row.

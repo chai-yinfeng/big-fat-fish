@@ -8,7 +8,7 @@ const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 const item = (id, status, outcome = null, extra = {}) => ({ id, kind: 'proactive', source: 'poke', person: 'p-0a1b2c', owner: true, status, outcome, createdAt: 1794000000000, issuedAt: null, endedAt: null, ...extra });
 // Hook position in view.js: the initiation list is state 32 (after the provider states 30 and 31).
-const INITIATIONS = 32;
+const INITIATIONS = 31;
 
 function harness(states, responses) {
   const refs = [], calls = [];

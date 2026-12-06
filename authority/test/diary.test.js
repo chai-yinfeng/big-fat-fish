@@ -398,8 +398,6 @@ test('no schema change: a database with diaries of this release has the shape it
   assert.equal(shape(), before);
   assert.deepEqual(a.store.db.prepare('SELECT key FROM metadata ORDER BY key').all().map(row => row.key).filter(key => /diar/i.test(key)), []);
   assert.equal(a.consolidationState()[DEFAULT_ENTITY_ID].diary.lastDay, dayName(0));
-  // What a release before the two diaries reads: its listing spreads the body, and its batch cursor only takes the newest revision.
-  assert.equal(a.maintenanceBatch(DEFAULT_ENTITY_ID, { mode: 'private' }).world.paused, false);
 });
 
 test('routes: the diary calls need the maintenance credential; the operator trigger exists only when the private configuration allows it', async t => {

@@ -8,7 +8,7 @@ const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 const job = (id, status, extra = {}) => ({ id: 'job:' + id, capability: 'demo', title: '演示任务', status, failureCode: null, progress: null, person: 'p-0a1b2c', owner: true, createdAt: 1794000000000, notice: { state: 'none', outcome: null, at: 1 }, result: null, ...extra });
 // Hook position in view.js: the initiation list is state 32, the job list follows it.
-const INITIATIONS = 32, JOBS = 33;
+const INITIATIONS = 31, JOBS = 32;
 
 function harness(states, responses) {
   const refs = [], calls = [];
@@ -29,15 +29,15 @@ function harness(states, responses) {
 const settled = () => new Promise(resolve => setTimeout(resolve, 5));
 const card = (h, tree, title = 'jobs.title') => h.nodes(tree).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.textOf(node).includes(title));
 
-test('job paths: the list is a GET; registering the demo job and cancelling are POSTs', async () => {
+test('job paths: the list is a GET; cancelling is a POST', async () => {
   const seen = [];
   const fetchImpl = async (url, options) => { seen.push(`${options.method} ${url.slice(url.indexOf('3082') + 4)} ${options.body ?? ''}`.trim()); return { ok: true, status: 200, json: async () => ({ ok: true, value: {} }) }; };
   await operatorRequest({ location, token: 'operator-test', path: '/jobs', fetchImpl });
-  await operatorRequest({ location, token: 'operator-test', path: '/jobs/demo', payload: {}, fetchImpl });
   await operatorRequest({ location, token: 'operator-test', path: '/jobs/cancel', payload: { id: 'job:a' }, fetchImpl });
-  assert.deepEqual(seen, ['GET /jobs', 'POST /jobs/demo {}', 'POST /jobs/cancel {"id":"job:a"}']);
+  assert.deepEqual(seen, ['GET /jobs', 'POST /jobs/cancel {"id":"job:a"}']);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/jobs', payload: {}, fetchImpl }), /operator_get_required/);
-  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/jobs/demo', fetchImpl }), /operator_post_required/);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/jobs/cancel', fetchImpl }), /operator_post_required/);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/jobs/demo', payload: {}, fetchImpl }), /unsupported_operator_path/);
   assert.equal(validJobs({ jobs: [job('a', 'queued'), job('b', 'done', { result: 'MOCK' })] }), true);
   for (const bad of [null, {}, { jobs: [{ ...job('a', 'done'), notice: null }] }, { jobs: [{ ...job('a', 'done'), createdAt: 'now' }] }, { jobs: [{ ...job('a', 'done'), result: 7 }] }]) assert.equal(validJobs(bad), false);
 });
@@ -52,7 +52,7 @@ test('how telling the person stands: a state, and for a held or void one the rea
   assert.deepEqual(shown('closed', 'dropped:<b>x</b>'), { state: 'dropped', reason: null });
 });
 
-test('the card sits on the channels page after "she speaks first": one button, the newest ten jobs with state, refusal reason, telling and result, no account; completions stay out of the try-once list', async () => {
+test('the card sits on the channels page after "she speaks first": the newest ten jobs with state, refusal reason, telling and result, no account; completions stay out of the try-once list', async () => {
   const states = ['operator-test', '', world, {}, 'channels'];
   states[INITIATIONS] = { items: [{ id: 'i-1', kind: 'completion', source: 'job', person: 'p-0a1b2c', owner: true, status: 'closed', outcome: 'carried', createdAt: 1794000000000, issuedAt: null, endedAt: null }, { id: 'i-2', kind: 'proactive', source: 'poke', person: 'p-0a1b2c', owner: true, status: 'closed', outcome: 'sent', createdAt: 1794000000000, issuedAt: null, endedAt: null }] };
   states[JOBS] = { limits: { queued: 8, perPerson: 2 }, jobs: [
@@ -65,8 +65,8 @@ test('the card sits on the channels page after "she speaks first": one button, t
   const tree = h.render(), section = card(h, tree);
   const titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
   assert.equal(titles.indexOf('jobs.title'), titles.indexOf('initiative.title') + 1);
-  // One action and a cancel per job still waiting or running; no field to name anybody.
-  assert.deepEqual(h.nodes(section).filter(node => node.type === 'button').map(node => h.textOf(node).trim()), ['refresh', 'jobs.demo', 'jobs.cancel', 'jobs.cancel']);
+  // A cancel per job still waiting or running; no field to name anybody.
+  assert.deepEqual(h.nodes(section).filter(node => node.type === 'button').map(node => h.textOf(node).trim()), ['refresh', 'jobs.cancel', 'jobs.cancel']);
   assert.deepEqual(h.nodes(section).filter(node => ['input', 'select', 'textarea', 'form'].includes(node.type)), []);
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
   const squeeze = value => value.replace(/\s+/g, ' ').trim();
@@ -81,37 +81,30 @@ test('the card sits on the channels page after "she speaks first": one button, t
   // A completion is shown with its job, not in the try-once list.
   const tries = h.nodes(card(h, tree, 'initiative.title')).filter(node => node.type === 'tr').slice(1);
   assert.equal(tries.length, 1);
-  // Nothing loaded or nothing yet: the card says so, the button stays.
+  // Nothing loaded or nothing yet: the card says so.
   states[JOBS] = null;
-  assert.ok(h.textOf(card(h, h.render())).includes('jobs.unavailable') && h.textOf(card(h, h.render())).includes('jobs.demo'));
+  assert.ok(h.textOf(card(h, h.render())).includes('jobs.unavailable'));
   states[JOBS] = { jobs: [] };
   assert.ok(h.textOf(card(h, h.render())).includes('jobs.empty'));
 });
 
-test('the button posts an empty body and reads the list again; a refusal is told with its reason; cancel names the job only', async () => {
+test('cancel names the job only and reads the list again', async () => {
   const states = ['operator-test', '', world, {}, 'channels'];
-  states[JOBS] = { jobs: [] };
-  let answer = { id: 'job:a', capability: 'demo', status: 'queued', failureCode: null };
-  const h = await harness(states, (url, options) => options.method === 'POST' ? answer : { jobs: [job('a', answer.status, { failureCode: answer.failureCode })] });
-  const press = async label => { h.nodes(card(h, h.render())).find(node => node.type === 'button' && h.textOf(node).includes(label)).props.onClick(); await settled(); };
-  await press('jobs.demo');
-  assert.deepEqual(h.calls, [{ url: '/jobs/demo', method: 'POST', body: '{}' }, { url: '/jobs', method: 'GET', body: undefined }]);
-  assert.ok(states.includes('jobs.queued'));
-  await press('jobs.cancel');
-  assert.deepEqual(h.calls.slice(2), [{ url: '/jobs/cancel', method: 'POST', body: '{"id":"job:a"}' }, { url: '/jobs', method: 'GET', body: undefined }]);
-  answer = { id: 'job:b', capability: 'demo', status: 'rejected', failureCode: 'daily_limit' }; await press('jobs.demo');
-  assert.ok(states.includes('jobs.refusedjobs.code.daily_limit') || states.includes('jobs.refuseddaily_limit'));
+  states[JOBS] = { jobs: [job('a', 'queued')] };
+  const h = await harness(states, (url, options) => options.method === 'POST' ? { id: 'job:a', capability: 'demo', status: 'cancelled', failureCode: null } : { jobs: [job('a', 'cancelled')] });
+  h.nodes(card(h, h.render())).find(node => node.type === 'button' && h.textOf(node).includes('jobs.cancel')).props.onClick(); await settled();
+  assert.deepEqual(h.calls, [{ url: '/jobs/cancel', method: 'POST', body: '{"id":"job:a"}' }, { url: '/jobs', method: 'GET', body: undefined }]);
 });
 
 test('job strings exist in both locales for every state, refusal and ending the services can produce', async () => {
   for (const locale of ['zh', 'en']) {
     const { jobs, quotaPanel } = JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8'));
-    for (const key of ['title', 'hint', 'demo', 'queued', 'refused', 'unavailable', 'empty', 'cancel']) assert.equal(typeof jobs[key], 'string', `${locale} ${key}`);
+    for (const key of ['title', 'hint', 'unavailable', 'empty', 'cancel']) assert.equal(typeof jobs[key], 'string', `${locale} ${key}`);
     assert.deepEqual(Object.keys(jobs.columns), ['time', 'job', 'status', 'notice', 'result', 'action'], locale);
     assert.deepEqual(Object.keys(jobs.status), ['queued', 'running', 'done', 'failed', 'expired', 'cancelled', 'rejected'], locale);
     assert.deepEqual(Object.keys(jobs.code), ['busy', 'daily_limit', 'timeout', 'deadline', 'interrupted', 'failed'], locale);
     assert.deepEqual(Object.keys(jobs.notice), ['none', 'pending', 'carry', 'issued', 'sent', 'partial', 'unknown', 'declined', 'carried', 'expired', 'dropped', 'closed'], locale);
     assert.deepEqual(Object.keys(jobs.reason), ['paused', 'expired', 'quiet_hours', 'budget', 'person_spoke', 'stale', 'failed', 'target', 'epoch', 'forgotten', 'unsupported'], locale);
-    assert.equal(typeof quotaPanel.rows.demo, 'string');
+    assert.equal(quotaPanel.rows.demo, undefined);
   }
 });

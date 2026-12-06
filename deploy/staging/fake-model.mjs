@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Staging-only model gateway launcher: the release's real createModelGateway (spend meter,
-// tiers, pause checks, sockets) with a scripted, deterministic stand-in for DeepSeek injected
+// daily cap, pause checks, sockets) with a scripted, deterministic stand-in for DeepSeek injected
 // as fetchImpl. No provider is ever called. Never part of a release or a production unit;
 // the production gateway has no configurable upstream.
 //   node fake-model.mjs --release <release dir> --config <model-gateway.json> --script <rules.json> --log <requests.jsonl>

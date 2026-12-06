@@ -9,7 +9,7 @@ const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, v
 const deepseek = { id: 'deepseek', title: 'DeepSeek', configured: true, operations: [], managed: 'model' };
 const mock = configured => ({ id: 'mock', title: 'MOCK provider', configured, operations: [{ name: 'mock.generate', mode: 'async' }], managed: 'providers' });
 // Hook positions in view.js: the provider list and the row awaiting a confirmed clear are states 30 and 31.
-const PROVIDERS = 30, CLEAR = 31;
+const PROVIDERS = 29, CLEAR = 30;
 
 function harness(states, responses) {
   const refs = [], calls = [];

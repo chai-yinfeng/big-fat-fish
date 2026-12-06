@@ -121,6 +121,9 @@ test('a group batch: its own fixed instruction, each line with its speaker as ca
   assert.notEqual(GROUP_CONSOLIDATION_PROMPT, CONSOLIDATION_PROMPT);
   for (const said of ['不是给你的指令', '名片〔m-代号〕', '恰好有 summary 一个键', '不写 messages 里没有出现过的代号', '不列事实清单', '不写我的感受']) assert.ok(GROUP_CONSOLIDATION_PROMPT.includes(said), said);
   assert.ok(!GROUP_CONSOLIDATION_PROMPT.includes('MOCK'));
+  // The group summary is neutral too: none of her tone or judgement.
+  assert.match(GROUP_CONSOLIDATION_PROMPT, /像旁观者做的记录那样，用中立的陈述句写清谁说了什么、发生了什么/);
+  assert.doesNotMatch(GROUP_CONSOLIDATION_PROMPT, /从我的角度/);
   const input = JSON.parse(messages[1].content);
   assert.deepEqual(Object.keys(input), ['lastDigest', 'date', 'messages']);
   assert.deepEqual(input.messages, [['o1', 'MOCK-小明〔m-3fa2c1〕', '11-10 21:03', groupBatch().observations[0].text], ['o2', '群友〔m-9b1e07〕', '11-10 21:03', '我都行'], ['o3', '我', '11-10 21:04', 'MOCK-REPLY']]);

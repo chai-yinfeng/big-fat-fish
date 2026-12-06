@@ -8,7 +8,7 @@ const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const persona = { name: 'MOCK', identity: 'MOCK 身份', traits: [], boundaries: [], principles: [], examples: [] };
 const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: persona }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 // Hook positions in view.js: the wake-up page, and the two states of this page (appended last).
-const DRAFT = 3, TAB = 4, NOTICE = 7, PREVIEW = 11, CARD_EDIT = 36, WAKE = 49, SELF = 56, CONFIRM = 57, MEMORY_TAB = 59;
+const DRAFT = 3, TAB = 4, NOTICE = 7, PREVIEW = 11, CARD_EDIT = 35, WAKE = 48, SELF = 55, CONFIRM = 56, MEMORY_TAB = 58;
 const AT = 1794000000000;
 const item = (id, kind, text, extra = {}) => ({ id, kind, text, sourceType: 'diary', taint: false, refreshCount: 0, at: AT, refreshedAt: AT, expiresAt: AT + 864000000, state: kind === 'want' ? 'open' : 'active', ...extra });
 const reflection = (extra = {}) => ({ entityId: 'entity:test', reflection: { lastDay: '2026-11-27', lastAt: AT, skipped: 1, last: { day: '2026-11-27', added: 2, refreshed: 1, dropped: 0, doc: 'doc_taint', rejected: { 'sensitive:health': 1, limit: 2 } } },

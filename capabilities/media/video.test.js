@@ -29,7 +29,7 @@ const COOKIE_JAR = '# Netscape HTTP Cookie File\n.video.mock.invalid\tTRUE\t/\tT
 function fixture(t, { configure = true, limits, speech = {}, summarize, describeFrame } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-video-')));
   t.after(() => { assert.ok(root.startsWith(fs.realpathSync(os.tmpdir()) + path.sep + 'fish-video-')); fs.rmSync(root, { recursive: true }); });
-  const f = { root, world: { paused: false, revision: 3 }, reserved: [], reported: [], heard: [], asked: [], logs: [], limitReached: false };
+  const f = { root, world: { paused: false, revision: 3 }, reserved: [], reported: [], heard: [], asked: [], logs: [] };
   f.configFile = path.join(root, 'operator/providers/video.json'); fs.mkdirSync(path.dirname(f.configFile), { recursive: true });
   f.ffmpeg = fakeFfmpeg; f.looked = [];
   f.write = (change = {}) => fs.writeFileSync(f.configFile, JSON.stringify({ schemaVersion: 1, ytdlp: [process.execPath, fakeYtdlp], ffmpeg: [process.execPath, f.ffmpeg], sandbox: { kind: 'none' }, sites: [MOCK_SITE], ...(limits ? { limits } : {}), ...change }), { mode: 0o600 });
@@ -61,7 +61,7 @@ function fixture(t, { configure = true, limits, speech = {}, summarize, describe
   });
   f.jobs = createJobs({
     file: path.join(f.store.root, 'jobs.json'), runners: { video: f.provider.runner, 'video-frames': f.provider.framesRunner }, worldStatus: async () => ({ ...f.world }), worldCheckMs: 10,
-    usage: { reserve: async capability => { if (f.limitReached) throw Object.assign(new Error('x'), { code: 'CONTENT_BUDGET_EXHAUSTED' }); f.reserved.push(capability); }, record: async body => { f.reported.push(body); } },
+    usage: { reserve: async capability => { f.reserved.push(capability); }, record: async body => { f.reported.push(body); } },
   });
   t.after(() => f.jobs.close());
   f.watch = (id, scope = owner(), sourceEventId = 'MOCK-event-1') => f.provider.call(scope, { activity: 'watch', input: { url: id.startsWith('https://') ? id : LINK(id) }, sourceEventId, requestId: 'MOCK-request' });
@@ -307,14 +307,11 @@ test('status and page speak of this conversation\'s own watching only', async t 
   await assert.rejects(f.provider.call(owner(), { activity: 'find', input: {} }), { code: 'MEDIA_ACTION_DENIED' });
 });
 
-test('who may ask and what is refused before anything runs: anyone in their own private conversation, only listed sites, only while configured and within the day\'s count', async t => {
+test('who may ask and what is refused before anything runs: anyone in their own private conversation, only listed sites, only while configured', async t => {
   const f = fixture(t);
   for (const scope of [owner({ audience: 'shared' }), owner({ personId: 'person:qq:999900000003', audience: 'shared' }), owner({ personId: undefined }), owner({ personId: '' })]) for (const activity of ['watch', 'status', 'page']) assert.deepEqual(await f.provider.call(scope, { activity, input: activity === 'watch' ? { url: LINK('MOCK001') } : {}, sourceEventId: 'e' }), { status: 'failed', code: 'not_allowed', derived: true, isNewEvidence: false, isVerbatimUserText: false });
   assert.equal((await f.watch('https://elsewhere.mock.invalid/v/MOCK001')).code, 'unsupported_link');
   assert.equal((await f.watch('-J')).code, 'unsupported_link');
-  f.limitReached = true;
-  assert.deepEqual([(await f.watch('MOCK001')).code, f.list()[0].status], ['daily_limit', 'rejected']);
-  f.limitReached = false;
   fs.rmSync(f.configFile);
   assert.equal((await f.watch('MOCK001')).code, 'not_configured');
   fs.writeFileSync(f.configFile, '{broken', { mode: 0o600 });
@@ -541,8 +538,8 @@ test('frames are only for the video this very conversation watched; the per-vide
   await f.provider.call(owner(), { activity: 'frames' });
   await until(() => f.list()[0].capability === 'video-frames' && f.list()[0].status === 'done', 'one still');
   assert.deepEqual([f.looked.length, f.cache()[0].frames.length, f.list()[0].result.split('\n').length], [1, 1, 3]);
-  // The day's stills used up (or the daily cap) before any was looked at: the job fails with that code, nothing cached.
-  for (const [code, expected] of [['CONTENT_BUDGET_EXHAUSTED', 'daily_limit'], ['CONTENT_SPEND_RESTRICTED', 'spend_tier']]) {
+  // The daily cap refused before any was looked at: the job fails with that code, nothing cached.
+  for (const [code, expected] of [['CONTENT_SPEND_RESTRICTED', 'spend_tier']]) {
     const g = fixture(t, { describeFrame: async () => { throw Object.assign(new Error('x'), { code }); } });
     await g.watch('MOCK001'); await g.settled();
     await g.provider.call(owner(), { activity: 'frames' });
@@ -550,7 +547,7 @@ test('frames are only for the video this very conversation watched; the per-vide
     assert.deepEqual([g.list()[0].status, g.list()[0].failureCode, g.looked.length, g.cache()[0].frames, g.work()], ['failed', expected, 1, undefined, []]);
   }
   // Refused after two: the two are kept (and the video costs no more), the third is not made up.
-  const h = fixture(t, { describeFrame: async (request, n) => { if (n === 3) throw Object.assign(new Error('x'), { code: 'CONTENT_BUDGET_EXHAUSTED' }); return { description: 'MOCK-画面' + n }; } });
+  const h = fixture(t, { describeFrame: async (request, n) => { if (n === 3) throw Object.assign(new Error('x'), { code: 'CONTENT_SPEND_RESTRICTED' }); return { description: 'MOCK-画面' + n }; } });
   await h.watch('MOCK001'); await h.settled();
   await h.provider.call(owner(), { activity: 'frames' });
   await until(() => h.list().length === 2 && h.list()[0].status === 'done', 'partial');
@@ -576,9 +573,9 @@ test('no usable voice: the watch job looks at the stills itself; if the gateway 
   const deaf = fixture(t, { speech: { status: { longAudio: { vadPresent: false, maxAudioSeconds: 30 } } } });
   await deaf.watch('MOCK001'); await deaf.settled();
   assert.deepEqual([deaf.cache()[0].source, deaf.looked.length], ['unavailable', 0]);
-  const refused = fixture(t, { speech: { speechMs: 0 }, describeFrame: async () => { throw Object.assign(new Error('x'), { code: 'CONTENT_BUDGET_EXHAUSTED' }); } });
+  const refused = fixture(t, { speech: { speechMs: 0 }, describeFrame: async () => { throw Object.assign(new Error('x'), { code: 'CONTENT_SPEND_RESTRICTED' }); } });
   await refused.watch('MOCK001'); const kept = await refused.settled();
-  assert.deepEqual([kept.status, refused.cache()[0].frames, refused.logs, refused.work()], ['done', undefined, ['VIDEO_FRAMES_SKIPPED daily_limit'], []]);
+  assert.deepEqual([kept.status, refused.cache()[0].frames, refused.logs, refused.work()], ['done', undefined, ['VIDEO_FRAMES_SKIPPED spend_tier'], []]);
   assert.doesNotMatch(kept.result, /画面（机器看图/);
 });
 
