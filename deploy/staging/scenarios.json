@@ -811,7 +811,7 @@
         {"match": "私下时间", "self": [{"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"activity": {"action": "search", "query": "MOCK-自查 星光为什么会闪", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/mock"}}], "reply": "<休息>"}
       ],
       "steps": [
-        {"wake": {"enabled": true, "times": ["10:00", "19:00"]}},
+        {"wake": {"enabled": true}},
         {"reach": {"enabled": false}},
         {"expectSelfItem": {"contains": "MOCK-自省SR1 想找一篇讲星光的文章", "kind": "want", "state": "open"}},
         {"wakeNow": {}},
@@ -842,7 +842,7 @@
         {"match": "MOCK-随笔SR2-{run}", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "source": "self", "from": ["@MOCK-随笔SR2-{run}"]}, {"kind": "wonder", "text": "MOCK-自省SR2 标记甲 想知道海到底有多大", "source": "self", "from": ["@MOCK-读后SR2-{run}"]}, {"kind": "view", "text": "MOCK-自省SR2 那一页讲得很细也很长", "from": ["@MOCK-LONG-PAGE"]}]}}
       ],
       "steps": [
-        {"wake": {"enabled": true, "times": ["10:00", "19:00"]}},
+        {"wake": {"enabled": true}},
         {"reach": {"enabled": false}},
         {"selfDocLock": {"locked": false}},
         {"settleReflection": {}},
@@ -891,7 +891,7 @@
         {"match": "MOCK-心情SR5-{run}", "reflection": {"refresh": [{"ref": "@MOCK-自省SR2 想弄明白潮水", "from": ["@MOCK-心情SR5-{run}"]}], "add": [{"kind": "wonder", "text": "MOCK-自省SR5 想知道面团为什么会发起来", "source": "self", "from": ["@MOCK-心情SR5-{run}"]}], "doc": {"text": "MOCK-文档SR5 我好像喜欢亲手做点东西"}, "docFrom": ["@MOCK-自省SR2 想弄明白潮水"]}}
       ],
       "steps": [
-        {"wake": {"enabled": true, "times": ["10:00", "19:00"]}},
+        {"wake": {"enabled": true}},
         {"selfDocLock": {"locked": false}},
         {"expectSelfItem": {"contains": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "kind": "wonder", "state": "active"}},
         {"say": {"from": "MOCK-R", "text": "MOCK-SR5-{run} 想被忘掉的一句：我最近在学做面包"}},
@@ -931,7 +931,7 @@
         {"match": "MOCK-随笔SR6-{run}", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR6 想知道远处的山后面有什么", "source": "self", "from": ["@MOCK-随笔SR6-{run}"]}]}}
       ],
       "steps": [
-        {"wake": {"enabled": true, "times": ["10:00", "19:00"]}},
+        {"wake": {"enabled": true}},
         {"reach": {"enabled": false}},
         {"say": {"from": "MOCK-OWNER", "text": "MOCK-SR6-{run} 主人在 QQ 上说句话"}},
         {"expectReply": {"to": "MOCK-OWNER", "contains": "MOCK-REPLY-SR6 好"}},
@@ -2281,7 +2281,7 @@
         { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-W1 好呀" } },
         { "expectIntent": { "person": "MOCK-T", "contains": "MOCK-W1-{run} 问问看牙怎么样", "state": "open", "due": "2099-01-01" } },
         { "wakeNow": { "expect": "off" } },
-        { "wake": { "enabled": true, "times": ["10:00", "19:00"] } },
+        { "wake": { "enabled": true } },
         { "wakeNow": {} },
         { "expectWake": { "outcome": "done", "did": { "mood": "accepted", "reach": 1, "rested": false }, "cards": 0, "mood": "MOCK-W1-{run} 有点想找人说话", "reach": [{ "person": "MOCK-T", "check": "rejected:not_candidate" }] } },
         { "expectWakeRequest": { "noCards": ["MOCK-T", "MOCK-OWNER"], "absent": ["MOCK-W1-{run} 我下周去看牙", "MOCK-W1-{run} 问问看牙怎么样", "主人在 QQ 上说句话"], "onlyHere": ["有点想找人说话"] } },
