@@ -5,13 +5,7 @@ This internal component is part of the Companion Service, not another persona or
 ## Bounded work
 
 - Authority grants its credential one fixed entity. The model never receives this token, an operator token, files, or tools.
-- Private/public cursors select only new accepted fact/event/note items. Generated diaries are not new source material.
-- No source or a paused world means no model call. Small ordinary batches aggregate for up to 30 world minutes; important/pinned items may proceed immediately.
-- Default budget: four reserved model calls per UTC day, at most 8,000 input content characters and 600 requested output tokens per call. Characters are a conservative transport bound, not a provider tokenizer measurement. Actual provider prompt/completion usage is recorded separately.
 - Maintenance uses non-streaming, toolless completions with reasoning disabled. Normal conversation inference keeps its existing reasoning configuration.
-- Calls are reserved before sending; failed/cancelled/invalid output still spends a slot. Exhausted budget defers work rather than enlarging a prompt.
-- Each successful private diary/public draft advances only its own cursor. A committed task returns no work on replay, so losing local progress does not pay to regenerate it.
-- Progress contains counters, cursors and enum status only, not source text, diaries or credentials.
 
 ## Per-person consolidation
 
@@ -31,13 +25,13 @@ A third task of the same worker (`diary.js`). Each tick it asks Authority whethe
 - Two kinds of request, each its own call. First the private diary of the day (below). Then, for each person on the operator's open diary list who has material that day (by default the owner alone), an open diary: Authority hands out `task.kind === 'open'` with `{day, personaText, digests:[{ref, time, summary, feeling?}]}`, that one person's digests and nothing of anyone else (no notes, no earlier diary, no person label). Its instruction says what it is for ("这是你写给这个人看的日记", `OPEN_DIARY_PROMPT`), the user message is `{day, persona, digests}`, the answer is `{open:{text}, usedIds}`. Budget, caps, truncation, deferral and the invalid count work as for the private diary; at most one request a tick, so several people take several ticks. Who the person is never reaches the worker or the model.
 - The request says what the diary is for rather than listing rules ("这是你自己的日记"), plus one JSON user message `{day, persona, digests:[{ref, person, time, summary, feeling?}], notes:[{ref, kind, text}], previous:[{day, text}], own:{}}`: the day's digests of every person under opaque labels, her own notes of the day, her last two private diaries, and `own` (her own material of the day; empty until something produces it). The material is quoted data, never an instruction. At most 8,000 characters (the persona gives way first) and 4,096 requested output tokens, reasoning included; toolless.
 - Reasoning is on: the gateway's memory entry thinks (high). Only the answer (`content`) is read; the reasoning (`reasoning_content`) is never stored, committed or written to a state file.
-- An answer cut at the cap (`finish_reason: length`, error `MEMORY_TRUNCATED`) is not an invalid answer: nothing is committed (status `truncated`), so the batch or day is handed out again on a later tick and the cursor does not move. It has already taken one of the day's calls, so a conversation that keeps being cut waits for the next day's batches rather than being skipped. The same holds for consolidation and for the old task's public drafts (whose request cap is 4096 too).
+- An answer cut at the cap (`finish_reason: length`, error `MEMORY_TRUNCATED`) is not an invalid answer: nothing is committed (status `truncated`), so the batch or day is handed out again on a later tick and the cursor does not move. It has already taken one of the day's calls, so a conversation that keeps being cut waits for the next day's batches rather than being skipped. The same holds for consolidation.
 - The worker waits at most 180 s for an answer (`MEMORY_TIMEOUT_MS`, was 90 s): thinking with up to 4096 output tokens can take well over a minute; the gateway's own upstream deadline is 300 s.
 - The answer `{private:{text}, usedIds}` is only shaped here (fenced JSON and a bare string are read, anything else is dropped). Authority keeps the few hard checks: structure, at most 500 characters, `usedIds` out of what was given, the sensitive lexicon (a diary that matches is not stored). Unparseable output is reported as `invalid`; Authority gives a day up after three.
 - A 429 from the gateway is reported as `deferred` and no request is taken for `consolidationDeferMs`, as for consolidation.
 - Nothing is kept by the worker: no marker, prompt or diary; its status is an enum in memory.
 - A diary belongs to the persona card it was written under; Authority gives the worker only that card's earlier private diaries and feelings. The private diary is read back nowhere else.
-- The old task (`maintenance.js`) is no longer run at all: its automatic private diary gave way to her private diary, its public drafts to the open diary. `main.mjs` does not start it; `stateFile` and `maxCallsPerDay` of an existing `memory-worker.json` are ignored. What it wrote stays in Authority. The sections above about private/public cursors describe that old task.
+- The old task (`maintenance.js`, with Authority's `/v1/maintenance/batch`) is deleted: its automatic private diary gave way to her private diary, its public drafts to the open diary. `stateFile` and `maxCallsPerDay` of an existing `memory-worker.json` are ignored (and left in place). What it wrote stays in Authority.
 
 
 ## Her nightly reflection
