@@ -13,7 +13,7 @@ import { prepareConversation } from '../authority/prepare-conversation.mjs';
 import { prepareMemory } from '../authority/prepare-memory.mjs';
 import { prepareContent } from '../authority/prepare-content.mjs';
 import { createFakeOneBot } from './fake-onebot.mjs';
-import { Runner, STEPS, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
+import { Runner, STEPS, awayTimes, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
@@ -1036,9 +1036,15 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await assert.rejects(STEPS.expectFuse(paged, {}, { none: true }), /expected none/);
   await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'per_day' }), /expected per_day/);
   const posted = [], setter = new Runner({ data: shipped(), sleep: async () => {}, operator: async (method, route, body) => { if (method === 'GET') return { people }; posted.push(body); return { wake: { enabled: true }, reach: { enabled: true, people: [{ person: 'p-0a1b2c', enabled: true }, { person: 'p-3d4e5f', enabled: true }] } }; } });
-  await STEPS.wake(setter, {}, { enabled: true, times: ['10:00'] });
+  // Turned on, her times are 6 and 12 hours away (Beijing), so no scheduled wake-up falls inside a replay.
+  const before = Date.now();
+  await STEPS.wake(setter, {}, { enabled: true });
+  await assert.rejects(STEPS.wake(setter, {}, { enabled: true, times: ['10:00'] }), /the runner sets the times \(times\)/);
+  assert.ok([awayTimes(before), awayTimes(Date.now())].some(times => JSON.stringify(times) === JSON.stringify(posted[0].wake.times)), JSON.stringify(posted[0]));
+  assert.deepEqual(awayTimes(Date.UTC(2026, 11, 6, 10, 50)), ['00:50', '06:50']);
+  posted.length = 0;
   await STEPS.reach(setter, {}, { enabled: true, recentMinutes: 0, people: { 'MOCK-T': true }, fuses: { per_hour: 1 } });
-  assert.deepEqual(posted, [{ wake: { enabled: true, times: ['10:00'] } }, { reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_hour: 1 } } }]);
+  assert.deepEqual(posted, [{ reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_hour: 1 } } }]);
   await assert.rejects(STEPS.reach(setter, {}, { people: { 'MOCK-U': false } }), /the switch of p-3d4e5f was not set to false/);
   await assert.rejects(STEPS.wake(setter, {}, { enabled: false }), /the wake-up switch is true, expected false/);
 });
