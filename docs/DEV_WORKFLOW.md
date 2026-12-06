@@ -354,16 +354,16 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `mockExpectLostSends`、`mockAttach`（operator `/people/attach`）、`mockExpectAdmitted`、`expectChannel`（`noteMessages`/`expectMessages` 可带 `"channel": "mock"`）
   （含义见 `scenarios.mjs` 的 `STEPS`，缺的断言在那里加）。带 `consolidate` 的规则只应答记忆 worker 的整合请求
   （按该批对话里出现的 `match` 选规则，没有规则时回一段固定的合法摘要），不应答聊天；整合请求在请求日志里单独标记，
-  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 清掉日记位置标记，同一天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
+  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 把私密日记和每晚回看的位置标记设回“写到昨天”（明面日记的标记清掉），当天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
   operator 端口），不清理会话文件。所有人名必须是 `MOCK-xx`，QQ 号必须是
   9999 开头的 12 位假号，否则运行器拒绝。
 - 本机先跑：`node --test deploy/staging/scenarios.test.mjs` 用本 checkout 的真实 Authority、
   网关、执行器、QQ 桥和记忆 worker 进程回放同一份场景（静默等待缩短，worker 每秒一拍）。同样分段：段与段之间停掉所有服务进程、
-  用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第二遍是完整回放（每段之前都这样重置），不再挑场景。
+  用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第一遍开始前也先让世界运行、等记忆 worker 写出整合状态后照样重置一次；第二遍是完整回放（每段之前都这样重置），不再挑场景。
   两遍共约半小时，测试超时设为 60 分钟。
 - staging 的记忆 worker 每 5 秒一拍、被当天上限拒绝后 10 秒重试（memory-worker.json 的 `tickMs`、`consolidationDeferMs`；
   生产缺省 60 秒 / 30 分钟）。每次回放前，staging agent 在 Authority 停着的时候把每个私聊会话的整合游标放到它最新的一条
-  原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。
+  原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。私密日记和每晚回看的标记设为写到北京时间的昨天（不是删掉）：北京 06:00 前 Authority 会为还没写完昨天的这两项各留一批，删掉标记会让夜里回放只剩 22 批、白天 24 批（G6/G12 夜里失败）；这样回放在任何时间都是 24 批。
 - 在 staging 上单独重跑（沿用上一次生命周期留下的 release，会重置当日开销、主人提醒状态和上面的整合起点）：
   `node deploy/staging/run.mjs --scenarios`，或 `--scenarios --only S1,S3`（`--only` 跨段时按段分别跑，每段之前照样重置；只跑 SR5 之类依赖同段前面场景的不行）。
 

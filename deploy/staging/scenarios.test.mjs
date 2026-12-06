@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
 import { prepareModel } from '../authority/prepare-model.mjs';
 import { prepareQQ } from '../authority/prepare-qq.mjs';
 import { prepareConversation } from '../authority/prepare-conversation.mjs';
@@ -1061,12 +1062,22 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 // (82 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const { runner, data, files, fake, base, restart } = await stack(t);
-  // In segments, as staging replays: before each segment after the first, every service is stopped, the world reset as
-  // before a replay and every service started again (one segment uses up the day's maintenance batches).
+  // In segments, as staging replays: before each segment every service is stopped, the world reset as before a replay
+  // and every service started again (one segment uses up the day's maintenance batches). A fresh world has no
+  // consolidation state for the reset to mark until her memory worker first looks while the world runs: without it
+  // the first segment's daily batches would depend on the hour (staging-agent.py `reset_consolidation`).
+  const consolidationState = () => {
+    const db = new DatabaseSync(path.join(base, 'authority-data/authority.sqlite'), { readOnly: true });
+    try { return Boolean(db.prepare("SELECT 1 FROM metadata WHERE key='consolidation'").get()); } finally { db.close(); }
+  };
   const replay = async ({ fresh }) => {
     const results = [];
-    for (const [index, ids] of scenarioSegments(data).entries()) {
-      if (index || !fresh) await restart();
+    if (fresh) {
+      await runner(data).setPaused(false);
+      for (let n = 0; !consolidationState(); n++) { if (n >= 120) throw new Error('the memory worker never wrote its consolidation state'); await new Promise(resolve => setTimeout(resolve, 500)); }
+    }
+    for (const ids of scenarioSegments(data)) {
+      await restart();
       results.push(...(await runner(data).run(ids)).results);
     }
     return { passed: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length, results };
