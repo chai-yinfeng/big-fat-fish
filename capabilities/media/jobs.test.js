@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createJobs, createGate, JOBS } from './jobs.js';
-import { createDemoRunner, DEMO_RESULT } from './demo-job.js';
 import { ArtifactStore } from './artifacts.js';
 import { MediaService } from './service.js';
 import { createContentServer } from './server.mjs';
@@ -265,24 +264,12 @@ test('housekeeping: an untold result is dropped after seven days, a queued job p
   assert.equal(f.steps.length, 2);
 });
 
-test('the demonstration job waits its seconds a slice at a time and returns the fixed text', async t => {
-  const slept = [], runner = createDemoRunner({ sleep: async ms => { slept.push(ms); } });
-  assert.deepEqual([runner.input(), runner.input({ seconds: 3 }), runner.priority, runner.action], [{ seconds: 5 }, { seconds: 3 }, 'yielding', 'wait']);
-  for (const bad of [{ seconds: 0 }, { seconds: 121 }, { seconds: 1.5 }, { seconds: '3' }, { seconds: 3, text: 'x' }, [], 'x']) assert.throws(() => runner.input(bad), { code: 'MEDIA_INPUT_INVALID' });
-  const f = fixture(t, { runners: { demo: runner } });
-  const job = await f.jobs.register(scope(), { capability: 'demo', input: { seconds: 3 } });
-  await f.status(job.id, 'done');
-  f.jobs.control({ action: 'notice', id: job.id, state: 'issued' });
-  assert.deepEqual([slept, f.jobs.read(scope(), job.id).text, f.jobs.read(scope(), job.id).title], [[1000, 1000, 1000], DEMO_RESULT, '演示任务']);
-  assert.ok(DEMO_RESULT.length <= JOBS.resultChars);
-});
-
 test('the control socket: /jobs answers its one credential only; a job is registered and read through the scoped content route; the records sit beside the media files unseen by the artifact store', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-jobs-'));
-  const tokenFile = path.join(dir, 'control.token'), socketPath = path.join(dir, 'content.sock'), token = 'synthetic-content-control-credential-MOCK';
+  const FIXED = 'MOCK-固定结果', tokenFile = path.join(dir, 'control.token'), socketPath = path.join(dir, 'content.sock'), token = 'synthetic-content-control-credential-MOCK';
   fs.writeFileSync(tokenFile, token, { mode: 0o600 });
   const store = new ArtifactStore({ root: path.join(dir, 'media') });
-  const f = fixture(t, { file: path.join(dir, 'media', 'jobs.json'), runners: { demo: createDemoRunner({ sleep: async () => {} }) } });
+  const f = fixture(t, { file: path.join(dir, 'media', 'jobs.json'), runners: { demo: { title: 'MOCK', action: 'wait', priority: 'yielding', deadlineMs: 60000, input: () => ({}), run: async () => ({ text: FIXED }) } } });
   const service = new MediaService({ store, workRoot: path.join(dir, 'work'), jobs: f.jobs });
   const server = createContentServer({ socketPath, tokenFile, service, worldStatus: async () => ({ ...f.world }), jobsCall: input => f.jobs.control(input) });
   await server.start();
@@ -301,7 +288,7 @@ test('the control socket: /jobs answers its one credential only; a job is regist
   await until(async () => (await post('/jobs', { action: 'pending' })).body.value.jobs.length === 1, 'job done');
   assert.equal((await post('/content', { scope: scope(), input: { action: 'jobResult', ref: id } })).status, 503);
   assert.deepEqual((await post('/jobs', { action: 'notice', id, state: 'issued' })).body.value, { id, notice: 'issued' });
-  assert.equal((await post('/content', { scope: scope(), input: { action: 'jobResult', ref: id } })).body.value.text, DEMO_RESULT);
+  assert.equal((await post('/content', { scope: scope(), input: { action: 'jobResult', ref: id } })).body.value.text, FIXED);
   assert.equal((await post('/content', { scope: scope('MOCK-B'), input: { action: 'jobResult', ref: id } })).status, 503);
   // Paused: the scoped route refuses, as for every content action.
   f.world.paused = true;

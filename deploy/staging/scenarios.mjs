@@ -1094,23 +1094,13 @@ export const STEPS = {
     }, timeoutMs, 'the initiation never ended');
     if (ended.outcome !== outcome) fail(`the initiation ended as ${ended.outcome}, expected ${outcome}`);
   },
-  /** The operator's demonstration job (POST /jobs/demo: the body can only say how many seconds it waits; it is always
-   * registered in the owner's own conversation). `expect`: "queued", or the reason it must be refused with
-   * ("daily_limit", "busy"). The job is remembered for `expectJob`. */
-  async demoJob(run, ctx, { seconds = 2, expect = 'queued' } = {}) {
-    const value = await run.operator('POST', '/jobs/demo', { seconds });
-    const got = value.status === 'rejected' ? value.failureCode : value.status;
-    if (got !== expect) fail(`the demo job is ${got}, expected ${expect}`);
-    (ctx.jobs ??= []).push(value.id);
-  },
-  /** One job of this scenario on the operator's list (GET /jobs; `job`: its number in the order registered, default
-   * the last): waits until its state is `status` and telling the person stands as `notice` ("none", "pending",
-   * "carry", "issued", or how it was closed: "sent", "carried", ...). A finished job shows its result, a refused one
-   * its reason (`code`). The list never holds an account number. With `capability` it is instead the newest job of
-   * that capability on the list: one she registered herself (companion_activity), which the runner has no id of.
-   * The job must be the owner's; with `owner: false` it must be somebody else's (a friend shared a video). */
-  async expectJob(run, ctx, { job, capability, status, notice, code, owner = true, timeoutMs = 60000 }) {
-    const id = capability !== undefined ? null : ctx.jobs?.[job === undefined ? ctx.jobs.length - 1 : job - 1] ?? fail('expectJob: no such demo job in this scenario');
+  /** The newest job of `capability` on the operator's list (GET /jobs): one she registered herself
+   * (companion_activity), which the runner has no id of. Waits until its state is `status` and telling the person
+   * stands as `notice` ("none", "pending", "carry", "issued", or how it was closed: "sent", "carried", ...). A finished
+   * job shows its result, a refused one its reason (`code`). The list never holds an account number. The job must be
+   * the owner's; with `owner: false` it must be somebody else's (a friend shared a video). */
+  async expectJob(run, ctx, { capability, status, notice, code, owner = true, timeoutMs = 60000 }) {
+    if (capability === undefined) fail('expectJob: no capability named');
     let seen = null;
     const told = entry => entry.notice.state === 'closed' ? entry.notice.outcome : entry.notice.state;
     try {
@@ -1118,7 +1108,7 @@ export const STEPS = {
         const listing = await run.operator('GET', '/jobs');
         const leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => JSON.stringify(listing).includes(account.qq));
         if (leaked) fail(`the job list contains the account number ${leaked.qq}`);
-        seen = listing.jobs.find(entry => id === null ? entry.capability === capability : entry.id === id) ?? null;
+        seen = listing.jobs.find(entry => entry.capability === capability) ?? null;
         return seen && seen.status === status && (notice === undefined || told(seen) === notice);
       }, timeoutMs, 'timeout');
     } catch (error) { if (error.message !== 'timeout') throw error; fail(`the job is ${seen ? `${seen.status}, telling ${told(seen)}` : 'not listed'}, expected ${status}${notice === undefined ? '' : ', telling ' + notice}`); }

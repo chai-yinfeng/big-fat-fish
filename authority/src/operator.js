@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_PERSONA } from './persona.js';
 import { readInbox } from './persona-inbox.js';
 import { SELF_PERSON } from './identity.js';
@@ -27,7 +27,7 @@ function untagged(value) {
 }
 
 /** Human control plane. Its socket/token are never mounted to the model worker. */
-export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentControl, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
+export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
   if (!path.isAbsolute(socketPath) || !/^[a-f0-9]{64}$/.test(tokenHash) || !Array.isArray(origins)) throw new Error('Invalid operator configuration');
   if (personaInboxDir !== undefined && (typeof personaInboxDir !== 'string' || !path.isAbsolute(personaInboxDir))) throw new Error('Invalid operator configuration');
   const expected = Buffer.from(tokenHash, 'hex');
@@ -322,12 +322,6 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/initiative/poke') {
         // "Try it on me": the body is empty, so the request can only ever be about the owner's own conversation.
         value = authority.initiationPoke(object(body, []));
-      } else if (req.url === '/jobs/demo') {
-        // The demonstration job, registered in the owner's own conversation: the body can name nobody (only how long it waits).
-        object(body, ['seconds']);
-        if (body.seconds !== undefined && !(Number.isInteger(body.seconds) && body.seconds >= 1 && body.seconds <= 120)) throw Object.assign(new Error('Invalid demo job'), { statusCode: 400, code: 'INVALID_REQUEST' });
-        if (!contentControl) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
-        value = await contentControl(authority.ownerContentScope(), { action: 'jobStart', capability: 'demo', input: body.seconds === undefined ? {} : { seconds: body.seconds }, requestId: 'operator:' + randomUUID() });
       } else if (req.url === '/jobs/cancel') {
         object(body, ['id']);
         if (typeof body.id !== 'string' || !/^job:[a-f0-9-]{36}$/.test(body.id)) throw Object.assign(new Error('Invalid job'), { statusCode: 400, code: 'INVALID_REQUEST' });

@@ -219,15 +219,15 @@ test('the two kinds keep their own rule: a poke still reaches only the owner, go
   assert.deepEqual([next(), a.initiationLog().items[0].outcome], [{ initiation: null, reason: 'idle' }, 'dropped:target']);
 });
 
-test('transport: Authority asks the content service with its own control credential and reports back before answering; the channel can read a result but cannot register a job; the operator registers the demo job for the owner only', async t => {
+test('transport: Authority asks the content service with its own control credential and reports back before answering; the channel can read a result but cannot register a job, nor can the operator', async t => {
   const { a, root, job } = fixture(t);
   const hash = value => createHash('sha256').update(value).digest('hex');
   const tokens = { qq: 'q'.repeat(40), maintenance: 'm'.repeat(40), operator: 'o'.repeat(40) };
   const content = { pending: [], calls: [], scoped: [], down: false, list: { limits: { queued: 8, perPerson: 2 }, jobs: [] } };
   const contentJobs = async input => { content.calls.push(input); if (content.down) throw new Error('UNAVAILABLE'); return input.action === 'pending' ? { jobs: content.pending } : input.action === 'list' ? content.list : { id: input.id, status: 'cancelled' }; };
-  const contentControl = async (scope, input) => { content.scoped.push({ scope, input }); return input.action === 'jobStart' ? { id: 'job:' + randomUUID(), capability: input.capability, status: 'queued', failureCode: null } : { text: 'MOCK-RESULT' }; };
+  const contentControl = async (scope, input) => { content.scoped.push({ scope, input }); return { text: 'MOCK-RESULT' }; };
   const app = createAuthorityServer({ authority: a, socketPath: path.join(root, 'api.sock'), credentials: [{ hash: hash(tokens.qq), role: 'capability', capabilityId: 'qq' }, { hash: hash(tokens.maintenance), role: 'maintenance', entityId: DEFAULT_ENTITY_ID }], contentControl, contentJobs });
-  const operator = createOperatorServer({ authority: a, socketPath: path.join(root, 'op.sock'), tokenHash: hash(tokens.operator), origins: [], contentControl, contentJobs });
+  const operator = createOperatorServer({ authority: a, socketPath: path.join(root, 'op.sock'), tokenHash: hash(tokens.operator), origins: [], contentJobs });
   await app.start(); await operator.start();
   t.after(async () => { await operator.close(); await app.close(); });
   const call = (socket, token, method, route, body) => new Promise((resolve, reject) => {
@@ -269,20 +269,9 @@ test('transport: Authority asks the content service with its own control credent
   assert.equal((await call('api.sock', tokens.qq, 'POST', '/v1/content', { action: 'jobResult', streamId: stream(A), memoryEpoch: 0, ref: done.id, quality: 'default' })).status, 400);
   assert.equal((await call('api.sock', tokens.qq, 'POST', '/v1/content', { action: 'stickerPick', streamId: stream(A), memoryEpoch: 0, query: '开心' })).status, 400);
   assert.equal(content.scoped.length, before);
-  // Operator: the demo job is registered in the owner's own conversation; the body can name nobody.
-  for (const body of [{ streamId: stream(A) }, { personId: person(A) }, { uid: A }, { seconds: 0 }, { seconds: 121 }, { seconds: '5' }]) assert.equal((await call('op.sock', tokens.operator, 'POST', '/jobs/demo', body)).status, 400);
+  // Operator: no route registers a job (the demonstration job is gone).
+  assert.equal((await call('op.sock', tokens.operator, 'POST', '/jobs/demo', {})).status, 404);
   assert.equal(content.scoped.length, before);
-  assert.equal((await call('op.sock', 'x'.repeat(40), 'POST', '/jobs/demo', {})).status, 401);
-  const started = await call('op.sock', tokens.operator, 'POST', '/jobs/demo', { seconds: 3 });
-  const sent = content.scoped.at(-1);
-  assert.deepEqual([started.status, started.value.status, sent.scope.streamId, sent.scope.personId, sent.scope.audience, sent.scope.memoryEpoch], [200, 'queued', stream(OWNER), 'person:owner', 'private', 0]);
-  assert.deepEqual([sent.input.action, sent.input.capability, sent.input.input, /^operator:[a-f0-9-]{36}$/.test(sent.input.requestId)], ['jobStart', 'demo', { seconds: 3 }, true]);
-  await call('op.sock', tokens.operator, 'POST', '/jobs/demo', {});
-  assert.deepEqual(content.scoped.at(-1).input.input, {});
-  // Paused: nothing is registered.
-  a.setWorldPaused({ paused: true });
-  assert.deepEqual([(await call('op.sock', tokens.operator, 'POST', '/jobs/demo', {})).status, content.scoped.length], [409, before + 2]);
-  a.setWorldPaused({ paused: false });
   // The list: people as opaque labels, no conversation and no account; cancelling names a job and nothing else.
   content.list = { limits: { queued: 8, perPerson: 2 }, jobs: [{ id: done.id, capability: 'demo', title: '演示任务', status: 'done', failureCode: null, scope: done.scope, notice: { state: 'closed', outcome: 'carried', at: 1 }, result: 'MOCK-RESULT' }, { id: 'job:' + randomUUID(), capability: 'demo', status: 'rejected', failureCode: 'daily_limit', scope: job(OWNER).scope, notice: { state: 'none', outcome: null, at: 2 }, result: null }] };
   const listed = await call('op.sock', tokens.operator, 'GET', '/jobs');
@@ -292,8 +281,8 @@ test('transport: Authority asks the content service with its own control credent
   assert.equal((await call('op.sock', tokens.operator, 'POST', '/jobs/cancel', { id: done.id })).status, 200);
   assert.deepEqual(content.calls.at(-1), { action: 'cancel', id: done.id });
   assert.equal((await call('api.sock', tokens.qq, 'GET', '/jobs')).status, 404);
-  // Without a content service there is nothing to list or register, and polling is as before.
+  // Without a content service there is nothing to list, and polling is as before.
   const bare = createOperatorServer({ authority: a, socketPath: path.join(root, 'bare.sock'), tokenHash: hash(tokens.operator), origins: [] });
   await bare.start(); t.after(() => bare.close());
-  assert.deepEqual([(await call('bare.sock', tokens.operator, 'GET', '/jobs')).status, (await call('bare.sock', tokens.operator, 'POST', '/jobs/demo', {})).status], [503, 503]);
+  assert.equal((await call('bare.sock', tokens.operator, 'GET', '/jobs')).status, 503);
 });

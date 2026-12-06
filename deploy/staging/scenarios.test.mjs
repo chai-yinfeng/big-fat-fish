@@ -24,7 +24,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -912,34 +912,30 @@ test('provider steps: a key is set or cleared through the operator and must be l
   await assert.rejects(STEPS.providerJob(new Runner({ data: shipped() }), {}, { operation: 'mock.sketch', prompt: 'x' }), /needs --inference-socket/);
 });
 
-test('job steps: the demo job is registered with nothing but its seconds, a job is read from the operator list, and completions are counted since a noted point', async () => {
-  const data = shipped(), owner = data.people['MOCK-OWNER'].qq, posted = [];
-  let answer = { id: 'job:a', capability: 'demo', status: 'queued', failureCode: null }, jobs = [], items = [];
-  const run = new Runner({ data, sleep: async () => {}, operator: async (method, route, body) => { if (method === 'POST') { posted.push([route, body]); return answer; } return route === '/jobs' ? { jobs } : { items }; } });
-  const ctx = {}, listed = (id, status, notice, extra = {}) => ({ id, capability: 'demo', status, failureCode: null, owner: true, person: 'p-0a1b2c', notice, result: status === 'done' ? 'MOCK-RESULT' : null, ...extra });
-  await assert.rejects(STEPS.expectJob(run, ctx, { status: 'done', timeoutMs: 0 }), /no such demo job/);
-  await STEPS.demoJob(run, ctx, {});
-  assert.deepEqual(posted, [['/jobs/demo', { seconds: 2 }]]);
-  answer = { id: 'job:b', capability: 'demo', status: 'rejected', failureCode: 'busy' };
-  await assert.rejects(STEPS.demoJob(run, ctx, {}), /the demo job is busy, expected queued/);
-  await STEPS.demoJob(run, ctx, { seconds: 4, expect: 'busy' });
-  // The job is found by its id; its state and how the telling stands must both match, a closed one by its outcome.
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', timeoutMs: 0 }), /the job is not listed, expected done/);
+test('job steps: a job is read from the operator list by its capability, and completions are counted since a noted point', async () => {
+  const data = shipped(), owner = data.people['MOCK-OWNER'].qq;
+  let jobs = [], items = [];
+  const run = new Runner({ data, sleep: async () => {}, operator: async (method, route) => route === '/jobs' ? { jobs } : { items } });
+  const ctx = {}, listed = (id, status, notice, extra = {}) => ({ id, capability: 'video', status, failureCode: null, owner: true, person: 'p-0a1b2c', notice, result: status === 'done' ? 'MOCK-RESULT' : null, ...extra });
+  await assert.rejects(STEPS.expectJob(run, ctx, { status: 'done', timeoutMs: 0 }), /no capability named/);
+  // The newest job of the capability; its state and how the telling stands must both match, a closed one by its outcome.
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', timeoutMs: 0 }), /the job is not listed, expected done/);
   jobs = [listed('job:a', 'done', { state: 'carry', outcome: 'deferred:budget' }), listed('job:b', 'rejected', { state: 'none', outcome: null }, { failureCode: 'busy' })];
-  await STEPS.expectJob(run, ctx, { job: 1, status: 'done', notice: 'carry' });
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', notice: 'sent', timeoutMs: 0 }), /the job is done, telling carry, expected done, telling sent/);
-  await STEPS.expectJob(run, ctx, { status: 'rejected', notice: 'none', code: 'busy' });
-  await assert.rejects(STEPS.expectJob(run, ctx, { status: 'rejected', code: 'daily_limit' }), /the job's reason is busy, expected daily_limit/);
+  await STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', notice: 'carry' });
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', notice: 'sent', timeoutMs: 0 }), /the job is done, telling carry, expected done, telling sent/);
+  jobs = [listed('job:b', 'rejected', { state: 'none', outcome: null }, { failureCode: 'busy' })];
+  await STEPS.expectJob(run, ctx, { capability: 'video', status: 'rejected', notice: 'none', code: 'busy' });
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'rejected', code: 'unavailable' }), /the job's reason is busy, expected unavailable/);
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'carried' }, { result: null })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', notice: 'carried' }), /shows no result/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', notice: 'carried' }), /shows no result/);
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'carried' }, { owner: false })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done' }), /not the owner's/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done' }), /not the owner's/);
   // Somebody else's job is expected only when the step says so.
-  await STEPS.expectJob(run, ctx, { job: 1, status: 'done', owner: false });
+  await STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', owner: false });
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'carried' })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', owner: false }), /is the owner's/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', owner: false }), /is the owner's/);
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'sent' }, { person: owner })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done' }), /the job list contains the account number/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done' }), /the job list contains the account number/);
   // Completions: only the ones since the note, oldest first, each by how it ended; pokes are not counted.
   const item = (id, kind, status, outcome = null, extra = {}) => ({ id, kind, owner: true, status, outcome, ...extra });
   await assert.rejects(STEPS.expectCompletions(run, ctx, { outcomes: [] }), /no noted completions/);
@@ -1062,7 +1058,7 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 
 });
 
-// (85 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
+// (82 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const { runner, data, files, fake, base, restart } = await stack(t);
   // In segments, as staging replays: before each segment after the first, every service is stopped, the world reset as
@@ -1076,11 +1072,11 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
     return { passed: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length, results };
   };
   const summary = await replay({ fresh: true });
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
   const ids = [...first, 'SR2', 'SR5', 'SR6'];
   assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6']]);
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '85/85 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '82/82 passed: ' + ids.map(id => id + ' PASS').join(', '));
   // Nothing was ever delivered to a QQ number outside the scenario file.
   const numbers = new Set(Object.values(data.people).map(person => person.qq));
   assert.ok(fake.sent.every(message => numbers.has(message.user_id)));
@@ -1285,6 +1281,6 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [82, 3]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [79, 3]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6']);
 });

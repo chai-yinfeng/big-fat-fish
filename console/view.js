@@ -1144,8 +1144,7 @@ export function WorldConsole({ t, standalone = false }) {
         setNotice(t('saved'));
       }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setSelfConfirm(null));
   }
-  // Background jobs: the demonstration job is registered here, in the owner's own QQ conversation (the request names
-  // nobody), and the list shows each job's state, result, why one was refused and how telling the person ended.
+  // Background jobs: the list shows each job's state, result, why one was refused and how telling the person ended.
   function jobsCard() {
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
     const tone = status => status === 'done' ? 'ok' : ['failed', 'expired'].includes(status) ? 'danger' : ['rejected', 'cancelled'].includes(status) ? 'warn' : 'primary';
@@ -1154,11 +1153,6 @@ export function WorldConsole({ t, standalone = false }) {
       cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('sparkles')), h('h2', null, t('jobs.title'))),
         button('refresh', () => run(() => loadJobs()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('jobs.hint'),
-      h('div', { className: 'bff-actions' }, button('jobs.demo', () => run(async () => {
-        const value = await request('/jobs/demo', {});
-        await loadJobs();
-        setNotice(value?.status === 'rejected' ? `${t('jobs.refused')}${named(`jobs.code.${value.failureCode}`, value.failureCode ?? '')}` : t('jobs.queued'));
-      }), { className: 'bff-primary', icon: 'sparkles' })),
       !jobs ? text('jobs.unavailable') : !jobs.jobs.length ? text('jobs.empty') : h('div', { className: 'bff-table' }, h('table', null,
         h('thead', null, h('tr', null, ...['time', 'job', 'status', 'notice', 'result', 'action'].map(key => h('th', { key, scope: 'col' }, t(`jobs.columns.${key}`))))),
         h('tbody', null, ...jobs.jobs.slice(0, 10).map(job => h('tr', { key: job.id },

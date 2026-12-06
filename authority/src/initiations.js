@@ -292,13 +292,6 @@ export class InitiationDomain extends OpenDiaryDomain {
       return { status: 'recorded' };
     });
   }
-  /** Operator only: the scope of the owner's own private conversation (where the owner last spoke), for a job the operator registers there
-   * (the demonstration job). It takes no argument, so such a job can only ever belong to the owner. */
-  ownerContentScope() {
-    const target = this.#recentStream(OWNER);
-    if (!target) fail('CONFLICT', 'Bind the owner before registering a job', 409);
-    return this.contentScope(target.capabilityId, { streamId: target.streamId, memoryEpoch: this.streamEpoch(this.entity(target.entityId), target.capabilityId, target.streamId) });
-  }
   /** Operator only: the content service's job list with each conversation replaced by an opaque person label. */
   jobList(listing) {
     const jobs = Array.isArray(listing?.jobs) ? listing.jobs : [];
