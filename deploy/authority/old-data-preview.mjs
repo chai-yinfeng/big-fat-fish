@@ -223,14 +223,14 @@ export function preview(base = DEFAULT_BASE) {
         detail: { present: notices === undefined ? 0 : 1 } }));
   }
 
-  // 13-15. The demonstration job (capabilities/media/demo-job.js, being removed on another branch): its job records,
+  // 13-15. The demonstration job (its code, capabilities/media/demo-job.js, has been removed; the data remains): its job records,
   // its rows in the usage ledger, and the completion requests that told about it.
   const content = readJson(path.join(base, 'operator/content.json'));
   const mediaRoot = typeof content.value?.store?.root === 'string' && path.isAbsolute(content.value.store.root) ? content.value.store.root : path.join(base, 'media-data');
   const jobsFile = readJson(path.join(mediaRoot, 'jobs.json'));
   const demoJobs = Array.isArray(jobsFile.value?.jobs) ? jobsFile.value.jobs.filter(job => isObject(job) && job.capability === 'demo') : [];
   rows.push(row('demo.jobs', '演示任务的任务记录', '内容服务 media-data/jobs.json：capability=demo',
-    '控制台「后台任务」列表里的演示任务记录消失；已结束的记录本身最多保留 100 条，会被自然挤掉。演示代码删掉后这些记录没有对应的执行者。',
+    '控制台「后台任务」列表里的演示任务记录消失；已结束的记录本身最多保留 100 条，会被自然挤掉。演示任务的代码已删除，这些记录没有对应的执行者，但数据还在。',
     { status: jobsFile.status, count: demoJobs.length, times: demoJobs.map(job => job.createdAt), bytes: demoJobs.reduce((sum, job) => sum + bytesOf(job), 0),
       detail: { queuedOrRunning: demoJobs.filter(job => ['queued', 'running'].includes(job.status)).length, jobs: Array.isArray(jobsFile.value?.jobs) ? jobsFile.value.jobs.length : 0 } }));
   {

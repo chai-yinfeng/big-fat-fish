@@ -242,6 +242,15 @@ sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/comp
 
 备选：从 Mac 上跑，同样外面包一层 `ssh -t home-agent "…"`。输出是 JSON，可以整段贴给 Agent。
 
+## 旧数据预览（old-data-preview）
+
+`ops/old-data-preview.mjs` 随发行包发布，**只读、只数数**：列出旧版本留下的数据（旧格式日记、醒来日志旧记录、旧 metadata 键、网关旧文件、演示任务记录等）的数量和时间，
+不输出内容，不写任何文件，不改表结构、不迁移、不删除。主人以 companion 账号手动运行（可加 `--json`）：
+
+```sh
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/old-data-preview.mjs'
+```
+
 ## Staging 与部署预检（交付部署命令前必做）
 
 单元测试曾全部通过、上线却坏（旧 speech.json schema 被新代码拒绝；memory-worker.json
