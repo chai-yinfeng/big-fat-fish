@@ -41,35 +41,27 @@ function harness(states, responses) {
     });
 }
 
-test('overview shows today’s spend and saves a validated cap, the only setting', async () => {
+test('overview shows today’s spend and the cap, which it does not change (that is the parameter panel’s)', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'overview' };
   const { render, nodes, calls } = await harness(states, url => url.endsWith('/world') ? world : spend);
-  let tree = render();
+  const tree = render();
   const text = JSON.stringify(tree);
   assert.ok(text.includes('spend.title') && text.includes('¥1.23 / ¥5') && text.includes('spend.tier.normal') && text.includes('spend.window.peak'));
   // One line per category the gateway reports, titled by the capabilities charged to it; nothing for a category it
-  // does not list (the reserved `generation`).
+  // does not list (the reserved `generation`). Then the cap, by the parameter's one name, shown only.
   const lines = nodes(tree).filter(n => n.type === 'dt').map(n => n.children.join('')).filter(title => !title.startsWith('spend.tokens.'));
-  assert.deepEqual(lines.slice(lines.indexOf('spend.reserved')), ['spend.reserved', '聊天', '看图 · 表情识别', '主动开口', '视频摘要']);
-  assert.ok(text.includes('¥0.5000') && text.includes('¥0.0020'));
-  // One input on the card: the cap. No tiers, no share per person. (The folded parameter panel's rows are `param-*`.)
-  assert.deepEqual(nodes(tree).filter(n => n.type === 'input' && n.props.type === 'number' && !n.props.name.startsWith('param-')).map(n => [n.props.name, n.props.value]), [['dailyCapYuan', '5']]);
-  nodes(tree).find(n => n.type === 'input' && n.props.name === 'dailyCapYuan').props.onChange({ target: { value: '2.5' } });
-  tree = render();
-  nodes(tree).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
-  await new Promise(setImmediate);
-  assert.deepEqual(calls[0], { url: 'http://127.0.0.1:3082/spend/settings', method: 'POST', payload: { dailyCapYuan: 2.5 } });
-  // An invalid cap never reaches the operator API.
-  nodes(render()).find(n => n.type === 'input' && n.props.name === 'dailyCapYuan').props.onChange({ target: { value: '0' } });
-  nodes(render()).find(n => n.type === 'form' && nodes(n).some(c => c.props?.name === 'dailyCapYuan')).props.onSubmit({ preventDefault() {} });
-  await new Promise(setImmediate);
-  assert.equal(calls.filter(c => c.url.endsWith('/spend/settings')).length, 1);
-  assert.equal(states.error, 'errors.invalid_spend_settings');
+  assert.deepEqual(lines.slice(lines.indexOf('spend.reserved'), lines.indexOf('spend.reserved') + 6), ['spend.reserved', '聊天', '看图 · 表情识别', '主动开口', '视频摘要', 'params.dailyCap.label']);
+  assert.ok(text.includes('¥0.5000') && text.includes('¥0.0020') && text.includes('spend.capHint'));
+  // Nothing on the card to type into or submit: the only inputs on the overview are the parameter panel's (`param-*`).
+  const card = nodes(tree).filter(n => n.type === 'section' && JSON.stringify(n).includes('spend.title')).at(-1);
+  assert.ok(!nodes(card).some(n => ['input', 'form', 'button'].includes(n.type)));
+  assert.ok(nodes(tree).filter(n => n.type === 'input').every(n => n.props.name.startsWith('param-')));
+  assert.deepEqual(calls, []);
   // At the cap the badge says so.
-  states.spendDraft = null; states.data = { ...world, spend: { ...spend, percent: 100, tier: 'exhausted' } };
+  states.data = { ...world, spend: { ...spend, percent: 100, tier: 'exhausted' } };
   assert.ok(JSON.stringify(render()).includes('spend.tier.exhausted'));
   // Without a gateway the card says so instead of failing the overview.
-  states.data = { ...world, spend: null }; states.spendDraft = null;
+  states.data = { ...world, spend: null };
   assert.ok(JSON.stringify(render()).includes('spend.unavailable'));
 });
 

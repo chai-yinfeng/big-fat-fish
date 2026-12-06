@@ -65,7 +65,7 @@ test('the card sits on the initiative page after reaching out: one button, the n
   // As the owner reads it (zh): a result, and a reason or a short note; a reason this page has no words for shows as its code.
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
   assert.deepEqual(rowsOf(card(h, h.render(key => zh[key] || key), zh['initiative.title'])).slice(0, 8), [
-    ['等待 QQ 桥来取', '最多约一分钟'], ['已送达', '—'], ['作废', '安静时段'], ['推迟', '花费到了当天上限'],
+    ['等待 QQ 桥来取', '最多约一分钟'], ['已送达', '—'], ['作废', '安静时段'], ['推迟', '花费到了每日花费上限'],
     ['状态不明', '平台没有给回执，不会重发'], ['她选择不说', '没有发出任何消息'], ['作废', 'newer_reason'], ['已送达', '—'],
   ]);
   assert.ok(!JSON.stringify(section).includes('p-0a1b2c'));

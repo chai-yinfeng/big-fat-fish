@@ -242,6 +242,15 @@ sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/comp
 
 备选：从 Mac 上跑，同样外面包一层 `ssh -t home-agent "…"`。输出是 JSON，可以整段贴给 Agent。
 
+## 旧数据预览（old-data-preview）
+
+`ops/old-data-preview.mjs` 随发行包发布，**只读、只数数**：列出旧版本留下的数据（旧格式日记、醒来日志旧记录、旧 metadata 键、网关旧文件、演示任务记录等）的数量和时间，
+不输出内容，不写任何文件，不改表结构、不迁移、不删除。主人以 companion 账号手动运行（可加 `--json`）：
+
+```sh
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/old-data-preview.mjs'
+```
+
 ## Staging 与部署预检（交付部署命令前必做）
 
 单元测试曾全部通过、上线却坏（旧 speech.json schema 被新代码拒绝；memory-worker.json
@@ -318,7 +327,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 
 - 场景文本里的 `{run}` 每次回放换成新标记（生命周期会回放两次）。M9 起每个场景用自己的人（MOCK-C…MOCK-H），因为每个会话每天只有 2 批整合。M1 起的场景排在 S3 之后（S3 要求当日花费从零开始）。M11（整合游标与崩溃重启）由 `authority/test/consolidation.test.js` 覆盖，运行器没有杀进程的手段。
 - R 场景：回放时 QQ 桥每 3 秒取一次（`qq-bridge.json` 的 `initiationPollMs`，生产缺省 60 秒）；没有安静时段，任何时刻回放结果相同；回放前 staging agent 在 Authority 停着时删掉 `initiations` 状态（`reset_initiations`）。“对方先开口则作废”有时序竞争，由 `authority/test/initiations.test.js` 与 `capabilities/qq/test/initiation.test.js` 覆盖。
-- W 场景：假模型规则里的 `self` 让它在私下回合里按给定参数调一次 `companion_self`；回放前 staging agent 连同发起请求一起删掉 metadata 键 `initiative`、`initiative.log`（两个开关回到关、每人开关和找人记录清空、当天命中的保险解除），所以每次回放（和每一段）都从头开始。W5 必须排在 W 场景最后。假模型规则里的 `{label:MOCK-X}` 由运行器换成那个人的匿名标签；W 场景各自把“最近聊过多久不出卡”设成 0、把保险值调高（W5 把每小时上限设成 1），结尾恢复默认。理由文字不带 `{run}` 前缀：理由不能和候选者说过的话有连续 8 个字相同。场景开头先让主人在 QQ 上说一句：`wake` 只交给主人最近说话的那个渠道的桥，测试渠道 MOCK 的桥不会跑它。
+- W 场景：假模型规则里的 `self` 让它在私下回合里按给定参数调一次 `companion_self`；回放前 staging agent 连同发起请求一起删掉 metadata 键 `initiative`、`initiative.log`（两个开关回到关、每人开关和找人记录清空、当天命中的保险解除），所以每次回放（和每一段）都从头开始。`wake` 步骤打开醒来时由运行器把两个时间设在北京时间 6 小时和 12 小时之后（场景不能自己给 `times`）：按时醒来前后各有半小时抖动，设成固定的 10:00/19:00 时，回放恰好在 9:30–10:30 或 18:30–19:30 跑就会多出一次按时醒来（12-06 的 staging 里 SR5 就这样在摘要生成前醒了一次而失败）；场景只用 `wakeNow` 叫醒她。W5 必须排在 W 场景最后。假模型规则里的 `{label:MOCK-X}` 由运行器换成那个人的匿名标签；W 场景各自把“最近聊过多久不出卡”设成 0、把保险值调高（W5 把每小时上限设成 1），结尾恢复默认。理由文字不带 `{run}` 前缀：理由不能和候选者说过的话有连续 8 个字相同。场景开头先让主人在 QQ 上说一句：`wake` 只交给主人最近说话的那个渠道的桥，测试渠道 MOCK 的桥不会跑它。
 - 后台任务：演示任务和它的 J 场景已删，回放里的后台任务只有 V 场景的看视频；回放前删掉 `media-data/jobs.json`。做完后告诉谁、上限挡住时随下一条消息带上、排队上限、时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
 - K 场景与看图：staging 没有图片运行时（sharp）。Q1/Q2 的看图和搜索由运行器用 `gatewayCall` 直接打到网关的 inference socket；表情包场景要走 QQ 这条路，所以回放期间 staging agent 在 `content.json` 写入 `allowRawSmallPng: true`（不超过 512×512 的 PNG 原样送去看图），回放结束（`finally`）立刻删掉（旧版本不认这个键，随后的回退会用到同一份配置）；生产的配置生成不写它。假 OneBot 发的图是由种子生成的 1×1 PNG，种子带 `{run}`。回放前删掉 `media-data/describe-cache.json` 和 `media-data/stickers/`。
 - V 场景：`fake-ytdlp.mjs` 冒充 yt-dlp（只认 MOCK 站点的假域名，不联网，无状态；特殊编号模拟被拦截、要登录、已删除、不应答等；编号里带 `SLOWISH` 的晚 4 秒应答，保证登记任务的那一回合先结束）。回放期间 staging agent 写入 `operator/providers/video.json`（站点条目取自 `fake-ytdlp.mjs --mock-site`，子进程照生产的方式放进 bubblewrap：只读挂 node 运行时和 tools 目录），回放结束（`finally`）删掉，回放前清掉 `media-data/video-cache/`。staging 没有语音模型，所以不下载、不转码、不摘要，笔记只有标题和简介；下载、切片、时间偏移、人声太少丢弃、摘要、被拦截后停用、忘记时清任务由 `capabilities/media/video.test.js` 与 `deploy/authority/purge-execution.test.mjs` 覆盖。视频编号带 `{run}`，每次回放都是新视频。

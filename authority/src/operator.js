@@ -87,7 +87,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
     }
     return {
       world: authority.worldStatus(), persona: { revision: state.personaRevision, value: state.persona, default: DEFAULT_PERSONA },
-      counts: { facts: state.facts.length, notes: state.notes.length, experiences: state.experiences.length, pending: authority.health().pending },
+      counts: { facts: state.facts.length, notes: state.notes.length, experiences: state.experiences.length, pending: authority.health().pending,
+        // The memory page's six categories, counted the way that page lists them (numbers only).
+        memory: authority.memoryCounts() },
       channels, bindings, model: modelControl ? await modelControl('/model', undefined, authorization) : { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' },
       // The world's conversation settings (whether everyday chat thinks).
       conversation: authority.conversationSettings(),

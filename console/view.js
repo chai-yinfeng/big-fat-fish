@@ -22,6 +22,7 @@ const DIARY_PAGE = 50;
 // The tabs of the memory page: facts and records, digests, essays (her moods and notes shown as one), diaries, her
 // self-knowledge (one document a persona card) and her notes on herself made in conversation.
 const MEMORY_TABS = ['facts', 'digests', 'essays', 'diary', 'selfDoc', 'selfNotes'];
+const MEMORY_TAB_ICONS = { facts: 'note', digests: 'sparkles', essays: 'pin', diary: 'note', selfDoc: 'persona', selfNotes: 'memory' };
 // "How to read this page": every mark, state and term the page shows, by section, each once. Each entry is the label(s) as
 // the page shows them (dictionary keys, or `=text` for a literal) and the key of its one-sentence explanation. The source
 // line's machine words are the badges' words (digest, extracted) or her reflection's, explained there.
@@ -68,7 +69,8 @@ const NAV = [
 ];
 // The parameter panel (overview, folded): only settings about how she behaves that the existing operator routes read
 // and write. Each row is a key under `params` in the locales (label and one sentence of what changing it does).
-const FUSES = ['per_day', 'per_person_day', 'per_person_week', 'per_hour'];
+// The one high fuse of reaching out (an earlier release had three more; their old log entries keep their labels).
+const FUSES = ['per_day'];
 // Inline icon geometry (24px grid, Lucide-style strokes) so the page needs no icon font or CDN.
 const circle = (cx, cy, r) => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 const rect = (x, y, w, hh, r) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${hh - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - hh}a${r} ${r} 0 0 1 ${r} ${-r}z`;
@@ -163,7 +165,6 @@ export function WorldConsole({ t, standalone = false }) {
   const gPressedAt = useRef(0);
   // People/spend state.
   const [people, setPeople] = useState(null);
-  const [spendDraft, setSpendDraft] = useState(null);
   // Memory page filter: '' (everyone), an opaque person label, or 'none'.
   const [memoryFilter, setMemoryFilter] = useState('');
   // Consolidation status and the source lines read for single items. Never stored in the browser.
@@ -255,7 +256,7 @@ export function WorldConsole({ t, standalone = false }) {
     if (qqCallerInput.current) qqCallerInput.current.value = '';
     clearAudio(); clearReferenceInputs();
     setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
-    setPalette(null); setDrawer(false); setPeople(null); setSpendDraft(null); setMemoryFilter('');
+    setPalette(null); setDrawer(false); setPeople(null); setMemoryFilter('');
     setQuota(null); setQuotaOpen(null); setQuotaHistory(null);
     setProviders(null); setProviderClear(null);
     setInitiations(null); setJobs(null);
@@ -530,13 +531,23 @@ export function WorldConsole({ t, standalone = false }) {
         save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
       ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
+      // Fixed in the code, no route to change them: shown read-only, marked so, with no input.
+      { id: 'wakeJitter', fixed: Number.isFinite(wake?.wake?.jitterMinutes) ? `± ${wake.wake.jitterMinutes} ${t('wake.minutes')}` : null },
+      { id: 'wakeMaxTimes', fixed: Number.isInteger(wake?.wake?.maxTimes) ? String(wake.wake.maxTimes) : null },
+      { id: 'fuseWakesPerDay', fixed: Number.isInteger(wake?.wake?.fuseWakesPerDay) ? String(wake.wake.fuseWakesPerDay) : null },
+      { id: 'reachPerWake', fixed: Number.isInteger(reach?.perWake) ? String(reach.perWake) : null },
+      { id: 'activityPerDay', fixed: Number.isInteger(wake?.wake?.activityPerDay) ? String(wake.wake.activityPerDay) : null },
+      { id: 'consolidationPerDay', fixed: Number.isInteger(consolidation?.limits?.perDay) ? String(consolidation.limits.perDay) : null },
+      { id: 'consolidationPerStream', fixed: Number.isInteger(consolidation?.limits?.perStreamPerDay) ? String(consolidation.limits.perStreamPerDay) : null },
     ];
     const row = item => {
       const label = t(`params.${item.id}.label`), typed = paramDraft[item.id];
       const known = item.toggle !== undefined ? item.toggle !== null : item.value !== null;
       return h('div', { key: item.id, className: 'bff-param' },
         h('div', { className: 'bff-grow' }, h('strong', null, label), h('p', { className: 'bff-small bff-muted' }, t(`params.${item.id}.hint`))),
-        item.toggle !== undefined
+        item.fixed !== undefined
+          ? h('div', { className: 'bff-row' }, h('span', { className: 'bff-mono' }, item.fixed ?? '—'), badge(t('params.readonly'), '', icon('lock')))
+          : item.toggle !== undefined
           ? h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', name: `param-${item.id}`, 'aria-label': label, checked: item.toggle === true, disabled: busy || !known, onChange: event => { const next = event.target.checked; void item.save(next); } }),
             h('span', null, known ? t(item.toggle ? 'wake.on' : 'wake.off') : '—'))
           : h('form', { className: 'bff-row', onSubmit: event => { event.preventDefault(); if (typed !== undefined && typed !== '') void item.save(typed); } },
@@ -544,7 +555,13 @@ export function WorldConsole({ t, standalone = false }) {
             h('input', { name: `param-${item.id}`, 'aria-label': label, ...item.input, value: typed ?? '', disabled: busy || !known, onChange: event => setParamDraft({ ...paramDraft, [item.id]: event.target.value }) }),
             h('button', { type: 'submit', className: 'bff-sm', disabled: busy || !known || typed === undefined || typed === '' }, t('params.save'))));
     };
-    return h('details', { className: 'bff-card bff-fold', onToggle: event => { if (event.currentTarget.open && !wake) void run(() => loadWake()); } },
+    // Opening it reads her wake-up settings and the consolidation limits once (each only if not read yet; a gateway or
+    // an Authority without the consolidation route leaves those two rows at a dash).
+    const open = () => run(async () => {
+      if (!wake) await loadWake();
+      if (!consolidation) { const value = await request('/memory/consolidation').catch(() => null); if (Number.isInteger(value?.limits?.perDay) && Number.isInteger(value.limits.perStreamPerDay) && Number.isFinite(value.calls) && Array.isArray(value.streams) && Array.isArray(value.staleDigestIds)) setConsolidation(value); }
+    });
+    return h('details', { className: 'bff-card bff-fold', onToggle: event => { if (event.currentTarget.open && (!wake || !consolidation)) void open(); } },
       h('summary', null, icon('runtime'), t('params.title')),
       h('div', { className: 'bff-stack-sm bff-params' }, text('params.hint'), ...rows.map(row)));
   }
@@ -566,8 +583,6 @@ export function WorldConsole({ t, standalone = false }) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`;
     // Today's token totals; absent from a gateway that does not report them.
     const tokens = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
-    const current = { dailyCapYuan: String(spend.capYuan) };
-    const draftValue = spendDraft || current;
     return h('section', { className: 'bff-card' }, head,
       h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}`), h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan}`)),
       h('div', { className: `bff-progress ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } })),
@@ -580,13 +595,9 @@ export function WorldConsole({ t, standalone = false }) {
         h('dt', null, t(`spend.tokens.${key}`)), h('dd', { className: 'bff-mono' }, value)))),
       tokens && text('spend.tokens.hint'),
       text('spend.hint'),
-      h('form', { onSubmit: event => { event.preventDefault(); void run(async () => {
-        await request('/spend/settings', spendPayload(draftValue)); setSpendDraft(null); await load(); setNotice(t('saved'));
-      }); } },
-      h('div', { className: 'bff-form-grid' }, ...[['dailyCapYuan', 0.01, 1000, 0.01]].map(([key, min, max, step]) => h('label', { key },
-        h('span', null, t(`spend.${key}`)), h('input', { name: key, type: 'number', min, max, step, required: true, value: draftValue[key], disabled: busy, onChange: event => setSpendDraft({ ...draftValue, [key]: event.target.value }) })))),
-      text('spend.settingsHint'),
-      h('button', { type: 'submit', disabled: busy }, icon('save'), t('spend.save'))));
+      // The cap is only shown here; it is changed in the parameter panel below.
+      h('dl', { className: 'bff-kv' }, h('div', null, h('dt', null, t('params.dailyCap.label')), h('dd', { className: 'bff-mono' }, `¥${spend.capYuan}`))),
+      text('spend.capHint'));
   }
   // Quota: the day's spend on top, then one row per capability from the gateway's usage ledger (GET /usage).
   // Rows come from the capability declarations, so a new capability shows up without a change here.
@@ -1617,8 +1628,10 @@ export function WorldConsole({ t, standalone = false }) {
         : h('div', { className: 'bff-empty' }, icon('note'), h('p', null, t('memoryPage.noDiaries')))),
       openDiaryCard);
     return h(React.Fragment, null,
-      h('div', { className: 'bff-grid' }, ...[['facts', 'note'], ['notes', 'pin'], ['experiences', 'sparkles'], ['pending', 'inbox']].map(([key, name]) => h('dl', { key, className: 'bff-card bff-stat' },
-        h('dt', null, icon(name), t(key)), h('dd', null, data.counts[key])))),
+      // One count per category, named like its tab and counted the way it lists (the world read's `counts.memory`;
+      // an older Authority sends none: a dash).
+      h('div', { className: 'bff-grid' }, ...MEMORY_TABS.map(key => h('dl', { key, className: 'bff-card bff-stat' },
+        h('dt', null, icon(MEMORY_TAB_ICONS[key]), t(`memoryPage.tab.${key}`)), h('dd', null, Number.isSafeInteger(data.counts.memory?.[key]) ? String(data.counts.memory[key]) : '—')))),
       guide, tabs,
       pageTab === 'diary' ? diaryView : pageTab === 'essays' ? essaysView : pageTab === 'selfDoc' ? selfDocView : memoryView,
       selfConfirmDialog(),

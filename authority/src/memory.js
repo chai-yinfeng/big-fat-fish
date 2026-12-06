@@ -902,4 +902,26 @@ export class MemoryDomain {
       pendingExternalCleanup:this.cleanupPending().length
     };
   }
+  /** Operator only, read-only: how many entries each category of the console's memory page lists in full (every state,
+   * superseded and archived included), counted the way that page sorts them: `digests` the machine digests; `selfNotes`
+   * her own entries made in conversation (or by the operator); `facts` everything else of memory_items; `diary` every
+   * diary; `essays` her moods and notes (the initiative record); `selfDoc` the persona cards with a current self document.
+   * Numbers only. */
+  memoryCounts(input={}){
+    closed(input,['entityId'],[]);
+    const e=this.entity(input.entityId??DEFAULT_ENTITY_ID),counts={facts:0,digests:0,essays:0,diary:0,selfDoc:0,selfNotes:0},docs=new Set();
+    for(const row of this.store.db.prepare('SELECT * FROM memory_items WHERE entity_id=?').all(e.id)){
+      const entry=this.store.memory(row);
+      if(entry.kind==='digest')counts.digests++;
+      else if(entry.personId!==SELF_PERSON)counts.facts++;
+      // One of her own items the nightly reflection wrote is part of her self-knowledge, not of these lists.
+      else if(SELF_ITEM_KINDS.includes(entry.kind)&&entry.by!=='operator'){if(entry.kind==='selfdoc'&&entry.status==='active'&&entry.type==='notes')docs.add(entry.cardId??DEFAULT_CARD_ID);}
+      else counts.selfNotes++;
+    }
+    counts.selfDoc=docs.size;
+    counts.diary=this.store.db.prepare('SELECT COUNT(*) AS n FROM diaries WHERE entity_id=?').get(e.id).n;
+    const own=this.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get(),initiative=own?JSON.parse(own.value):{};
+    counts.essays=(Array.isArray(initiative.moods)?initiative.moods.length:0)+(Array.isArray(initiative.notes)?initiative.notes.length:0);
+    return counts;
+  }
 }

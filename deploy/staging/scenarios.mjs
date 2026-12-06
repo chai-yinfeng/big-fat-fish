@@ -77,6 +77,8 @@ function requestsOf(run, ctx, userText) {
 const MOCK_IMAGE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 /** Today's usage rows by capability (operator GET /usage). */
 const usageRows = async run => Object.fromEntries((await run.operator('GET', '/usage')).rows.map(row => [row.id, row]));
+/** Two times of the Beijing day (`HH:MM`), 6 and 12 hours after `now`: her wake-up times while a replay runs. */
+export const awayTimes = now => [6, 12].map(hours => { const minute = Math.floor((now + (8 + hours) * 3600000) / 60000) % 1440; return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`; });
 const includes = (text, { contains, absent }) => (contains === undefined || text.includes(contains)) && (absent === undefined || !text.includes(absent));
 
 /** Step implementations. `run` is the Runner; `ctx` is per-scenario state. */
@@ -979,15 +981,21 @@ export const STEPS = {
   },
   /** The world is paused (`resume` runs it again). */
   async pause(run) { await run.setPaused(true); },
-  /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch, and its times of day. */
-  async wake(run, _ctx, { enabled, times }) {
-    const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(times === undefined ? {} : { times }) } })).wake;
+  /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch. Turned on, its two
+   * times of day are set by the runner 6 and 12 hours from now (Beijing), so no scheduled wake-up (each is shifted by up
+   * to half an hour) falls inside a replay: a scenario wakes her only with `wakeNow`. Times a scenario gives would be
+   * reached at some hour of the day, so none are accepted. */
+  async wake(run, _ctx, { enabled, ...rest }) {
+    if (Object.keys(rest).length) fail(`wake: only "enabled" is given; the runner sets the times (${Object.keys(rest).join(', ')})`);
+    const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(enabled ? { times: awayTimes(Date.now()) } : {}) } })).wake;
     if (set?.enabled !== enabled) fail(`the wake-up switch is ${set?.enabled}, expected ${enabled}`);
   },
   /** Reaching out through the same route (`reach`): the switch, one person's switch by name (`people`: { "MOCK-T":
    * true }, sent as that person's opaque label), how recent a chat keeps a person out (`recentMinutes`; 0 so that
-   * somebody who just spoke in the scenario still gets a card) and the high fuses. */
+   * somebody who just spoke in the scenario still gets a card) and the one high fuse (`fuses`: { "per_day": n }; the
+   * three other fuses of an earlier release are not settings any more). */
   async reach(run, _ctx, { enabled, people, recentMinutes, fuses }) {
+    if (fuses !== undefined && (typeof fuses !== 'object' || fuses === null || Object.keys(fuses).some(key => key !== 'per_day'))) fail(`reach: the only fuse is per_day (${JSON.stringify(fuses)})`);
     const labelled = people === undefined ? undefined : Object.fromEntries(await Promise.all(Object.entries(people).map(async ([name, on]) => [await run.personLabel(name), on])));
     const set = (await run.operator('POST', '/initiative/settings', { reach: { ...(enabled === undefined ? {} : { enabled }), ...(labelled ? { people: labelled } : {}), ...(recentMinutes === undefined ? {} : { recentMinutes }), ...(fuses ? { fuses } : {}) } })).reach;
     if (enabled !== undefined && set?.enabled !== enabled) fail(`the reach-out switch is ${set?.enabled}, expected ${enabled}`);

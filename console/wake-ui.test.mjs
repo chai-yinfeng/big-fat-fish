@@ -12,7 +12,7 @@ const entry = (id, extra = {}) => ({ id, type: 'wake', at: AT, endedAt: AT + 400
 // An entry as the release before this one logged it: a tier and a pick worked through, no `reach`.
 const older = { id: 'w-old', type: 'wake', at: AT - 5, endedAt: AT, reason: 'intent_due', outcome: 'done', counts: { wokeToday: 1, sinceLastMs: null, reachedToday: 0, intentPeople: 1, chattedPeople: 2 }, did: { outreach: 'yes', rested: false }, tier: 'yes', selection: { tier: 'yes', dryRun: true, candidates: [], excluded: [], noneWeight: 1, total: 1, chance: null, random: 0.5, result: 'none' }, second: null, fuses: [] };
 const people = [{ person: 'p-0a1b2c', owner: true, enabled: true, lastAt: AT - 3600000, reachedAt: AT - 7200000, unanswered: 0, reached7: 1, openIntents: 0 }, { person: 'p-3d4e5f', owner: false, enabled: false, lastAt: AT - 86400000, reachedAt: null, unanswered: 0, reached7: 0, openIntents: 2 }];
-const view = (extra = {}) => ({ wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 3 }, people }, fuse: null,
+const view = (extra = {}) => ({ wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, people }, fuse: null,
   nextAt: AT + 10800000, lastWakeAt: AT, out: null, wokeToday: 2,
   moods: [{ text: 'MOCK 有点想出去走走', at: AT, wakeId: 'w-2', cardId: 'card:default' }], notes: [{ text: 'MOCK 随笔：窗外在下雨', at: AT, wakeId: 'w-2', cardId: 'card:default' }],
   log: [entry('w-3', { did: { mood: 'accepted', reach: 2, rested: false }, reach: [{ person: 'p-0a1b2c', owner: true, check: 'accepted', reason: 'MOCK 想问问近况', initiationId: 'i-1', outcome: 'sent' }, { person: 'p-3d4e5f', check: 'rejected:sensitive:health' }] }),
@@ -63,9 +63,11 @@ test('the initiative page: waking (switch, times), its log with whom she named a
   assert.deepEqual(titles, ['wake.title', 'wake.log', 'wake.reachTitle', 'initiative.title']);
   const read = key => card(h, h.render(key => zh[key] || key), zh[key]);
   const section = read('wake.title'), shown = squeezed(h.textOf(section));
-  for (const part of ['让她自己醒来：已开启', '今天已醒 2', '时间点 10:00、19:00（±30 分钟）']) assert.ok(shown.includes(part), part);
+  for (const part of ['定时醒来：已开启', '今天已醒 2', '醒来时间 10:00、19:00（±30 分钟）']) assert.ok(shown.includes(part), part);
   const reach = read('wake.reachTitle'), reachShown = squeezed(h.textOf(reach));
-  for (const part of ['允许她主动找人：已开启', '保险', '每日主动找人保险 20', '每人每日保险 4', '每人每周保险 12', '每小时保险 3']) assert.ok(reachShown.includes(part), part);
+  for (const part of ['主动找人：已开启', '保险', '每天找人次数 20']) assert.ok(reachShown.includes(part), part);
+  // One fuse only: none of the three an earlier release had.
+  for (const part of ['每人每日保险', '每人每周保险', '每小时保险']) assert.ok(!reachShown.includes(part), part);
   const cells = table => table.children[1].children.map(row => row.children.map(cell => squeezed(h.textOf(cell))));
   const people = h.nodes(reach).find(node => node.type === 'table');
   // Each person: the label, the switch, counts.
@@ -77,15 +79,17 @@ test('the initiative page: waking (switch, times), its log with whom she named a
     ['主人点了“现在醒一次”', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '写了随笔（被拒收）、点名人数 2', 'p-3d4e5f ： 通过 → 等待发出 · 理由“MOCK 另一个人提到的事” ? ： 没通过（不是这次小卡上的人）'],
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '点名人数 1', 'p-3d4e5f ： 通过 → 没有发出（作废（对方先说话了）） · 理由“MOCK 想聊聊”'],
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '休息', '没有点名任何人'],
-    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '推迟（花费到了当天上限（当天不再醒））', '没有点名任何人'],
+    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '推迟（花费到了每日花费上限（当天不再醒））', '没有点名任何人'],
     ['有打算到期（旧版本）', '—', '—', '旧版本记录（当时只演算、不发送）'],
-    ['没醒成或保险命中: 安静时段 ×2、保险：全局每小时次数 ×1'],
+    ['没醒成或保险命中: 安静时段 ×2、保险：全局每小时次数（旧版本） ×1'],
   ]);
   // Nothing of a person beyond opaque labels: no account-like number, no conversation ID.
   assert.doesNotMatch(squeezed(h.textOf(h.render())), /\d{7,}|private:|person:/);
-  // A fuse hit today is said at the top.
+  // A fuse hit today is said at the top; one an earlier release hit earlier today keeps its name, marked as such.
+  states.wake = view({ fuse: { name: 'per_day', at: AT } });
+  assert.ok(squeezed(h.textOf(read('wake.reachTitle'))).includes('保险已触发，今天不再醒来、不再主动找人（明天自动恢复）：保险：每天找人次数'));
   states.wake = view({ fuse: { name: 'per_hour', at: AT } });
-  assert.ok(squeezed(h.textOf(read('wake.reachTitle'))).includes('保险已触发，今天不再醒来、不再主动找人（明天自动恢复）：保险：全局每小时次数'));
+  assert.ok(squeezed(h.textOf(read('wake.reachTitle'))).includes('保险：全局每小时次数（旧版本）'));
   // Her moods and notes: one list on the memory page (essays), newest first, each with its persona card.
   states.tab = 'memory'; states.memoryTab = 'essays';
   states.wake = view({ moods: [{ text: 'MOCK 有点想出去走走', at: AT, wakeId: 'w-2', cardId: 'card:default' }], notes: [{ text: 'MOCK 随笔：窗外在下雨', at: AT + 1, wakeId: 'w-2', cardId: 'card:default' }] });

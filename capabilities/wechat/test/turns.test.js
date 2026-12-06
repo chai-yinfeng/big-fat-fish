@@ -73,7 +73,7 @@ test('a notice while the owner\'s messages are still gathering is not dropped: i
   assert.equal(f.driver.sent.length, 0);
   await f.advance(PACING.burstMaxWaitMs); await polled; await f.settle();
   assert.equal(f.requests.length, 1);
-  assert.deepEqual(f.driver.sent.map(sent => sent.text), ['好', '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。']);
+  assert.deepEqual(f.driver.sent.map(sent => sent.text), ['好', '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。']);
   assert.deepEqual(f.acks.at(-1), { id: 'n1', outcome: 'sent' });
   // Once only.
   const sent = f.driver.sent.length;
@@ -92,7 +92,7 @@ test('a notice to the owner busy on another channel is not dropped: it waits for
   f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'budget_exhausted', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
   await f.bridge.pollInitiations(); await f.settle();
   assert.deepEqual([f.sleeps.filter(ms => ms === TURN_RETRY_AFTER_MS).length, f.requests.length], [2, 0]);
-  assert.deepEqual(f.driver.sent.map(sent => sent.text), ['今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。']);
+  assert.deepEqual(f.driver.sent.map(sent => sent.text), ['今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。']);
   assert.deepEqual(f.acks, [{ id: 'n1', outcome: 'sent' }]);
   held = leases.begin('qq', person('qq:1:private:2'), 'MOCK-other'); f.hooks.sleep = null;
   f.authority.initiations.push({ id: 'p1', kind: 'proactive', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
