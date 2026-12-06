@@ -77,7 +77,7 @@ a body with `thinking.type=disabled` is sent with thinking disabled (no
 world's `chatThinking` switch, off by default; runs she starts herself and runs
 with a background event think; a poke follows the switch); nothing else of the body
 chooses thinking or its effort. `POST /v1/memory/completions` (consolidation, the
-diary, public drafts) always thinks (enabled, high) with an output cap of 4096
+diaries, the nightly reflection) always thinks (enabled, high) with an output cap of 4096
 (`MAINTENANCE_MAX_TOKENS`, reasoning included; also the default); the caller cannot
 turn it off (the body is closed). An answer may then end with
 `finish_reason: length`: the memory worker retries it instead of reporting it
@@ -150,6 +150,33 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   0.01 ≤ cap ≤ 1000 (any other field is 400), persists atomically and applies to the next reservation without restart
   or pause. Fields an older release wrote to `spend-settings.json` (`reducedPercent`, `restrictedPercent`,
   `personPercent`) and a day's `grants` in `spend.json` are kept as they are and not read, so a rollback reads its own.
+
+## 花费：与 Authority、桥和控制台的衔接（中文）
+
+“每日上限是唯一的限制”这条契约在 [ARCHITECTURE.md](../ARCHITECTURE.md)“花费”；上面一节是网关自己的计量，这里是其余各方怎么配合
+（原在 ARCHITECTURE.md）。
+
+- 每日上限按北京时间日，默认 ¥5（控制台可改）：不到 100% 一切照常，到 100% 网关直接拒绝所有模型调用（回复、她先开口、群聊、后台整理、
+  看图、联网、视频摘要和静帧），桥对任何人静默。chat 按流式 usage 计价，区分高峰/闲时。看图、联网只计次数，没有每日次数上限，只受每日
+  上限约束。
+- 到上限的提醒：桥遇到每日上限用完（`budget_exhausted`）时经 `POST /v1/limits/hit` 上报（只报自己渠道的会话）；Authority 每北京日给主人
+  排一条固定提醒（桥里写死的文字：额度用完、明天恢复、谁用了多少看控制台；不带金额，不调模型；当天记在 metadata `initiations` 的
+  `limitNotices` 里，不改表结构；没有安静时段，什么时候都照发）。
+- 按人花费：Authority 给非主人的私聊 scope 带一个 `spendTag`（对人和北京日期的带密钥哈希，网关认不出是谁、也连不上两天；密钥在 metadata
+  `spend.tagKey`），执行器（只在普通聊天和戳一戳）与内容服务（看图、联网、看视频的摘要和静帧）以请求头 `x-companion-person` 带给网关，
+  网关按标签累计（`spend.json` `byPerson`），只计数、从不因此拒绝。金额只在控制台请求时由 Authority 用转发的操作员令牌向网关读
+  （`/spend/people`，Authority 不保存金额、不持有网关凭据），控制台花费页“按人花费”按人显示（不透明标签；人员页数据已读过时附渠道和打码
+  账号）。她先开口的回合、群聊、后台整理不带标签。标签不进模型上下文、会话文件和日志；后台任务的标签只在内存里，重启后重跑的任务不记到
+  任何人头上。
+- 旧版本留下的 `ownerDecisions`、设置文件里的档位和份额字段、`usage-limits.json` 原样保留、不再读取（回退时旧版本照常读它们）。
+- 同一处按日累计上报的 token（命中/未命中输入、输出、其中推理、请求数），控制台概览显示缓存命中率；只用于观察，不参与上限。
+- 她先开口的回合记在 `proactive` 类别。醒来的回合同样记在 `proactive` 类（开思考）：按 deepseek-flash 的价目估算（推断，未实测），每次醒来
+  一到两次模型请求，输入主要是她自己会话的重放窗口（稳定后约 8k–15k token），不命中缓存时高峰约 ¥0.02–0.04、闲时减半，每天 8 次约
+  ¥0.1–0.25；每次都跑满输出上限的最坏情况约 ¥0.9/天，到每日上限就停。
+- 能力用量账本（控制台“花费”页“能力用量”）：每种声明过的能力一行（聊天、后台整理、看图、表情识别、联网、语音合成、语音识别、主动开口、
+  看视频、视频摘要、视频静帧；旧版本留下的演示任务行原样保留、不再显示），各行只计数、没有每日次数上限（看视频按每天新看的视频数计，缓存
+  命中不占；视频静帧的钱记 `vision` 类）。视频摘要的钱记在 `activity` 类别，到每日上限停，停了笔记就不做摘要。账本只观察：钱仍以
+  `spend.json` 为准，整合批次仍在 Authority。本地 TTS/ASR 由 content 服务事后上报，账本不可用不影响发语音。
 
 ## Activity completions
 

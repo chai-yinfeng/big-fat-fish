@@ -155,5 +155,8 @@ node ops/install-video.mjs --apply --index https://pypi.tuna.tsinghua.edu.cn/sim
   缓存命中就不发任何请求；没有 `id` 的规则（短链）要先取一次元数据才知道是哪个视频。
 - `limits` 可省略（默认如上）；`pieceSeconds` 实际取它与语音识别 `maxAudioSeconds` 的较小值；可选的 `framesPerVideo`
   （默认 3，1–6）是一个视频最多看几张静帧。
-- 每日新视频数在控制台额度页“看视频”一行改（默认 6）；每日静帧数在“视频静帧”一行改（默认 18）。
+- 看视频、视频静帧在控制台“花费”页的能力用量里各占一行，只计数，没有每日次数上限，只受每日上限约束。
+- 速度：视频的语音识别把音频切成不超过 `maxAudioSeconds`（且 ≤500 秒，默认 120 秒）的片逐片转写，片与片之间先让排队的及时请求
+  （语音消息、试听）；home-agent 上不受 CPU 配额时实测实时率约 0.18–0.20（5 分钟视频约 65 秒、11 分钟约 2 分钟，含下载和转码），
+  content 单元 2 核配额下会更慢（未测）。
 - 需要语音识别装有 Qwen3-ASR 和 VAD（`ops/install-speech.mjs --models vad`）；没有时不下载音频，笔记只有标题和简介。

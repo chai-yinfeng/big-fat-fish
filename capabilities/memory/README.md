@@ -43,6 +43,79 @@ A fourth task of the same worker (`reflection.js`), run after the diary in the s
 - The answer `{add?, refresh?, drop?, doc?, docFrom?}` is only taken out of the reply here (fenced JSON is read, other keys are dropped); every field is Authority's to check.
 - An answer cut at the output cap is not committed (the night is handed out again); a 429 of the daily cap commits `deferred` and keeps the worker away for `consolidationDeferMs`; an unreadable answer commits `invalid` (three give the night up). The worker keeps nothing: no prompt, answer or marker; its status is an enum.
 
+## Authority 一侧：后台整理、日记与夜间自省（中文）
+
+上面几节是 worker 这一侧；下面是 Authority 一侧的规则（原在 ARCHITECTURE.md，边界契约仍在那里）。worker 默认每 60 秒一拍，用 maintenance
+凭据依次做后台整理、日记（私密日记，然后名单里每人一篇明面日记，一拍最多一次调用）和夜间自省，`diary.js` 只搬运文字。“忘记”之后的
+清理不归它（见 ARCHITECTURE“忘记”）。
+
+### 后台整理（按人，`authority/src/consolidation.js`）
+
+- 执行器在每回合的 context 请求里报告重放窗口的起点（`windowFromAt`），滚出窗口的原话（以及北京时间 03:00–06:00 时今天之前的原话）由
+  记忆 worker 用 maintenance 凭据一次取一个会话的一批，调一次模型（开思考，输出上限 4096；被截断的回答不计无效、游标不动，下一拍重试，
+  仍受每会话每天 2 批的预算约束）后交回。
+- Authority 校验后在一个事务里写入这个人名下的摘要（`memory_items`，`kind='digest'`，带派生来源 `derivedFrom`）、把抽取的事实连同出处
+  （原话的 observation 和一句引文）送进现有审核、推进游标。
+- 审核只硬性要求出处：每条记忆必须指向这个人、这个私聊里一条真实存在的观察；value 按她的理解写（相对日期换算成具体日期），引文与原话
+  对不上的照常入库并标记 `evidence.quoteVerbatim:false`，控制台记忆页标出并可查看来源原话。
+- 摘要只读回给本人的私聊，经 context（接续块和附注里的检索，见 [capabilities/conversation/README.md](../conversation/README.md)“摘要读回”；
+  `feeling` 只在接续块和记忆工具里，它出自只含这一个人一段私聊的那次后台整理调用）和记忆工具（search、read、recall 带上本回合的
+  `windowFromAt` 时，只返回 id、摘要、感受和北京日期，同样要求覆盖的对话早于窗口起点）：别人的私聊、共享会话和其它 policy 的 capability
+  拿不到，档案对任何人都不返回摘要，也不能授权公开；忘记它覆盖的任何一句原话会连它一起删除。
+- 每会话每天 2 批、全实体每天 24 批，网关到每日上限时暂停且游标不动。
+
+### 私密日记（`authority/src/diary.js`，不改表结构）
+
+- 每个北京日一次，一次模型调用写刚结束那一天的私密日记。它只有她和主人看得到，可以写具体的人（用不透明标签 `p-xxxxxx`），接着前几天往下想。
+- 时机由 Authority 定：03:00 起等夜间的后台整理没有可交出的批次再写，05:00 起不等；worker 没跑的晚上之后补最近 2 个已结束的日子；没有素材
+  的日子不调模型。
+- 输入是当天所有人的摘要（≤4500 字符，超出保留置顶和较新的）、她当天的对话里的自省（≤800）、最近两篇私密日记（≤1000）和人格（≤1000），
+  “她自己的材料”一栏留空待醒来的回合。
+- 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、敏感词（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
+- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`），来源链用 `diary_sources`，位置标记“最后写完的北京日”
+  在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 24 批里的一批，网关到每日上限时暂停，00:00–06:00 后台整理
+  给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
+  （`finish_reason: length`）不计入三次无效、不提交，下一拍重试。
+- 日记是主观层：每篇记下写它时的人格卡 id，写日记时读的以前的私密日记、摘要里的感受都只取同一张卡的；私密日记只在这里和醒来的简报
+  （最近一篇）被读回，不进任何人的对话、不进记忆工具。
+- 忘记：摘要被删时用到它的日记整篇删，读过被删日记的日记也删（只走一跳），预览列出将删几篇、其中几篇还含其他内容，并列出“可能仍提到”
+  的日记让主人逐篇决定；日记的忘记做不到彻底（只转述、不含相同词的找不到）。旧的自动私密日记不再生成，已有的保留，控制台标“旧版自动日记”。
+
+### 明面日记（写在 `authority/src/diary.js`，名单、口令和读取在 `authority/src/open-diary.js`；不改表结构）
+
+- 写给某个人看的日记。名单由主人在控制台管（没改过之前只有主人本人），名单里每个人每个北京日一篇，**每人单独一次模型调用，输入只有这个人
+  自己当天的摘要和（同一张人格卡写的）感受**：没有别人的任何一行，没有她的对话里的自省（里面可能提到任何人），不读私密日记，也不带人的
+  标签；这个人当天没有素材就不调模型。
+- 排在当天私密日记之后（同一套时机、补两天、等后台整理），每次调用同样算每天 24 批里的一批、到当天上限停、走网关维护入口（开思考，上限
+  4096，截断不计无效）。提示只写目的（“这是你写给这个人看的日记”）；硬校验与私密日记相同（结构、≤500 字、`usedIds` 出自给出的素材、敏感词
+  命中不存、同一人同一天 3 次不合格放弃并记审计）。
+- 存 `diaries` 表 `kind='open'`、`status='open'`，`body` 是 `{v:2, day, text, cardId, personId, taskId, at}`，来源链 `diary_sources`，每人的
+  位置标记在 metadata 键 `consolidation` 的 `openDiary.people.<人>`；名单与口令哈希在 metadata 键 `openDiary`。`cardId` 只作记录：**读的时候
+  不按卡过滤**（是写给对方的）。
+- 忘记：这个人的摘要被忘，用到它的明面日记整篇删（`diary_sources`，与私密日记同一条级联）。它不进任何对话、不进记忆工具，也不进私密日记的输入。
+- 读：只在房间页面的“笔记本”里，凭本人的日记口令。口令是 8 位小写字母数字（去掉易混的 0/o、1/l/i），只求能唯一确定是谁，Authority 只存
+  sha256；因此口令不能再查出来，每次要都是换新的、旧的作废。拿口令：本人在自己的私聊里发“日记口令”（必须整条消息就是这四个字），QQ 桥
+  不经模型直接问 Authority（`POST /v1/diary/code {streamId}`，只认这条会话绑定的人）并自己回一条消息；这条请求和回复都不落 observation、
+  不进执行器会话，所以不进任何模型上下文和记忆；不在名单里回“还没有给你写日记。”。对方之后引用那条带口令的回复时，引用行里只放占位
+  “（日记口令）”（桥记得是自己发的；重启后经 `get_msg` 取回时按回复的固定开头识别），口令原文不进模型。主人也可以在控制台给名单里的人换
+  一个新口令（只显示一次）。房间服务用 room 凭据调 `POST /v1/room/diary {code}`，只拿到这个人最近 30 天的 `{day,text}`；任何错误口令
+  （格式不对、作废的、已移出名单的人的）都是同一个 404；Authority 每分钟最多受理 30 次尝试，房间服务自己每个来源 6 次、合计 24 次。房间的
+  公共状态 `GET /v1/room` 不变，不含任何日记或口令。
+- 旧任务的“公开草稿”（只用主人授权公开的素材）随明面日记上线停止生成：worker 不再跑旧任务，已有的草稿保留，控制台标“旧版”，仍可经
+  `/diary/publish` 公开；`/v1/maintenance/batch` 和 `/diary/draft` 已删。
+
+### 夜间自省（`authority/src/reflection.js`，不改表结构）
+
+- 每个北京日一次模型调用，在当天私密日记之后（03:00 起，05:00 前等后台整理和日记写完；只做刚结束的那一晚，不补）。
+- 输入只有她自己的东西、只取当前人格卡：最近 3 篇私密日记（人的标签一律换成“某个人”）、近 7 天的心情和随笔、她自己读过看过的机器笔记、
+  有效的自有条目和 self 文档；不放挂在人名下的笔记、摘要、小卡、原话和群内容，只给短 ref。
+- 回答逐条校验（字数、来源一致、敏感词表和类别、标签、近 14 天原话 8 字连续相同、已知名字、条数上限），不合格整条丢弃只记拒绝码；刷新必须
+  引用更新的材料；self 文档要求引用的条目刷新过、不能只来自外部内容、一晚改动不超过 160 字，主人可锁。
+- 每次调用占当天 24 批里的一批，夜里给日记和夜间自省各留一批。写入的条目带 `derivedFrom`（含被引用条目自己的来源），忘记沿它级联。
+- 主人在控制台“记忆”页读她的条目和 self 文档（`GET /self/reflection`，不含 `derivedFrom`），可以锁定或清空某张卡的 self 文档、删掉单条条目
+  （`/self/doc/lock`、`/self/doc/clear`、`/self/item/delete`，都不算忘记）；“带进人格卡编辑器”只把文档正文加进人格编辑器“身份”一栏的草稿，
+  保存仍走原有的人格流程。
+
 ## Privacy and publication
 
 Private reflection is not returned to external conversation capabilities. The operator console reads it only after an explicit click. An open diary is read by its own person only, on the room page with their passcode (Authority's `POST /v1/room/diary`); it reaches no conversation either. Public drafts were generated by the old task in a separate request from material the operator has explicitly authorized for public use; none is generated any more. A private diary is never supplied to a model for automatic “de-identification and publication”. Publishing a draft is a separate human operation and does not send a QQ message.

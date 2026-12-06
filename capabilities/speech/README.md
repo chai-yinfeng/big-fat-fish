@@ -108,6 +108,18 @@ The pinned `llama-tts` v0.8.0 exits 0 even at its frame limit, so the wrapper pa
 
 After installation, register a voice in the console, audition it, and optionally run `ops/benchmark-speech.mjs --run --kind tts|asr [--voice <id>]`. The benchmark synthesizes a fixed public sentence with a registered voice and transcribes it; it reads no human recording besides the registered reference and never writes into persona memory.
 
+## CPU 与资源（中文，原在 ARCHITECTURE.md）
+
+- ASR：仅 Qwen3-ASR 0.6B sherpa int8，单次解码 ≤30 秒；装了 Silero VAD 时更长的音频按静音切成 ≤25 秒的段逐段转写再拼接（上限
+  maxAudioSeconds，默认 120、最大 600），没装 VAD 时超过 30 秒报 SPEECH_AUDIO_LIMIT，不回退其它引擎；SenseVoice 已移除，以后可再加。
+- TTS：Qwen3-TTS 1.7B Base Q4 + Q8 mmproj，经 llama.cpp，默认 Vulkan（iGPU）全卸载，不可用或失败时自动回落 CPU
+  （`models.tts['llama-tts'].device`，缺省 auto），只按参考音频条件生成；engine 字段留给以后的其它适配器（如 CosyVoice 3 / VoxCPM2，未实现）。
+- 单本地任务串行子进程，用完退出；合成 ≤120 字；线程数 1–16（生产主机 8 最快）。不同时常驻多个模型。
+- 文件已下载、编译完成、CPU 基准通过、真人试听是不同状态。
+- content 用户服务限 2 核/4GiB，不修改全局 GPU/Node/PATH。
+- 当前限制：参考录音只作 speaker-file 条件，转写不参与合成，不是完整 ICL 克隆；实际延迟、内存和音质须实测，不能由模型大小或
+  synthetic tests 推断；Qwen3-TTS 是较新的集成，生产成熟度未充分验证。
+
 ## Test coverage / current limits
 
 - `llama-tts.test.js` covers the backend args, the `auto` fallback with a fake native run (Vulkan fails → CPU, then straight to CPU), the Vulkan probe, a config without `device` meaning `auto`, and the real worker against a fake CPU-only `llama-tts`.
