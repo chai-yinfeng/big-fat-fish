@@ -236,7 +236,6 @@ test('maintenance credential sees bounded accepted items only; private diaries s
   assert.deepEqual(noLoop.items, []);
   assert.ok(noLoop.cursor >= saved.receipt.revision);
   assert.deepEqual((await clients.maintenance.maintenanceBatch({ afterRevision: 0, mode: 'public' })).items, []);
-  assert.throws(() => a.savePublicDiaryDraft({ entityId: DEFAULT_ENTITY_ID, text: '公开草稿', sourceIds: [source.id] }), { code: 'FORBIDDEN' });
   a.markMemoryPublic({ entityId: DEFAULT_ENTITY_ID, id: source.id });
   const pub = await clients.maintenance.maintenanceBatch({ afterRevision: 0, mode: 'public' });
   assert.equal(pub.items[0].id, source.id);

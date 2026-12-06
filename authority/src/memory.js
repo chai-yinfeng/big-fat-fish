@@ -394,12 +394,6 @@ export class MemoryDomain {
     const ids=input.sourceIds?.length?uniqueIds(input.sourceIds):[];
     return this.store.transaction(()=>this.saveDiary(input.entityId,'private',input.text,ids));
   }
-  savePublicDiaryDraft(input){
-    closed(input,['entityId','text','sourceIds']);
-    text(input.text,4000);
-    const ids=uniqueIds(input.sourceIds);
-    return this.store.transaction(()=>this.saveDiary(input.entityId,'public',input.text,ids));
-  }
   saveDiary(entityId,kind,body,sourceIds){
     this.entity(entityId);
     for(const id of sourceIds){

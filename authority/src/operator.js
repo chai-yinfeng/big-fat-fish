@@ -260,7 +260,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Her self document of one persona card: locked against the nightly reflection, or emptied; and one of her
         // items removed (none of these is a forget; no pause needed).
         '/self/doc/lock': 'setSelfDocLock', '/self/doc/clear': 'clearSelfDoc', '/self/item/delete': 'deleteSelfItem',
-        '/diary/draft': 'savePublicDiaryDraft', '/diary/publish': 'publishDiary',
+        // An old-format public draft (the public half of the old diary task, which no longer writes any) can still be published.
+        '/diary/publish': 'publishDiary',
         // Who gets an open diary, and a new passcode for one of them (shown to the owner once).
         '/diary/open/listed': 'setOpenDiaryListed', '/diary/open/code': 'resetOpenDiaryCode',
       };
