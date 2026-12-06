@@ -910,7 +910,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   #reachView(own, now) {
     const settings = this.#reachSettings(own), entityId = this.#recentStream(OWNER)?.entityId, open = entityId ? this.openIntentCounts({ entityId }) : {};
     return {
-      enabled: settings.enabled, recentMinutes: settings.recentMs / MINUTE, fuses: settings.fuses,
+      enabled: settings.enabled, recentMinutes: settings.recentMs / MINUTE, fuses: settings.fuses, perWake: REACH.perWake,
       people: (entityId ? this.#people(entityId) : []).map(personId => {
         const stats = this.#personStats(own, entityId, personId, now);
         return { person: opaquePerson(personId), owner: personId === OWNER, enabled: this.#switchOn(own, personId), lastAt: stats.lastAt, reachedAt: stats.reachedAt, unanswered: stats.unanswered, reached7: stats.reached7, openIntents: open[personId] ?? 0 };
@@ -926,7 +926,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const own = this.#initiative(), log = this.#wakeLog(), now = this.now(), settings = this.#wakeSettings(own);
     const newest = list => [...(list ?? [])].reverse().map(item => ({ id: recordId(item), text: item.text, at: item.at, wakeId: item.wakeId, cardId: item.cardId ?? DEFAULT_CARD_ID }));
     return {
-      wake: { enabled: settings.enabled, times: settings.minutes.map(clock), maxTimes: WAKE.maxTimes, jitterMinutes: WAKE.jitterMs / MINUTE },
+      // Besides the settings, fixed values shown read-only: the wake-up fuse and what she may do on her own a day.
+      wake: { enabled: settings.enabled, times: settings.minutes.map(clock), maxTimes: WAKE.maxTimes, jitterMinutes: WAKE.jitterMs / MINUTE, fuseWakesPerDay: WAKE.fuseWakesPerDay, activityPerDay: ACTIVITY.perDay },
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),

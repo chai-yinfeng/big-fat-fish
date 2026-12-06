@@ -322,7 +322,7 @@ test('a spend-limit notice is fixed text; a notice this release does not have, o
   const offer = (id, extra) => ({ id, kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, ...extra });
   f.offers.push(offer('limit-1', { notice: 'budget_exhausted' }));
   await f.bridge.pollInitiations();
-  assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['200', '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。']]);
+  assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['200', '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。']]);
   for (const [id, extra] of Object.entries({ 'limit-2': { notice: 'person_share', fields: { label: 'p-0a1b2c' } }, 'limit-3': { notice: 'person_share' }, 'limit-4': { notice: 'budget_exhausted', fields: { label: 'p' } } })) {
     f.offers.push(offer(id, extra)); await f.bridge.pollInitiations();
   }

@@ -57,7 +57,7 @@ test('quota page: who used how much today (counted, never stopped), then the res
   const h = await harness(states, () => [200, null]);
   const section = () => h.nodes(h.render()).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.nodes(node).some(part => part.type === 'h2' && h.textOf(part) === '按人花费'));
   const table = h.nodes(section()).find(node => node.type === 'table');
-  assert.deepEqual(h.nodes(table.children[0]).filter(node => node.type === 'th').map(node => h.textOf(node)), ['谁', '金额', '占上限']);
+  assert.deepEqual(h.nodes(table.children[0]).filter(node => node.type === 'th').map(node => h.textOf(node)), ['谁', '金额', '占每日花费上限']);
   const rows = h.nodes(table.children[1]).filter(node => node.type === 'tr').map(row => row.children.map(cell => h.textOf(cell)));
   // With the People page's data loaded, the person is shown with the channel and the masked account; never the person ID.
   assert.deepEqual(rows, [['p-aaaaaa（QQ 99********11）', '¥1.25', '25%'], ['p-bbbbbb', '¥0.5000', '10%'], ['对不上人的', '¥0.2500', ''], ['其余（你自己的聊天、群聊、后台整理等）', '¥1.50', '']]);
@@ -74,7 +74,7 @@ test('quota page: who used how much today (counted, never stopped), then the res
   assert.deepEqual(h.nodes(guide[0]).filter(node => node.type === 'dt').map(node => h.textOf(node)), ['其余']);
   // The gateway cannot answer: one sentence, the rest of the page as it was.
   states.quota = { usage, spend: null, consolidation: null, people: null };
-  assert.ok(h.textOf(section()).includes('暂时拿不到每个人的用量') && !h.nodes(section()).some(node => node.type === 'table'));
+  assert.ok(h.textOf(section()).includes('暂时拿不到按人花费') && !h.nodes(section()).some(node => node.type === 'table'));
   assert.ok(!JSON.stringify(h.render()).includes('person:'));
   // Loading the page reads spend by person; its failing is not an error.
   states.quota = null;
@@ -89,7 +89,7 @@ test('the strings exist in both locales, and the removed ones are gone', async (
     walk(JSON.parse(await readFile(new URL(`./locale/${name}.json`, import.meta.url), 'utf8')), '');
     for (const key of ['title', 'unavailable', 'total', 'unmatched', 'rest', 'restShort', ...['who', 'yuan', 'percent'].map(column => `columns.${column}`)]) assert.equal(typeof flat[`spendPeople.${key}`], 'string', `${name} spendPeople.${key}`);
     for (const key of ['title', 'intro', 'entry.rest']) assert.equal(typeof flat[`quotaGuide.${key}`], 'string', `${name} quotaGuide.${key}`);
-    for (const key of ['spend.tier.normal', 'spend.tier.exhausted', 'spend.dailyCapYuan', 'quotaPanel.status.stopped']) assert.equal(typeof flat[key], 'string', `${name} ${key}`);
+    for (const key of ['spend.tier.normal', 'spend.tier.exhausted', 'spend.capHint', 'quotaPanel.status.stopped']) assert.equal(typeof flat[key], 'string', `${name} ${key}`);
     const gone = Object.keys(flat).filter(key => key.startsWith('decisions.') || /^spend\.(reducedPercent|restrictedPercent|personPercent|personOver|personHint|tier\.reduced|tier\.restricted)$/.test(key) || /^spendPeople\.(share|over|columns\.share|columns\.grants)$/.test(key) || /^quotaPanel\.limit/.test(key));
     assert.deepEqual(gone, [], name);
   }

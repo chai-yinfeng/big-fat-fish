@@ -121,7 +121,7 @@ test('at the daily cap everyone gets silence and Authority is told (it tells the
 });
 
 test('notice texts: fixed, with nothing to fill; anything sent along with the code (an older Authority\'s fields) is refused', () => {
-  assert.equal(noticeText('budget_exhausted'), '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。');
+  assert.equal(noticeText('budget_exhausted'), '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。');
   assert.match(noticeText('fuse'), /^\[系统提醒\]/);
   // The per-person notice is gone, and with it the label slot.
   for (const [code, fields] of [['person_share', undefined], ['person_share', { label: 'p-0a1b2c' }], ['budget_exhausted', { label: 'p' }], ['budget_exhausted', {}], ['fuse', { label: 'p' }], ['nope', undefined], [undefined, undefined], ['toString', undefined]]) assert.equal(noticeText(code, fields), null, JSON.stringify([code, fields]));

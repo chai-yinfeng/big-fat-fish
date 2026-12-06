@@ -69,7 +69,7 @@ test('the card heads the background page: the newest ten jobs with state, refusa
   const rows = h.nodes(card(h, h.render(key => zh[key] || key), zh['jobs.title'])).filter(node => node.type === 'tr').slice(1).map(row => row.children.slice(2, 5).map(cell => squeeze(h.textOf(cell))));
   assert.deepEqual(rows, [
     ['运行中 40%', '—', '—'], ['排队中', '—', '—'],
-    ['完成', '她已开口告诉', 'MOCK-RESULT'], ['完成', '随你的下一条消息带上（花费到了当天上限）', 'MOCK-RESULT'],
+    ['完成', '她已开口告诉', 'MOCK-RESULT'], ['完成', '随你的下一条消息带上（花费到了每日花费上限）', 'MOCK-RESULT'],
     ['完成', '已随你的消息带上', 'MOCK-RESULT'], ['被拒 今日次数已用完', '—', '—'], ['被拒 队列已满或你已有 2 个任务', '—', '—'],
     ['失败 某一步超时', '等她开口，或随你的下一条消息', '—'], ['完成', '作废（会话已换代（有内容被忘记））', '—'], ['已取消', '—', '—'],
   ]);

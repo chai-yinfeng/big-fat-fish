@@ -63,9 +63,9 @@ test('the initiative page: waking (switch, times), its log with whom she named a
   assert.deepEqual(titles, ['wake.title', 'wake.log', 'wake.reachTitle', 'initiative.title']);
   const read = key => card(h, h.render(key => zh[key] || key), zh[key]);
   const section = read('wake.title'), shown = squeezed(h.textOf(section));
-  for (const part of ['让她自己醒来：已开启', '今天已醒 2', '时间点 10:00、19:00（±30 分钟）']) assert.ok(shown.includes(part), part);
+  for (const part of ['定时醒来：已开启', '今天已醒 2', '醒来时间 10:00、19:00（±30 分钟）']) assert.ok(shown.includes(part), part);
   const reach = read('wake.reachTitle'), reachShown = squeezed(h.textOf(reach));
-  for (const part of ['允许她主动找人：已开启', '保险', '每日主动找人保险 20', '每人每日保险 4', '每人每周保险 12', '每小时保险 3']) assert.ok(reachShown.includes(part), part);
+  for (const part of ['主动找人：已开启', '保险', '每日主动找人保险 20', '每人每日保险 4', '每人每周保险 12', '每小时保险 3']) assert.ok(reachShown.includes(part), part);
   const cells = table => table.children[1].children.map(row => row.children.map(cell => squeezed(h.textOf(cell))));
   const people = h.nodes(reach).find(node => node.type === 'table');
   // Each person: the label, the switch, counts.
@@ -77,7 +77,7 @@ test('the initiative page: waking (switch, times), its log with whom she named a
     ['主人点了“现在醒一次”', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '写了随笔（被拒收）、点名人数 2', 'p-3d4e5f ： 通过 → 等待发出 · 理由“MOCK 另一个人提到的事” ? ： 没通过（不是这次小卡上的人）'],
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '点名人数 1', 'p-3d4e5f ： 通过 → 没有发出（作废（对方先说话了）） · 理由“MOCK 想聊聊”'],
     ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '休息', '没有点名任何人'],
-    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '推迟（花费到了当天上限（当天不再醒））', '没有点名任何人'],
+    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '推迟（花费到了每日花费上限（当天不再醒））', '没有点名任何人'],
     ['有打算到期（旧版本）', '—', '—', '旧版本记录（当时只演算、不发送）'],
     ['没醒成或保险命中: 安静时段 ×2、保险：全局每小时次数 ×1'],
   ]);

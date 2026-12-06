@@ -38,7 +38,7 @@ const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可�
 // Fixed notices to the owner (as on QQ); none has a slot to fill.
 const NOTICES = {
   fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
-  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。',
+  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。',
 };
 /** A notice's text, or null when the code is unknown or anything else comes with it (an older Authority's `fields`). */
 export function noticeText(code, fields) {

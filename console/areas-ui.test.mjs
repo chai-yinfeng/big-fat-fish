@@ -7,11 +7,12 @@ import { mountConsole } from './test-harness.mjs';
 // card and the folded parameter panel. Synthetic data only.
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const spend = { day: '2026-12-06', timezone: 'Asia/Shanghai', spentYuan: 1.2, reservedYuan: 0, capYuan: 5, percent: 24, tier: 'normal', byTier: { conversation: 1.2 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file' };
-const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 3, notes: 1, experiences: 2, pending: 4 },
+const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 3, notes: 1, experiences: 2, pending: 4, memory: { facts: 7, digests: 5, essays: 4, diary: 3, selfDoc: 1, selfNotes: 2 } },
   channels: [{ id: 'qq', name: 'QQ', enabled: true, boundStreams: 2, status: 'ready' }, { id: 'wechat', name: '微信', enabled: true, boundStreams: 0, status: 'waiting_login' }], bindings: [],
   model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'verified' }, spend, conversation: { chatThinking: false } };
-const wake = { wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 3 }, people: [] },
+const wake = { wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 3 }, perWake: 2, people: [] },
   fuse: null, nextAt: null, lastWakeAt: null, out: null, wokeToday: 0, moods: [], notes: [], log: [] };
+const consolidation = { entityId: 'entity:test', day: '2026-12-06', calls: 3, limits: { perDay: 24, perStreamPerDay: 2 }, paused: null, streams: [], staleDigestIds: [] };
 const settled = () => new Promise(resolve => setTimeout(resolve, 5));
 async function harness(preset, respond = () => null) {
   const calls = [];
@@ -66,18 +67,24 @@ test('overview: the world, connectivity (the model and each channel as their bri
   h.state.tab = 'overview';
   assert.ok(!h.nodes(h.render()).some(node => node.props.className === 'bff-card bff-stat'));
   h.state.tab = 'memory';
-  assert.deepEqual(h.nodes(h.render()).filter(node => node.props.className === 'bff-card bff-stat').map(node => h.textOf(node).replace(/\s+/g, '')), ['facts3', 'notes1', 'experiences2', 'pending4']);
+  // One count per category of the page, named like its tab.
+  const stats = () => h.nodes(h.render()).filter(node => node.props.className === 'bff-card bff-stat').map(node => h.textOf(node).replace(/\s+/g, ''));
+  assert.deepEqual(stats(), ['facts7', 'digests5', 'essays4', 'diary3', 'selfDoc1', 'selfNotes2'].map(item => `memoryPage.tab.${item}`));
+  // An older Authority sends no such counts: a dash, not the old names.
+  h.state.data = { ...world, counts: { facts: 3, notes: 1, experiences: 2, pending: 4 } };
+  assert.deepEqual(stats(), ['facts', 'digests', 'essays', 'diary', 'selfDoc', 'selfNotes'].map(item => `memoryPage.tab.${item}—`));
 });
 
 test('the parameter panel: folded, one row a parameter with its noun, value and one sentence; each saves through the route its card uses and reads again', async () => {
   let current = structuredClone(wake);
   const h = await harness({ tab: 'overview' }, (path, payload) => {
     if (path === '/initiative/settings') { if (payload.reach?.recentMinutes !== undefined) current.reach.recentMinutes = payload.reach.recentMinutes; if (payload.reach?.fuses) Object.assign(current.reach.fuses, payload.reach.fuses); return {}; }
-    return path === '/initiative' ? current : path === '/world' ? world : {};
+    return path === '/initiative' ? current : path === '/world' ? world : path === '/memory/consolidation' ? consolidation : {};
   });
   const panel = () => h.nodes(h.render()).find(node => node.type === 'details' && node.props.className === 'bff-card bff-fold');
   assert.equal(panel().props.open, undefined, 'folded by default');
-  const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeTimes', 'reach', 'recentMinutes', 'fuse_per_day', 'fuse_per_person_day', 'fuse_per_person_week', 'fuse_per_hour'];
+  const fixed = ['wakeJitter', 'wakeMaxTimes', 'fuseWakesPerDay', 'reachPerWake', 'activityPerDay', 'consolidationPerDay', 'consolidationPerStream'];
+  const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeTimes', 'reach', 'recentMinutes', 'fuse_per_day', 'fuse_per_person_day', 'fuse_per_person_week', 'fuse_per_hour', ...fixed];
   const rows = () => h.nodes(panel()).filter(node => node.props.className === 'bff-param');
   assert.deepEqual(rows().map(row => h.textOf(h.nodes(row).find(node => node.type === 'strong'))), ids.map(id => `params.${id}.label`));
   assert.ok(rows().every((row, index) => h.textOf(row).includes(`params.${ids[index]}.hint`)));
@@ -91,8 +98,15 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   assert.equal(field('recentMinutes').props.disabled, true);
   assert.ok(h.textOf(rows()[0]).includes('¥5') && field('chatThinking').props.checked === false);
   panel().props.onToggle({ currentTarget: { open: true } }); await settled();
-  assert.deepEqual(h.calls.splice(0), [['GET', '/initiative', undefined]]);
+  assert.deepEqual(h.calls.splice(0), [['GET', '/initiative', undefined], ['GET', '/memory/consolidation', undefined]]);
   assert.ok(h.textOf(rows()[5]).includes('30 wake.minutes') && h.textOf(rows()[9]).includes('3'));
+  // The fixed ones: their value, marked read-only, nothing to type into or save.
+  const shown = rows().slice(-fixed.length);
+  assert.deepEqual(shown.map(row => h.textOf(h.nodes(row).find(node => node.props.className === 'bff-mono'))), ['± 30 wake.minutes', '2', '48', '2', '5', '24', '2']);
+  assert.ok(shown.every(row => h.textOf(row).includes('params.readonly') && !h.nodes(row).some(node => ['input', 'button', 'form'].includes(node.type))));
+  // Opened again: nothing is read twice.
+  panel().props.onToggle({ currentTarget: { open: true } }); await settled();
+  assert.deepEqual(h.calls, []);
   // Change one value and change it back: each a POST of that field alone, then the page read again.
   const save = async (name, value) => { field(name).props.onChange({ target: { value } }); h.nodes(rows().find(row => h.nodes(row).some(node => node.props.name === `param-${name}`))).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settled(); };
   await save('recentMinutes', '45');
