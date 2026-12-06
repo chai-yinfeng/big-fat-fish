@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 
 test('her diaries are shown one card a day with the persona card, an open one with whose it is; old public drafts are marked old; the forget preview names the diaries', async () => {
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' } };
@@ -23,14 +23,13 @@ test('her diaries are shown one card a day with the persona card, an open one wi
     '/diary/open/code': { entityId: 'entity:test', personId: 'person:owner', label: 'p-0a0a0a', code: 'mockcd22', codeAt: 1_800_000_000_001 },
     '/memory/forget-preview': { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: ['d-1'], expandedIds: ['d-1', 'd-2'], digestIds: [], sourceObservationIds: [], diaryIds: ['d-1', 'd-2'], mixedDiaryIds: ['d-2'], mentionDiaryIds: ['d-0'] },
   };
-  const states = ['operator-test', '', world, {}, 'memory']; const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' }; const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
     fetch: async (url, options) => { const route = url.slice(url.indexOf('3082') + 4); calls.push([`${options.method} ${route}`, options.body ? JSON.parse(options.body) : undefined]); return { ok: true, status: 200, json: async () => ({ ok: true, value: pages[route] }) }; } });
   const component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   assert.ok(!JSON.stringify(render()).includes('MOCK-私密'));
@@ -83,14 +82,13 @@ test('the open diary list: read on request, a checkbox per person, a new passcod
   const owner = person('person:owner', 'p-0a0a0a', { owner: true, listed: true, hasCode: true, codeAt: 1_800_000_000_000, diaries: 3, lastDay: '2026-11-18' }), friend = person('person:qq:999900000011', 'p-1b1b1b');
   const pages = { '/diary/open': { entityId: 'entity:test', people: [owner, friend] }, '/diary/open/listed': { entityId: 'entity:test', people: [owner, { ...friend, listed: true }] },
     '/diary/open/code': { entityId: 'entity:test', personId: friend.personId, label: friend.label, code: 'mockcd33', codeAt: 1_800_000_000_001 } };
-  const states = ['operator-test', '', world, {}, 'memory']; const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' }; const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
     fetch: async (url, options) => { const route = url.slice(url.indexOf('3082') + 4); calls.push([`${options.method} ${route}`, options.body ? JSON.parse(options.body) : undefined]); return { ok: true, status: 200, json: async () => ({ ok: true, value: pages[route] }) }; } });
   const component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   const boxes = () => nodes(render()).filter(n => n.type === 'input' && n.props.name === 'openDiaryListed');

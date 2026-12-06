@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 
 test('memory and private diaries load only on explicit read; forgetting requires preview and pause', async () => {
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 1, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' } };
@@ -8,14 +8,14 @@ test('memory and private diaries load only on explicit read; forgetting requires
   const preview = { entityId: memory.entityId, memoryEpoch: 0, revision: 4, ids: ['m1'], expandedIds: ['m1', 'd1'], sourceObservationIds: ['o1'] };
   // The confirmation table: one job pending, the content service has confirmed, the QQ bridge and executor have not.
   let cleanup = { jobs: [{ id: 'job-1', status: 'pending', parties: [{ party: 'content', confirmed: true }, { party: 'bridge:qq', confirmed: false }, { party: 'executor:qq', confirmed: false }] }] };
-  const states = ['operator-test', '', world, {}, 'memory']; const refs = [], calls = [], writes = [];
-  let cursor = 0, refCursor = 0, component, loaded;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' }; const calls = [], writes = [];
+  let component, loaded;
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem: (...args) => writes.push(args), removeItem() {} };
   loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: async (url, options) => { calls.push({ url, payload: options.body && JSON.parse(options.body) }); return { ok: true, status: 200, json: async () => ({ ok: true, value: url.endsWith('/forget-preview') ? preview : url.endsWith('/world') ? world : url.endsWith('/memory/cleanup/status') ? cleanup : memory }) }; } });
   component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const button = key => nodes(render()).find(n => n.type === 'button' && n.children.includes(key));
   assert.equal(calls.length, 0); assert.equal(JSON.stringify(render()).includes('synthetic private diary'), false);
@@ -28,19 +28,19 @@ test('memory and private diaries load only on explicit read; forgetting requires
   nodes(render()).find(n => n.type === 'button' && n.props.name === 'memoryTab' && n.children.includes('memoryPage.tab.memory')).props.onClick();
   await button('memoryForgetPreview').props.onClick();
   assert.equal(calls.some(c => c.url.endsWith('/memory/forget')), false);
-  states[2] = { ...world, world: { ...world.world, paused: false } };
+  states.data = { ...world, world: { ...world.world, paused: false } };
   assert.equal(button('memoryForgetConfirm').props.disabled, true);
-  states[2] = world;
+  states.data = world;
   await button('memoryForgetConfirm').props.onClick();
   assert.deepEqual(calls.find(c => c.url.endsWith('/memory/forget')).payload, { entityId: 'entity:test', ids: ['m1'], expectedMemoryEpoch: 0, expectedRevision: 4 });
-  assert.equal(states[7], 'memoryCleanupPending'); assert.equal(writes.length, 0);
+  assert.equal(states.notice, 'memoryCleanupPending'); assert.equal(writes.length, 0);
   // Refreshing names who has not confirmed yet; once every job is closed it says so.
   await button('memoryCleanupRefresh').props.onClick();
-  assert.equal(states[7], 'memoryCleanupPending memoryCleanupWaitingmemoryCleanupPartyBridge qq / memoryCleanupPartyExecutor qq');
+  assert.equal(states.notice, 'memoryCleanupPending memoryCleanupWaitingmemoryCleanupPartyBridge qq / memoryCleanupPartyExecutor qq');
   cleanup = { jobs: [{ id: 'job-1', status: 'complete', parties: [] }] };
   await button('memoryCleanupRefresh').props.onClick();
-  assert.equal(states[7], 'memoryCleanupComplete');
-  button('overview').props.onClick(); assert.equal(states[10], null); assert.equal(states[11], null);
+  assert.equal(states.notice, 'memoryCleanupComplete');
+  button('overview').props.onClick(); assert.equal(states.memory, null); assert.equal(states.forgetPreview, null);
 });
 
 test('memory page is read-only about provenance: owner filter, older pages, opaque owner labels and source marks', async () => {
@@ -55,14 +55,13 @@ test('memory page is read-only about provenance: owner filter, older pages, opaq
       items: [item('m1', 10), item('m0', 5, { type: 'notes', kind: 'learning', key: undefined, value: undefined, text: 'MOCK-学习笔记', personId: undefined, personLabel: null, source: { channel: 'reader', role: 'external', proposal: 'learning.note' } }), item('old', 1, { personLabel: null, personId: undefined, source: { channel: null, role: null, proposal: null } })] },
     '/memory?person=p-aaaaaa': { entityId: 'entity:test', memoryEpoch: 0, more: false, people, unowned: 1, diaries: [], items: [item('m2', 20), item('m1', 10)] },
   };
-  const states = ['operator-test', '', world, {}, 'memory']; const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' }; const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
     fetch: async (url, options) => { const route = url.slice(url.indexOf('3082') + 4); calls.push(`${options.method} ${route}`); return { ok: true, status: 200, json: async () => ({ ok: true, value: pages[route] }) }; } });
   const component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const button = key => nodes(render()).find(n => n.type === 'button' && n.children.includes(key));
   const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem');
@@ -97,7 +96,7 @@ test('memory page is read-only about provenance: owner filter, older pages, opaq
   assert.deepEqual(calls, ['GET /memory', 'GET /memory?beforeRevision=20', 'GET /memory?person=p-aaaaaa']);
   assert.ok(!JSON.stringify(render()).includes('9999') && !JSON.stringify(render()).includes('person:'));
   // Leaving the page drops the loaded memory and the filter.
-  button('overview').props.onClick(); assert.equal(states[10], null); assert.equal(states[23], '');
+  button('overview').props.onClick(); assert.equal(states.memory, null); assert.equal(states.memoryFilter, '');
 });
 
 test('memory queries carry only an opaque owner label and a page cursor', async () => {
@@ -125,14 +124,13 @@ test('machine digests are marked as machine text with what they cover; consolida
       streams: [{ stream: 's-111111', person: 'p-aaaaaa', owner: false, behind: { observations: 12, chars: 340 }, waiting: 5, calls: 2, digests: 7, skipped: 1, lastAt: 1_800_000_090_000 }, { stream: 's-222222', person: 'p-0f0f0f', owner: true, behind: { observations: 0, chars: 0 }, waiting: 0, calls: 0, digests: 0, skipped: 0, lastAt: null }] },
     '/memory/forget-preview': { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: ['o1'], expandedIds: ['d-1'], digestIds: ['d-1'], sourceObservationIds: ['o1'] },
   };
-  const states = ['operator-test', '', world, {}, 'memory']; const refs = [], calls = [], writes = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' }; const calls = [], writes = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem: (...args) => writes.push(args), removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
     fetch: async (url, options) => { const route = url.slice(url.indexOf('3082') + 4); calls.push(`${options.method} ${route}`); return { ok: true, status: 200, json: async () => ({ ok: true, value: pages[route] }) }; } });
   const component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem');
@@ -180,7 +178,7 @@ test('machine digests are marked as machine text with what they cover; consolida
   // Leaving the page drops what was read.
   nodes(render()).find(n => n.type === 'button' && n.children.includes('overview')).props.onClick();
   // (state 25 is the source lines read for single items)
-  assert.deepEqual([states[10], Object.keys(states[25]).length], [null, 0]);
+  assert.deepEqual([states.memory, Object.keys(states.memorySources).length], [null, 0]);
 });
 
 test('consolidation status and source reads are GET-only; a source read names exactly one item', async () => {
@@ -208,13 +206,12 @@ test('memory type filter: all by default, one type at a time, diaries untouched,
     { ...base, id: 'a', revision: 2, type: 'appraisals', text: 'MOCK-评价' },
     { ...base, id: 'z', revision: 1, type: 'mystery', text: 'MOCK-其它' }] };
   const mount = async storage => {
-    const states = ['operator-test', '', world, {}, 'memory']; const refs = [];
-    let cursor = 0, refCursor = 0;
-    const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+    const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' };
+      const { React, rendered } = fakeReact(states);
     const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
       fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, value: memory }) }) });
     const component = loaded.factory(() => React).WorldConsole;
-    const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+    const render = () => rendered(() => component({ t: key => key }));
     const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
     const view = {
       render,
@@ -285,9 +282,8 @@ test('her intents: a type of their own, shown with whose they are (label, no acc
     { ...base, id: 'i1', revision: 4, kind: 'intent', text: 'MOCK-明天问问面试', dueDate: '2027-01-16', state: 'open' },
     { ...base, id: 'i2', revision: 3, kind: 'intent', text: 'MOCK-推荐那本书', dueDate: null, state: 'expired', personLabel: 'p-0f0f0f', personIsOwner: true, personId: 'person:owner' },
     { ...base, id: 'n1', revision: 2, kind: 'outer', text: 'MOCK-自述', source: { channel: 'qq', role: 'assistant', proposal: 'self.note' } }] };
-  const states = ['operator-test', '', world, {}, 'memory']; const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' }; const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: key => key === 'companion-world:operator:v1' ? 'operator-test' : null, setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
     fetch: async (url, options) => {
@@ -297,7 +293,7 @@ test('her intents: a type of their own, shown with whose they are (label, no acc
       return { ok: true, status: 200, json: async () => ({ ok: true, value: memory }) };
     } });
   const component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   // Each listed item's detail pane, one click on its row at a time.
   const rows = () => nodes(render()).filter(n => n.type === 'button' && n.props.name === 'memoryItem');

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { operatorRequest, personaDraft, validCards, cardTags, parseCardBundle, cardSyncPlan, validInbox } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
@@ -10,21 +10,17 @@ const worldOf = (name, revision) => ({ world: { paused: false, revision: 1 }, pe
 const library = (currentId, revision = 3) => ({ entityId: 'entity:big-fat-fish', personaRevision: revision, currentId, limit: 24, cards: [
   { id: 'card:default', title: 'MOCK-默认卡', tags: [], summary: '', current: currentId === 'card:default', persona: persona('MOCK-甲'), createdAt: null, updatedAt: null },
   { id: 'card:b', title: 'MOCK-乙卡', tags: ['MOCK-外冷内热', 'MOCK-嘴直'], summary: 'MOCK-乙卡的一句话简介', current: currentId === 'card:b', persona: persona('MOCK-乙'), createdAt: 1, updatedAt: 2 }] });
-// Hook positions in view.js: the editor draft is state 3, the page error 6; the card states are 35-39.
-const DRAFT = 3, ERROR = 6, CARDS = 34, EDIT = 35, META = 36, NEW = 37, CONFIRM = 38;
 
 function harness(states, responses) {
-  const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     // A response `{ refused: error }` answers 400 with that operator error.
     fetch: async (url, options) => { const call = { url: url.slice(url.indexOf('3082') + 4), method: options.method, payload: options.body && JSON.parse(options.body) }; calls.push(call); const value = responses(call); return value?.refused ? { ok: false, status: 400, json: async () => ({ ok: false, error: value.refused }) } : { ok: true, status: 200, json: async () => ({ ok: true, value }) }; } })
     .then(loaded => {
       const { WorldConsole: component, flattenDictionary } = loaded.factory(() => React);
-      const render = (t = key => key) => { cursor = 0; refCursor = 0; return component({ t }); };
+      const render = (t = key => key) => rendered(() => component({ t }));
       const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
       const textOf = node => typeof node === 'boolean' || node == null ? '' : typeof node !== 'object' ? String(node) : node.children.map(textOf).join(' ');
       const rows = () => Object.fromEntries(nodes(render()).filter(node => node.props.className === 'bff-list-row').map(node => [textOf(nodes(node).find(item => item.type === 'strong')), node]));
@@ -36,8 +32,8 @@ const settled = () => new Promise(resolve => setTimeout(resolve, 5));
 // State objects are made inside the harness's vm context: compare them by value.
 const plain = value => JSON.parse(JSON.stringify(value));
 function page(currentId = 'card:default') {
-  const states = ['operator-test', '', worldOf('MOCK-甲', 3), personaDraft(persona('MOCK-甲')), 'persona'];
-  states[CARDS] = library(currentId);
+  const states = { token: 'operator-test', input: '', data: worldOf('MOCK-甲', 3), draft: personaDraft(persona('MOCK-甲')), tab: 'persona' };
+  states.cards = library(currentId);
   return states;
 }
 
@@ -70,12 +66,12 @@ test('card library: the current card is marked and cannot be deleted or made cur
   for (const shown of ['MOCK-外冷内热', 'MOCK-嘴直', 'MOCK-乙卡的一句话简介']) assert.ok(h.textOf(rows['MOCK-乙卡']).includes(shown) && !h.textOf(rows['MOCK-默认卡']).includes(shown), shown);
   // Pick the other card: the editor holds its persona and says saving does not affect conversations.
   h.press(rows['MOCK-乙卡'], 'cardsPanel.edit');
-  assert.deepEqual([states[EDIT], states[DRAFT].name], ['card:b', 'MOCK-乙']);
+  assert.deepEqual([states.cardEdit, states.draft.name], ['card:b', 'MOCK-乙']);
   assert.ok(JSON.stringify(h.render()).includes('cardsPanel.editingOther'));
   // An unsaved edit holds the library still: no switching, creating, deleting or making current underneath it.
   const inputs = () => Object.fromEntries(h.nodes(h.render()).filter(node => node.type === 'input' && String(node.props.name).startsWith('card')).map(node => [node.props.name, node]));
   assert.deepEqual(Object.fromEntries(Object.entries(inputs()).map(([name, node]) => [name, node.props.value])), { cardTitle: 'MOCK-乙卡', cardTags: 'MOCK-外冷内热、MOCK-嘴直', cardSummary: 'MOCK-乙卡的一句话简介' });
-  states[DRAFT] = { ...states[DRAFT], name: 'MOCK-乙改' };
+  states.draft = { ...states.draft, name: 'MOCK-乙改' };
   inputs().cardTitle.props.onChange({ target: { value: 'MOCK-乙卡改' } }); inputs().cardTags.props.onChange({ target: { value: 'MOCK-天然呆' } }); inputs().cardSummary.props.onChange({ target: { value: '' } });
   assert.ok(JSON.stringify(h.render()).includes('cardsPanel.dirtyHint'));
   assert.ok(h.nodes(h.render()).filter(node => node.type === 'button' && ['cardsPanel.edit', 'cardsPanel.activate', 'cardsPanel.delete', 'cardsPanel.create'].some(key => node.children.includes(key))).every(node => node.props.disabled));
@@ -83,7 +79,7 @@ test('card library: the current card is marked and cannot be deleted or made cur
   h.nodes(h.render()).find(node => node.type === 'form' && node.props.className === 'bff-stack').props.onSubmit({ preventDefault() {} }); await settled();
   assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['POST /persona/cards/update', 'GET /persona/cards']);
   assert.deepEqual([h.calls[0].payload.id, h.calls[0].payload.title, h.calls[0].payload.tags, h.calls[0].payload.summary, h.calls[0].payload.patch.name, 'expectedRevision' in h.calls[0].payload], ['card:b', 'MOCK-乙卡改', ['MOCK-天然呆'], '', 'MOCK-乙改', false]);
-  assert.deepEqual([states[EDIT], states[META], states[DRAFT].name, states[2].persona.value.name], ['card:b', null, 'MOCK-乙改', 'MOCK-甲']);
+  assert.deepEqual([states.cardEdit, states.cardMeta, states.draft.name, states.data.persona.value.name], ['card:b', null, 'MOCK-乙改', 'MOCK-甲']);
   rows = h.rows();
   assert.ok(rows['MOCK-乙卡改'] && !JSON.stringify(h.render()).includes('cardsPanel.dirtyHint'));
 });
@@ -92,11 +88,11 @@ test('card library: saving the current card sends the persona revision; a new ca
   const states = page();
   const made = { ...library('card:default'), id: 'card:c', cards: [...library('card:default').cards, { id: 'card:c', title: 'MOCK-丙卡', tags: ['MOCK-毒舌'], summary: 'MOCK-丙卡简介', current: false, persona: persona('MOCK-乙'), createdAt: 5, updatedAt: 5 }] };
   const h = await harness(states, call => call.url === '/world' ? worldOf('MOCK-甲改', 4) : call.method === 'POST' && call.url === '/persona/cards' ? made : call.url === '/persona/cards' ? library('card:default', 4) : {});
-  states[DRAFT] = { ...states[DRAFT], name: 'MOCK-甲改' };
+  states.draft = { ...states.draft, name: 'MOCK-甲改' };
   h.nodes(h.render()).find(node => node.type === 'form' && node.props.className === 'bff-stack').props.onSubmit({ preventDefault() {} }); await settled();
   assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['POST /persona/cards/update', 'GET /world', 'GET /persona/cards']);
   assert.deepEqual([h.calls[0].payload.id, h.calls[0].payload.expectedRevision, h.calls[0].payload.patch.name, ['title', 'tags', 'summary'].some(key => key in h.calls[0].payload)], ['card:default', 3, 'MOCK-甲改', false]);
-  assert.deepEqual([states[EDIT], states[DRAFT].name], [null, 'MOCK-甲改']);
+  assert.deepEqual([states.cardEdit, states.draft.name], [null, 'MOCK-甲改']);
   // New card: a name and a source; the page names no persona content itself.
   h.calls.length = 0;
   const form = () => h.nodes(h.render()).find(node => node.type === 'form' && h.textOf(node).includes('cardsPanel.create'));
@@ -107,7 +103,7 @@ test('card library: saving the current card sends the persona revision; a new ca
   select.props.onChange({ target: { value: 'card:b' } });
   form().props.onSubmit({ preventDefault() {} }); await settled();
   assert.deepEqual(h.calls, [{ url: '/persona/cards', method: 'POST', payload: { title: 'MOCK-丙卡', tags: ['MOCK-毒舌'], summary: 'MOCK-丙卡简介', copyFrom: 'card:b' } }]);
-  assert.deepEqual([states[EDIT], states[DRAFT].name, plain(states[NEW]), Object.keys(h.rows())], ['card:c', 'MOCK-乙', { title: '', tags: '', summary: '', copyFrom: '' }, ['MOCK-默认卡', 'MOCK-乙卡', 'MOCK-丙卡']]);
+  assert.deepEqual([states.cardEdit, states.draft.name, plain(states.cardNew), Object.keys(h.rows())], ['card:c', 'MOCK-乙', { title: '', tags: '', summary: '', copyFrom: '' }, ['MOCK-默认卡', 'MOCK-乙卡', 'MOCK-丙卡']]);
 });
 
 test('card library: making a card current and deleting one each take a confirmation that says what it costs', async () => {
@@ -122,15 +118,15 @@ test('card library: making a card current and deleting one each take a confirmat
   const dialog = () => h.nodes(h.render()).find(node => node.props.role === 'alertdialog');
   assert.equal(dialog(), undefined);
   h.press(h.rows()['MOCK-乙卡'], 'cardsPanel.activate');
-  assert.deepEqual([plain(states[CONFIRM]), h.calls.length], [{ kind: 'activate', id: 'card:b' }, 0], 'nothing is sent before the confirmation');
+  assert.deepEqual([plain(states.cardConfirm), h.calls.length], [{ kind: 'activate', id: 'card:b' }, 0], 'nothing is sent before the confirmation');
   for (const shown of ['cardsPanel.activateTitle', 'MOCK-乙卡', 'cardsPanel.activateWarning']) assert.ok(h.textOf(dialog()).includes(shown), shown);
   h.press(dialog(), 'cardsPanel.cancel');
-  assert.deepEqual([states[CONFIRM], h.calls.length], [null, 0]);
+  assert.deepEqual([states.cardConfirm, h.calls.length], [null, 0]);
   h.press(h.rows()['MOCK-乙卡'], 'cardsPanel.activate'); h.press(dialog(), 'cardsPanel.activateConfirm'); await settled();
   assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['POST /persona/cards/activate', 'GET /world', 'GET /persona/cards']);
   assert.deepEqual(h.calls[0].payload, { id: 'card:b', expectedRevision: 3 });
   // The editor follows the persona now in force; the card that was current can now be deleted, after a confirmation.
-  assert.deepEqual([states[CONFIRM], states[EDIT], states[DRAFT].name], [null, null, 'MOCK-乙']);
+  assert.deepEqual([states.cardConfirm, states.cardEdit, states.draft.name], [null, null, 'MOCK-乙']);
   assert.ok(h.textOf(h.rows()['MOCK-乙卡']).includes('cardsPanel.current'));
   h.calls.length = 0;
   h.press(h.rows()['MOCK-默认卡'], 'cardsPanel.delete');
@@ -138,11 +134,11 @@ test('card library: making a card current and deleting one each take a confirmat
   assert.equal(h.calls.length, 0);
   h.press(dialog(), 'cardsPanel.deleteConfirm'); await settled();
   assert.deepEqual(h.calls, [{ url: '/persona/cards/delete', method: 'POST', payload: { id: 'card:default' } }]);
-  assert.deepEqual([Object.keys(h.rows()), states[CONFIRM]], [['MOCK-乙卡'], null]);
+  assert.deepEqual([Object.keys(h.rows()), states.cardConfirm], [['MOCK-乙卡'], null]);
 });
 
 test('card library: without the library the page still edits the persona in force; every card label exists in both dictionaries', async () => {
-  const states = page(); states[CARDS] = null;
+  const states = page(); states.cards = null;
   const h = await harness(states, call => call.url === '/world' ? worldOf('MOCK-甲', 4) : {});
   assert.ok(!JSON.stringify(h.render()).includes('cardsPanel.'));
   h.nodes(h.render()).find(node => node.type === 'form' && node.props.className === 'bff-stack').props.onSubmit({ preventDefault() {} }); await settled();
@@ -162,7 +158,7 @@ test('card library: a refused save names the field and the rule it broke, in bot
   const flat = h.flattenDictionary(zh), t = key => flat[key] ?? key;
   const save = async () => { h.nodes(h.render(t)).find(node => node.type === 'form' && node.props.className === 'bff-stack').props.onSubmit({ preventDefault() {} }); await settled(); };
   const shown = () => h.nodes(h.render(t)).filter(node => node.props.role === 'alert').map(node => h.textOf(node).replace(/\s+/g, ' ').trim()).join(' | ');
-  states[DRAFT] = { ...states[DRAFT], name: 'MOCK-甲改' };
+  states.draft = { ...states.draft, name: 'MOCK-甲改' };
   await save();
   assert.ok(shown().includes('标签最多 6 个'), shown());
   assert.ok(!shown().includes(zh.errors.validation_error));
@@ -174,7 +170,7 @@ test('card library: a refused save names the field and the rule it broke, in bot
   const besideSave = () => h.nodes(savebar()).filter(node => String(node.props.className).includes('bff-savebar-error')).map(node => h.textOf(node).replace(/\\s+/g, ' ').trim());
   assert.deepEqual(besideSave(), ['简介最多 60 字，请修改后重试。']);
   // Nothing there once the error is gone.
-  states[ERROR] = '';
+  states.error = '';
   assert.deepEqual([besideSave(), shown()], [[], '']);
   refused = { ...refused, field: 'name', rule: 'required', limit: undefined };
   await save();
@@ -196,8 +192,6 @@ test('card library: a refused save names the field and the rule it broke, in bot
 // A card bundle as deploy/persona/build-cards.mjs writes it.
 const bundleCard = (title, name, extra = {}) => ({ title, tags: [], summary: '', persona: { name, userCallName: '你', identity: 'MOCK-身份', traits: [], boundaries: [], speechStyle: 's', principles: [], examples: [] }, ...extra });
 const bundleOf = cards => JSON.stringify({ kind: 'big-fat-fish/persona-cards', version: 1, cards });
-// Hook position of the bundle awaiting confirmation in view.js.
-const SYNC = 51;
 const choose = async (h, source) => {
   h.nodes(h.render()).find(node => node.type === 'input' && node.props.name === 'bundleFile').props.onChange({ target: { value: 'x', files: [{ size: source.length, text: async () => source }] } });
   await settled();
@@ -231,14 +225,14 @@ test('card bundle: choosing a file only previews; confirming writes through the 
   assert.equal(h.calls.length, 0, 'nothing is sent before the confirmation');
   for (const shown of ['cardsPanel.syncTitle', 'MOCK-默认卡', 'cardsPanel.syncUpdate', 'errors.fields.name', 'cardsPanel.syncSame', 'MOCK-新卡', 'cardsPanel.syncCreate', 'cardsPanel.syncCurrent', 'cardsPanel.syncKeeps']) assert.ok(h.textOf(dialog()).includes(shown), shown);
   h.press(dialog(), 'cardsPanel.cancel');
-  assert.deepEqual([states[SYNC], h.calls.length], [null, 0]);
+  assert.deepEqual([states.cardSync, h.calls.length], [null, 0]);
   await choose(h, bundleOf([bundleCard('MOCK-默认卡', 'MOCK-甲改'), bundleCard('MOCK-新卡', 'MOCK-新', { tags: ['MOCK-新'] })]));
   h.press(dialog(), 'cardsPanel.syncConfirm'); await settled();
   assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /persona/cards', 'POST /persona/cards/update', 'POST /persona/cards', 'POST /persona/cards/update', 'GET /world', 'GET /persona/cards']);
   assert.deepEqual(plain(h.calls[1].payload), { id: 'card:default', patch: { name: 'MOCK-甲改' }, expectedRevision: 3 });
   assert.deepEqual(plain(h.calls[2].payload), { title: 'MOCK-新卡', tags: ['MOCK-新'], summary: '' });
   assert.deepEqual([h.calls[3].payload.id, h.calls[3].payload.patch.name, 'expectedRevision' in h.calls[3].payload], ['card:new', 'MOCK-新', false]);
-  assert.deepEqual([states[SYNC], states[ERROR]], [null, '']);
+  assert.deepEqual([states.cardSync, states.error], [null, '']);
 });
 
 test('card bundle: a library changed since the preview writes nothing; an unchanged or over-full import cannot be confirmed; a bad file says so', async () => {
@@ -250,19 +244,18 @@ test('card bundle: a library changed since the preview writes nothing; an unchan
   await choose(h, bundleOf([bundleCard('MOCK-乙卡', 'MOCK-乙改')]));
   changed = true;
   confirmButton().props.onClick(); await settled();
-  assert.deepEqual([h.calls.map(call => `${call.method} ${call.url}`), states[SYNC], states[ERROR]], [['GET /persona/cards'], null, 'cardsPanel.syncStale']);
-  h.calls.length = 0; changed = false; states[CARDS] = library('card:default');
+  assert.deepEqual([h.calls.map(call => `${call.method} ${call.url}`), states.cardSync, states.error], [['GET /persona/cards'], null, 'cardsPanel.syncStale']);
+  h.calls.length = 0; changed = false; states.cards = library('card:default');
   await choose(h, bundleOf([bundleCard('MOCK-默认卡', 'MOCK-甲')]));
   assert.ok(h.textOf(dialog()).includes('cardsPanel.syncNothing') && confirmButton().props.disabled);
-  states[CARDS] = { ...library('card:default'), limit: 2 };
+  states.cards = { ...library('card:default'), limit: 2 };
   await choose(h, bundleOf([bundleCard('MOCK-新卡', 'MOCK-新')]));
   assert.ok(h.textOf(dialog()).includes('cardsPanel.syncFull') && confirmButton().props.disabled);
   await choose(h, '{"cards":[]}');
-  assert.deepEqual([states[SYNC], states[ERROR], h.calls.length], [null, 'cardsPanel.syncInvalid', 0]);
+  assert.deepEqual([states.cardSync, states.error, h.calls.length], [null, 'cardsPanel.syncInvalid', 0]);
 });
 
 // The persona inbox (GET /persona/inbox): hook position of what it holds in view.js.
-const INBOX = 57;
 const SHA = 'a'.repeat(64), OTHER = 'b'.repeat(64);
 const pending = (source, sha256 = SHA) => ({ enabled: true, state: 'pending', sha256, mtime: 1_800_000_000_000, source });
 const refresh = async h => { h.press(h.render(), 'refresh'); await settled(); };
@@ -283,7 +276,7 @@ test('persona inbox: its routes, what a valid answer is, and nothing shown while
     await refresh(h);
     assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /world', 'GET /persona/cards', 'GET /persona/inbox']);
     assert.ok(!JSON.stringify(h.render()).includes('cardsPanel.inbox'), JSON.stringify(answer));
-    assert.equal(states[ERROR], '');
+    assert.equal(states.error, '');
   }
 });
 
@@ -312,7 +305,7 @@ test('persona inbox: a pending bundle shows its source, time and the upload prev
   // Imported: no longer offered, only when it was.
   assert.equal(inboxBlock(h), undefined);
   assert.ok(JSON.stringify(h.render()).includes('cardsPanel.inboxImported'));
-  assert.equal(states[ERROR], '');
+  assert.equal(states.error, '');
 });
 
 test('persona inbox: a file replaced after the preview, or a library changed, writes nothing; an unusable file is named, not previewed', async () => {
@@ -326,14 +319,14 @@ test('persona inbox: a file replaced after the preview, or a library changed, wr
   h.calls.length = 0;
   h.press(inboxBlock(h), 'cardsPanel.syncConfirm'); await settled();
   assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /persona/cards', 'GET /persona/inbox', 'GET /persona/inbox']);
-  assert.equal(states[ERROR], 'cardsPanel.inboxChanged');
-  assert.equal(states[INBOX].sha256, OTHER, 'the new file is previewed instead');
+  assert.equal(states.error, 'cardsPanel.inboxChanged');
+  assert.equal(states.cardInbox.sha256, OTHER, 'the new file is previewed instead');
   // The library changed since the preview.
   cardsAnswer = { ...library('card:default'), cards: library('card:default').cards.map(card => card.id === 'card:b' ? { ...card, updatedAt: 9 } : card) };
   h.calls.length = 0;
   h.press(inboxBlock(h), 'cardsPanel.syncConfirm'); await settled();
   assert.deepEqual(h.calls.map(call => `${call.method} ${call.url}`), ['GET /persona/cards', 'GET /persona/inbox']);
-  assert.equal(states[ERROR], 'cardsPanel.syncStale');
+  assert.equal(states.error, 'cardsPanel.syncStale');
   // Not a bundle (refused by the same check as an upload), or refused by Authority: a warning, no preview, no button.
   for (const answer of [pending('{"cards":[]}'), { enabled: true, state: 'invalid', reason: 'too_large' }]) {
     inbox = answer;
@@ -344,6 +337,6 @@ test('persona inbox: a file replaced after the preview, or a library changed, wr
   // Unsaved edits in the editor hold the confirmation back, as for an upload.
   inbox = pending(source); cardsAnswer = library('card:default');
   await refresh(h);
-  states[DRAFT] = { ...states[DRAFT], name: 'MOCK-未保存' };
+  states.draft = { ...states.draft, name: 'MOCK-未保存' };
   assert.equal(h.nodes(inboxBlock(h)).find(node => node.type === 'button' && node.children.includes('cardsPanel.syncConfirm')).props.disabled, true);
 });

@@ -143,43 +143,43 @@ export function WorldConsole({ t, standalone = false }) {
   const referenceConsentInput = useRef(null);
   const audioObjectURL = useRef(null);
   const [personaPreview, setPersonaPreview] = useState(null);
-  // Shell-only state (appended so existing hook order is unchanged).
+  // Shell-only state. Tests address every state and ref by its name (test-harness.mjs), so hooks may be added or moved freely.
   const [theme, setTheme] = useState(readTheme);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(null);
   const keyHandler = useRef(null);
   const gPressedAt = useRef(0);
-  // People/spend state (appended after the shell hooks for the same reason).
+  // People/spend state.
   const [people, setPeople] = useState(null);
   const [spendDraft, setSpendDraft] = useState(null);
-  // Memory page filter: '' (everyone), an opaque person label, or 'none' (appended, same reason).
+  // Memory page filter: '' (everyone), an opaque person label, or 'none'.
   const [memoryFilter, setMemoryFilter] = useState('');
-  // Consolidation status and the source lines read for single items (appended, same reason). Never stored in the browser.
+  // Consolidation status and the source lines read for single items. Never stored in the browser.
   const [consolidation, setConsolidation] = useState(null);
   const [memorySources, setMemorySources] = useState({});
-  // Quota page (appended, same reason): today's usage with spend and consolidation, the open row, its history.
+  // Quota page: today's usage with spend and consolidation, the open row, its history.
   const [quota, setQuota] = useState(null);
   const [quotaOpen, setQuotaOpen] = useState(null);
   const [quotaHistory, setQuotaHistory] = useState(null);
-  // Provider keys (appended, same reason): who holds a key, the row whose clearing awaits confirmation, the key inputs.
+  // Provider keys: who holds a key, the row whose clearing awaits confirmation, the key inputs.
   // A typed key lives only in its uncontrolled input until it is sent; it is never state and never read back.
   const [providers, setProviders] = useState(null);
   const [providerClear, setProviderClear] = useState(null);
   const providerInputs = useRef({});
-  // Runs she was asked to start herself (appended, same reason): the newest ones and how each ended.
+  // Runs she was asked to start herself: the newest ones and how each ended.
   const [initiations, setInitiations] = useState(null);
   // Background jobs of the content service (GET /jobs); null until loaded or when it cannot answer.
   const [jobs, setJobs] = useState(null);
   // "The same person": which account (an index pair, never an account number) goes to which person (an opaque label).
   const [attachDraft, setAttachDraft] = useState({ account: '', target: '', confirmed: false });
-  // Persona cards (appended, same reason): the library, the card in the editor (null: the current one), its title,
+  // Persona cards: the library, the card in the editor (null: the current one), its title,
   // tags and summary as typed (null: unchanged), the new-card form, and the switch or deletion awaiting confirmation.
   const [cards, setCards] = useState(null);
   const [cardEdit, setCardEdit] = useState(null);
   const [cardMeta, setCardMeta] = useState(null);
   const [cardNew, setCardNew] = useState(CARD_NEW);
   const [cardConfirm, setCardConfirm] = useState(null);
-  // Her sticker library on the channels page (appended, same reason): the list (GET /stickers; null until loaded or
+  // Her sticker library on the channels page: the list (GET /stickers; null until loaded or
   // when the content service cannot answer), the pictures read so far as data URLs by hash (page state only, never
   // stored), the row being renamed, the upload form's words, the threshold as typed, and how many rows are shown.
   const [stickers, setStickers] = useState(null);
@@ -194,30 +194,28 @@ export function WorldConsole({ t, standalone = false }) {
   // only in this page's state until the memory page is left.
   const [openDiary, setOpenDiary] = useState(null);
   const [openDiaryCode, setOpenDiaryCode] = useState(null);
-  // Memory page type filter ('all' or a type), remembered for this browser tab (appended, same reason).
+  // Memory page type filter ('all' or a type), remembered for this browser tab.
   const [memoryKind, setMemoryKind] = useState(() => { try { const value = sessionStorage.getItem(MEMORY_KIND_KEY); return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value) ? value : 'all'; } catch { return 'all'; } });
-  // Her private wake-up (GET /initiative) and the draft of its times of day (appended,
-  // same reason: tests address the states above by position).
+  // Her private wake-up (GET /initiative) and the draft of its times of day.
   const [wake, setWake] = useState(null);
   const [wakeDraft, setWakeDraft] = useState('');
-  // The intent whose deletion awaits confirmation (appended, same reason).
+  // The intent whose deletion awaits confirmation.
   const [intentConfirm, setIntentConfirm] = useState(null);
-  // A card bundle chosen for import, awaiting confirmation (appended, same reason): what it would do to the library
+  // A card bundle chosen for import, awaiting confirmation: what it would do to the library
   // and the stamp of the library it was previewed against.
   const [cardSync, setCardSync] = useState(null);
-  // Group chat (GET /groups), the group whose enabling awaits confirmation and the draft of her other names
-  // (appended, same reason).
+  // Group chat (GET /groups), the group whose enabling awaits confirmation and the draft of her other names.
   const [groups, setGroups] = useState(null);
   const [groupConfirm, setGroupConfirm] = useState(null);
   const [groupNames, setGroupNames] = useState(null);
   // What she keeps for herself (GET /self/reflection; read on request on the memory page) and the one thing of hers
-  // the owner is about to remove (appended, same reason).
+  // the owner is about to remove.
   const [selfView, setSelfView] = useState(null);
   const [selfConfirm, setSelfConfirm] = useState(null);
-  // The card bundle in the persona inbox (GET /persona/inbox; appended, same reason): null when the inbox is off,
+  // The card bundle in the persona inbox (GET /persona/inbox): null when the inbox is off,
   // else what the route said plus, for a pending bundle, its plan against the library and the library's stamp.
   const [cardInbox, setCardInbox] = useState(null);
-  // Memory page (appended, same reason): which of its three tabs is shown, and the memory item and diary (a day or an
+  // Memory page: which of its three tabs is shown, and the memory item and diary (a day or an
   // old-format diary) open in the detail pane (null: the first one in the list).
   const [memoryTab, setMemoryTab] = useState('memory');
   const [memoryPick, setMemoryPick] = useState(null);

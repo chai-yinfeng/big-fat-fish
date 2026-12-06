@@ -1,14 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { operatorRequest, validWake } from './operator-client.js';
 import DICTIONARIES from './dictionaries.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
-// Hook positions in view.js: the wake-up states are the last two (appended after the memory page's type filter).
-const WAKE = 48, DRAFT = 49;
 const AT = 1794000000000;
 const entry = (id, extra = {}) => ({ id, type: 'wake', at: AT, endedAt: AT + 4000, reason: 'schedule', outcome: 'done', counts: { cards: 2, excluded: { switch: 1, recent: 1 }, diary: true, mood: true }, did: { rested: true }, reach: [], fuses: [], ...extra });
 // An entry as the release before this one logged it: a tier and a pick worked through, no `reach`.
@@ -23,16 +21,14 @@ const view = (extra = {}) => ({ wake: { enabled: true, times: ['10:00', '19:00']
     entry('w-1'), entry('w-0', { outcome: 'deferred:budget', did: { rested: false } }), older, { type: 'skip', day: '2026-11-07', at: AT - 10, counts: { quiet_hours: 2, 'fuse:per_hour': 1 } }], ...extra });
 
 function harness(states, responses) {
-  const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: async (url, options) => { calls.push({ url: url.slice(url.indexOf('3082') + 4), method: options.method, payload: options.body && JSON.parse(options.body) }); return { ok: true, status: 200, json: async () => ({ ok: true, value: responses(url, options) }) }; } })
     .then(loaded => {
       const { WorldConsole: component, flattenDictionary } = loaded.factory(() => React);
-      const render = (t = key => key) => { cursor = 0; refCursor = 0; return component({ t }); };
+      const render = (t = key => key) => rendered(() => component({ t }));
       const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
       const textOf = node => typeof node === 'boolean' || node == null ? '' : typeof node !== 'object' ? String(node) : node.children.map(textOf).join(' ');
       return { render, nodes, calls, textOf, flattenDictionary };
@@ -59,8 +55,8 @@ test('wake paths: the page is a GET, the switches and "wake now" are POSTs; the 
 });
 
 test('the card sits on the channels page after the jobs: both switches, the times, each person\'s switch, her moods and notes, and the log with whom she named and what became of it', async () => {
-  const states = ['operator-test', '', world, {}, 'channels'];
-  states[WAKE] = view();
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+  states.wake = view();
   const h = await harness(states, () => null);
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
   const tree = h.render(), titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
@@ -84,20 +80,20 @@ test('the card sits on the channels page after the jobs: both switches, the time
   // Nothing of a person beyond opaque labels: no account-like number, no conversation ID.
   assert.doesNotMatch(shown, /\d{7,}|private:|person:/);
   // A fuse hit today is said at the top.
-  states[WAKE] = view({ fuse: { name: 'per_hour', at: AT } });
+  states.wake = view({ fuse: { name: 'per_hour', at: AT } });
   assert.ok(squeezed(h.textOf(card(h, h.render(key => zh[key] || key), zh['wake.title']))).includes('保险已触发，今天不再醒来、不再主动找人（明天自动恢复）：保险：全局每小时次数'));
   // Off, unavailable and empty.
-  states[WAKE] = view({ wake: { enabled: false, times: ['10:00', '19:00'] }, reach: { enabled: false, people: [] }, nextAt: null, moods: [], notes: [], log: [] });
+  states.wake = view({ wake: { enabled: false, times: ['10:00', '19:00'] }, reach: { enabled: false, people: [] }, nextAt: null, moods: [], notes: [], log: [] });
   const off = h.textOf(card(h, h.render()));
   for (const key of ['wake.off', 'wake.noPeople', 'wake.noMoods', 'wake.noNotes', 'wake.noLog', 'wake.next —']) assert.ok(off.includes(key), key);
-  states[WAKE] = null;
+  states.wake = null;
   assert.ok(h.textOf(card(h, h.render())).includes('wake.unavailable'));
   assert.equal(h.nodes(card(h, h.render())).find(node => node.type === 'input'), undefined);
 });
 
 test('the switches, a person\'s switch, the times and "wake now" send what they say and read the page again; a blocked wake-up says why', async () => {
-  const states = ['operator-test', '', world, {}, 'channels'];
-  states[WAKE] = view({ wake: { enabled: false, times: ['10:00', '19:00'], maxTimes: 2 }, reach: { enabled: false, people } });
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels' };
+  states.wake = view({ wake: { enabled: false, times: ['10:00', '19:00'], maxTimes: 2 }, reach: { enabled: false, people } });
   let answer = { scheduledAt: AT, blocked: null };
   const h = await harness(states, (url, options) => options.method === 'POST' ? answer : view());
   const section = () => card(h, h.render());
@@ -111,20 +107,20 @@ test('the switches, a person\'s switch, the times and "wake now" send what they 
   boxes()[3].props.onChange({ target: { checked: true } }); await settled();
   assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { reach: { people: { 'p-3d4e5f': true } } } }, reread]);
   // The times: one or two HH:MM, sent as given.
-  const submit = async draft => { states[DRAFT] = draft; h.nodes(section()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settled(); };
+  const submit = async draft => { states.wakeDraft = draft; h.nodes(section()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settled(); };
   await submit('09:30，20:15');
   assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { wake: { times: ['09:30', '20:15'] } } }, reread]);
-  assert.equal(states[DRAFT], '');
+  assert.equal(states.wakeDraft, '');
   for (const bad of ['9:30', '25:00', '10:00 10:00', '08:00, 12:00, 19:00', 'x', ' ']) await submit(bad);
   assert.deepEqual(h.calls.splice(0), []);
   // "Wake now": an empty body, then the page again.
   const press = async () => { h.nodes(section()).find(node => node.type === 'button' && h.textOf(node).includes('wake.now')).props.onClick(); await settled(); };
   await press();
   assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/wake', method: 'POST', payload: {} }, reread]);
-  assert.ok(states.includes('wake.asked'));
+  assert.ok(Object.values(states).includes('wake.asked'));
   answer = { scheduledAt: AT, blocked: 'quiet_hours' }; await press();
   // (This harness has no dictionary: a reason without words shows as its code.)
-  assert.ok(states.includes('wake.blockedquiet_hours'));
+  assert.ok(Object.values(states).includes('wake.blockedquiet_hours'));
 });
 
 test('wake strings exist in both locales for every reason, outcome, check and refusal Authority can produce', () => {

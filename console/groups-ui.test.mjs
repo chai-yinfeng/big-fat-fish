@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadConsole } from './test-harness.mjs';
+import { mountConsole } from './test-harness.mjs';
 import { operatorRequest, validGroups, callNamesPayload } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
@@ -10,29 +10,17 @@ const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, v
 const G1 = '999900009001', G2 = '999900009002', G3 = '999900009003';
 const row = (groupId, state, extra = {}) => ({ capabilityId: 'qq', groupId, name: 'MOCK-群' + groupId.slice(-1), memberCount: 5, present: true, state, members: state === 'none' ? 0 : 3, messages: state === 'none' ? 0 : 12, lastReplyAt: state === 'none' ? null : 1794000000000, digests: state === 'none' ? 0 : 2, ...extra });
 const listing = (groups, extra = {}) => ({ available: true, settings: { callNames: ['小鱼'] }, groups, ...extra });
-// Hook position in view.js: the group states follow the card import awaiting confirmation (52).
-const GROUPS = 52, CONFIRM = 53, NAMES = 54;
-
-function harness(states, responses) {
-  const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+async function harness(preset, responses) {
+  const calls = [];
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
-  return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, btoa, URLSearchParams,
-    fetch: async (url, options) => { const path = url.slice(url.indexOf('3082') + 4); calls.push({ url: path, method: options.method, body: options.body }); const answer = responses(path, options); return answer?.refuse ? { ok: false, status: answer.status, json: async () => ({ ok: false, error: answer.refuse }) } : { ok: true, status: 200, json: async () => ({ ok: true, value: answer }) }; } })
-    .then(loaded => {
-      const { WorldConsole: component } = loaded.factory(() => React);
-      const render = (t = key => key) => { cursor = 0; refCursor = 0; return component({ t }); };
-      const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
-      const textOf = node => typeof node === 'boolean' || node == null ? '' : typeof node !== 'object' ? String(node) : node.children.map(textOf).join(' ');
-      return { render, nodes, calls, textOf };
-    });
+  const h = await mountConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, btoa, URLSearchParams,
+    fetch: async (url, options) => { const path = url.slice(url.indexOf('3082') + 4); calls.push({ url: path, method: options.method, body: options.body }); const answer = responses(path, options); return answer?.refuse ? { ok: false, status: answer.status, json: async () => ({ ok: false, error: answer.refuse }) } : { ok: true, status: 200, json: async () => ({ ok: true, value: answer }) }; } }, { state: preset });
+  return { ...h, calls };
 }
 const settled = () => new Promise(resolve => setTimeout(resolve, 10));
 const card = (h, tree) => h.nodes(tree).find(node => node.type === 'section' && node.props.className === 'bff-card' && h.textOf(node).includes('groups.title'));
 const plain = value => JSON.parse(JSON.stringify(value));
-const page = list => { const states = ['operator-test', '', world, {}, 'channels']; states[GROUPS] = list; return states; };
+const page = list => ({ token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels', groups: list });
 const buttons = (h, part) => h.nodes(part).filter(node => node.type === 'button');
 
 test('group paths: the list is a GET, every change a POST; the answers and the names are checked before use', async () => {
@@ -77,24 +65,24 @@ test('enabling: the confirmation says the three things it means, and only its bu
   let answer = listing([row(G2, 'enabled')]);
   const h = await harness(states, path => path === '/groups/enable' ? answer : null);
   buttons(h, card(h, h.render())).find(node => h.textOf(node).trim() === 'groups.enable').props.onClick();
-  assert.deepEqual([states[CONFIRM], h.calls.length], [G2, 0], 'asking first sends nothing');
+  assert.deepEqual([h.state.groupConfirm, h.calls.length], [G2, 0], 'asking first sends nothing');
   const dialog = h.nodes(card(h, h.render())).find(node => node.props.role === 'alertdialog');
   assert.deepEqual(h.nodes(dialog).filter(node => node.type === 'li').map(node => h.textOf(node)), ['groups.confirm1', 'groups.confirm2', 'groups.confirm3']);
   assert.ok(h.textOf(dialog).includes('MOCK-群2') && h.textOf(dialog).includes('groups.confirmNote'));
   // Cancel closes it without a request.
   buttons(h, dialog).find(node => h.textOf(node).trim() === 'groups.cancel').props.onClick();
-  assert.deepEqual([states[CONFIRM], h.calls.length], [null, 0]);
-  states[CONFIRM] = G2;
+  assert.deepEqual([h.state.groupConfirm, h.calls.length], [null, 0]);
+  h.state.groupConfirm = G2;
   buttons(h, h.nodes(card(h, h.render())).find(node => node.props.role === 'alertdialog')).find(node => h.textOf(node).trim() === 'groups.confirmEnable').props.onClick();
   await settled();
   assert.deepEqual(h.calls.map(call => [call.url, call.method, call.body]), [['/groups/enable', 'POST', JSON.stringify({ capabilityId: 'qq', groupId: G2 })]]);
-  assert.deepEqual([plain(states[GROUPS]).groups[0].state, states[CONFIRM]], ['enabled', null]);
+  assert.deepEqual([plain(h.state.groups).groups[0].state, h.state.groupConfirm], ['enabled', null]);
   // Refused: the list stays as it was and the page says why.
-  states[GROUPS] = listing([row(G3, 'none')]); states[CONFIRM] = G3;
+  h.state.groups = listing([row(G3, 'none')]); h.state.groupConfirm = G3;
   answer = { status: 409, refuse: { code: 'CONFLICT', reason: 'owner_absent' } };
   buttons(h, h.nodes(card(h, h.render())).find(node => node.props.role === 'alertdialog')).find(node => h.textOf(node).trim() === 'groups.confirmEnable').props.onClick();
   await settled();
-  assert.equal(plain(states[GROUPS]).groups[0].state, 'none');
+  assert.equal(plain(h.state.groups).groups[0].state, 'none');
   assert.ok(h.nodes(h.render()).some(node => h.textOf(node).includes('groups.refused.owner_absent')));
 });
 
@@ -113,12 +101,12 @@ test('WeChat groups: rows by the bridge\'s code, marked WeChat; enabling says wh
   buttons(h, dialog).find(node => h.textOf(node).trim() === 'groups.confirmEnable').props.onClick();
   await settled();
   assert.deepEqual(h.calls.map(call => [call.url, call.body]), [['/groups/enable', JSON.stringify({ capabilityId: 'wechat', groupId: W1 })]]);
-  states[GROUPS] = listing([wechat(W2, 'enabled')], { wechatAvailable: true });
+  h.state.groups = listing([wechat(W2, 'enabled')], { wechatAvailable: true });
   buttons(h, card(h, h.render())).find(node => h.textOf(node).trim() === 'groups.disable').props.onClick();
   await settled();
   assert.deepEqual(h.calls.at(-1).body, JSON.stringify({ capabilityId: 'wechat', groupId: W2 }));
   // The WeChat bridge unreachable (or absent): its groups cannot be enabled; QQ's still can.
-  states[GROUPS] = listing([row(G2, 'none'), wechat(W1, 'none')], { wechatAvailable: false });
+  h.state.groups = listing([row(G2, 'none'), wechat(W1, 'none')], { wechatAvailable: false });
   assert.deepEqual(buttons(h, card(h, h.render())).map(node => h.textOf(node).trim()), ['refresh', 'groups.enable', 'groups.saveNames']);
 });
 
@@ -127,7 +115,7 @@ test('disabling posts at once; her other names are checked here before they are 
   const h = await harness(states, (path, options) => path === '/groups/disable' ? listing([row(G1, 'disabled')]) : path === '/groups/settings' ? listing([row(G1, 'disabled')], { settings: JSON.parse(options.body) }) : null);
   buttons(h, card(h, h.render())).find(node => h.textOf(node).trim() === 'groups.disable').props.onClick();
   await settled();
-  assert.deepEqual([h.calls.map(call => call.url), plain(states[GROUPS]).groups[0].state], [['/groups/disable'], 'disabled']);
+  assert.deepEqual([h.calls.map(call => call.url), plain(h.state.groups).groups[0].state], [['/groups/disable'], 'disabled']);
   // The names: shown as saved, the save button only once they were changed.
   let section = card(h, h.render());
   const field = () => h.nodes(card(h, h.render())).find(node => node.type === 'input');
@@ -140,13 +128,13 @@ test('disabling posts at once; her other names are checked here before they are 
   field().props.onChange({ target: { value: '小鱼，肥鱼' } });
   h.nodes(card(h, h.render())).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   await settled();
-  assert.deepEqual([h.calls.at(-1).url, h.calls.at(-1).body, plain(states[GROUPS]).settings, states[NAMES]], ['/groups/settings', '{"callNames":["小鱼","肥鱼"]}', { callNames: ['小鱼', '肥鱼'] }, null]);
+  assert.deepEqual([h.calls.at(-1).url, h.calls.at(-1).body, plain(h.state.groups).settings, h.state.groupNames], ['/groups/settings', '{"callNames":["小鱼","肥鱼"]}', { callNames: ['小鱼', '肥鱼'] }, null]);
   // Nothing read (an older Authority): the card says so and offers nothing. The bridge unreachable: no enabling.
-  states[GROUPS] = null;
+  h.state.groups = null;
   section = card(h, h.render());
   assert.ok(h.textOf(section).includes('groups.unavailable'));
   assert.deepEqual(buttons(h, section).map(node => h.textOf(node).trim()), ['refresh']);
-  states[GROUPS] = listing([row(G1, 'enabled', { present: false }), row(G2, 'none')], { available: false });
+  h.state.groups = listing([row(G1, 'enabled', { present: false }), row(G2, 'none')], { available: false });
   section = card(h, h.render());
   assert.ok(h.textOf(section).includes('groups.bridgeDown'));
   assert.deepEqual(buttons(h, section).map(node => h.textOf(node).trim()), ['refresh', 'groups.disable', 'groups.saveNames']);
