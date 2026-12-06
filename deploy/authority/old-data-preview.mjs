@@ -27,6 +27,7 @@ export const KNOWN_METADATA_KEYS = Object.freeze(['state', 'revision', 'streamEp
   'consolidation', 'cleanupAcks', 'personaCards', 'openDiary', 'spend.tagKey', 'conversation.settings', 'groups.settings', 'personaInbox.imported']);
 const OLD_SPEND_SETTINGS = Object.freeze(['reducedPercent', 'restrictedPercent', 'personPercent']);
 const OLD_INITIATIVE = Object.freeze(['outreach', 'due', 'nextReason']);
+const OLD_FUSES = Object.freeze(['per_person_day', 'per_person_week', 'per_hour']);
 const SAFE_KEY = /^[A-Za-z0-9._-]{1,40}$/;
 
 const bytesOf = value => value === undefined ? 0 : Buffer.byteLength(typeof value === 'string' ? value : JSON.stringify(value));
@@ -171,6 +172,13 @@ export function preview(base = DEFAULT_BASE) {
       { status: dbStatus, count: Object.values(present).filter(Boolean).length, times: [own.outreach?.at],
         bytes: (present.perDay ? bytesOf(own.wake.perDay) : 0) + OLD_INITIATIVE.reduce((sum, key) => sum + (present[key] ? bytesOf(own[key]) : 0), 0),
         detail: Object.fromEntries(Object.entries(present).map(([key, on]) => [key, on ? 1 : 0])) }));
+    // The three reach-out fuses besides `per_day` (authority/src/wake.js REACH.fuses: only `per_day` is read now;
+    // initiations.js keeps the stored ones as they are when the fuse is written).
+    const fuses = isObject(own.reach?.fuses) ? own.reach.fuses : {}, oldFuses = OLD_FUSES.filter(key => Object.hasOwn(fuses, key));
+    rows.push(row('initiative.oldFuses', "metadata 'initiative' 里的旧保险（reach.fuses 的 per_person_day、per_person_week、per_hour）", "Authority 库 metadata 'initiative'.reach.fuses（authority/src/wake.js REACH.fuses 注释）",
+      '新版只读 per_day（每天找人次数），这三项不读；改保险时原样保留。回退到这一版之前的版本时它们照旧生效；删掉的话回退后这三个保险回到默认 4 / 12 / 3。',
+      { status: dbStatus, count: oldFuses.length, bytes: oldFuses.reduce((sum, key) => sum + bytesOf(fuses[key]), 0),
+        detail: Object.fromEntries(OLD_FUSES.map(key => [key, oldFuses.includes(key) ? 1 : 0])) }));
   }
 
   // 8. Metadata keys no code reads or writes.

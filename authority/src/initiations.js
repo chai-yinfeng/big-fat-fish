@@ -324,7 +324,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    *   day `['HH:MM',...]`.
    * - `reach:{enabled?,people?,recentMinutes?,fuses?}`: whether a wake-up may lead to a turn she starts (off until
    *   turned on); `people` `{<opaque label>: boolean}`, one person's switch (off for everyone but the owner until
-   *   turned on); how recent a chat keeps a person out (0..1440 minutes); the four high fuses of wake.js (1..1000). */
+   *   turned on); how recent a chat keeps a person out (0..1440 minutes); the high fuse of wake.js, `{per_day}` (1..1000). */
   initiationSettings(input) {
     closed(input, ['wake', 'reach'], []);
     if (input.wake === undefined && input.reach === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
@@ -359,6 +359,7 @@ export class InitiationDomain extends OpenDiaryDomain {
         const stored = own.reach ||= {};
         if (reach.enabled !== undefined) stored.enabled = reach.enabled;
         if (reach.recentMinutes !== undefined) stored.recentMinutes = reach.recentMinutes;
+        // Fields an earlier release stored (the three other fuses) are kept as they are, so a rollback still finds them.
         if (reach.fuses) stored.fuses = { ...stored.fuses, ...reach.fuses };
         if (reach.people) {
           // A label names a person only among those who can be reached at all; the request never carries a person ID.
@@ -395,7 +396,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const minutes = own.wake?.minutes;
     return { enabled: own.wake?.enabled === true, minutes: Array.isArray(minutes) && minutes.length >= 1 && minutes.length <= WAKE.maxTimes && minutes.every(validMinute) ? minutes : [...WAKE.minutes] };
   }
-  /** Reaching out: the switch (off until the operator turns it on), how recent a chat keeps a person out, the fuses. */
+  /** Reaching out: the switch (off until the operator turns it on), how recent a chat keeps a person out, the fuse.
+   * Of the stored fuses only the ones wake.js knows are read: an earlier release's other three are ignored. */
   #reachSettings(own) {
     const stored = own.reach ?? {}, valid = value => Number.isInteger(value) && value >= 1 && value <= FUSE_MAX;
     return {
@@ -464,15 +466,13 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     return { cards, excluded };
   }
-  /** Which high fuse one more reach-out to this person would hit, or null. Counted from the lasting record of what
-   * went out (or may have) plus the requests still open. */
-  #fuse(own, items, personId, now) {
-    const limits = this.#reachSettings(own).fuses, day = beijingMidnight(now);
-    const sent = [...Object.entries(own.reach?.people ?? {}).flatMap(([id, record]) => (record.ats ?? []).map(at => ({ personId: id, at }))),
-      ...items.filter(item => item.source === 'reach' && item.status !== 'closed').map(item => ({ personId: item.personId, at: item.createdAt }))];
-    const mine = sent.filter(item => item.personId === personId);
-    return sent.filter(item => item.at >= day).length >= limits.per_day ? 'per_day' : mine.filter(item => item.at >= day).length >= limits.per_person_day ? 'per_person_day'
-      : mine.filter(item => item.at >= now - REACH.reachedMs).length >= limits.per_person_week ? 'per_person_week' : sent.filter(item => item.at >= now - 60 * MINUTE).length >= limits.per_hour ? 'per_hour' : null;
+  /** Whether one more reach-out would hit the high fuse (reach-outs a Beijing day, to anybody): 'per_day', or null.
+   * Counted from the lasting record of what went out (or may have) plus the requests still open. */
+  #fuse(own, items, now) {
+    const day = beijingMidnight(now);
+    const sent = [...Object.values(own.reach?.people ?? {}).flatMap(record => record.ats ?? []),
+      ...items.filter(item => item.source === 'reach' && item.status !== 'closed').map(item => item.createdAt)];
+    return sent.filter(at => at >= day).length >= this.#reachSettings(own).fuses.per_day ? 'per_day' : null;
   }
   /** A high fuse was hit: a fault, not a limit. It is counted in the day's log, and the first one of a Beijing day
    * stops everything she starts for the rest of that day and tells the owner once: a fixed notice, registered here
@@ -641,7 +641,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (outcome !== 'done') { shown.check = 'rejected:wake_not_done'; continue; }
       const refused = this.#reachRefusal(own, out.entityId, item.personId, now);
       if (refused) { shown.check = `rejected:${refused}`; continue; }
-      const fuse = this.#fuse(own, state.items, item.personId, now);
+      const fuse = this.#fuse(own, state.items, now);
       if (fuse) { entry.fuses.push(`fuse:${fuse}`); shown.check = `rejected:fuse:${fuse}`; this.#tripFuse(own, log, state.items, fuse, now, world); continue; }
       const target = this.#recentStream(item.personId);
       const request = {
@@ -910,7 +910,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   #reachView(own, now) {
     const settings = this.#reachSettings(own), entityId = this.#recentStream(OWNER)?.entityId, open = entityId ? this.openIntentCounts({ entityId }) : {};
     return {
-      enabled: settings.enabled, recentMinutes: settings.recentMs / MINUTE, fuses: settings.fuses,
+      enabled: settings.enabled, recentMinutes: settings.recentMs / MINUTE, fuses: settings.fuses, perWake: REACH.perWake,
       people: (entityId ? this.#people(entityId) : []).map(personId => {
         const stats = this.#personStats(own, entityId, personId, now);
         return { person: opaquePerson(personId), owner: personId === OWNER, enabled: this.#switchOn(own, personId), lastAt: stats.lastAt, reachedAt: stats.reachedAt, unanswered: stats.unanswered, reached7: stats.reached7, openIntents: open[personId] ?? 0 };
@@ -926,7 +926,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const own = this.#initiative(), log = this.#wakeLog(), now = this.now(), settings = this.#wakeSettings(own);
     const newest = list => [...(list ?? [])].reverse().map(item => ({ id: recordId(item), text: item.text, at: item.at, wakeId: item.wakeId, cardId: item.cardId ?? DEFAULT_CARD_ID }));
     return {
-      wake: { enabled: settings.enabled, times: settings.minutes.map(clock), maxTimes: WAKE.maxTimes, jitterMinutes: WAKE.jitterMs / MINUTE },
+      // Besides the settings, fixed values shown read-only: the wake-up fuse and what she may do on her own a day.
+      wake: { enabled: settings.enabled, times: settings.minutes.map(clock), maxTimes: WAKE.maxTimes, jitterMinutes: WAKE.jitterMs / MINUTE, fuseWakesPerDay: WAKE.fuseWakesPerDay, activityPerDay: ACTIVITY.perDay },
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),

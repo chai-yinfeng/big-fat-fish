@@ -54,7 +54,8 @@ function dataRoot(t) {
     { id: 'i3', kind: 'completion', source: 'job', jobRef: 'job:demo-1', status: 'closed', createdAt: T1 },
     { id: 'i4', kind: 'completion', source: 'job', jobRef: 'job:video-1', status: 'closed', createdAt: T1 },
   ] });
-  meta('initiative', { wake: { enabled: true, perDay: 2, minutes: [600] }, outreach: { tier: 'MOCK-outreach', at: T0 }, nextReason: 'schedule', moods: [{ text: 'MOCK-心情' }] });
+  meta('initiative', { wake: { enabled: true, perDay: 2, minutes: [600] }, outreach: { tier: 'MOCK-outreach', at: T0 }, nextReason: 'schedule', moods: [{ text: 'MOCK-心情' }],
+    reach: { enabled: true, fuses: { per_day: 20, per_person_day: 4, per_hour: 3 } } });
   meta('spend.tagKey', 'MOCK-tag-AAAAAAAAAAAAAAA');
   meta('mystery.key', { x: 'MOCK-秘密值' });
   db.close();
@@ -96,7 +97,7 @@ test('old data preview: counts each kind, prints no content and changes nothing'
   const counts = Object.fromEntries(out.rows.map(row => [row.id, row.count]));
   assert.deepEqual(counts, {
     'diary.legacyPrivate': 2, 'diary.legacyPublic': 2, 'diary.legacyOther': 0, 'wake.oldEntries': 2, 'metadata.ownerDecisions': 2,
-    'initiations.quiet': 1, 'initiations.oldNoticeFields': 1, 'initiative.oldFields': 3, 'metadata.unknownKeys': 1,
+    'initiations.quiet': 1, 'initiations.oldNoticeFields': 1, 'initiative.oldFields': 3, 'initiative.oldFuses': 2, 'metadata.unknownKeys': 1,
     'gateway.spendSettingsOld': 2, 'gateway.spendGrants': 2, 'gateway.usageLimits': 3, 'qq.personNotices': 1, 'wechat.personNotices': null,
     'demo.jobs': 2, 'demo.ledger': 2, 'demo.completions': 1,
   });
@@ -108,6 +109,8 @@ test('old data preview: counts each kind, prints no content and changes nothing'
   assert.deepEqual([by['wake.oldEntries'].detail.intentDue, by['wake.oldEntries'].detail.oldSkipDays], [1, 1]);
   assert.equal(by['metadata.ownerDecisions'].detail.withName, 1);
   assert.deepEqual(by['initiative.oldFields'].detail, { perDay: 1, outreach: 1, due: 0, nextReason: 1 });
+  // The fuse in force (per_day) is not old data; the two of the three others that are stored are.
+  assert.deepEqual([by['initiative.oldFuses'].detail, by['initiative.oldFuses'].bytes], [{ per_person_day: 1, per_person_week: 0, per_hour: 1 }, 2]);
   assert.deepEqual(by['metadata.unknownKeys'].detail.keys, ['mystery.key']);
   assert.deepEqual(by['gateway.spendSettingsOld'].detail, { reducedPercent: 1, restrictedPercent: 1, personPercent: 0 });
   assert.equal(by['demo.jobs'].detail.queuedOrRunning, 1);

@@ -358,7 +358,7 @@ test('the daily cap stopping a private turn is reported to Authority once a Beij
   f.executor.reply = () => '好';
   f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'budget_exhausted', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
   await f.bridge.pollInitiations(); await f.settle();
-  assert.equal(f.driver.sent.at(-1).text, '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人用量”里看。');
+  assert.equal(f.driver.sent.at(-1).text, '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。');
   const sent = f.driver.sent.length;
   f.authority.initiations.push({ id: 'n2', kind: 'notice', notice: 'person_share', fields: { label: 'Z05（微信）' }, streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: f.now + 600000 });
   await f.bridge.pollInitiations(); await f.settle();

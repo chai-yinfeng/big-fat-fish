@@ -48,8 +48,9 @@ export const REACH = Object.freeze({
   cards: 20, intentChars: 120, digests: 2, digestChars: 200, cardsChars: 16000,
   /** A reach-out request nobody fetched within this time is void (two may wait for one bridge, one after the other). */
   ttlMs: 15 * MINUTE,
-  /** The high fuses: defaults (the operator may change the first four). Hitting one is a fault, not a limit. */
-  fuses: Object.freeze({ per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 3 }),
+  /** The one high fuse, reach-outs a Beijing day (the operator may change it). Hitting it is a fault, not a limit.
+   * Earlier releases also had `per_person_day`, `per_person_week` and `per_hour`: stored values of those are ignored. */
+  fuses: Object.freeze({ per_day: 20 }),
   /** Messages one turn she starts may send (the bridge holds this one). */
   messagesPerTurn: 4,
 });

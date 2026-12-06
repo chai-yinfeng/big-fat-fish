@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { consumeOperatorFragment, TOKEN_KEY, ROOM_PORT_KEY, validRoomPort } from './operator-client.js';
 
 const code = 'a'.repeat(43);
@@ -25,17 +25,14 @@ test('the fragment may carry the room’s local port; it is stored beside the ac
 });
 
 async function overview(roomPort) {
-  const states = ['operator-test', '', world, {}, 'overview'], refs = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'overview' };
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: key => key === ROOM_PORT_KEY ? roomPort : 'operator-test', setItem() {}, removeItem() {} };
   const opened = [];
   const window = { location: { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, sessionStorage: storage, open: (...args) => opened.push(args) };
   const loaded = await loadConsole({ window, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, fetch: async () => assert.fail('no request expected') });
   const component = loaded.factory(() => React).WorldConsole;
-  cursor = 0; refCursor = 0;
-  const tree = component({ t: key => key });
+  const tree = rendered(() => component({ t: key => key }));
   const nodes = node => !node || typeof node !== 'object' ? [] : [node, ...node.children.flatMap(nodes)];
   return { opened, text: JSON.stringify(tree), button: nodes(tree).find(node => node.type === 'button' && node.children.includes('room.open')) };
 }

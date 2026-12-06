@@ -99,3 +99,34 @@ test('operator GET /memory passes the person filter and the page cursor through'
   assert.deepEqual((await call(`/memory?person=${label(B)}`)).value.items.map(item => item.value), ['MOCK-B的值']);
   assert.equal((await call('/memory?person=' + encodeURIComponent(`person:qq:${A}`))).status, 400);
 });
+
+test('memoryCounts: one number per category of the console memory page, counted the way that page sorts listMemory', t => {
+  const { a, tell } = fixture(t);
+  assert.deepEqual(a.memoryCounts(), { facts: 0, digests: 0, essays: 0, diary: 0, selfDoc: 0, selfNotes: 0 });
+  const fact = tell(A, 'fact.report', { key: 'MOCK-键', value: 'MOCK-值' }, 'MOCK-值');
+  tell(OWNER, 'experience.remember', { summary: 'MOCK-主人的经历' }, 'MOCK-主人的经历');
+  // Rows of the other kinds, made from the fact's row: a digest, her note made in conversation, her nightly items
+  // (one superseded self document and the current one of each of two cards) and an item the operator wrote for her.
+  const row = a.store.db.prepare('SELECT * FROM memory_items WHERE id=?').get(fact), body = JSON.parse(row.body);
+  const add = (id, change, extra = {}) => {
+    const next = { ...row, id, revision: a.store.nextRevision(), ...change, body: JSON.stringify({ ...body, ...extra, ...(change.person_id !== undefined ? { personId: change.person_id } : {}), ...(change.kind !== undefined ? { kind: change.kind } : {}) }) };
+    a.store.db.prepare(`INSERT INTO memory_items(${Object.keys(next).join(',')}) VALUES(${Object.keys(next).map(() => '?').join(',')})`).run(...Object.values(next));
+  };
+  add('MOCK-digest', { kind: 'digest', collection: 'experiences' });
+  add('MOCK-self-note', { person_id: 'person:self', collection: 'notes', kind: 'inner' });
+  add('MOCK-wonder', { person_id: 'person:self', collection: 'notes', kind: 'wonder' });
+  add('MOCK-doc-old', { person_id: 'person:self', collection: 'notes', kind: 'selfdoc', status: 'superseded' });
+  add('MOCK-doc', { person_id: 'person:self', collection: 'notes', kind: 'selfdoc' });
+  add('MOCK-doc-2', { person_id: 'person:self', collection: 'notes', kind: 'selfdoc' }, { cardId: 'card:mock-2' });
+  add('MOCK-by-operator', { person_id: 'person:self', collection: 'notes', kind: 'view' }, { by: 'operator' });
+  add('MOCK-superseded-fact', { status: 'superseded' });
+  a.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run('MOCK-diary', row.entity_id, 'private', 'private', a.store.nextRevision(), 0, JSON.stringify({ text: 'MOCK-日记' }));
+  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?)").run(JSON.stringify({ moods: [{ text: 'MOCK-心情', at: 1 }], notes: [{ text: 'MOCK-随笔', at: 2 }, { text: 'MOCK-随笔2', at: 3 }] }));
+  const counts = a.memoryCounts();
+  assert.deepEqual(counts, { facts: 3, digests: 1, essays: 3, diary: 1, selfDoc: 2, selfNotes: 2 });
+  // The same split as the page's own (console/view.js `tabOf`) over everything listMemory lists.
+  const listed = a.listMemory({ limit: 100 });
+  const tabOf = item => item.kind === 'digest' && item.source?.machine === 'digest' ? 'digests' : item.personIsSelf === true ? (item.source?.machine === 'reflection' ? null : 'selfNotes') : 'facts';
+  for (const tab of ['facts', 'digests', 'selfNotes']) assert.equal(listed.items.filter(item => tabOf(item) === tab).length, counts[tab], tab);
+  assert.equal(listed.diaries.length, counts.diary);
+});

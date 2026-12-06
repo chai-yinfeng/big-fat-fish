@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { operatorRequest, operatorOrigin, personaPatch, personaDraft, personaExport, personaImport, validWorld, validModel, modelPayload, consumeOperatorFragment, TOKEN_KEY, qqPayload, validQQ } from './operator-client.js';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { flattenDictionary } from './view.js';
 const location = { protocol: 'http:', hostname: '127.0.0.1' };
 const response = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
@@ -63,20 +63,19 @@ test('QQ UI saves only a paused logged-in sender, clears it, and hides saved num
   const uid = '123456789';
   const qq = { loggedIn: true, connected: true, configured: true, callerConfigured: true, paused: true, allowedCallerUID: uid, token: 'must-not-render' };
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [{ id: 'qq', name: 'QQ', status: 'ready', enabled: true, boundStreams: 1 }], bindings: [{ sourceId: 'qq', conversationId: `qq:bot:private:${uid}`, personId: 'person:owner', audience: 'private' }], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' } };
-  const states = ['operator-test', '', world, {}, 'channels', false, '', '', 'deepseek-flash', qq], refs = [], calls = [], writes = [];
-  let cursor = 0, refCursor = 0, component, loaded;
-  const React = { Fragment: 'fragment', useState: initial => { const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial; return [states[index], value => { states[index] = value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => { if (type === 'input' && props.ref) props.ref.current ||= { value: '' }; return { type, props: props || {}, children: children.flat(Infinity) }; } };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels', busy: false, error: '', notice: '', modelName: 'deepseek-flash', qq }, calls = [], writes = [];
+  let component, loaded;
+  const { React, refs, rendered } = fakeReact(states, { onElement: (type, props) => { if (type === 'input' && props.ref) props.ref.current ||= { value: '' }; } });
   const storage = { getItem: () => 'operator-test', setItem: (...args) => writes.push(args), removeItem: (...args) => writes.push(args) };
   loaded = await loadConsole({ window: { location: { ...location, hash: '' }, sessionStorage: storage }, sessionStorage: storage,
     AbortController, AbortSignal, setTimeout, clearTimeout, fetch: async (url, options) => {
       calls.push({ url, method: options.method, payload: options.body && JSON.parse(options.body) });
       if (options.method === 'POST') return response({ ok: true, value: qq });
-      assert.equal(refs[1].current.value, '', 'caller input clears before status refresh');
+      assert.equal(refs.qqCallerInput.current.value, '', 'caller input clears before status refresh');
       return response({ ok: true, value: url.endsWith('/qq') ? qq : world });
     } });
   component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   let tree = render(); assert.equal(calls.length, 0, 'render never requests QQ status');
   assert.ok(!JSON.stringify(tree).includes(uid)); assert.ok(!JSON.stringify(tree).includes('must-not-render'));
@@ -88,10 +87,10 @@ test('QQ UI saves only a paused logged-in sender, clears it, and hides saved num
   await new Promise(setImmediate);
   assert.deepEqual(calls, [{ url: 'http://127.0.0.1:3082/qq', method: 'POST', payload: { allowedCallerUID: uid } }, { url: 'http://127.0.0.1:3082/qq', method: 'GET', payload: undefined }, { url: 'http://127.0.0.1:3082/world', method: 'GET', payload: undefined }]);
   assert.equal(writes.length, 0); assert.equal(input.props.ref.current.value, ''); assert.ok(!JSON.stringify(render()).includes(uid));
-  states[9] = { ...qq, loggedIn: false }; tree = render();
+  states.qq = { ...qq, loggedIn: false }; tree = render();
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('qqSave')).props.disabled, true);
   nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); assert.equal(calls.length, 3);
-  states[9] = qq; states[2] = { ...world, world: { ...world.world, paused: false } }; tree = render();
+  states.qq = qq; states.data = { ...world, world: { ...world.world, paused: false } }; tree = render();
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('qqSave')).props.disabled, true);
 });
 test('operator fragment is consumed once, removed immediately, and never stores invalid values', () => {
@@ -122,49 +121,41 @@ test('persona export round-trips through import; import fills defaults and rejec
 test('persona panel edits examples, previews the unsaved draft and warns when truncated', async () => {
   const persona = { name: 'Fish', userCallName: '你', identity: 'i', traits: [], boundaries: [], speechStyle: 's', relationshipStage: 'new', principles: [], examples: [{ user: 'a', assistant: '1' }, { user: 'b', assistant: '2' }] };
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 4, value: persona, default: { ...persona, name: 'Default', examples: [] } }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' } };
-  const states = ['operator-test', '', world, null, 'persona']; const calls = []; let cursor = 0, refCursor = 0; const refs = [];
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: null, tab: 'persona' }; const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { ...location, hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: async (url, options) => { const payload = JSON.parse(options.body); calls.push({ url, payload }); return response({ ok: true, value: { text: 'x'.repeat(1700), chars: 1700, limit: 1600 } }); } });
   const component = loaded.factory(() => React).WorldConsole;
-  states[3] = personaDraft(persona);
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  states.draft = personaDraft(persona);
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   assert.ok(!nodes(render()).some(n => ['userCallName', 'relationshipStage'].includes(n.props.name)), 'the two legacy fields are not shown');
   assert.doesNotMatch(JSON.stringify(render()), /personaRevision/, 'the persona page shows no revision number');
   assert.equal(buttons('personaPanel.moveUp')[0].props.disabled, true);
   buttons('personaPanel.moveDown')[0].props.onClick();
-  assert.equal(states[3].examples.map(e => e.user).join(), 'b,a');
+  assert.equal(states.draft.examples.map(e => e.user).join(), 'b,a');
   buttons('personaPanel.addExample')[0].props.onClick();
   nodes(render()).find(n => n.props.name === 'example-2-user').props.onChange({ target: { value: 'c' } });
   buttons('personaPanel.removeExample')[0].props.onClick();
-  assert.equal(JSON.stringify(states[3].examples), JSON.stringify([{ user: 'a', assistant: '1' }, { user: 'c', assistant: '' }]));
+  assert.equal(JSON.stringify(states.draft.examples), JSON.stringify([{ user: 'a', assistant: '1' }, { user: 'c', assistant: '' }]));
   buttons('personaPanel.preview')[0].props.onClick(); await new Promise(setImmediate);
   assert.equal(calls.length, 1); assert.ok(calls[0].url.endsWith('/persona/preview'));
-  assert.equal(JSON.stringify(calls[0].payload.patch.examples), JSON.stringify(states[3].examples));
+  assert.equal(JSON.stringify(calls[0].payload.patch.examples), JSON.stringify(states.draft.examples));
   let tree = JSON.stringify(render()); assert.match(tree, /1700 \/ 1600/); assert.match(tree, /personaPanel.previewTruncated/);
   nodes(render()).find(n => n.props.name === 'name').props.onChange({ target: { value: 'Changed' } });
   assert.doesNotMatch(JSON.stringify(render()), /previewTruncated/, 'a stale preview is hidden after edits');
   buttons('personaPanel.loadDefault')[0].props.onClick();
-  assert.equal(states[3].name, 'Default'); assert.equal(states[3].examples.length, 0); assert.equal(calls.length, 1, 'loading the default never saves');
+  assert.equal(states.draft.name, 'Default'); assert.equal(states.draft.examples.length, 0); assert.equal(calls.length, 1, 'loading the default never saves');
 });
 test('model UI keeps key ephemeral, clears it before refresh, and tests only on explicit click', async () => {
   const secret = 'test-model-key-never-store';
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [],
     model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured', apiKey: 'must-not-render', keySuffix: 'must-not-render' } };
-  const states = ['operator-test', '', world, {}, 'runtime']; const refs = [];
-  let cursor = 0; let refCursor = 0; let component; let loaded; const calls = []; const writes = [];
-  const React = { Fragment: 'fragment', useState: initial => {
-    const index = cursor++; if (!(index in states)) states[index] = typeof initial === 'function' ? initial() : initial;
-    return [states[index], value => { states[index] = value; }];
-  }, useRef: initial => { const index = refCursor++; return refs[index] ||= { current: initial }; }, useEffect() {},
-  createElement: (type, props, ...children) => {
-    if (type === 'input' && props.ref) props.ref.current ||= { value: '' };
-    return { type, props: props || {}, children: children.flat(Infinity) };
-  } };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime' };
+  let component; let loaded; const calls = []; const writes = [];
+  const { React, refs, rendered } = fakeReact(states, { onElement: (type, props) => { if (type === 'input' && props.ref) props.ref.current ||= { value: '' }; } });
   const storage = { getItem: () => 'operator-test', setItem: (...args) => writes.push(args), removeItem: (...args) => writes.push(args) };
   loaded = await loadConsole({
     window: { location: { ...location, hash: '' }, sessionStorage: storage }, sessionStorage: storage,
@@ -172,12 +163,12 @@ test('model UI keeps key ephemeral, clears it before refresh, and tests only on 
       calls.push({ url, payload: options.body && JSON.parse(options.body) });
       if (url.endsWith('/model')) return response({ ok: true, value: world.model });
       if (url.endsWith('/model/test')) return response({ ok: true, value: { ok: false, code: secret, model: 'deepseek-flash' } });
-      assert.equal(refs[0].current.value, '', 'key clears before the subsequent world refresh');
+      assert.equal(refs.apiKeyInput.current.value, '', 'key clears before the subsequent world refresh');
       return response({ ok: true, value: world });
     },
   });
   component = loaded.factory(() => React).WorldConsole;
-  const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+  const render = () => rendered(() => component({ t: key => key }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   let tree = render(); assert.equal(calls.length, 0);
   assert.ok(JSON.stringify(tree).includes('modelStatus.configured')); assert.ok(!JSON.stringify(tree).includes('must-not-render'));
@@ -186,27 +177,27 @@ test('model UI keeps key ephemeral, clears it before refresh, and tests only on 
   password.props.ref.current.value = secret;
   const form = nodes(tree).find(node => node.type === 'form'); form.props.onSubmit({ preventDefault() {} });
   await new Promise(setImmediate);
-  assert.equal(refs[0].current.value, ''); assert.equal(writes.length, 0);
+  assert.equal(refs.apiKeyInput.current.value, ''); assert.equal(writes.length, 0);
   assert.deepEqual(calls.map(call => call.url), ['http://127.0.0.1:3082/model', 'http://127.0.0.1:3082/world']);
   assert.deepEqual(calls[0].payload, { model: 'deepseek-flash', apiKey: secret });
   tree = render(); assert.ok(!JSON.stringify(tree).includes(secret));
   const testButton = nodes(tree).find(node => node.type === 'button' && node.children.includes('modelTest'));
   testButton.props.onClick(); await new Promise(setImmediate);
   assert.deepEqual(calls[2], { url: 'http://127.0.0.1:3082/model/test', payload: {} });
-  assert.equal(states[7], 'modelTestFailed'); assert.ok(!JSON.stringify(render()).includes(secret));
-  states[2] = { ...world, model: { ...world.model, configured: false, status: 'unconfigured' } };
+  assert.equal(states.notice, 'modelTestFailed'); assert.ok(!JSON.stringify(render()).includes(secret));
+  states.data = { ...world, model: { ...world.model, configured: false, status: 'unconfigured' } };
   tree = render(); assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('modelTest')).props.disabled, true);
   assert.ok(JSON.stringify(tree).includes('modelStatus.unconfigured'));
-  states[2] = { ...world, world: { ...world.world, paused: false } };
+  states.data = { ...world, world: { ...world.world, paused: false } };
   tree = render();
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('modelSave')).props.disabled, true);
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('modelTest')).props.disabled, false);
   assert.ok(JSON.stringify(tree).includes('modelPauseRequired'));
   nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   assert.equal(calls.length, 4, 'running world never saves model configuration');
-  states[2] = world; states[8] = 'deepseek-chat'; tree = render();
+  states.data = world; states.modelName = 'deepseek-chat'; tree = render();
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('modelSave')).props.disabled, true);
-  states[8] = 'deepseek-v4-pro'; tree = render();
+  states.modelName = 'deepseek-v4-pro'; tree = render();
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('modelSave')).props.disabled, false);
 });
 test('bilingual resource metadata has matching keys and flattens to strings', async () => {

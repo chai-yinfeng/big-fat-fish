@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { operatorRequest, validUsage, validUsageHistory } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
@@ -22,20 +22,16 @@ const history = { timezone: 'Asia/Shanghai', days: [
   { day: '2026-11-10', rows: { chat: { used: 2, calls: 2, ok: 2, failed: 0, denied: {}, units: {}, busyMs: 3000, costYuan: 0.1 } } },
 ] };
 const consolidation = { day: '2026-11-12', calls: 3, limits: { perDay: 24, perStreamPerDay: 2 }, paused: null, streams: [], staleDigestIds: [] };
-// Hook positions in view.js: quota, the open row and its history are states 26–28 (29 is an unused slot).
-const QUOTA = 26, OPEN = 27, HISTORY = 28;
 
 function harness(states, responses) {
-  const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: async (url, options) => { calls.push({ url: url.slice(url.indexOf('3082') + 4), method: options.method, payload: options.body && JSON.parse(options.body) }); return { ok: true, status: 200, json: async () => ({ ok: true, value: responses(url, options) }) }; } })
     .then(loaded => {
       const component = loaded.factory(() => React).WorldConsole;
-      const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+      const render = () => rendered(() => component({ t: key => key }));
       const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
       const textOf = node => typeof node === 'boolean' || node == null ? '' : typeof node !== 'object' ? String(node) : node.children.map(textOf).join(' ');
       return { render, nodes, calls, textOf };
@@ -56,8 +52,8 @@ test('usage operator paths: reads stay GET; there is no daily limit to change', 
 });
 
 test('quota page: the day’s spend on top, then one row per capability with usage, cost, time, refusals and status', async () => {
-  const states = ['operator-test', '', world, {}, 'quota'];
-  states[QUOTA] = { usage, spend, consolidation };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'quota' };
+  states.quota = { usage, spend, consolidation };
   const { render, nodes, textOf } = await harness(states, () => null);
   // `t` returns the key here; a unit or reason without a string of its own is shown by its code.
   const tree = render(), text = JSON.stringify(tree);
@@ -80,30 +76,30 @@ test('quota page: the day’s spend on top, then one row per capability with usa
   assert.deepEqual(failedMarks.map(n => [textOf(n).trim(), n.props.className]), [['quotaPanel.failedToday 1', 'bff-badge danger'], ['quotaPanel.failedToday 1', 'bff-badge danger']]);
   // Below the cap (at 90% too) every row runs; at the cap every paid row is stopped, local ones are not; consolidation's
   // own batches a day (Authority's) still say so.
-  states[QUOTA] = { usage, spend: { ...spend, percent: 90 }, consolidation };
+  states.quota = { usage, spend: { ...spend, percent: 90 }, consolidation };
   const status = () => Object.fromEntries(nodes(nodes(render()).find(n => n.type === 'table')).filter(n => n.type === 'tr' && n.children[0]?.type === 'td').map(n => [textOf(n.children[0]).trim(), textOf(n.children[6]).replace(/\s+/g, ' ').trim()]));
   assert.deepEqual(status(), { '聊天': 'quotaPanel.status.normal quotaPanel.failedToday 1', '后台整合': 'quotaPanel.status.normal', '看图': 'quotaPanel.status.normal', '联网': 'quotaPanel.status.normal', '语音合成': 'quotaPanel.status.local', '语音识别': 'quotaPanel.status.local quotaPanel.failedToday 1' });
-  states[QUOTA] = { usage, spend: { ...spend, percent: 100, tier: 'exhausted' }, consolidation };
+  states.quota = { usage, spend: { ...spend, percent: 100, tier: 'exhausted' }, consolidation };
   assert.deepEqual(status(), { '聊天': 'quotaPanel.status.stopped quotaPanel.failedToday 1', '后台整合': 'quotaPanel.status.stopped', '看图': 'quotaPanel.status.stopped', '联网': 'quotaPanel.status.stopped', '语音合成': 'quotaPanel.status.local', '语音识别': 'quotaPanel.status.local quotaPanel.failedToday 1' });
-  states[QUOTA] = { usage, spend, consolidation: { ...consolidation, paused: 'daily' } };
+  states.quota = { usage, spend, consolidation: { ...consolidation, paused: 'daily' } };
   assert.equal(status()['后台整合'], 'quotaPanel.status.limitReached');
   // Without spend or consolidation the table still shows.
-  states[QUOTA] = { usage, spend: null, consolidation: null };
+  states.quota = { usage, spend: null, consolidation: null };
   const bare = JSON.stringify(render());
   assert.ok(bare.includes('spend.unavailable') && bare.includes('语音识别') && !bare.includes('quotaPanel.batches'));
-  states[QUOTA] = null;
+  states.quota = null;
   assert.ok(JSON.stringify(render()).includes('quotaPanel.pending'));
 });
 
 test('quota page: a row opens to its refusals by reason and the last 7 days; no row has a limit to change', async () => {
-  const states = ['operator-test', '', world, {}, 'quota'];
-  states[QUOTA] = { usage, spend, consolidation };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'quota' };
+  states.quota = { usage, spend, consolidation };
   const { render, nodes, calls, textOf } = await harness(states, url => url.endsWith('/usage/history') ? history : null);
   const openButton = name => nodes(nodes(render()).find(n => n.type === 'table')).filter(n => n.type === 'tr' && n.children[0]?.type === 'td').find(n => textOf(n.children[0]).trim() === name).children[7].children[0];
   openButton('看图').props.onClick();
   await settled();
   assert.deepEqual(calls, [{ url: '/usage/history', method: 'GET', payload: undefined }]);
-  assert.equal(states[OPEN], 'vision'); assert.deepEqual(states[HISTORY], history);
+  assert.equal(states.quotaOpen, 'vision'); assert.deepEqual(states.quotaHistory, history);
   let tree = render(), detail = nodes(tree).find(n => n.props.className === 'bff-quota-detail'), text = textOf(detail).replace(/\s+/g, ' ');
   assert.ok(text.includes('quotaPanel.deniedToday: daily_limit 3 · spend_tier 1'), text);
   // History: only the days this capability was used.
@@ -123,13 +119,13 @@ test('quota page: a row opens to its refusals by reason and the last 7 days; no 
   assert.ok(textOf(nodes(render()).find(n => n.props.className === 'bff-quota-detail')).includes('quotaPanel.historyEmpty'));
   // Closing the open row.
   openButton('语音合成').props.onClick();
-  assert.equal(states[OPEN], null);
+  assert.equal(states.quotaOpen, null);
 });
 
 test('quota page strings exist in both locales, for every row, unit, reason and status the ledger can send', async () => {
   for (const locale of ['zh', 'en']) {
     const panel = JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8'));
-    assert.equal(typeof panel.quota, 'string');
+    assert.equal(typeof panel.page.quota, 'string');
     assert.deepEqual(Object.keys(panel.quotaPanel.rows), ['chat', 'consolidation', 'vision', 'web', 'speech-tts', 'speech-asr', 'proactive'], locale);
     assert.deepEqual(Object.keys(panel.quotaPanel.reason), ['daily_limit', 'spend_tier', 'paused', 'quiet_hours', 'cooldown', 'not_configured', 'busy', 'blocked'], locale);
     assert.deepEqual(Object.keys(panel.quotaPanel.units), ['inputTokens', 'outputTokens', 'chars', 'audioSeconds'], locale);

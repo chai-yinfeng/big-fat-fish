@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { operatorRequest, consumeOperatorFragment, TOKEN_KEY } from './operator-client.js';
 import { speechPayload, referencePayload, inspectReferenceWav, validRuntime, ttsBackend } from './runtime-client.js';
 const root = new URL('./', import.meta.url);
@@ -34,24 +34,24 @@ test('standalone reference and speech actions are explicit, ephemeral and paused
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' } };
   const profile = { id: 'actress', label: 'Synthetic actress', engine: 'llama-tts', referenceLanguage: 'ja', usageScope: 'private', useReferenceText: false, auditioned: false, hasReference: true };
   const runtime = { speech: { status: 'ready', configurationRevision: 'runtime-r1', numThreads: 8, maxTextChars: 100, models: Object.fromEntries(['asr:default', 'tts:llama-tts'].map(key => [key, { model: 'test-' + key, componentsPresent: true, enabled: true, verified: true }])) }, voices: { defaultVoice: 'actress', profiles: [profile, { ...profile, id: 'synthetic', label: 'Synthetic public', usageScope: 'public' }], cleanupPending: false, referenceConditioning: 'speaker-file-only', transcriptUsedForSynthesis: false }, imageGeneration: { configured: false, status: 'not_configured' } };
-  const states = ['operator-test', '', world, {}, 'runtime', false, '', '', 'deepseek-flash', null, null, null, runtime, { numThreads: 8, maxTextChars: 100 }];
-  const refs = [], calls = [], storageWrites = [], revoked = []; let stateIndex = 0, refIndex = 0, component, loaded, urlCount = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = stateIndex++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refIndex++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => { if ((type === 'input' || type === 'textarea') && props.ref) props.ref.current ||= { value: '' }; return { type, props: props || {}, children: children.flat(Infinity) }; } };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime', busy: false, error: '', notice: '', modelName: 'deepseek-flash', qq: null, memory: null, forgetPreview: null, runtimeInfo: runtime, speechDraft: { numThreads: 8, maxTextChars: 100 } };
+  const calls = [], storageWrites = [], revoked = []; let component, loaded, urlCount = 0;
+  const { React, refs, rendered } = fakeReact(states, { onElement: (type, props) => { if ((type === 'input' || type === 'textarea') && props.ref) props.ref.current ||= { value: '' }; } });
   const storage = { getItem: () => 'operator-test', setItem: (...args) => storageWrites.push(args), removeItem() {} };
   const bytes = wav();
   loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', port: '19082', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, Blob, atob, btoa, URL: { createObjectURL: () => 'blob:test-' + (++urlCount), revokeObjectURL: url => revoked.push(url) },
-    fetch: async (url, options) => { const payload = options.body && JSON.parse(options.body); calls.push({ url, payload }); if (url.endsWith('/voice/reference')) { assert.equal(refs[6].current.value, ''); assert.equal(refs[7].current.value, ''); assert.equal(refs[8].current.checked, false); } return response(url.endsWith('/world') ? world : url.endsWith('/voice/test') ? { audioBase64: bytes.toString('base64'), mime: 'audio/wav', durationMs: 3000, model: 'test-tts' } : runtime); } });
+    fetch: async (url, options) => { const payload = options.body && JSON.parse(options.body); calls.push({ url, payload }); if (url.endsWith('/voice/reference')) { assert.equal(refs.referenceFileInput.current.value, ''); assert.equal(refs.referenceTranscriptInput.current.value, ''); assert.equal(refs.referenceConsentInput.current.checked, false); } return response(url.endsWith('/world') ? world : url.endsWith('/voice/test') ? { audioBase64: bytes.toString('base64'), mime: 'audio/wav', durationMs: 3000, model: 'test-tts' } : runtime); } });
   component = loaded.factory(() => React).WorldConsole;
-  const render = () => { stateIndex = 0; refIndex = 0; return component({ t: key => key, standalone: true }); };
+  const render = () => rendered(() => component({ t: key => key, standalone: true }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const button = key => nodes(render()).find(n => n.type === 'button' && n.children.includes(key));
   const buttons = key => nodes(render()).filter(n => n.type === 'button' && n.children.includes(key));
   assert.equal(calls.length, 0); assert.match(JSON.stringify(render()), /speechPanel.imageUnavailable/);
-  states[4] = 'channels'; assert.doesNotMatch(JSON.stringify(render()), /sessionTitle/); states[4] = 'runtime';
+  states.tab = 'channels'; assert.doesNotMatch(JSON.stringify(render()), /sessionTitle/); states.tab = 'runtime';
   const saveForm = nodes(render()).find(n => n.type === 'form' && n.children.some(c => c?.type === 'button' && c.children.includes('speechPanel.save')));
   saveForm.props.onSubmit({ preventDefault() {} }); await new Promise(setImmediate);
   assert.deepEqual(calls[0], { url: 'http://127.0.0.1:19082/speech', payload: { expectedRevision: 'runtime-r1', numThreads: 8, maxTextChars: 100 } });
-  render(); refs[6].current = { value: 'ignored-file-name.wav', files: [{ size: bytes.length, name: 'must-not-send-file-name.wav', arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }] }; refs[7].current.value = 'synthetic exact transcript'; refs[8].current.checked = true; states[16] = { voiceId: 'new-voice', label: 'New voice', language: 'ja', usageScope: 'private' };
+  render(); refs.referenceFileInput.current = { value: 'ignored-file-name.wav', files: [{ size: bytes.length, name: 'must-not-send-file-name.wav', arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) }] }; refs.referenceTranscriptInput.current.value = 'synthetic exact transcript'; refs.referenceConsentInput.current.checked = true; states.voiceDraft = { voiceId: 'new-voice', label: 'New voice', language: 'ja', usageScope: 'private' };
   const upload = nodes(render()).find(n => n.type === 'form' && n.children.some(c => c?.type === 'button' && c.children.includes('speechPanel.upload')));
   upload.props.onSubmit({ preventDefault() {} }); await new Promise(setImmediate);
   const submitted = calls.find(c => c.url.endsWith('/voice/reference'));
@@ -63,10 +63,10 @@ test('standalone reference and speech actions are explicit, ephemeral and paused
   button('speechPanel.remove').props.onClick(); assert.equal(calls.some(c => c.url.endsWith('/voice/reference/remove')), false);
   assert.ok(button('speechPanel.removeConfirm'));
   button('discard').props.onClick(); assert.equal(calls.some(c => c.url.endsWith('/voice/reference/remove')), false);
-  states[12] = { ...runtime, voices: { ...runtime.voices, cleanupPending: true } };
+  states.runtimeInfo = { ...runtime, voices: { ...runtime.voices, cleanupPending: true } };
   assert.ok(button('speechPanel.retryCleanup')); assert.equal(button('speechPanel.upload'), undefined); assert.match(JSON.stringify(render()), /speechPanel.cleanupPending/);
   button('logout').props.onClick(); assert.deepEqual(revoked, ['blob:test-1', 'blob:test-2']);
-  states[0] = 'operator-test'; states[2] = { ...world, world: { ...world.world, paused: false } }; states[12] = runtime; states[13] = { ...runtime.speech }; assert.ok(buttons('speechPanel.test').every(b => b.props.disabled === true));
+  states.token = 'operator-test'; states.data = { ...world, world: { ...world.world, paused: false } }; states.runtimeInfo = runtime; states.speechDraft = { ...runtime.speech }; assert.ok(buttons('speechPanel.test').every(b => b.props.disabled === true));
 });
 
 test('degraded speech status renders a localized reason; a failed action keeps the loaded world on screen', async () => {
@@ -75,15 +75,15 @@ test('degraded speech status renders a localized reason; a failed action keeps t
   for (const reason of ['not_configured', 'config_schema_outdated', 'config_invalid']) assert.equal(validRuntime(degraded(reason)), true);
   assert.equal(validRuntime({ ...degraded('config_invalid'), speech: { status: 'config_invalid', numThreads: 2 } }), false);
   assert.equal(validRuntime(degraded('broken')), false);
-  const states = ['operator-test', '', world, {}, 'runtime'], refs = []; let stateIndex = 0, refIndex = 0, fail = false;
-  const React = { Fragment: 'fragment', useState: initial => { const i = stateIndex++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refIndex++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => { if ((type === 'input' || type === 'textarea') && props?.ref) props.ref.current ||= { value: '' }; return { type, props: props || {}, children: children.flat(Infinity) }; } };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime' }; let fail = false;
+  const { React, rendered } = fakeReact(states, { onElement: (type, props) => { if ((type === 'input' || type === 'textarea') && props.ref) props.ref.current ||= { value: '' }; } });
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', port: '19082', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: async url => fail
       ? { ok: false, status: 400, json: async () => ({ ok: false, error: { code: 'VALIDATION_ERROR', message: 'reflected-secret' } }) }
       : response(url.endsWith('/world') ? world : degraded('config_schema_outdated')) });
   const component = loaded.factory(() => React).WorldConsole;
-  const render = () => { stateIndex = 0; refIndex = 0; return component({ t: key => key, standalone: true }); };
+  const render = () => rendered(() => component({ t: key => key, standalone: true }));
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
   const button = key => nodes(render()).find(n => n.type === 'button' && n.children.includes(key));
   await button('speechPanel.refresh').props.onClick(); await new Promise(setImmediate);
@@ -91,7 +91,7 @@ test('degraded speech status renders a localized reason; a failed action keeps t
   assert.match(tree, /speechPanel.unavailable.config_schema_outdated/); assert.doesNotMatch(tree, /speechPanel.voiceTitle/);
   assert.match(tree, /modelSave/, 'the rest of the runtime view still renders');
   fail = true; await button('speechPanel.refresh').props.onClick(); await new Promise(setImmediate);
-  assert.equal(states[2], world, 'an error never blanks the loaded world');
+  assert.equal(states.data, world, 'an error never blanks the loaded world');
   tree = JSON.stringify(render()); assert.match(tree, /errors.validation_error/); assert.doesNotMatch(tree, /reflected-secret/); assert.match(tree, /modelSave/);
 });
 
@@ -103,12 +103,12 @@ test('TTS backend view: configured device, observed or probe-expected backend, k
   // Rendered by the real view from the server's runtime status (no synthesis is triggered to find out).
   const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' } };
   const runtime = tts => ({ speech: { status: 'ready', configurationRevision: 'r1', numThreads: 8, maxTextChars: 100, models: { 'tts:llama-tts': { model: 'm', componentsPresent: true, enabled: true, verified: true } }, ...(tts === undefined ? {} : { tts }) }, voices: { defaultVoice: null, profiles: [], cleanupPending: false }, imageGeneration: { configured: false, status: 'not_configured' } });
-  const states = ['operator-test', '', world, {}, 'runtime', false, '', '', 'deepseek-flash', null, null, null, null, { numThreads: 8, maxTextChars: 100 }], refs = []; let stateIndex = 0, refIndex = 0, calls = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = stateIndex++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = value; }]; }, useRef: initial => refs[refIndex++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime', busy: false, error: '', notice: '', modelName: 'deepseek-flash', qq: null, memory: null, forgetPreview: null, runtimeInfo: null, speechDraft: { numThreads: 8, maxTextChars: 100 } }; let calls = 0;
+  const { React, rendered: pass } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   const loaded = await loadConsole({ window: { location: { protocol: 'http:', hostname: '127.0.0.1', port: '19082', hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, fetch: async () => { calls++; return response(world); } });
   const component = loaded.factory(() => React).WorldConsole;
-  const rendered = tts => { states[12] = runtime(tts); stateIndex = 0; refIndex = 0; return JSON.stringify(component({ t: key => key, standalone: true })); };
+  const rendered = tts => { states.runtimeInfo = runtime(tts); return JSON.stringify(pass(() => component({ t: key => key, standalone: true }))); };
   assert.doesNotMatch(rendered(undefined), /speechPanel\.tts(Backend|Device|Last|Expected|Fallback)/); // an older server
   let tree = rendered({ device: 'auto', backend: 'vulkan', fallback: null, observed: false });
   assert.match(tree, /speechPanel\.ttsBackend/); assert.match(tree, /"Vulkan"/); assert.match(tree, /speechPanel\.ttsDevice\.auto · speechPanel\.ttsExpected\.vulkan"/);
