@@ -992,8 +992,10 @@ export const STEPS = {
   },
   /** Reaching out through the same route (`reach`): the switch, one person's switch by name (`people`: { "MOCK-T":
    * true }, sent as that person's opaque label), how recent a chat keeps a person out (`recentMinutes`; 0 so that
-   * somebody who just spoke in the scenario still gets a card) and the high fuses. */
+   * somebody who just spoke in the scenario still gets a card) and the one high fuse (`fuses`: { "per_day": n }; the
+   * three other fuses of an earlier release are not settings any more). */
   async reach(run, _ctx, { enabled, people, recentMinutes, fuses }) {
+    if (fuses !== undefined && (typeof fuses !== 'object' || fuses === null || Object.keys(fuses).some(key => key !== 'per_day'))) fail(`reach: the only fuse is per_day (${JSON.stringify(fuses)})`);
     const labelled = people === undefined ? undefined : Object.fromEntries(await Promise.all(Object.entries(people).map(async ([name, on]) => [await run.personLabel(name), on])));
     const set = (await run.operator('POST', '/initiative/settings', { reach: { ...(enabled === undefined ? {} : { enabled }), ...(labelled ? { people: labelled } : {}), ...(recentMinutes === undefined ? {} : { recentMinutes }), ...(fuses ? { fuses } : {}) } })).reach;
     if (enabled !== undefined && set?.enabled !== enabled) fail(`the reach-out switch is ${set?.enabled}, expected ${enabled}`);

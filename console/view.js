@@ -69,7 +69,8 @@ const NAV = [
 ];
 // The parameter panel (overview, folded): only settings about how she behaves that the existing operator routes read
 // and write. Each row is a key under `params` in the locales (label and one sentence of what changing it does).
-const FUSES = ['per_day', 'per_person_day', 'per_person_week', 'per_hour'];
+// The one high fuse of reaching out (an earlier release had three more; their old log entries keep their labels).
+const FUSES = ['per_day'];
 // Inline icon geometry (24px grid, Lucide-style strokes) so the page needs no icon font or CDN.
 const circle = (cx, cy, r) => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 const rect = (x, y, w, hh, r) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${hh - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - hh}a${r} ${r} 0 0 1 ${r} ${-r}z`;

@@ -1014,8 +1014,8 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await assert.rejects(expectWake(logged(), { did: { note: 'accepted' } }), /the wake-up log says note: undefined/);
   await assert.rejects(expectWake(logged(), { cards: 3 }), /she was given 2 card\(s\), expected 3/);
   await assert.rejects(expectWake(logged(), { mood: 'MOCK 别的' }), /does not show the mood/);
-  await assert.rejects(expectWake(logged(), { fuse: 'per_hour' }), /records the fuses \[\], expected fuse:per_hour/);
-  await expectWake(logged({ fuses: ['fuse:per_hour'] }), { fuse: 'per_hour' });
+  await assert.rejects(expectWake(logged(), { fuse: 'per_day' }), /records the fuses \[\], expected fuse:per_day/);
+  await expectWake(logged({ fuses: ['fuse:per_day'] }), { fuse: 'per_day' });
   await assert.rejects(expectWake(logged(), { reach: wanted.slice(0, 2) }), /names 3 person\(s\), expected 2/);
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], person: 'MOCK-U' }, wanted[1], wanted[2]] }), /reach 1 names p-0a1b2c, expected MOCK-U/);
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], check: 'rejected:switch' }, wanted[1], wanted[2]] }), /reach 1 was accepted, expected rejected:switch/);
@@ -1031,10 +1031,10 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await assert.rejects(expectWake(logged(), { pageAbsent: ['提到的事'] }), /the wake-up page contains "提到的事"/);
   await assert.rejects(STEPS.expectWake(paged, {}, {}), /no wakeNow in this scenario/);
   // expectFuse and the settings steps.
-  page = { fuse: { name: 'per_hour', at: 3 } };
-  await STEPS.expectFuse(paged, {}, { name: 'per_hour' });
+  page = { fuse: { name: 'per_day', at: 3 } };
+  await STEPS.expectFuse(paged, {}, { name: 'per_day' });
   await assert.rejects(STEPS.expectFuse(paged, {}, { none: true }), /expected none/);
-  await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'per_day' }), /expected per_day/);
+  await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'wakes_per_day' }), /expected wakes_per_day/);
   const posted = [], setter = new Runner({ data: shipped(), sleep: async () => {}, operator: async (method, route, body) => { if (method === 'GET') return { people }; posted.push(body); return { wake: { enabled: true }, reach: { enabled: true, people: [{ person: 'p-0a1b2c', enabled: true }, { person: 'p-3d4e5f', enabled: true }] } }; } });
   // Turned on, her times are 6 and 12 hours away (Beijing), so no scheduled wake-up falls inside a replay.
   const before = Date.now();
@@ -1043,8 +1043,12 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   assert.ok([awayTimes(before), awayTimes(Date.now())].some(times => JSON.stringify(times) === JSON.stringify(posted[0].wake.times)), JSON.stringify(posted[0]));
   assert.deepEqual(awayTimes(Date.UTC(2026, 11, 6, 10, 50)), ['00:50', '06:50']);
   posted.length = 0;
-  await STEPS.reach(setter, {}, { enabled: true, recentMinutes: 0, people: { 'MOCK-T': true }, fuses: { per_hour: 1 } });
-  assert.deepEqual(posted, [{ reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_hour: 1 } } }]);
+  await STEPS.reach(setter, {}, { enabled: true, recentMinutes: 0, people: { 'MOCK-T': true }, fuses: { per_day: 1 } });
+  assert.deepEqual(posted, [{ reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_day: 1 } } }]);
+  // The three fuses of an earlier release are refused before anything is sent.
+  posted.length = 0;
+  for (const fuses of [{ per_hour: 1 }, { per_day: 1, per_person_day: 1 }, null]) await assert.rejects(STEPS.reach(setter, {}, { fuses }), /the only fuse is per_day/);
+  assert.deepEqual(posted, []);
   await assert.rejects(STEPS.reach(setter, {}, { people: { 'MOCK-U': false } }), /the switch of p-3d4e5f was not set to false/);
   await assert.rejects(STEPS.wake(setter, {}, { enabled: false }), /the wake-up switch is true, expected false/);
 });

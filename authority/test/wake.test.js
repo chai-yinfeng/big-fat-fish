@@ -58,7 +58,7 @@ test('off until the operator turns it on: nothing is scheduled or handed out, a 
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
   const shown = view();
   assert.deepEqual([shown.wake, shown.reach.enabled, shown.reach.recentMinutes, shown.reach.perWake, shown.reach.fuses, shown.fuse, shown.nextAt, shown.log, shown.moods, shown.notes],
-    [{ enabled: false, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, false, 30, 2, { per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 3 }, null, null, [], [], []]);
+    [{ enabled: false, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, false, 30, 2, { per_day: 20 }, null, null, [], [], []]);
   assert.deepEqual(shown.reach.people.map(item => [item.person, item.owner, item.enabled]), [[label(OWNER), true, true], ...[A, B].map(uid => [label(uid), false, false]).sort((x, y) => x[0] < y[0] ? -1 : 1)]);
   assert.doesNotMatch(JSON.stringify(shown), IDENTIFYING);
   assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: 'off' });
@@ -70,7 +70,9 @@ test('off until the operator turns it on: nothing is scheduled or handed out, a 
   assert.deepEqual(view().log[0].counts, { off: 1 });
   assert.equal(a.store.db.prepare('SELECT COUNT(*) AS n FROM streams WHERE stream_id=?').get(OWN).n, 0);
   const invalid = [{}, { wake: {}, extra: 1 }, { wake: { enabled: 'yes' } }, { wake: { perDay: 8 } }, { wake: { times: [] } }, { wake: { times: ['10:00', '12:00', '19:00'] } }, { wake: { times: ['25:00'] } }, { wake: { times: ['10:00', '10:00'] } },
-    { reach: { enabled: 1 } }, { reach: { people: { [label(C)]: true } } }, { reach: { people: { [person(A)]: true } } }, { reach: { people: { [label(A)]: 'on' } } }, { reach: { recentMinutes: -1 } }, { reach: { fuses: { per_day: 0 } } }, { reach: { fuses: { messages: 2 } } }];
+    { reach: { enabled: 1 } }, { reach: { people: { [label(C)]: true } } }, { reach: { people: { [person(A)]: true } } }, { reach: { people: { [label(A)]: 'on' } } }, { reach: { recentMinutes: -1 } }, { reach: { fuses: { per_day: 0 } } }, { reach: { fuses: { messages: 2 } } },
+    // The three fuses an earlier release had are not settings any more.
+    { reach: { fuses: { per_hour: 3 } } }, { reach: { fuses: { per_person_day: 4 } } }, { reach: { fuses: { per_person_week: 12 } } }];
   for (const body of invalid) assert.throws(() => settings(body), { code: 'VALIDATION_ERROR' }, JSON.stringify(body));
   for (const body of [{ person: A }, { streamId: stream(A) }]) assert.throws(() => a.initiativeWake(body), { code: 'VALIDATION_ERROR' });
 });
@@ -404,15 +406,15 @@ test('forced rules still hold when the request is fetched: a switch turned off m
   assert.equal(a.initiationPoke().owner, true);
 });
 
-test('a high fuse is a fault: the reach-out is refused, the owner is told once with a fixed notice, and nothing more is started that day', t => {
+test('the high fuse (reach-outs a day) is a fault: the reach-out is refused, the owner is told once with a fixed notice, and nothing more is started that day', t => {
   const { a, clock, say, view, settings, enable, wakeNow, done, reach, next } = fixture(t);
   say(A, 'MOCK-A 嗯'); say(B, 'MOCK-B 嗯'); say(OWNER, 'MOCK-OWNER 在'); clock.now += HOUR; enable(A, B);
-  assert.deepEqual(settings({ reach: { fuses: { per_hour: 1 } } }).reach.fuses, { per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 1 });
+  assert.deepEqual(settings({ reach: { fuses: { per_day: 1 } } }).reach.fuses, { per_day: 1 });
   const wake = wakeNow();
   reach([A, 'MOCK 想聊聊'], [B, 'MOCK 也想聊聊']); done(wake.id);
   const [entry] = view().log.filter(item => item.type === 'wake');
-  assert.deepEqual([entry.reach.map(item => item.check), entry.fuses], [['accepted', 'rejected:fuse:per_hour'], ['fuse:per_hour']]);
-  assert.deepEqual([view().fuse, view().log.find(item => item.type === 'skip').counts], [{ name: 'per_hour', at: clock.now }, { 'fuse:per_hour': 1 }]);
+  assert.deepEqual([entry.reach.map(item => item.check), entry.fuses], [['accepted', 'rejected:fuse:per_day'], ['fuse:per_day']]);
+  assert.deepEqual([view().fuse, view().log.find(item => item.type === 'skip').counts], [{ name: 'per_day', at: clock.now }, { 'fuse:per_day': 1 }]);
   // The request to A that had passed is stopped as well; the only thing handed out is the notice, to the owner.
   const { initiation } = next();
   assert.deepEqual(initiation, { id: initiation.id, kind: 'notice', streamId: stream(OWNER), memoryEpoch: 0, expiresAt: clock.now + REACH.ttlMs, notice: 'fuse' });
@@ -428,14 +430,34 @@ test('a high fuse is a fault: the reach-out is refused, the owner is told once w
   assert.equal(view().fuse, null);
   const tomorrow = wakeNow();
   assert.equal(tomorrow.kind, 'wake');
-  // The fuses count what went out from the lasting record: three to A today trips "per person a day" at the fourth... here set to 1.
-  settings({ reach: { fuses: { per_hour: 100, per_person_day: 1 } } });
+  // The fuse counts what went out from the lasting record, to anybody: one to A that went out (partly) trips it for B.
   reach([A, 'MOCK 想聊聊']); done(tomorrow.id);
   a.initiationAck('qq', { id: next().initiation.id, outcome: 'partial' });
   clock.now += HOUR;
-  const more = wakeNow(); reach([A, 'MOCK 再聊聊']); done(more.id);
-  assert.deepEqual(view().log.find(item => item.type === 'wake').reach.map(item => item.check), ['rejected:fuse:per_person_day']);
+  const more = wakeNow(); reach([B, 'MOCK 也聊聊']); done(more.id);
+  assert.deepEqual(view().log.find(item => item.type === 'wake').reach.map(item => item.check), ['rejected:fuse:per_day']);
   assert.equal(next().initiation.kind, 'notice');
+});
+
+test('the three fuses an earlier release stored are ignored when read and kept as they are when the fuse is written (a rollback finds them)', t => {
+  const { a, clock, say, view, settings, enable, wakeNow, done, reach, next } = fixture(t);
+  say(A, 'MOCK-A 嗯'); say(B, 'MOCK-B 嗯'); say(OWNER, 'MOCK-OWNER 在'); clock.now += HOUR; enable(A, B);
+  const old = { per_day: 7, per_person_day: 1, per_person_week: 1, per_hour: 1 };
+  const own = metadata(a, 'initiative');
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...own, reach: { ...own.reach, fuses: old } }));
+  assert.deepEqual(view().reach.fuses, { per_day: 7 });
+  // Two people in one wake-up, then one of them again: none of the old limits of 1 stops her.
+  const wake = wakeNow(); reach([A, 'MOCK 想聊聊'], [B, 'MOCK 也想聊聊']); done(wake.id);
+  assert.deepEqual(view().log.find(item => item.type === 'wake').reach.map(item => item.check), ['accepted', 'accepted']);
+  for (let i = 0; i < 2; i++) a.initiationAck('qq', { id: next().initiation.id, outcome: 'sent' });
+  clock.now += 10 * MINUTE;
+  const again = wakeNow(); reach([A, 'MOCK 再聊聊']); done(again.id);
+  assert.deepEqual([view().log.find(item => item.type === 'wake').reach.map(item => item.check), view().fuse], [['accepted'], null]);
+  // Writing the fuse changes it alone; the old fields stay in the stored record as they were.
+  assert.deepEqual(settings({ reach: { fuses: { per_day: 30 } } }).reach.fuses, { per_day: 30 });
+  assert.deepEqual(metadata(a, 'initiative').reach.fuses, { ...old, per_day: 30 });
+  settings({ reach: { enabled: true } });
+  assert.deepEqual(metadata(a, 'initiative').reach.fuses, { ...old, per_day: 30 });
 });
 
 test('the other fuses: too many messages in one turn (the bridge refuses and reports it) and too many wake-ups in a day', t => {

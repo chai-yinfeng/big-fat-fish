@@ -10,7 +10,7 @@ const spend = { day: '2026-12-06', timezone: 'Asia/Shanghai', spentYuan: 1.2, re
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 3, notes: 1, experiences: 2, pending: 4, memory: { facts: 7, digests: 5, essays: 4, diary: 3, selfDoc: 1, selfNotes: 2 } },
   channels: [{ id: 'qq', name: 'QQ', enabled: true, boundStreams: 2, status: 'ready' }, { id: 'wechat', name: '微信', enabled: true, boundStreams: 0, status: 'waiting_login' }], bindings: [],
   model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'verified' }, spend, conversation: { chatThinking: false } };
-const wake = { wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20, per_person_day: 4, per_person_week: 12, per_hour: 3 }, perWake: 2, people: [] },
+const wake = { wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, perWake: 2, people: [] },
   fuse: null, nextAt: null, lastWakeAt: null, out: null, wokeToday: 0, moods: [], notes: [], log: [] };
 const consolidation = { entityId: 'entity:test', day: '2026-12-06', calls: 3, limits: { perDay: 24, perStreamPerDay: 2 }, paused: null, streams: [], staleDigestIds: [] };
 const settled = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -84,7 +84,7 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   const panel = () => h.nodes(h.render()).find(node => node.type === 'details' && node.props.className === 'bff-card bff-fold');
   assert.equal(panel().props.open, undefined, 'folded by default');
   const fixed = ['wakeJitter', 'wakeMaxTimes', 'fuseWakesPerDay', 'reachPerWake', 'activityPerDay', 'consolidationPerDay', 'consolidationPerStream'];
-  const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeTimes', 'reach', 'recentMinutes', 'fuse_per_day', 'fuse_per_person_day', 'fuse_per_person_week', 'fuse_per_hour', ...fixed];
+  const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeTimes', 'reach', 'recentMinutes', 'fuse_per_day', ...fixed];
   const rows = () => h.nodes(panel()).filter(node => node.props.className === 'bff-param');
   assert.deepEqual(rows().map(row => h.textOf(h.nodes(row).find(node => node.type === 'strong'))), ids.map(id => `params.${id}.label`));
   assert.ok(rows().every((row, index) => h.textOf(row).includes(`params.${ids[index]}.hint`)));
@@ -99,7 +99,7 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   assert.ok(h.textOf(rows()[0]).includes('¥5') && field('chatThinking').props.checked === false);
   panel().props.onToggle({ currentTarget: { open: true } }); await settled();
   assert.deepEqual(h.calls.splice(0), [['GET', '/initiative', undefined], ['GET', '/memory/consolidation', undefined]]);
-  assert.ok(h.textOf(rows()[5]).includes('30 wake.minutes') && h.textOf(rows()[9]).includes('3'));
+  assert.ok(h.textOf(rows()[5]).includes('30 wake.minutes') && h.textOf(rows()[6]).includes('20'));
   // The fixed ones: their value, marked read-only, nothing to type into or save.
   const shown = rows().slice(-fixed.length);
   assert.deepEqual(shown.map(row => h.textOf(h.nodes(row).find(node => node.props.className === 'bff-mono'))), ['± 30 wake.minutes', '2', '48', '2', '5', '24', '2']);
@@ -114,8 +114,9 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   assert.ok(h.textOf(rows()[5]).includes('45 wake.minutes') && h.state.notice === 'saved' && field('recentMinutes').props.value === '');
   await save('recentMinutes', '30');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { reach: { recentMinutes: 30 } }], ['GET', '/initiative', undefined]]);
-  await save('fuse_per_hour', '5');
-  assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { reach: { fuses: { per_hour: 5 } } }], ['GET', '/initiative', undefined]]);
+  await save('fuse_per_day', '5');
+  assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { reach: { fuses: { per_day: 5 } } }], ['GET', '/initiative', undefined]]);
+  assert.ok(h.textOf(rows()[6]).includes('5'));
   // Out of range or not a time: refused before anything is sent.
   for (const [name, value, code] of [['recentMinutes', '2000', 'errors.invalid_param'], ['fuse_per_day', '0', 'errors.invalid_param'], ['fuse_per_day', '1.5', 'errors.invalid_param'], ['wakeTimes', '25:00', 'errors.invalid_wake'], ['dailyCap', '0', 'errors.invalid_spend_settings']]) {
     await save(name, value);

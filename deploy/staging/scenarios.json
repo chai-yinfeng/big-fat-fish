@@ -1245,7 +1245,7 @@
       "title": "groups-never-in-her-own-time: her private wake-up holds nothing of any group (no line, no digest, no member label) and no card of one; \"try it on me\" still goes to the owner's private chat and nothing goes to a group",
       "model": [{"match": "私下时间", "self": {"mood": "MOCK-G14-{run} 没什么事"}, "reply": "<休息>"}, {"match": "后台事件", "reply": "MOCK-INIT-G14-{run} 在忙吗"}, {"match": "MOCK-G14", "reply": "MOCK-REPLY-G14 好"}],
       "steps": [
-        {"reach": {"enabled": true, "recentMinutes": 0, "people": {"MOCK-GA": true}, "fuses": {"per_day": 1000, "per_person_day": 1000, "per_person_week": 1000, "per_hour": 1000}}},
+        {"reach": {"enabled": true, "recentMinutes": 0, "people": {"MOCK-GA": true}, "fuses": {"per_day": 1000}}},
         {"say": {"from": "MOCK-GA", "text": "MOCK-G14 {run} 私聊说一句"}},
         {"expectReply": {"to": "MOCK-GA", "contains": "MOCK-REPLY-G14 好"}},
         {"wake": {"enabled": true}},
@@ -1259,7 +1259,7 @@
       ],
       "finally": [
         {"wake": {"enabled": false}},
-        {"reach": {"enabled": false, "recentMinutes": 30, "people": {"MOCK-GA": false}, "fuses": {"per_day": 20, "per_person_day": 4, "per_person_week": 12, "per_hour": 3}}}
+        {"reach": {"enabled": false, "recentMinutes": 30, "people": {"MOCK-GA": false}, "fuses": {"per_day": 20}}}
       ]
     },
     {
@@ -2299,7 +2299,7 @@
         { "match": "MOCK-W2-{run} 我在练琴", "reply": "MOCK-REPLY-W2 真好" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000, "per_person_day": 1000, "per_person_week": 1000, "per_hour": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W2-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "say": { "from": "MOCK-T", "text": "MOCK-W2-{run} 我周末要去爬山，记得问我周末玩得怎么样" } },
@@ -2325,7 +2325,7 @@
       ],
       "finally": [
         { "wake": { "enabled": false } },
-        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20, "per_person_day": 4, "per_person_week": 12, "per_hour": 3 } } }
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } }
       ]
     },
     {
@@ -2335,7 +2335,7 @@
         { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 另一个人住院了，想问问知不知道" }] }, "reply": "<休息>" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000, "per_person_day": 1000, "per_person_week": 1000, "per_hour": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W3-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "wake": { "enabled": true } },
@@ -2346,7 +2346,7 @@
       ],
       "finally": [
         { "wake": { "enabled": false } },
-        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20, "per_person_day": 4, "per_person_week": 12, "per_hour": 3 } } }
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } }
       ]
     },
     {
@@ -2357,7 +2357,7 @@
         { "match": "记得问我搬家", "propose": { "type": "intent.note", "payload": { "text": "MOCK-W4-{run} 问问搬家顺不顺利", "quote": "我下周搬家" } }, "reply": "MOCK-REPLY-W4 好呀" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": false }, "fuses": { "per_day": 1000, "per_person_day": 1000, "per_person_week": 1000, "per_hour": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W4-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "say": { "from": "MOCK-U", "text": "MOCK-W4-{run} 我下周搬家，记得问我搬家顺不顺利" } },
@@ -2373,7 +2373,7 @@
       "finally": [
         { "deleteIntent": { "person": "MOCK-U", "contains": "MOCK-W4-{run} 问问搬家顺不顺利" } },
         { "wake": { "enabled": false } },
-        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20, "per_person_day": 4, "per_person_week": 12, "per_hour": 3 } } }
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } }
       ]
     },
     {
@@ -2384,14 +2384,14 @@
         { "match": "你想找他", "reply": "MOCK-REPLY-W5-{run} 不该发出去" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 1000, "per_person_day": 1000, "per_person_week": 1000, "per_hour": 1 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 1 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W5-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "expectFuse": { "none": true } },
         { "wake": { "enabled": true } },
         { "wakeNow": {} },
-        { "expectWake": { "outcome": "done", "did": { "reach": 2, "rested": false }, "cards": 2, "fuse": "per_hour" } },
-        { "expectFuse": { "name": "per_hour" } },
+        { "expectWake": { "outcome": "done", "did": { "reach": 2, "rested": false }, "cards": 2, "fuse": "per_day" } },
+        { "expectFuse": { "name": "per_day" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "[系统提醒] 主动找人的保险触发了", "timeoutMs": 150000 } },
         { "wakeNow": { "expect": "fuse" } },
         { "expectNoModelCall": { "userText": "你想找他" } },
@@ -2399,7 +2399,7 @@
       ],
       "finally": [
         { "wake": { "enabled": false } },
-        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20, "per_person_day": 4, "per_person_week": 12, "per_hour": 3 } } }
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } }
       ]
     }
   ]
