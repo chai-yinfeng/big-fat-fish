@@ -1,7 +1,7 @@
-import { randomUUID, createHash } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope, enumeration, fail, groupScope, identifier, integer, jsonValue, text } from './identity.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
-import { normalizePersona, renderPersona } from './persona.js';
+import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
 import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
@@ -431,59 +431,6 @@ export class MemoryDomain {
         id:row.id,status:'published',revision
       };
     });
-  }
-  maintenanceBatch(entityId,input={}){
-    closed(input,['afterRevision','limit','mode'],[]);
-    const e=this.entity(entityId),
-    world=this.worldStatus(),
-    mode=enumeration(input.mode??'private',['private','public']),
-    after=integer(input.afterRevision??0),
-    limit=integer(input.limit??8,1,16);
-    if(world.paused)return{
-      entityId:e.id,
-      memoryEpoch:e.memory_epoch,
-      cursor:after,
-      items:[],
-      personaText:'',
-      world
-    };
-    const rows=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND revision>? AND collection IN ('facts','notes','experiences') AND COALESCE(person_id,'')<>? ORDER BY revision,id LIMIT ?`).all(e.id,after,SELF_PERSON,limit),
-    latest=this.store.db.prepare('SELECT MAX(revision) AS revision FROM diaries WHERE entity_id=?').get(e.id).revision??after;
-    const cursor=rows.length?rows.at(-1).revision:Math.max(after,latest);
-    let remaining=6000;
-    const items=rows.filter(r=>r.status==='active'&&(mode!=='public'||(r.visibility==='public'&&r.kind!=='inner'))).map(r=>{
-      const m=this.store.memory(r),content=memoryContent(m);
-      if(SENSITIVE.test(content)||remaining<=0)return null;
-      const bounded=content.slice(0,Math.min(remaining,2000));
-      remaining-=bounded.length;
-      return{
-        id:r.id,type:r.collection,text:bounded,importance:r.importance,pinned:Boolean(r.pinned),visibility:r.visibility,...(mode==='private'?{
-          personId:m.personId
-        }
-        :{}),at:m.at
-      };
-    }).filter(Boolean);
-    const taskId=createHash('sha256').update(canonical({
-      entityId:e.id,after,cursor,epoch:e.memory_epoch,mode,ids:items.map(i=>i.id),worldRevision:world.revision
-    })).digest('hex');
-    this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)').run(taskId,e.id,e.memory_epoch,cursor,world.revision,mode,JSON.stringify(items.map(i=>i.id)));
-    // Core may have committed before the Host persisted its cursor. Re-admitting
-    // that same batch must not ask the model to regenerate an already saved diary.
-    const committedReceipt = this.store.db.prepare(`SELECT d.id,d.status,d.revision
-      FROM diary_receipts r JOIN diaries d ON d.id=r.diary_id
-      WHERE r.task_id=? AND r.kind=? AND d.entity_id=?`).get(taskId, mode, e.id);
-    return{
-      entityId:e.id,
-      taskId,
-      memoryEpoch:e.memory_epoch,
-      cursor,
-      items: committedReceipt ? [] : items,
-      ...(committedReceipt ? { committedReceipt } : {}),
-      personaText:renderPersona({
-        ...JSON.parse(e.persona),userCallName:'你',relationshipStage:'new'
-      }).slice(0,1000),
-      world
-    };
   }
   maintenanceDiary(entityId,input){
     closed(input,['taskId','kind','text','sourceIds']);

@@ -27,7 +27,6 @@ const SCHEMAS = {
   '/v1/turns/renew': ['leaseId'],
   '/v1/turns/end': ['leaseId'],
   '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'],
-  '/v1/maintenance/batch': ['afterRevision', 'limit', 'mode'],
   '/v1/maintenance/diary': ['taskId', 'kind', 'text', 'sourceIds'],
   '/v1/maintenance/consolidation/next': [],
   '/v1/maintenance/consolidation/commit': ['taskId', 'outcome', 'digest', 'facts', 'intents'],
@@ -223,7 +222,7 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/commit') value = authority.reflectionCommit(grant.entityId, body);
-        else value = route === '/v1/maintenance/batch' ? authority.maintenanceBatch(grant.entityId, body) : authority.maintenanceDiary(grant.entityId, body);
+        else value = authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();
       else if (req.method === 'GET' && route === '/v1/admin/state') value = authority.snapshot();
