@@ -49,6 +49,14 @@ const publicEntry=entry=>({
   }
   :undefined
 });
+/** A memory item as the memory tool's `read` returns it: what it says, whose (an opaque label), how it ranks, and when.
+ * Of its evidence only the quoted words and who said them, and only when the item is private. Nothing internal (stream,
+ * observation, actor, proposal, task or source IDs; `derivedFrom`; revisions). */
+const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','archived','eventAt','recordedAt','dueDate','state','expiresAt'];
+const readItem=(entry,visibility)=>({
+  ...Object.fromEntries(READ_FIELDS.filter(field=>entry[field]!==undefined).map(field=>[field,entry[field]])),
+  ...(visibility!=='public'&&entry.evidence?{evidence:{quote:entry.evidence.quote,role:entry.evidence.role}}:{})
+});
 // Operator listing only: where an item came from (which channel, whose words, which kind of proposal).
 const PROPOSAL_TYPES={facts:'fact.report',experiences:'experience.remember',appraisals:'appraisal.record'};
 const sourceOf=entry=>({
@@ -296,7 +304,7 @@ export class MemoryDomain {
     return{
       entityId:e.id,
       memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),
-      item: item && row.visibility === 'public' ? publicEntry(item) : item
+      item: item && readItem(item, row.visibility)
     };
   }
   /** Operator listing, newest revision first. `beforeRevision` pages back (`more` says whether older

@@ -150,7 +150,7 @@ test('forget erases source copies and descendants without spreading through an u
 test('natural aging follows frozen world time; pinning and bounded date recall retain important authorized events', t => {
   const { a, remember, advance } = fixture(t);
   const item = remember('星空下的散步', { type: 'experience.remember' });
-  const sourceAt = a.memoryRead('chat', { streamId: 'one', id: item.id }).item.evidence.at;
+  const sourceAt = a.memoryRead('chat', { streamId: 'one', id: item.id }).item.recordedAt;
   a.setWorldPaused({ paused: true, expectedRevision: 1 });
   advance(500 * 86400000);
   assert.equal(a.memorySearch('chat', { streamId: 'one', query: '星空' }).items.length, 1);
