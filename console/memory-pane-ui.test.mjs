@@ -5,7 +5,7 @@ import { loadConsole } from './test-harness.mjs';
 
 const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 2, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' } };
 // Hook positions in view.js: the memory page's tab and the picked item and diary (appended last).
-const SELF = 56, MEMORY_TAB = 59, MEMORY_PICK = 60, DIARY_PICK = 61;
+const SELF = 55, MEMORY_TAB = 58, MEMORY_PICK = 59, DIARY_PICK = 60;
 const LONG = 'MOCK-很长的一条记忆，'.repeat(8);
 const item = (id, revision, extra = {}) => ({ id, revision, type: 'facts', status: 'active', visibility: 'private', key: `MOCK-键-${id}`, value: `MOCK-值-${id}`, personLabel: 'p-aaaaaa', personIsOwner: false, source: { channel: 'qq', role: 'user', proposal: 'fact.report' }, ...extra });
 const diary = (n, day) => ({ id: `dy-${n}`, type: 'diary', kind: 'private', status: 'private', revision: n, v: 2, day, text: `MOCK-日记-${n}`, cardId: 'card:default', cardTitle: 'MOCK 卡', readDiaryIds: [] });
@@ -178,7 +178,7 @@ test('long lists stay in their boxes: her card\'s self document folds, her table
   assert.equal(scrolling.length, 2, 'the consolidation table and her items');
   // Her private time on the channels page: moods, notes and the wake log each scroll in their own box.
   states[4] = 'channels';
-  states[49] = { wake: { enabled: true, times: ['10:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: 1, out: null, wokeToday: 0,
+  states[48] = { wake: { enabled: true, times: ['10:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: 1, out: null, wokeToday: 0,
     moods: [{ id: 'mood-1', text: 'MOCK 心情', at: 1 }], notes: [{ id: 'note-1', text: 'MOCK 随笔', at: 1 }],
     log: [{ id: 'w-1', type: 'wake', at: 1, endedAt: 2, reason: 'schedule', outcome: 'done', counts: { cards: 0, excluded: {} }, did: { rested: true }, reach: [], fuses: [] }] };
   const wake = h.nodes(h.render()).find(node => node.type === 'section' && JSON.stringify(node).includes('wake.title'));

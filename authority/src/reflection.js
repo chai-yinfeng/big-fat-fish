@@ -253,7 +253,7 @@ export class ReflectionDomain extends InitiationDomain {
     });
   }
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer `{add?,refresh?,drop?,doc?,docFrom?}`,
-   * 'invalid' (unusable answer) or 'deferred' (the gateway's spend tier refused the call: the batch is returned).
+   * 'invalid' (unusable answer) or 'deferred' (the gateway's daily spend cap refused the call: the batch is returned).
    * An answer out of shape is unusable as a whole; inside a well-shaped one each entry is checked on its own and a
    * refused entry is dropped whole, its reason code counted (`rejected`), its text kept nowhere. */
   reflectionCommit(entityId, input) {

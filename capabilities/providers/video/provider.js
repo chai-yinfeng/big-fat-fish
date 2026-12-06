@@ -50,7 +50,7 @@ const small = (file, max) => { try { const stat = fs.lstatSync(file); return sta
  * -> `{ content }`: one model completion through the gateway (it throws when the daily cap refuses or the call
  * fails; the note is then filed without a summary). `describeFrame({ imageBase64, mime, question, signal })` ->
  * `{ description }`: one still looked at through the gateway's vision route marked `purpose: 'frame'` (rejects with
- * CONTENT_BUDGET_EXHAUSTED or CONTENT_SPEND_RESTRICTED when the daily cap refuses it; absent: no
+ * CONTENT_SPEND_RESTRICTED when the daily cap refuses it; absent: no
  * stills). `jobs()`: the background jobs (resolved late: they are created with this provider's runners). `workRoot`
  * must be inside one of the speech runner's input roots. `cookieFile` (optional): the operator's cookies
  * (operator/secrets/video-cookies.txt); while it is usable each job works with its own copy (./source.js copyCookies).
@@ -270,7 +270,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
   }
   /**
    * A few stills of the video, each described by the vision model. -> `{ frames: [{ atMs, text }], refusal }`, frames
-   * in time order (empty when none could be looked at; `refusal` then says why: `daily_limit`, `spend_tier`).
+   * in time order (empty when none could be looked at; `refusal` then says why: `spend_tier`).
    * At most `framesPerVideo` are looked at; they are cached with the video, so that is all one video ever costs.
    */
   async function stills({ configNow, site, workDir, raw, info, meta, stage, cookies = false, person }) {
@@ -307,7 +307,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
           if (typeof answer?.description === 'string' && answer.description.trim()) frames.push({ atMs: still.atMs, text: answer.description.trim().slice(0, 400) });
         } catch (error) {
           if (error?.code === 'timeout') throw error;
-          if (error?.code === 'CONTENT_BUDGET_EXHAUSTED' || error?.code === 'CONTENT_SPEND_RESTRICTED') { refusal = error.code === 'CONTENT_BUDGET_EXHAUSTED' ? 'daily_limit' : 'spend_tier'; break; }
+          if (error?.code === 'CONTENT_SPEND_RESTRICTED') { refusal = 'spend_tier'; break; }
           if (!String(error?.code ?? '').startsWith('CONTENT_')) throw error;
         }
         step.progress(frames.length / kept.length * 100);

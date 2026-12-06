@@ -13,7 +13,7 @@ async function main() {
   // config.js: the same checks the deploy preflight runs; an unknown key is ignored here with one line, a legacy one silently.
   const cfg = loadConfig(path.resolve(process.argv[3]));
   const authority = new AuthorityClient(cfg.authority);
-  // Neither of the old task's diaries is written any more (maintenance.js): the automatic private diary gave way
+  // Neither of the old task's diaries is written any more (its code is gone): the automatic private diary gave way
   // to her private diary, the public draft to the open diary. `stateFile` and `maxCallsPerDay` of an existing
   // configuration are ignored; what the old task wrote stays in Authority.
   // Per-person consolidation: Authority picks the conversation and keeps the cursor and the daily budget.

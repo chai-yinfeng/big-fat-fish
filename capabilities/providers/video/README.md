@@ -39,7 +39,7 @@
 Authority 核对它确实是这段对话里的一条观察后才放行。
 
 失败码（固定，怎么说由她决定）：`unsupported_link`（不在站点规则里，什么都不取）、`not_allowed`、`not_configured`、
-`daily_limit`、`busy`、`blocked`、`login_required`、`unavailable`、`too_long`、`too_large`、`timeout`、`failed`，
+`busy`、`blocked`、`login_required`、`unavailable`、`too_long`、`too_large`、`timeout`、`failed`，
 `frames` 另有 `nothing_watched`（本会话没看过视频）和 `spend_tier`（当天额度用完），以及任务框架的 `interrupted`、`deadline`。
 
 ## 笔记

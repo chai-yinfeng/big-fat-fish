@@ -225,7 +225,7 @@ export function createConversationExecutor({ authority, content, store, model, s
         note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, evidence, initiated, carried, wake, heartbeat, brevity: initiated || wake || heartbeat ? '' : brevityLine(typedChars(input.text, group), group) }),
         memoryIds: [...context.memoryIds, ...continuationIds], personaRevision: context.personaRevision,
         chatThinking: context.chatThinking === true,
-        // Whose share of the spend cap this conversation counts under (none for the owner). Only for the gateway's
+        // Whose per-person spend count this conversation goes under (none for the owner). Only for the gateway's
         // request header: never part of the system text, the note or the stored session.
         person: /^[A-Za-z0-9_-]{22}$/.test(context.scope?.spendTag ?? '') ? context.scope.spendTag : undefined,
       };

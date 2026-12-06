@@ -25,7 +25,7 @@ function contentRequest({ socketPath, tokenFile }, route, payload, { signal, tim
             if (route === '/stickers' && res.statusCode === 400) {
               reject(Object.assign(new Error('Sticker library request refused'), { code: 'INVALID_REQUEST', statusCode: 400 })); return;
             }
-            // The gateway's spend tier stopped vision/web: the channel may stay silent instead of apologizing.
+            // The gateway's spend cap stopped vision/web: the channel may stay silent instead of apologizing.
             if (route === '/content' && res.statusCode === 429 && envelope?.error?.code === 'CONTENT_SPEND_RESTRICTED') {
               reject(Object.assign(new Error('Content capability stopped by the spend cap'), { code: 'SPEND_RESTRICTED', statusCode: 429 })); return;
             }

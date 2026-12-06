@@ -157,7 +157,8 @@ test('she speaks first on the channel the person last spoke on; each bridge is o
   id = poke();
   assert.equal(next('mock').streamId, mock.stream('MOCK-OWNER'));
   // The list shows no account of either channel.
-  assert.doesNotMatch(JSON.stringify(a.initiationLog()), /MOCK-OWNER|9999/);
+  // (Account forms only: a random ID may well contain 9999.)
+  assert.doesNotMatch(JSON.stringify(a.initiationLog()), new RegExp(['MOCK-OWNER', SELF, OWNER, A, B].join('|')));
 });
 
 test('a finished job is told on the channel of the conversation it was registered in, and only its bridge hears of it', t => {

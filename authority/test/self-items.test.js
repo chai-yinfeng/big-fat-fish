@@ -123,7 +123,7 @@ test('a view is read back in her own conversation under the persona card it was 
   assert.doesNotMatch(seen(), /乙卡的看法/);
 });
 
-test('none of her own items can be made public; the operator listing marks them as hers with their state; the old maintenance batch holds none', t => {
+test('none of her own items can be made public; the operator listing marks them as hers with their state', t => {
   const { a, clock, item } = fixture(t);
   const made = Object.fromEntries(SELF_ITEM_KINDS.map(kind => [kind, item(kind, `MOCK-ZIYOU ${kind}`)]));
   for (const id of Object.values(made)) assert.throws(() => a.markMemoryPublic({ entityId: DEFAULT_ENTITY_ID, id }), { code: 'FORBIDDEN' });
@@ -134,7 +134,6 @@ test('none of her own items can be made public; the operator listing marks them 
     [['wonder', true, false, 'active', 'reflection', null], ['want', true, false, 'expired', 'reflection', null], ['view', true, false, 'active', 'reflection', null], ['selfdoc', true, false, 'active', 'reflection', null]]);
   assert.equal(listed[done].state, 'done');
   assert.ok(a.listMemory({ limit: 100 }).items.every(entry => entry.visibility === 'private'));
-  assert.deepEqual(a.maintenanceBatch(DEFAULT_ENTITY_ID, { limit: 16 }).items, []);
 });
 
 test('plain functions: the state of an item, and the filter of a text she keeps for herself', () => {

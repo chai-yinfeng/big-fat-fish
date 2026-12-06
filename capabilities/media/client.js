@@ -56,7 +56,7 @@ export function capabilityGateway({ socketPath, tokenFile }) {
   return { vision: (body, person) => call('/v1/vision/describe', body, person), search: (body, person) => call('/v1/web/search', body, person), fetchPage: (body, person) => unixJson({ socketPath, tokenFile, route: '/v1/web/fetch', body, maxBytes: 512 * 1024, timeoutMs: 90000, headers: forPerson(person) }),
     // The gateway's usage ledger: how a local run ended (count, units, elapsed time; never text or audio).
     recordUsage: body => unixJson({ socketPath, tokenFile, route: '/v1/usage/record', body, maxBytes: 4096, timeoutMs: 5000 }),
-    // One of today's slots of a local capability that has a daily limit; CONTENT_BUDGET_EXHAUSTED when none is left.
+    // One of today's slots of a local capability, counted in the gateway's usage ledger (never refused for the count).
     reserveUsage: body => unixJson({ socketPath, tokenFile, route: '/v1/usage/reserve', body, maxBytes: 4096, timeoutMs: 5000 }),
     // One bounded completion for an activity's own model work (no tools, thinking off; the `activity` spend category).
     summarize: activityCompletion({ socketPath, tokenFile }),
