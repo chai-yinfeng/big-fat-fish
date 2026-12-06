@@ -7,7 +7,6 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { DatabaseSync } from 'node:sqlite';
 import { prepareModel } from '../authority/prepare-model.mjs';
 import { prepareQQ } from '../authority/prepare-qq.mjs';
 import { prepareConversation } from '../authority/prepare-conversation.mjs';
@@ -1065,16 +1064,20 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   // In segments, as staging replays: before each segment every service is stopped, the world reset as before a replay
   // and every service started again (one segment uses up the day's maintenance batches). A fresh world has no
   // consolidation state for the reset to mark until her memory worker first looks while the world runs: without it
-  // the first segment's daily batches would depend on the hour (staging-agent.py `reset_consolidation`).
-  const consolidationState = () => {
-    const db = new DatabaseSync(path.join(base, 'authority-data/authority.sqlite'), { readOnly: true });
-    try { return Boolean(db.prepare("SELECT 1 FROM metadata WHERE key='consolidation'").get()); } finally { db.close(); }
+  // the first segment's daily batches would depend on the hour (staging-agent.py `reset_consolidation`). Authority holds
+  // its database exclusively, so this asks the operator route: until the state is written its `since` is derived from
+  // the time of each request, afterwards it stays put.
+  const consolidationState = async run => {
+    const first = (await run.operator('GET', '/memory/consolidation')).since;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return first === (await run.operator('GET', '/memory/consolidation')).since;
   };
   const replay = async ({ fresh }) => {
     const results = [];
     if (fresh) {
-      await runner(data).setPaused(false);
-      for (let n = 0; !consolidationState(); n++) { if (n >= 120) throw new Error('the memory worker never wrote its consolidation state'); await new Promise(resolve => setTimeout(resolve, 500)); }
+      const warm = runner(data);
+      await warm.setPaused(false);
+      for (let n = 0; !(await consolidationState(warm)); n++) { if (n >= 120) throw new Error('the memory worker never wrote its consolidation state'); await new Promise(resolve => setTimeout(resolve, 500)); }
     }
     for (const ids of scenarioSegments(data)) {
       await restart();
