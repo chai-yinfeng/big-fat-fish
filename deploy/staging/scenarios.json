@@ -567,11 +567,7 @@
       "steps": [
         {
           "wake": {
-            "enabled": true,
-            "times": [
-              "10:00",
-              "19:00"
-            ]
+            "enabled": true
           }
         },
         {
@@ -729,11 +725,7 @@
       "steps": [
         {
           "wake": {
-            "enabled": true,
-            "times": [
-              "10:00",
-              "19:00"
-            ]
+            "enabled": true
           }
         },
         {
