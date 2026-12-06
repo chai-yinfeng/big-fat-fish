@@ -62,7 +62,7 @@ A fourth task of the same worker (`reflection.js`), run after the diary in the s
   `feeling` 只在接续块和记忆工具里，它出自只含这一个人一段私聊的那次后台整理调用）和记忆工具（search、read、recall 带上本回合的
   `windowFromAt` 时，只返回 id、摘要、感受和北京日期，同样要求覆盖的对话早于窗口起点）：别人的私聊、共享会话和其它 policy 的 capability
   拿不到，档案对任何人都不返回摘要，也不能授权公开；忘记它覆盖的任何一句原话会连它一起删除。
-- 每会话每天 2 批、全实体每天 24 批，网关到每日上限时暂停且游标不动。
+- 每会话每天 2 批、全实体每天 24 批，网关到每日花费上限时暂停且游标不动。
 
 ### 私密日记（`authority/src/diary.js`，不改表结构）
 
@@ -73,7 +73,7 @@ A fourth task of the same worker (`reflection.js`), run after the diary in the s
   “她自己的材料”一栏留空待醒来的回合。
 - 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、敏感词（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
 - 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`），来源链用 `diary_sources`，位置标记“最后写完的北京日”
-  在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 24 批里的一批，网关到每日上限时暂停，00:00–06:00 后台整理
+  在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 24 批里的一批，网关到每日花费上限时暂停，00:00–06:00 后台整理
   给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
   （`finish_reason: length`）不计入三次无效、不提交，下一拍重试。
 - 日记是主观层：每篇记下写它时的人格卡 id，写日记时读的以前的私密日记、摘要里的感受都只取同一张卡的；私密日记只在这里和醒来的简报
