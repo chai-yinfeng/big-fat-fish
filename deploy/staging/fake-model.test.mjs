@@ -11,6 +11,19 @@ import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, DEFAULT_DI
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
+test('scripted model: `delayMs` holds the answer of that rule back and is logged with when it was asked', async t => {
+  const root = fs.mkdtempSync('/tmp/fmodel-');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const script = path.join(root, 'script.json'), log = path.join(root, 'log.jsonl');
+  fs.writeFileSync(script, JSON.stringify([{ match: '慢', reply: 'MOCK-慢', delayMs: 300 }, { match: '快', reply: 'MOCK-快', delayMs: 0 }]));
+  const upstream = createFakeUpstream({ scriptFile: script, logFile: log });
+  const ask = async text => { const started = Date.now(); await (await upstream('https://api.deepseek.com/chat/completions', { body: JSON.stringify({ stream: true, messages: [{ role: 'system', content: system }, { role: 'user', content: text }] }) })).text(); return Date.now() - started; };
+  assert.ok(await ask('慢一点') >= 290);
+  assert.ok(await ask('快一点') < 290);
+  const entries = fs.readFileSync(log, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(entries.map(entry => entry.delayMs), [300, undefined]);
+  assert.ok(entries.every(entry => Number.isSafeInteger(entry.at)));
+});
 // The executor's request shape: the memory-hub note is the first text block of the newest user message.
 const note = '<<<记忆中枢附注开始>>>\n[记忆中枢版本 revision=3; personaRevision=2]\n"MOCK 记忆"\n本轮可引用的聊天证据：[{"ref":"obs-1","eventId":"onebot:v11:message:1","role":"user"}]\n<<<记忆中枢附注结束>>>\n';
 const user = text => ({ role: 'user', content: [{ type: 'text', text: note }, { type: 'text', text }] });

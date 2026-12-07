@@ -15,7 +15,9 @@
 //   await driver.close()
 // As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
 //   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
-//   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? }.
+//   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? };
+//   POST /reset -> forgets what was typed and asked (not the results of sendIds already asked), sends `sent` again,
+//   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -108,6 +110,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         const value = await body(req);
         if (req.method === 'POST' && req.url === '/state') { driver.setState(value.state); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/inject') return answer(res, 200, { ok: true, value: { event: driver.inject(value.event) } });
+        if (req.method === 'POST' && req.url === '/reset') { driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/send-result' && ['sent', 'failed', 'unknown'].includes(value.status)) { driver.sendResult(value.reason ? { status: value.status, reason: value.reason } : value.status); return answer(res, 200, { ok: true, value: {} }); }
         answer(res, 404, { ok: false });
       } catch { answer(res, 400, { ok: false }); }

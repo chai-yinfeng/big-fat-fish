@@ -129,8 +129,8 @@ class ReuseTests(unittest.TestCase):
 class LifecycleOrderTests(unittest.TestCase):
     def test_rollback_round_trip_happens_after_the_upgrade_was_used_and_before_the_from_release_is_pruned(self):
         steps = re.findall(r"^    step\('([^']+)'", (HERE / 'staging-agent.py').read_text(), re.M)
-        order = ['upgrade (preflight, switch, health)', 'room-unprepared', 'room-prepare', 'room-restart', 'room-upgraded', 'smoke-upgraded', 'scenarios-upgraded', 'ledger-before-rollback', 'migration-drill (copy)', 'groups-before-rollback', 'forget-pending-before-rollback', 'rollback (to from)', 'forget-pending-under-from',
-                 'group-after-rollback', 'room-after-rollback', 'smoke-from', 'ledger-rows-of-from', 'roll-forward (rollback again)', 'forget-closes-after-roll-forward', 'room-after-roll-forward', 'Q3 ledger-survives-rollback', 'prune-from', 'restart-all', 'manager-restart (default.target)', 'smoke', 'room', 'scenarios', 'prod-untouched']
+        order = ['upgrade (preflight, switch, health)', 'room-unprepared', 'wechat-unprepared', 'room-prepare', 'wechat-prepare', 'room-restart', 'room-upgraded', 'wechat-prepared', 'smoke-upgraded', 'scenarios-upgraded', 'ledger-before-rollback', 'migration-drill (copy)', 'groups-before-rollback', 'forget-pending-before-rollback', 'rollback (to from)', 'forget-pending-under-from',
+                 'group-after-rollback', 'room-after-rollback', 'wechat-after-rollback', 'smoke-from', 'ledger-rows-of-from', 'roll-forward (rollback again)', 'forget-closes-after-roll-forward', 'room-after-roll-forward', 'wechat-after-roll-forward', 'Q3 ledger-survives-rollback', 'prune-from', 'restart-all', 'manager-restart (default.target)', 'smoke', 'room', 'scenarios', 'prod-untouched']
         self.assertEqual(steps[steps.index(order[0]):], order)
 
     def test_the_drill_tool_is_uploaded_and_only_ever_given_a_copy(self):
@@ -138,6 +138,43 @@ class LifecycleOrderTests(unittest.TestCase):
         source = (HERE / 'staging-agent.py').read_text()
         self.assertIn("'--database', str(work / live.name)]", source)
         self.assertEqual(source.count('migration-drill.mjs'), 3)  # docstrings and the one command
+
+
+class WeChatTests(unittest.TestCase):
+    def test_wechat_units_are_renamed_into_staging_and_stay_unix_only(self):
+        units = dict(sa.staging_unit(u.name, u.read_text(), ROOT) for u in sorted(UNITS.iterdir()))
+        self.assertEqual(sa.WECHAT_UNITS, ('companion-staging-wechat.service', 'companion-staging-conversation-wechat.service'))
+        bridge, executor = (units[name] for name in sa.WECHAT_UNITS)
+        self.assertIn('Requires=companion-staging-authority.service companion-staging-conversation-wechat.service', bridge)
+        self.assertIn('--config %s/.local/share/companion-world-v1/operator/wechat-bridge.json\n' % ROOT, bridge)
+        self.assertIn('--config %s/.local/share/companion-world-v1/operator/conversation-wechat.json --idle-without-config\n' % ROOT, executor)
+        for text in (bridge, executor):
+            self.assertIn('RestrictAddressFamilies=AF_UNIX\n', text)
+
+    def test_replay_drives_wechat_only_when_the_release_mounts_its_control_socket_and_it_was_prepared(self):
+        with tempfile.TemporaryDirectory(prefix='staging-wechat-') as temp:
+            release, base = Path(temp) / 'release', Path(temp) / 'companion-world-v1'
+            (release / 'ops/isolation').mkdir(parents=True)
+            (release / 'capabilities/wechat').mkdir(parents=True)
+            (base / 'operator').mkdir(parents=True)
+            saved, sa.BASE = sa.BASE, base
+            self.addCleanup(setattr, sa, 'BASE', saved)
+            (release / 'capabilities/wechat/main.mjs').write_text('')
+            (release / 'ops/isolation/launch.py').write_text("'--ro-bind', existing(base + '/ipc/qq-control'), '/authority/qq-control',\n")
+            (base / 'operator/wechat-bridge.json').write_text('{}\n')
+            self.assertEqual((sa.wechat_mounted(release), sa.wechat_ready(release)), (False, False))
+            (release / 'ops/isolation/launch.py').write_text("ipc/wechat-control /authority/wechat-control\n")
+            self.assertEqual((sa.wechat_mounted(release), sa.wechat_ready(release)), (True, True))
+            (base / 'operator/wechat-bridge.json').unlink()
+            self.assertFalse(sa.wechat_ready(release))
+
+    def test_the_fake_driver_is_uploaded_started_at_the_bridge_cursor_and_stopped(self):
+        self.assertIn("'capabilities/wechat/test/fake-driver.mjs': 'fake-driver.mjs'", (HERE / 'run.mjs').read_text())
+        source = (HERE / 'staging-agent.py').read_text()
+        self.assertIn("'--seq', str(cursor)]", source)
+        self.assertIn("(['--wechat-control', str(wechat_control)] if driver else [])", source)
+        self.assertIn('for process in (fake, mock, driver):', source)
+        self.assertEqual(source.count('    stop_fake_driver()\n'), 3)  # before a replay, before each segment (whose finally kills its own), reset
 
 
 class LedgerRollbackTests(unittest.TestCase):
