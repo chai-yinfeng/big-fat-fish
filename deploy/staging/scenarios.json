@@ -824,7 +824,7 @@
     {
       "id": "SR2",
       "segment": 2,
-      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written, and from then on a person's private system text carries it while a group's does not; while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
+      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written, and from then on a person's private system text carries it while a group's does not; once a private chat is lively, one note of it carries her views and wonders (not her wants); while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
       "model": [
         {"match": "MOCK-SR2-{run} 群里问", "reply": "MOCK-REPLY-SR2 群里答"},
         {"match": "MOCK-SR2-{run}", "reply": "MOCK-REPLY-SR2 好"},
@@ -869,6 +869,13 @@
         {"expectGroupReply": {"group": "MOCK-GROUP-A", "contains": "MOCK-REPLY-SR2 群里答"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "MOCK-文档SR2"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "自我认识"}},
+        {"zestMessages": {"value": 3}},
+        {"converse": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 兴头第{n}句", "times": 4, "reply": "MOCK-REPLY-SR2 好"}},
+        {"zestMessages": {"value": 10}},
+        {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "MOCK-自省SR2 那一页讲得很细也很长"}},
+        {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "最近在好奇的事（你自己的"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 兴头第4句", "absent": "想去海边走一走"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "那一页讲得很细也很长"}},
         {"selfDocLock": {"locked": true}},
         {"triggerReflection": {}},
         {"expectReflection": {"added": 0, "refreshed": 0, "doc": "doc_locked", "rejected": {"doc_locked": 1}}},
@@ -879,6 +886,7 @@
         {"expectSelfItem": {"contains": "MOCK-自省SR2", "count": 5}}
       ],
       "finally": [
+        {"zestMessages": {"value": 10}},
         {"selfDocLock": {"locked": false}},
         {"wake": {"enabled": false}}
       ]

@@ -531,6 +531,9 @@ export function WorldConsole({ t, standalone = false }) {
         save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
       ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
+      // How many lines of the person within the recent-chat gap make a private conversation lively (Authority zest.js).
+      { id: 'zestMessages', value: Number.isInteger(data.conversation?.zestMessages) ? String(data.conversation.zestMessages) : null, input: { type: 'number', min: 1, max: 200, step: 1 },
+        save: value => write('/conversation/settings', () => ({ zestMessages: number(value, 1, 200) }), load) },
       // Fixed in the code, no route to change them: shown read-only, marked so, with no input.
       { id: 'wakeJitter', fixed: Number.isFinite(wake?.wake?.jitterMinutes) ? `± ${wake.wake.jitterMinutes} ${t('wake.minutes')}` : null },
       { id: 'wakeMaxTimes', fixed: Number.isInteger(wake?.wake?.maxTimes) ? String(wake.wake.maxTimes) : null },

@@ -53,7 +53,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   assert.deepEqual(f.gateway.state.marks, ['initiated', 'initiated']);
   // Authority was asked for her own conversation's context, without a query and without a profile.
   const [{ windowFromAt, ...asked }] = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body);
-  assert.deepEqual(asked, { streamId: OWN.streamId, query: '', budgetChars: 4000, exclude: [], profile: false, selfDoc: false });
+  assert.deepEqual(asked, { streamId: OWN.streamId, query: '', budgetChars: 4000, exclude: [], profile: false, selfDoc: false, zest: false });
   assert.ok(Number.isSafeInteger(windowFromAt));
   // What she wrote down went to Authority under the bound conversation, and she was told how it went.
   assert.deepEqual(f.authority.state.requests.filter(r => r.route === '/v1/self').map(r => r.body), [{ streamId: OWN.streamId, mood: 'MOCK 有点想出去走走', reach: [{ label: 'p-0a1b2c', reason: 'MOCK 想问问近况' }] }]);

@@ -166,6 +166,11 @@ test('prefix steps compare whole logged requests: stable prefix, batch trim, rep
   await assert.rejects(once([user('第二问', memory), answer('好'), user('第三问', memory)]), /2 memory-hub note\(s\) in the request for "第三问" carry "MOCK-M 灯塔野餐", expected exactly 1/);
   // Typed text and answers are not notes: a memory that is only talked about was not injected.
   await assert.rejects(once([user('第二问 MOCK-M 灯塔野餐'), answer('MOCK-M 灯塔野餐'), user('第三问')]), /0 memory-hub note\(s\)/);
+  // Given once: one run's own note carries it, whatever later requests replay.
+  const noted = entries => { write(entries); return STEPS.expectNotedOnce(run, ctx, { userText: '问', contains: 'MOCK-M 灯塔野餐' }); };
+  await noted([entry('S', [user('第一问')]), entry('S', [user('第一问'), answer('好'), user('第二问', memory)]), entry('S', [user('第二问', memory), answer('好'), user('第三问')])]);
+  await assert.rejects(noted([entry('S', [user('第一问', memory)]), entry('S', [user('第一问', memory), answer('好'), user('第二问', memory)])]), /2 run\(s\) with "问" were given/);
+  await assert.rejects(noted([entry('S', [user('第一问')])]), /0 run\(s\)/);
   // A log written by an older fake model is refused instead of passing vacuously.
   fs.writeFileSync(log, JSON.stringify({ stream: true, userText: '第三问', system: 'S', context: '', rest: '[]' }) + '\n');
   for (const step of ['expectStablePrefix', 'expectBatchTrim', 'expectHistory', 'expectInjectedOnce']) await assert.rejects(STEPS[step](run, ctx, { userText: '第三问', contains: 'x', minMoves: 0, maxMoves: 0 }), /lacks hashes\/notes\/turns\/system/, step);
@@ -1207,6 +1212,13 @@ test('her own steps: what she read is listed by host and state with no link; an 
   await assert.rejects(STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', state: 'open' }), /is done, expected open/);
   memory = [];
   await STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', count: 0 });
+});
+
+test('zestMessages posts the lively-chat threshold alone and holds the answer to it', async () => {
+  const posted = [], run = { operator: async (method, route, body) => { posted.push([method, route, body]); return { chatThinking: false, zestMessages: body.zestMessages === 7 ? 6 : body.zestMessages }; } };
+  await STEPS.zestMessages(run, {}, { value: 3 });
+  assert.deepEqual(posted, [['POST', '/conversation/settings', { zestMessages: 3 }]]);
+  await assert.rejects(STEPS.zestMessages(run, {}, { value: 7 }), /threshold is 6, expected 7/);
 });
 
 test('her self document steps: the document of the card now current, its lock and clear; a mood that should be gone; batches counted from a noted point; a reflection held back by the spend tier; a reflection settled on the running day', async () => {

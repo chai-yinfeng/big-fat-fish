@@ -39,7 +39,7 @@ test('a group run: its own system text with the channel\'s group part and the pe
   assert.deepEqual(f.gateway.state.marks, ['group']);
   // Authority is asked without the profile; the window is reported like any conversation's.
   const [{ windowFromAt, ...asked }] = contexts(f.authority.state);
-  assert.deepEqual(asked, { streamId: GROUP, query: '大肥鱼你觉得呢', budgetChars: 4000, exclude: [], profile: false, selfDoc: false });
+  assert.deepEqual(asked, { streamId: GROUP, query: '大肥鱼你觉得呢', budgetChars: 4000, exclude: [], profile: false, selfDoc: false, zest: false });
   assert.ok(Number.isSafeInteger(windowFromAt));
   // The note leads the user message; the group's lines follow it as they were given.
   const user = body.messages.at(-1);

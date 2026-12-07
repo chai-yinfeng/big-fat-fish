@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- 成长层第 2 步：兴头素材（**不改表结构、不迁移数据**；附注预算契约改动，主人已确认）：Authority 不调模型判定私聊聊在兴头上（`recentMinutes` 内双方都有消息、对方 ≥「兴头消息数」条，默认 10，`POST /conversation/settings {zestMessages}`，控制台参数面板可改），这时附注里多一块她自己未过期的看法和好奇（当前人格卡，≤8 条、正文 ≤400 字、整块 ≤900 字符，单独预算），只在兴头开始那一轮或有新条目时放；放过的在同一段私聊里排后。不放随笔、心情、日记、自用打算，群里没有，不加指令，不占找人次数。记录存 metadata `zest`（只有条目 id），忘记时一并清掉；注入追踪记 `zest`。staging SR2 加“兴头块只出现一次”。验证见提交说明。未验证：home-agent-dev 上的 staging、生产、真实模型会不会提。
 - 成长层第 1 步：自我认识进私聊（**不改表结构、不迁移数据**；可见性契约改动，主人已确认）：任何人的私聊 system 在人格之后常驻当前人格卡的 self 文档（`context` 新增 `selfDoc` 入参和 `selfText`，连标题 ≤600 字符，单独预算、不计入人格 + 记忆的 4000）；群、她自己的会话、learning 能力没有；其它自有条目仍不进任何检索。文档最多每晚变一次，同卡同天 system 逐字节不变（提示缓存只在换版本时失效一次）。注入追踪记它的 id。staging SR2 加“私聊 system 有、群里没有”。验证见提交说明。未验证：home-agent-dev 上的 staging、生产。
 
 - 文档重排（只改文档；不改代码、表结构、数据、凭据、提示）：ARCHITECTURE.md 分成意图、边界契约、细节索引三层，加一张叫法表（摘要、后台整理、夜间自省、对话里的自省、主动行为＝醒来与主动找人、花费与每日上限、控制台三区）；实现细节下放到新建的 `capabilities/conversation/README.md`、`capabilities/qq/README.md`、`authority/README.md`，以及已有的 memory、model-gateway、speech、video README。顺带修正过时内容（已做完的“以后/后续”说法、“受限”档、每日次数上限、她先开口只有一个来源、表情卡片所在页、渠道说明书只是声明），DEV_WORKFLOW 只同步了叫法，Unreleased 各条压短。

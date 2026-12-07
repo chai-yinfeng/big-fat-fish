@@ -405,6 +405,9 @@ export class InitiationDomain extends OpenDiaryDomain {
       fuses: Object.fromEntries(Object.entries(REACH.fuses).map(([name, limit]) => [name, valid(stored.fuses?.[name]) ? stored.fuses[name] : limit])),
     };
   }
+  /** How recent a chat keeps a person out of her wake-up (`recentMinutes`), in ms; also the window in which a private
+   * conversation counts as lively (zest.js). */
+  recentChatMs() { return this.#reachSettings(this.#initiative()).recentMs; }
   /** One person's switch: off until the operator turns it on, except the owner's own, which is on until turned off. */
   #switchOn(own, personId) { const set = own.reach?.people?.[personId]?.enabled; return typeof set === 'boolean' ? set : personId === OWNER; }
   /** Everyone with an account and a private conversation on a conversation channel (her own conversation is nobody's). */

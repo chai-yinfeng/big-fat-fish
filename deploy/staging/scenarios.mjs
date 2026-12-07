@@ -505,6 +505,14 @@ export const STEPS = {
       if (carrying !== 1) fail(`${carrying} memory-hub note(s) in the request for ${JSON.stringify(userText)} carry ${JSON.stringify(contains)}, expected exactly 1`);
     }
   },
+  /** Of the runs during this scenario whose typed text contains `userText`, exactly one was given a memory-hub note
+   * (its own, the newest) that carries `contains`, whatever the replayed window still holds of it. */
+  async expectNotedOnce(run, ctx, { userText, contains }) {
+    const runs = requestsOf(run, ctx, userText).filter(entry => !entry.afterTool);
+    if (!runs.every(entry => typeof entry.context === 'string')) fail('the model request log lacks context');
+    const carrying = runs.filter(entry => entry.context.includes(contains)).length;
+    if (carrying !== 1) fail(`${carrying} run(s) with ${JSON.stringify(userText)} were given a memory-hub note carrying ${JSON.stringify(contains)}, expected exactly 1`);
+  },
   /** Pin the active memory item of `person` that mentions `contains` (operator POST /memory/retention). */
   async pinMemory(run, _ctx, { person, contains, timeoutMs = 20000 }) {
     const mentions = item => item.personId === run.personId(person) && item.status === 'active' && [item.key, item.value, item.summary, item.text].filter(Boolean).join(' ').includes(contains);
@@ -1190,6 +1198,12 @@ export const STEPS = {
   /** The daily cap through the real operator route (POST /spend/settings): a number, or "spent" (what is spent so
    * far today, down to the fen and at least ¥0.01, so that the next paid call is refused); with `headroomYuan`,
    * "spent" is that much more, up to the fen (the next calls run until one costs more than that). */
+  /** How many lines of the person make a private chat lively (operator POST /conversation/settings `zestMessages`);
+   * the answer must carry the value set. */
+  async zestMessages(run, _ctx, { value }) {
+    const set = await run.operator('POST', '/conversation/settings', { zestMessages: value });
+    if (set?.zestMessages !== value) fail(`the lively-chat threshold is ${JSON.stringify(set?.zestMessages)}, expected ${value}`);
+  },
   async spendSettings(run, _ctx, { dailyCapYuan, headroomYuan = 0 }) {
     const spent = dailyCapYuan === 'spent' ? (await run.operator('GET', '/spend')).spentYuan : 0;
     const cap = dailyCapYuan !== 'spent' ? dailyCapYuan : Math.max(0.01, headroomYuan ? Math.ceil((spent + headroomYuan) * 100) / 100 : Math.floor(spent * 100) / 100);

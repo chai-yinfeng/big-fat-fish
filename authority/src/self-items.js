@@ -11,7 +11,8 @@
 // conversation a `view` that has not lapsed is retrieved like her other notes; `wonder`, `want` and `selfdoc` are
 // in no retrieval at all (they are meant for her briefing only). None can be made public. Apart from retrieval,
 // engine.js `context()` gives a person's private conversation the current card's `selfdoc` for the system text
-// (`selfDoc`, context.js `renderSelfDoc`); never a group, her own conversation or a learning capability.
+// (`selfDoc`, context.js `renderSelfDoc`) and, while that conversation is lively, live `view`s and `wonder`s for the
+// run's note (`zest`, zest.js); never a group, her own conversation or a learning capability.
 // This file is constants and plain functions; it imports nothing, so memory.js may read it.
 
 const DAY = 86400000;
