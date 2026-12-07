@@ -1,0 +1,20 @@
+[Unit]
+Description=Companion WeChat private-message transport (screen driver socket, Unix sockets only)
+Requires=companion-authority.service companion-conversation-wechat.service
+After=companion-authority.service companion-conversation-wechat.service
+
+# Until ops/prepare-wechat.mjs has written operator/wechat-bridge.json the process stays up idle; after it, restart.
+# The bridge speaks only over Unix sockets (Authority, its own executor, the screen driver, its control socket).
+[Service]
+Type=exec
+ExecStart=%h/.local/opt/companion/bin/node %h/src/companion/current/capabilities/wechat/main.mjs --config %h/.local/share/companion-world-v1/operator/wechat-bridge.json
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX
+KillMode=control-group
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target

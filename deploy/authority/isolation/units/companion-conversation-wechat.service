@@ -1,0 +1,26 @@
+[Unit]
+Description=Companion WeChat conversation executor (pi-agent-core; the wechat credential only, Unix sockets only)
+Requires=companion-authority.service companion-model.service
+After=companion-authority.service companion-model.service
+
+# The second executor: the same bundle as companion-conversation.service with the WeChat channel's own configuration
+# (ops/prepare-wechat.mjs writes operator/conversation-wechat.json), so it can reach no QQ conversation. Until that
+# script has run there is no configuration and the process stays up idle (--idle-without-config); after it, restart.
+# Same hardening as companion-conversation.service (no filesystem isolation under the unprivileged user manager).
+[Service]
+Type=exec
+ExecStart=%h/.local/opt/companion/bin/node %h/src/companion/current/capabilities/conversation/conversation.mjs --config %h/.local/share/companion-world-v1/operator/conversation-wechat.json --idle-without-config
+UMask=0077
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+KillMode=control-group
+TimeoutStopSec=15s
+Restart=on-failure
+RestartSec=3s
+
+[Install]
+WantedBy=default.target

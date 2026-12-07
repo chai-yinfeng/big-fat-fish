@@ -38,6 +38,13 @@ upgrade (page up, state 503), prepared by the release's ops/prepare-room.mjs, go
 the rollback while its credential files stay in the data root (the old Authority must
 start with them there), back after the roll-forward and after a manager restart.
 
+So is WeChat (companion-wechat and companion-conversation-wechat): both units up idle after
+the upgrade, prepared by the release's ops/prepare-wechat.mjs, gone after a rollback to a
+release without them (their configuration stays, the old Authority stays healthy). Operator
+calls reach the bridge only when the release's Authority sandbox mounts ipc/wechat-control
+(ops/isolation/launch.py); without that mount WeChat is not prepared and the WX scenarios are
+skipped. When it is prepared, the replay runs tools/fake-driver.mjs as the screen driver.
+
   staging-agent.py lifecycle --from <tarball> --to <tarball>
   staging-agent.py scenarios [--only S1,S3]
   staging-agent.py reset
@@ -78,6 +85,7 @@ JOURNAL_LINES = 15
 SCENARIO = ROOT / 'scenario'  # fake OneBot control socket, model script and request log
 FAKE_ONEBOT = 'companion-staging/tools/fake-onebot.mjs'
 FAKE_CHANNEL = 'companion-staging/tools/fake-channel.mjs'  # the second, non-QQ channel of the scenario replay
+FAKE_DRIVER = 'companion-staging/tools/fake-driver.mjs'  # the WeChat screen driver of the scenario replay
 MOCK_CHANNEL = BASE / 'mock-channel'  # its credential, its executor's config and sessions
 
 
@@ -395,6 +403,93 @@ def room_after_rollback(release):
     return 'no room unit, nothing on %d; old Authority healthy with the credential files in place and does not know the credential (%d)' % (ROOM_PORT, status)
 
 
+WECHAT_UNITS = (PREFIX + 'wechat.service', PREFIX + 'conversation-wechat.service')
+WECHAT_FILES = ('operator/wechat-bridge.json', 'operator/conversation-wechat.json', 'wechat-worker/capability.token', 'conversation-wechat-config/caller.token')
+
+
+def wechat_mounted(release):
+    """Whether the release's Authority sandbox mounts the WeChat bridge's control socket (without it the operator
+    cannot reach the bridge: no binding, no status)."""
+    launch = Path(release) / 'ops/isolation/launch.py'
+    return launch.is_file() and 'wechat-control' in launch.read_text()
+
+
+def wechat_ready(release):
+    """Whether scenario replay can drive WeChat: the release ships it, Authority reaches its control socket, and it
+    has been prepared on this data root."""
+    return (Path(release) / 'capabilities/wechat/main.mjs').is_file() and wechat_mounted(release) and (BASE / 'operator/wechat-bridge.json').is_file()
+
+
+def units_active(names):
+    env = {**os.environ, 'XDG_RUNTIME_DIR': os.environ.get('XDG_RUNTIME_DIR', '/run/user/%d' % os.getuid())}
+    out = subprocess.run(['systemctl', '--user', 'is-active', *names], capture_output=True, text=True, timeout=60, env=env).stdout.split()
+    return dict(zip(names, out))
+
+
+def wechat_unprepared():
+    """Right after the upgrade of a world that never had WeChat: both units run idle, nothing is configured, and the
+    operator has no WeChat to ask."""
+    if any((BASE / name).exists() for name in WECHAT_FILES):
+        raise RuntimeError('the from-release left a WeChat configuration; this step expects none')
+    states = units_active(WECHAT_UNITS)
+    if set(states.values()) != {'active'} or len(states) != len(WECHAT_UNITS):
+        raise RuntimeError('WeChat units are not idle-active: %s' % states)
+    try:
+        operator('GET', '/wechat')
+    except RuntimeError as error:
+        return 'both units active and idle, no configuration; GET /wechat refused (%s)' % str(error).split('-> ')[-1].strip()
+    raise RuntimeError('GET /wechat answered before WeChat was prepared')
+
+
+def wechat_prepare(release):
+    """The owner's one-time step, run by the release itself (twice: the second run keeps the credential), then the
+    replay's short waits in the bridge's configuration. Skipped when the Authority sandbox does not mount the bridge's
+    control socket: an Authority that cannot reach the bridge cannot bind the owner, so WeChat stays unprepared."""
+    root = ROOT / 'src/companion' / release
+    if not wechat_mounted(root):
+        return 'skipped: ops/isolation/launch.py has no wechat-control mount; WeChat stays unprepared, WX scenarios skip'
+    for _ in range(2):
+        out = json.loads(run([str(NODE), str(root / 'ops/prepare-wechat.mjs')]))
+        if out.get('prepared') is not True:
+            raise RuntimeError('unexpected prepare-wechat result')
+    for name in WECHAT_FILES:
+        if (BASE / name).stat().st_mode & 0o777 != 0o600:
+            raise RuntimeError('%s is not 0600' % name)
+    authority = json.loads((BASE / 'operator/authority.json').read_text())
+    if sum(1 for row in authority['credentials'] if row.get('capabilityId') == 'wechat') != 1 or authority['operator'].get('wechatSocketPath') != '/authority/wechat-control/control.sock':
+        raise RuntimeError('authority.json does not hold one WeChat credential and the sandboxed control socket path')
+    edit('wechat-bridge.json', lambda c: c.update(pacing=SCENARIO_PACING, initiationPollMs=INITIATION_POLL_MS))
+    return 'prepare-wechat twice: files 0600, one WeChat credential, control socket path; replay pacing set'
+
+
+def wechat_check(release):
+    """After a restart of a prepared WeChat: the operator reaches the bridge (no driver runs here, so not connected)."""
+    if not wechat_ready(ROOT / 'src/companion' / release):
+        return 'not prepared (no wechat-control mount)'
+    states = units_active(WECHAT_UNITS)
+    if set(states.values()) != {'active'}:
+        raise RuntimeError('WeChat units: %s' % states)
+    status = operator('GET', '/wechat')
+    return 'GET /wechat answers (connected=%s, owner bound=%s)' % (status.get('connected'), status.get('configured'))
+
+
+def wechat_after_rollback(release):
+    """After `rollback` to the from-release. One without WeChat: both units are gone, the configuration stays in the
+    data root, and the old Authority is healthy with the WeChat credential in authority.json."""
+    root = ROOT / 'src/companion' / release
+    if (root / 'ops/prepare-wechat.mjs').is_file():
+        return 'from-release has WeChat too: ' + wechat_check(release)
+    if any((UNITS_DIR / name).exists() for name in WECHAT_UNITS):
+        raise RuntimeError('a WeChat unit survived the rollback')
+    kept = [name for name in WECHAT_FILES if (BASE / name).is_file()]
+    if kept and len(kept) != len(WECHAT_FILES):
+        raise RuntimeError('the rollback removed part of the WeChat configuration: kept %s' % kept)
+    status = unix_get(BASE / 'ipc/authority/authority.sock', '/v1/health', (BASE / 'service-config/health.token').read_text().strip())[0]
+    if status != 200:
+        raise RuntimeError('old Authority health -> %d' % status)
+    return 'no WeChat units; configuration %s; old Authority healthy' % ('kept' if kept else 'never written')
+
+
 def smoke():
     done = []
     world = operator('GET', '/world')
@@ -618,6 +713,10 @@ def stop_fake_onebot():
     subprocess.run(['pkill', '-U', str(os.getuid()), '-f', FAKE_ONEBOT], capture_output=True, timeout=20)
 
 
+def stop_fake_driver():
+    subprocess.run(['pkill', '-U', str(os.getuid()), '-f', FAKE_DRIVER], capture_output=True, timeout=20)
+
+
 def stop_fake_channel():
     # The bridge first (it stops its own executor), then an executor a killed bridge left behind.
     for pattern in (FAKE_CHANNEL, str(MOCK_CHANNEL / 'conversation.json')):
@@ -739,10 +838,15 @@ def scenarios(deployer, only=None):
     names = deployer.installed_units()
     stop_fake_onebot()
     stop_fake_channel()
+    stop_fake_driver()
     deployer.stop_all(names)
     second_channel = prepare_mock_channel(release)
     edit('authority.json', scenario_authority_config)
     edit('qq-bridge.json', lambda c: scenario_bridge_config(c, bridge_known))
+    if wechat_ready(release):
+        edit('wechat-bridge.json', lambda c: c.update(pacing=SCENARIO_PACING, initiationPollMs=INITIATION_POLL_MS))
+    else:
+        print('  | WeChat not prepared or not reachable by the operator: WX scenarios skip', flush=True)
     content_known = release_knows(keys, 'content.json', release, 'capabilities/media/main.mjs')
     edit('content.json', lambda c: scenario_content_config(c, content_known, True))
     scenario_video_config(release, True)
@@ -773,6 +877,7 @@ def replay_segment(deployer, data, names, release, second_channel, segment, only
     units stopped while it is reset, then started again. Returns (its summary line, whether it passed)."""
     stop_fake_onebot()
     stop_fake_channel()
+    stop_fake_driver()
     deployer.stop_all(names)
     reset_replay(BASE)
     SCENARIO.mkdir(mode=0o700, exist_ok=True)
@@ -780,7 +885,8 @@ def replay_segment(deployer, data, names, release, second_channel, segment, only
     (SCENARIO / 'model-requests.jsonl').write_text('')
     control, mock_control = SCENARIO / 'onebot.sock', SCENARIO / 'mock.sock'
     mock_control.unlink(missing_ok=True)
-    mock = None
+    mock = driver = None
+    wechat_control = SCENARIO / 'wechat.sock'
     env = {'PATH': '/usr/bin:/bin', 'HOME': str(ROOT), 'LANG': 'C.UTF-8'}
     fake = subprocess.Popen([str(NODE), str(TOOLS / 'fake-onebot.mjs'), '--port', str(ONEBOT_PORT), '--token-file', str(BASE / 'qq-runtime/private/onebot.token'),
                              '--control', str(control), '--self', data['bot']['qq']], cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
@@ -790,6 +896,19 @@ def replay_segment(deployer, data, names, release, second_channel, segment, only
             if fake.poll() is not None or time.time() > deadline:
                 raise RuntimeError('fake OneBot did not start: %s' % (fake.stderr.read().strip()[-200:] if fake.poll() is not None else 'timeout'))
             time.sleep(0.2)
+        if wechat_ready(release):
+            # Before the units, at the bridge's cursor (a driver's event numbers go on across its restarts).
+            bridge = json.loads((BASE / 'operator/wechat-bridge.json').read_text())
+            state = Path(bridge['stateFile'])
+            cursor = (json.loads(state.read_text()).get('cursor') if state.is_file() else None) or 0
+            wechat_control.unlink(missing_ok=True)
+            driver = subprocess.Popen([str(NODE), str(TOOLS / 'fake-driver.mjs'), '--socket', bridge['driverSocket'], '--control', str(wechat_control), '--seq', str(cursor)],
+                                      cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+            deadline = time.time() + 15
+            while not wechat_control.is_socket():
+                if driver.poll() is not None or time.time() > deadline:
+                    raise RuntimeError('fake WeChat driver did not start: %s' % (driver.stderr.read().strip()[-200:] if driver.poll() is not None else 'timeout'))
+                time.sleep(0.2)
         deployer.start_all(names)
         problems = deployer.health(names)
         if problems:
@@ -809,10 +928,10 @@ def replay_segment(deployer, data, names, release, second_channel, segment, only
         command = [str(NODE), str(TOOLS / 'scenarios.mjs'), '--operator-port', str(OPERATOR_PORT), '--operator-token-file', str(BASE / 'operator/console.token'),
                    '--onebot-control', str(control), '--model-script', str(SCENARIO / 'model-script.json'), '--model-log', str(SCENARIO / 'model-requests.jsonl'),
                    '--scenarios', str(TOOLS / 'scenarios.json'),
-                   '--inference-socket', str(BASE / 'ipc/model/inference.sock'), '--inference-token-file', str(BASE / 'service-config/inference.token')] + (['--mock-control', str(mock_control)] if second_channel else []) + (['--room-port', str(ROOM_PORT)] if room_ready(release) else []) + (['--only', only] if only else []) + ['--segment', str(segment)]
+                   '--inference-socket', str(BASE / 'ipc/model/inference.sock'), '--inference-token-file', str(BASE / 'service-config/inference.token')] + (['--mock-control', str(mock_control)] if second_channel else []) + (['--room-port', str(ROOM_PORT)] if room_ready(release) else []) + (['--wechat-control', str(wechat_control)] if driver else []) + (['--only', only] if only else []) + ['--segment', str(segment)]
         result = subprocess.run(command, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800)
     finally:
-        for process in (fake, mock):
+        for process in (fake, mock, driver):
             if process is None:
                 continue
             process.terminate()
@@ -1246,9 +1365,12 @@ def lifecycle(from_tarball, to_tarball):
     # Both directions, while the from-release is still installed: the new release uses the data root
     # (smoke, scenarios), then the old one must run on it again, then the new one after that.
     step('room-unprepared', room_unprepared)
+    step('wechat-unprepared', wechat_unprepared)
     step('room-prepare', lambda: room_prepare(to_name))
+    step('wechat-prepare', lambda: wechat_prepare(to_name))
     step('room-restart', restart)
     step('room-upgraded', room_check)
+    step('wechat-prepared', lambda: wechat_check(to_name))
     step('smoke-upgraded', smoke)
     step('scenarios-upgraded', lambda: scenarios(deployer))
     ledger = []
@@ -1262,12 +1384,14 @@ def lifecycle(from_tarball, to_tarball):
     step('forget-pending-under-from', lambda: cleanup_under_from(carried[0] if carried else None))
     step('group-after-rollback', lambda: group_after_rollback(deployer, groups[0] if groups else None))
     step('room-after-rollback', lambda: room_after_rollback(from_name))
+    step('wechat-after-rollback', lambda: wechat_after_rollback(from_name))
     step('smoke-from', smoke)
     declared = []
     step('ledger-rows-of-from', lambda: declared.append(declared_rows()) or ('no usage ledger in the from-release' if declared[0] is None else 'declares %s' % ', '.join(declared[0])))
     step('roll-forward (rollback again)', lambda: switch_back(to_name))
     step('forget-closes-after-roll-forward', lambda: cleanup_closes(carried[0] if carried else None))
     step('room-after-roll-forward', room_check)
+    step('wechat-after-roll-forward', lambda: wechat_check(to_name))
     step('Q3 ledger-survives-rollback', lambda: ledger_survives(ledger[0] if ledger else None, declared[0] if declared else None))
     step('prune-from', prune)
     step('restart-all', restart)
@@ -1313,6 +1437,7 @@ def reset():
     root = safe_root()
     stop_fake_onebot()
     stop_fake_channel()
+    stop_fake_driver()
     names = sorted(p.name for p in UNITS_DIR.glob(PREFIX + '*') if re.match(r'^' + PREFIX + r'[A-Za-z0-9-]+\.(service|socket)$', p.name))
     env = {**os.environ, 'XDG_RUNTIME_DIR': os.environ.get('XDG_RUNTIME_DIR', '/run/user/%d' % os.getuid())}
     if names:

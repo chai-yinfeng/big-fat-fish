@@ -89,8 +89,8 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
 { "sendId": "3f2a…", "status": "sent" }
 ```
 
-- `account`: a remark code as above (or a group, see the addendum); `text`: 1..2000 characters, sent as one message; `sendId`: 16..64 characters
-  `[A-Za-z0-9_-]`, chosen by the bridge.
+- `account`: a remark code as above (or a group, see the addendum); `text`: 1..2000 characters, sent as one message; `sendId`: 1..128 characters
+  `[A-Za-z0-9:_.-]` (screen/server.py `SEND_ID`), chosen by the bridge.
 - `status`:
   - `sent`: a new bubble of hers with this text appeared and stayed without a spinner or a red mark for the settle
     time. This is "the server took it", not "read".

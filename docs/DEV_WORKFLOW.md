@@ -270,9 +270,11 @@ staging 以 home-agent 上无 sudo 的 `agent` 账号（`ssh home-agent-dev`，�
 升级到 to 包（预检、切换、健康检查、enable）→ 房间（`room-unprepared`：页面 200、`/state` 503；`room-prepare`：to 包的
 `ops/prepare-room.mjs` 写出两个 0600 文件且不动 `authority.json`；`room-restart`；`room-upgraded`：页面与 `/state` 200，
 room 凭据在 Authority socket 上 `GET /v1/room` 200、其余路由和写入 403，别的凭据读 `/v1/room` 403，operator socket 不认它，
-只监听 127.0.0.1:14173）→ 冒烟与场景回放（让新版本先用过这个数据根）→
+只监听 127.0.0.1:14173）→ 微信（`wechat-unprepared`：两个微信单元 active 且空转、没有配置、operator `GET /wechat` 被拒；`wechat-prepare`：
+to 包的 `ops/prepare-wechat.mjs` 跑两次，文件 0600、`authority.json` 里只有一个 wechat 凭据和沙箱内的控制 socket 路径，再把回放用的短等待写进
+`wechat-bridge.json`；to 包的 `ops/isolation/launch.py` 没有挂 `ipc/wechat-control` 时跳过准备，WX 场景随之跳过；`wechat-prepared`：重启后 `GET /wechat` 有应答）→ 冒烟与场景回放（让新版本先用过这个数据根）→
 记下额度账本当天各行（`ledger-before-rollback`；回退后再记下旧包声明了哪些行 `ledger-rows-of-from`，旧包不认识的行不参与 Q3 比较并在结果里点名）→ 迁移演练（见「数据库迁移」）→ `companion-deploy rollback` 回到 from 包并冒烟（旧版本在新版本用过的
-数据根上健康启动、能读能写；`room-after-rollback`：from 包没有房间时，房间单元已删除、14173 无监听、room 凭据的两个文件仍在而旧 Authority 照常健康）→ 再 rollback 一次回到 to 包（`room-after-roll-forward`：房间用原来的凭据恢复）→ `Q3 ledger-survives-rollback`（账本当天的数字一项不少；跨了北京时间零点则要求那一天成为历史里的一行）→ 删除 from 包 → 重启全部单元 →
+数据根上健康启动、能读能写；`room-after-rollback`：from 包没有房间时，房间单元已删除、14173 无监听、room 凭据的两个文件仍在而旧 Authority 照常健康；`wechat-after-rollback`：from 包没有微信时两个微信单元已删除、微信配置仍在、旧 Authority 健康）→ 再 rollback 一次回到 to 包（`room-after-roll-forward`：房间用原来的凭据恢复；`wechat-after-roll-forward`）→ `Q3 ledger-survives-rollback`（账本当天的数字一项不少；跨了北京时间零点则要求那一天成为历史里的一行）→ 删除 from 包 → 重启全部单元 →
 manager 重启代理（确认均已 enable，停掉全部单元但不 disable，daemon-reload 后确认
 default.target 的依赖树覆盖全部单元，再 `systemctl --user start default.target sockets.target`
 并做健康检查；已激活的 sockets.target 不会因 start default.target 被重新拉起，故单独启动）→ operator API 冒烟（/world、/runtime、/qq、/memory、人格预览与保存、对话执行器鉴权）→
@@ -315,6 +317,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 | QT、PK | QT1、PK1 | 引用：被引用的话以“[引用 …]”一行放在对方这句前面（对方自己的话经 `get_msg` 取回，里面伪造的附注定界符被中和；她自己的话取自桥已送达的记录）；戳一戳：单独一下是一个她可以 `<不说>` 的回合，戳完紧接着说话合成一个回合（戳一戳是一行渠道事实）。QT1 另有两回合检查输出防护：模型回复里夹带的附注块、编造的后台事件段落不会发到对方，只有这些的回复什么都不发。本机回放栈把 `pacing.pokeCooldownMs` 设为 0（现在本机每段之前也重启桥，留着它无害）；staging 每次回放前都重启桥，不需要 |
 | MOCK | MOCK-1–MOCK-4 | 第二个渠道：准入与对话、同一个人两个渠道共用记忆而窗口分开、“对我试一次”发到主人最近说话的渠道、回执不可靠时不重发 |
 | F | F1、F2 | 忘记之后服务在线清理：F1 忘记一条带图和视频笔记的消息，内容服务（图、笔记、任务记录）、QQ 桥（收发记录）、执行器（旧代次会话）各自确认，确认都来自忘记之前就在运行的进程（没有重启），全部确认后才能恢复世界；F2 第二渠道的执行器不在线时任务保持待清理、控制台看得到差谁、世界拒绝恢复，执行器回来后自己补做并确认 |
+| WX | WX1–WX4 | 微信（第一阶段只有主人私聊；`fake-driver.mjs` 当屏幕驱动，WeChat 未准备或 Authority 连不到桥的控制 socket 时整组 SKIP）：WX1 暂停时经 operator `POST /wechat` 绑定主人备注码，屏幕读到的一句由微信执行器回到主人的微信会话，请求里有微信的 system 段和“屏幕识别”渠道事实，QQ 上什么都不发；WX2 驱动回 `unknown` 的回复只输入一次、不重发、不再调模型，下一回合带“发送状态未知”，回 `sent` 的照常一次；WX3 主人同时在 QQ 和微信说话，两个桥经 Authority 的回合租约一个接一个（`expectSerialTurns`，假模型规则 `delayMs` 拉长回合），各自回到原会话，请求里没有另一边的原话；WX4 忘记一条微信消息，微信桥（那条消息的去重记录）和微信执行器（旧会话）各自确认后才能恢复，之后的回合里没有那条事实 |
 | W | W1–W5 | 她的私下时间与主动找人：W1 “能醒”关着时“现在醒一次”只被计数；打开后醒一次，“能找人”关着所以一张小卡都没有，她点名的人被拒（不是候选），模型请求只带 `companion_self` 一个工具、没有任何人的账号和原话，她写的心情别人之后的回合读不到，没有消息发出。W2 选中甲并发出：小卡上有甲、乙（主人开关关着所以没有），理由里乙的标签被换成“另一个人”，甲的私聊里那一回合带着理由和甲自己的打算、没有乙的任何东西，送达后打算了结。W3 涉及健康的理由整条被拒，哪里都不留，没有消息发出。W4 开关关着的人不出小卡（连标签都没有），点名他被拒。W5 保险命中：这次被拒、主人收到一次固定提醒、别人什么都没收到、当天再点“现在醒一次”被挡 |
 
 | SR | SR1、SR3、SR4；第 2 段：SR2、SR5、SR6 | 夜间自省：SR1 一晚自省（带标签、复述原话的条目被拒，条目只属于她）；SR3 下一次醒来的简报里有随笔和“最近在想的事”；SR4 醒来里自己 search、read（只能读这次 search 返回的链接，第二次 read 被拒），want 变成已做。SR2 文档与污点：同一次醒来里读网页之前和之后各写一篇随笔，网页摘录单独、读后的随笔和由它产生的条目都不能上提进 self 文档（`doc_taint`），反复出现的条目加读前的随笔可以；主人锁定后改不了（`doc_locked`），清空后保留版本，都不算忘记。SR5 忘记级联：一句原话 → 摘要 → 看过那段摘要的醒来里写的心情 → 由心情刷新的条目 → 由条目上提的文档，忘掉原话后全部删除（预览计数对得上，她自己的会话一起退役）。SR6 到当天上限不发自省请求、批次退回，上限调高后补上，当天批次 +1。SR2 开头先 `settleReflection`（触发当天的自省并等它做完）：重置后已结束那一晚还没整理，否则记忆 worker 会在场景中途插进来做它 |
@@ -332,6 +335,11 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 - K 场景与看图：staging 没有图片运行时（sharp）。Q1/Q2 的看图和搜索由运行器用 `gatewayCall` 直接打到网关的 inference socket；表情包场景要走 QQ 这条路，所以回放期间 staging agent 在 `content.json` 写入 `allowRawSmallPng: true`（不超过 512×512 的 PNG 原样送去看图），回放结束（`finally`）立刻删掉（旧版本不认这个键，随后的回退会用到同一份配置）；生产的配置生成不写它。假 OneBot 发的图是由种子生成的 1×1 PNG，种子带 `{run}`。回放前删掉 `media-data/describe-cache.json` 和 `media-data/stickers/`。
 - V 场景：`fake-ytdlp.mjs` 冒充 yt-dlp（只认 MOCK 站点的假域名，不联网，无状态；特殊编号模拟被拦截、要登录、已删除、不应答等；编号里带 `SLOWISH` 的晚 4 秒应答，保证登记任务的那一回合先结束）。回放期间 staging agent 写入 `operator/providers/video.json`（站点条目取自 `fake-ytdlp.mjs --mock-site`，子进程照生产的方式放进 bubblewrap：只读挂 node 运行时和 tools 目录），回放结束（`finally`）删掉，回放前清掉 `media-data/video-cache/`。staging 没有语音模型，所以不下载、不转码、不摘要，笔记只有标题和简介；下载、切片、时间偏移、人声太少丢弃、摘要、被拦截后停用、忘记时清任务由 `capabilities/media/video.test.js` 与 `deploy/authority/purge-execution.test.mjs` 覆盖。视频编号带 `{run}`，每次回放都是新视频。
 - MOCK 场景：`fake-channel.mjs` 是只存在于 staging 的测试渠道 MOCK 的桥（纯文字、回执不可靠），用自己的 Authority 凭据（capability `mock`）和它自己启动的一个 release 对话执行器；staging 在回放前把 `mock` 的 capability、凭据和 `operator.allowTestChannels` 写进 staging 的 `authority.json`（没有这个开关 Authority 和部署预检都拒绝测试渠道；旧 release 不认识这个字段、照常启动）。涉及主人的 MOCK 场景在 `finally` 里让主人回到 QQ 说一句，之后的回放仍以 QQ 为最近渠道。
+- WX 场景：`capabilities/wechat/test/fake-driver.mjs` 作为 staging 工具上传，回放每段开始时在单元启动之前起在 `wechat-bridge.json` 的 `driverSocket` 上，
+  `--seq` 取桥 `dispatch.json` 的 `cursor`（真驱动的事件号跨重启递增），控制 socket 是 `scenario/wechat.sock`（`--wechat-control`，每个场景开头 `/reset`）。
+  `scenarios.json` 顶层的 `wechat` 写主人的备注码（`Z00`）。运行器在暂停时经 operator `POST /wechat` 绑定，先于 QQ 绑定：
+  主人还没说过话时，给她的提醒发到她最新的私聊会话，S3 的额度提醒要在 QQ 上。WX 场景都在 `finally` 里让主人回到 QQ 说一句。回放要求 Authority 的沙箱挂了
+  `ipc/wechat-control`（`ops/isolation/launch.py`），否则 operator 连不到桥，staging 不准备微信、WX 场景记 SKIP。
 - 本机回放栈（`scenarios.test.mjs`）也启动内容服务（没有语音模型和图片运行时，与 staging 相同）。本地 TTS/ASR 在 staging 没有模型，上报与计数由单元测试覆盖。每次回放开始时，账本当天文件和上限随花费一起清零（历史不清）。
 
 摘要里有一行 `SCENARIOS n/n passed: ...`，任一场景失败则是 `STAGING FAILED`。
@@ -477,6 +485,13 @@ sourceRevision、productVersion、每个文件的 sha256 和可执行文件列�
    `sudo tailscale serve --bg --https=8443 http://127.0.0.1:4173` 只在 tailnet 内开放（不要用 funnel）。没做这一步时
    房间单元照常运行，只是 `/state` 回 503。回退到没有房间的版本不需要任何手工步骤：room 凭据在单独的文件里
    （`operator/room-credential.json`，不在 `authority.json`），旧 Authority 不读它；旧单元快照里没有房间单元，它随回退被删除。
+
+6. 微信（第一阶段只有主人私聊；带 `companion-wechat.service` 和 `companion-conversation-wechat.service` 的版本起）：
+   没准备时两个单元照常运行、空转（不退出，健康检查通过）。要用时以 companion 身份运行 `ops/prepare-wechat.mjs`（写
+   `operator/wechat-bridge.json`、`operator/conversation-wechat.json`、两个 0600 令牌，并在 `authority.json` 里加 wechat 凭据、
+   capability 和 `operator.wechatSocketPath`）→ `sudo companion-deploy start` 重启 → 控制台渠道页填主人的备注码（暂停时）。
+   部署预检只在 `wechat-bridge.json` 存在时检查这两份配置；bootstrap 不跑 prepare-wechat。屏幕驱动（微信容器）不在 release 里。
+   回退到没有微信的版本：两个单元随单元快照删除，配置留在数据根。
 
 数据库迁移只有一种：`authority/src/migrations.js` 里登记的加法式迁移，由新版本的 Authority
 启动时自动备份后应用（见下节「数据库迁移」）。authority SCHEMA_VERSION（SQLite user_version）
@@ -647,6 +662,8 @@ sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/comp
 /home/companion/.local/opt/companion/bin/node /home/companion/src/companion/current/ops/prepare-content.mjs
 /home/companion/.local/opt/companion/bin/node /home/companion/src/companion/current/ops/prepare-conversation.mjs
 /home/companion/.local/opt/companion/bin/node /home/companion/src/companion/current/ops/prepare-room.mjs
+# 微信（可选，见「发布与回退」第 6 步；之后须重启）：
+/home/companion/.local/opt/companion/bin/node /home/companion/src/companion/current/ops/prepare-wechat.mjs
 ```
 
 全新主机顺序：用户安装私有 Node（deploy/vm/install-runtime.sh，不再安装 DSH/pnpm）→

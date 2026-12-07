@@ -12,8 +12,9 @@ import { prepareQQ } from '../authority/prepare-qq.mjs';
 import { prepareConversation } from '../authority/prepare-conversation.mjs';
 import { prepareMemory } from '../authority/prepare-memory.mjs';
 import { prepareContent } from '../authority/prepare-content.mjs';
+import { prepareWeChat } from '../authority/prepare-wechat.mjs';
 import { createFakeOneBot } from './fake-onebot.mjs';
-import { Runner, STEPS, awayTimes, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
+import { Runner, STEPS, awayTimes, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY, usesWeChat } from './scenarios.mjs';
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
@@ -24,7 +25,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5', 'WX1', 'WX2', 'WX3', 'WX4']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -34,6 +35,9 @@ test('the shipped scenarios are valid and every simulated person is visibly fake
     d => { d.scenarios[0].steps.push({ shout: {} }); },
     d => { d.scenarios[0].steps.push({ say: { from: 'MOCK-NOBODY', text: 'x' } }); },
     d => { d.scenarios[1].id = 'S1'; },
+    d => { d.wechat['MOCK-A'] = 'Z00'; },
+    d => { d.wechat['MOCK-NOBODY'] = 'Z09'; },
+    d => { d.wechat['MOCK-OWNER'] = 'Z1'; },
   ]) { const data = shipped(); change(data); assert.throws(() => validateScenarios(data)); }
 });
 
@@ -693,9 +697,14 @@ async function stack(t) {
   const roomToken = token();
   fs.mkdirSync(path.join(base, 'room-config'), { mode: 0o700 });
   write('room-config/room.token', roomToken); write('operator/room-credential.json', { schemaVersion: 1, hash: hash(roomToken) });
+  // WeChat, as ops/prepare-wechat.mjs leaves it, with the socket path Authority sees here (no sandbox) and the same
+  // short waits as the QQ bridge.
+  prepareWeChat(base);
+  edit('authority.json', c => { c.operator.wechatSocketPath = path.join(base, 'ipc/wechat-control/control.sock'); });
+  edit('wechat-bridge.json', c => { c.initiationPollMs = 1000; c.pacing = { burstQuietMs: 500, burstMaxWaitMs: 1500, gapBaseMs: 0, gapPerLogMs: 0, gapJitterMs: 0, gapMinMs: 0, gapMaxMs: 0, firstMinMs: 0, firstMaxMs: 0 }; });
   const conversation = JSON.parse(fs.readFileSync(path.join(base, 'operator/conversation.json'), 'utf8'));
   write('mock-channel/conversation.json', { ...conversation, socketPath: path.join(base, 'ipc/mock-channel/execute.sock'), callerTokenHash: hash(mockCaller), sessionsDir: path.join(base, 'mock-channel/sessions'), authority: { ...conversation.authority, tokenFile: path.join(base, 'mock-channel/capability.token') } });
-  const data = shipped(), files = { control: path.join(base, 'scenario/onebot.sock'), mockControl: path.join(base, 'scenario/mock.sock'), script: path.join(base, 'scenario/script.json'), log: path.join(base, 'scenario/requests.jsonl') };
+  const data = shipped(), files = { control: path.join(base, 'scenario/onebot.sock'), mockControl: path.join(base, 'scenario/mock.sock'), wechatControl: path.join(base, 'scenario/wechat.sock'), script: path.join(base, 'scenario/script.json'), log: path.join(base, 'scenario/requests.jsonl') };
   fs.writeFileSync(files.script, '[]');
   const fake = createFakeOneBot({ port: onebotPort, token: onebotToken, controlSocket: files.control, selfId: data.bot.qq });
   await fake.start(); t.after(() => fake.close());
@@ -718,11 +727,20 @@ async function stack(t) {
     start(path.join(project, 'deploy/staging/fake-channel.mjs'), '--release', project, '--control', files.mockControl, '--authority-socket', path.join(base, 'ipc/authority/authority.sock'), '--authority-token-file', path.join(base, 'mock-channel/capability.token'),
       '--executor-config', path.join(base, 'mock-channel/conversation.json'), '--caller-token-file', path.join(base, 'mock-channel/caller.token'), '--poll-ms', '1000');
     await ready(files.mockControl);
+    // WeChat: its own executor (the same entry point, its own configuration), then its bridge.
+    start(path.join(project, 'capabilities/conversation/main.mjs'), '--config', path.join(base, 'operator/conversation-wechat.json'), '--idle-without-config');
+    await ready(path.join(base, 'ipc/conversation-wechat/execute.sock'));
+    start(path.join(project, 'capabilities/wechat/main.mjs'), '--config', path.join(base, 'operator/wechat-bridge.json'));
+    await ready(path.join(base, 'ipc/wechat-control/control.sock'));
   };
+  // The fake WeChat screen driver lives across the restarts below (its event numbers go on, as a real driver's do).
+  const driver = spawn(process.execPath, [path.join(project, 'capabilities/wechat/test/fake-driver.mjs'), '--socket', path.join(base, 'wechat-runtime/driver.sock'), '--control', files.wechatControl], { stdio: 'ignore' });
+  t.after(() => driver.exitCode === null ? new Promise(resolve => { driver.once('exit', resolve); driver.kill('SIGTERM'); }) : null);
+  await ready(files.wechatControl);
   await services();
   // Between two segments of a replay, as staging does it (staging-agent.py `scenarios`): every service stopped, the
   // world reset as before any replay (staging-agent.py `reset_replay`, run here as it is), every service started again.
-  const sockets = ['ipc/operator/operator.sock', 'ipc/authority/authority.sock', 'ipc/model/inference.sock', 'ipc/content/content.sock', 'ipc/conversation/execute.sock', 'ipc/qq-control/control.sock'].map(file => path.join(base, file));
+  const sockets = ['ipc/operator/operator.sock', 'ipc/authority/authority.sock', 'ipc/model/inference.sock', 'ipc/content/content.sock', 'ipc/conversation/execute.sock', 'ipc/qq-control/control.sock', 'ipc/conversation-wechat/execute.sock', 'ipc/wechat-control/control.sock'].map(file => path.join(base, file));
   const restart = async () => {
     const running = children.splice(0);
     for (const child of running) child.kill('SIGTERM');
@@ -745,8 +763,8 @@ async function stack(t) {
     req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
   });
   // Silence windows are shortened here; staging waits the full time.
-  const runner = input => new Runner({ ...roomCaller(room.address().port), data: input, modelScript: files.script, modelLog: files.log, operator: call(path.join(base, 'ipc/operator/operator.sock'), { authorization: 'Bearer ' + operatorToken }), onebot: call(files.control, {}), mock: call(files.mockControl, {}), gateway: gatewayCaller(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), gatewayAnswer: gatewayReader(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 1500))) });
-  return { runner, data, files, fake, base, restart };
+  const runner = input => new Runner({ ...roomCaller(room.address().port), data: input, modelScript: files.script, modelLog: files.log, operator: call(path.join(base, 'ipc/operator/operator.sock'), { authorization: 'Bearer ' + operatorToken }), onebot: call(files.control, {}), mock: call(files.mockControl, {}), wechat: call(files.wechatControl, {}), gateway: gatewayCaller(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), gatewayAnswer: gatewayReader(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 1500))) });
+  return { runner, data, files, fake, base, restart, call };
 }
 
 test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and the cap can be set to what is spent', async () => {
@@ -1070,7 +1088,7 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 
 // (82 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
-  const { runner, data, files, fake, base, restart } = await stack(t);
+  const { runner, data, files, fake, base, restart, call } = await stack(t);
   // In segments, as staging replays: before each segment every service is stopped, the world reset as before a replay
   // and every service started again (one segment uses up the day's maintenance batches). A fresh world has no
   // consolidation state for the reset to mark until her memory worker first looks while the world runs: without it
@@ -1096,11 +1114,14 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
     return { passed: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length, results };
   };
   const summary = await replay({ fresh: true });
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5', 'WX1', 'WX2', 'WX3', 'WX4'];
   const ids = [...first, 'SR2', 'SR5', 'SR6'];
   assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6']]);
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '82/82 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '86/86 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  // Nothing was ever typed on WeChat to a remark code outside the scenario file.
+  const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
+  assert.ok(wechatSent.calls.every(item => Object.values(data.wechat).includes(item.account)));
   // Nothing was ever delivered to a QQ number outside the scenario file.
   const numbers = new Set(Object.values(data.people).map(person => person.qq));
   assert.ok(fake.sent.every(message => numbers.has(message.user_id)));
@@ -1305,6 +1326,6 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [79, 3]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [83, 3]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6']);
 });

@@ -13,6 +13,6 @@ test('WeChat: text only, friends by remark code, receipts unreliable, groups wit
   assert.ok(wechat.prompt.length <= CHANNEL_PROMPT_CHARS && wechat.prompt.startsWith('这段私聊在微信里'));
   assert.equal(channelPrompt('wechat'), wechat.prompt); assert.equal(channelGroupPrompt('wechat'), wechat.groupPrompt);
   assert.deepEqual(wechat.turnPolicy, { ocr: '[渠道事实：微信消息由屏幕识别读出，个别字可能识别错。]' });
-  // Until the release carries the bridge and the offline purge knows it, nobody is waited for on this channel's behalf.
-  assert.equal(wechat.forget, null);
+  // The bridge is a party of every cleanup of this channel (with its executor), and the offline purge stops and calls it.
+  assert.equal(wechat.forget.owner, 'companion-wechat');
 });

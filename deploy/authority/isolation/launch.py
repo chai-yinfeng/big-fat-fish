@@ -65,6 +65,9 @@ def build_command(role, base, release, runtime, ops, arguments=(), persona_inbox
     if Path(base + '/authority-content/control.token').is_file():
         args += ['--ro-bind', existing(base + '/ipc/content'), '/authority/content-ipc',
                  '--ro-bind', existing(base + '/authority-content'), '/authority/content-config']
+    # The WeChat bridge's control socket, connect only like QQ's, once ops/prepare-wechat.mjs has made its directory.
+    if Path(base + '/ipc/wechat-control').is_dir():
+        args += ['--ro-bind', existing(base + '/ipc/wechat-control'), '/authority/wechat-control']
     # The room page's credential hash (ops/prepare-room.mjs): its own file, so an older release never sees it.
     if Path(base + '/operator/room-credential.json').is_file():
         args += ['--ro-bind', existing(base + '/operator/room-credential.json', False), '/authority/room-credential.json']

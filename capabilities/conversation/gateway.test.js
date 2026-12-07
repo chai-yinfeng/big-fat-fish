@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
@@ -122,6 +122,24 @@ test('service entrypoint runs main() through a symlinked release directory', t =
   const result = spawnSync(process.execPath, [path.join(root, 'current/capabilities/conversation/main.mjs'), '--config', path.join(root, 'missing.json')], { encoding: 'utf8', timeout: 15000 });
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /Conversation executor could not start/);
+});
+
+test('with --idle-without-config and no configuration file the executor stays up idle and stops cleanly; a bad file still fails', async t => {
+  const root = tempRoot(t);
+  const main = fileURLToPath(new URL('./main.mjs', import.meta.url));
+  const child = spawn(process.execPath, [main, '--config', path.join(root, 'missing.json'), '--idle-without-config'], { stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; });
+  for (let i = 0; i < 200 && !stderr.includes('idle'); i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.match(stderr, /not configured yet .*idle until restarted/);
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(child.exitCode, null);
+  child.kill('SIGTERM');
+  assert.equal(await new Promise(resolve => child.once('exit', code => resolve(code))), 0);
+  fs.writeFileSync(path.join(root, 'bad.json'), '{}', { mode: 0o600 });
+  const bad = spawnSync(process.execPath, [main, '--config', path.join(root, 'bad.json'), '--idle-without-config'], { encoding: 'utf8', timeout: 15000 });
+  assert.notEqual(bad.status, 0);
+  assert.match(bad.stderr, /could not start/);
 });
 
 test('a gateway refusal at the daily cap surfaces as BUDGET_EXHAUSTED without any provider call', async t => {
