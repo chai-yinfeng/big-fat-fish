@@ -25,6 +25,9 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
 - An account is the friend's remark code (`^Z\d{2}$`, e.g. `Z01`); its actor is `wechat:user:Z01`, its conversation
   `wechat:private:Z01`. The owner's code is set by the operator (Authority operator `POST /wechat {ownerAccount}`,
   only while paused), which binds it to the owner; everyone else with a code is admitted on their first message.
+  On her client the remark may be the code alone or the code, a space and a name for the eye (`Z01 张三`); only the
+  code counts, and the name never leaves the screen driver. A code must be unique among her contacts: this is an
+  operating rule the code does not check, and two people with the same code are mixed into one account.
 - It keeps no conversation text: per message an opaque hash with a status; per send its id, status, time and length.
 - A text is observed with `origin: 'screen-ocr'` and its `confidence`. Below 0.9 (`source.js` `LOW_CONFIDENCE`) her
   input marks it "可能识别错", and it is no memory evidence: Authority (`policies.js` `SCREEN_OCR_MIN_CONFIDENCE`, kept
