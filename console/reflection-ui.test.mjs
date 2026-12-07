@@ -150,7 +150,7 @@ test('her own notes from conversation are a category of their own: they say whos
 test('the forget preview counts what goes of her own and lists the moods and notes that stay; one of those is deleted after a confirmation and the preview is read again', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' };
   const memory = { entityId: 'entity:test', memoryEpoch: 0, more: false, people: [], unowned: 0, diaries: [], items: [{ id: 'm1', revision: 2, type: 'facts', status: 'active', key: 'MOCK', value: 'MOCK 喜欢海' }] };
-  const wake = { wake: { enabled: true, times: ['10:00'] }, reach: { enabled: false, people: [] }, fuse: null, log: [],
+  const wake = { wake: { enabled: true, count: 1, from: '09:00', to: '23:00' }, reach: { enabled: false, people: [] }, fuse: null, log: [],
     moods: [{ id: 'mood-1', text: 'MOCK 心情 想起海', at: AT, wakeId: 'w-1', cardId: 'card:default' }], notes: [{ id: 'note-1', text: 'MOCK 随笔 海边', at: AT, wakeId: 'w-1', cardId: 'card:default' }] };
   let preview = { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: ['m1'], expandedIds: ['m1', 's1', 's2', 'doc1'], sourceObservationIds: ['o1'], selfItemIds: ['s1', 's2'], selfDocIds: ['doc1'], selfDocCleared: true,
     initiative: { wakeIds: ['w-1'], moodIds: ['mood-0'], noteIds: [], reasons: 2, requestIds: ['r-1'] }, mentionInitiative: [{ kind: 'mood', id: 'mood-1' }, { kind: 'note', id: 'note-1' }] };
@@ -180,7 +180,7 @@ test('the forget preview counts what goes of her own and lists the moods and not
 
 test('her moods and notes (essays on the memory page) can be deleted one by one after a confirmation; one without an ID (an older Authority) has no button', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory', memoryTab: 'essays' };
-  let wake = { wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 0, log: [],
+  let wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 0, log: [],
     moods: [{ id: 'mood-1', text: 'MOCK 心情 安静', at: AT, wakeId: 'w-1', cardId: 'card:default' }, { text: 'MOCK 心情 旧的', at: AT - 5, wakeId: 'w-0', cardId: 'card:default' }], notes: [{ id: 'note-1', text: 'MOCK 随笔 窗外', at: AT, wakeId: 'w-1', cardId: 'card:default' }] };
   states.wake = wake;
   const h = await harness(states, (path, payload) => { if (path === '/self/initiative/delete') { wake = { ...wake, notes: wake.notes.filter(record => record.id !== payload.id) }; return { deleted: true, selfItemIds: [] }; } return wake; });
@@ -225,7 +225,7 @@ test('what she read on her own: listed on her card with the host and what was ke
   assert.ok(squeezed(h.textOf(h.section(h.render(), 'selfPanel.title'))).includes('selfPanel.activities selfPanel.noActivities'));
   // The wake log (on the initiative page).
   states.tab = 'initiative';
-  states.wake = { wake: { enabled: true, times: ['10:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 1, moods: [], notes: [],
+  states.wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 1, moods: [], notes: [],
     log: [{ id: 'w-1', type: 'wake', at: AT, endedAt: AT + 4000, reason: 'schedule', outcome: 'done', counts: { cards: 0, excluded: {} }, did: { search: 2, read: 1, activityRefused: 1, mood: 'accepted', rested: false }, reach: [], fuses: [] }] };
   assert.ok(squeezed(h.textOf(h.section(h.render(t), zh['wake.log']))).includes('写了心情、查了 2、读了 1、查或读被拒 1'));
   for (const locale of ['zh', 'en']) {

@@ -133,16 +133,20 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   const call = async args => JSON.parse((await tool.execute('call', args)).content[0].text);
   const one = { label: 'p-0a1b2c', reason: 'MOCK 想问问近况' };
   const bad = [{}, { mood: '' }, { mood: '   ' }, { mood: '长'.repeat(121) }, { note: '长'.repeat(401) }, { outreach: 'yes' }, { mood: 'x', person: 'p-0a1b2c' }, { mood: 'x', streamId: PERSON.streamId }, null, 'x',
-    { reach: one }, { reach: [one, one, one] }, { reach: ['p-0a1b2c'] }, { reach: [{ label: 'p-0a1b2c' }] }, { reach: [{ ...one, streamId: PERSON.streamId }] }, { reach: [{ label: '', reason: 'x' }] }, { reach: [{ label: 'p-0a1b2c', reason: '长'.repeat(81) }] }, { reach: [{ label: 'p-0a1b2c', reason: ' ' }] }];
+    { reach: one }, { reach: [one, one] }, { reach: ['p-0a1b2c'] }, { reach: [{ label: 'p-0a1b2c' }] }, { reach: [{ ...one, streamId: PERSON.streamId }] }, { reach: [{ label: '', reason: 'x' }] }, { reach: [{ label: 'p-0a1b2c', reason: '长'.repeat(81) }] }, { reach: [{ label: 'p-0a1b2c', reason: ' ' }] }];
   for (const args of bad) await assert.rejects(tool.execute('call', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
   assert.deepEqual([sent.length, guarded], [0, 0]);
-  const told = await call({ mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one, { label: ' p-1b2c3d ', reason: 'MOCK 第二个理由' }] });
+  const told = await call({ mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one] });
   assert.deepEqual([told.mood, told.note], ['记下了。', '没有记下：涉及密码、证件、健康等敏感信息，按规定不保存。不要换说法重试。']);
   assert.match(told.reach[0], /^p-0a1b2c：记下了。.*说不说仍然由你决定。$/);
-  assert.match(told.reach[1], /^p-1b2c3d：没有记下：理由里有不该带到对方那里的内容/);
-  assert.deepEqual(sent, [{ streamId: OWN.streamId, mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one, { label: 'p-1b2c3d', reason: 'MOCK 第二个理由' }] }]);
+  assert.deepEqual(sent, [{ streamId: OWN.streamId, mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one] }]);
   assert.equal(guarded, 1);
+  // The label is trimmed; a refused reason says why.
+  answer = () => ({ reach: ['rejected:sensitive:health'] });
+  assert.match((await call({ reach: [{ label: ' p-1b2c3d ', reason: 'MOCK 第二个理由' }] })).reach[0], /^p-1b2c3d：没有记下：理由里有不该带到对方那里的内容/);
+  assert.deepEqual(sent.at(-1), { streamId: OWN.streamId, reach: [{ label: 'p-1b2c3d', reason: 'MOCK 第二个理由' }] });
   // Nobody this time is a choice too; every refusal has its own words.
+  answer = body => ({ reach: body.reach.map(() => 'accepted') });
   assert.deepEqual(await call({ reach: [] }), { reach: '这次不找人。' });
   for (const [check, words] of Object.entries({ 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:after_read': /读过网页以后/, 'rejected:sensitive:quote': /不该带到对方那里/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
     answer = () => ({ reach: [check] });

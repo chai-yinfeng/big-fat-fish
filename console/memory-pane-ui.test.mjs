@@ -196,7 +196,7 @@ test('long lists stay in their boxes: her self-knowledge reads as one document w
   assert.equal(h.nodes(h.render()).filter(node => node.type === 'div' && node.props.className === 'bff-table bff-scroll').length, 1, 'the consolidation table');
   // The initiative page: the wake log scrolls in its own box; her moods and notes (essays, on the memory page) too.
   states.tab = 'initiative';
-  states.wake = { wake: { enabled: true, times: ['10:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: 1, out: null, wokeToday: 0,
+  states.wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: 1, out: null, wokeToday: 0,
     moods: [{ id: 'mood-1', text: 'MOCK 心情', at: 1 }], notes: [{ id: 'note-1', text: 'MOCK 随笔', at: 1 }],
     log: [{ id: 'w-1', type: 'wake', at: 1, endedAt: 2, reason: 'schedule', outcome: 'done', counts: { cards: 0, excluded: {} }, did: { rested: true }, reach: [], fuses: [] }] };
   const log = h.nodes(h.render()).find(node => node.type === 'section' && JSON.stringify(node).includes('wake.log'));
