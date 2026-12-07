@@ -5,8 +5,9 @@
 // conversation executor of its own (operator/conversation-wechat.json): a channel's executor holds that channel's
 // credential only, so it can reach no QQ conversation (the same split staging uses for its second channel). Never
 // resets identity, memory or sessions; an existing credential with another hash is refused.
-// NOT part of a release yet (deploy/authority/build-release.mjs does not copy it, bootstrap does not call it): what
-// else going live needs is listed in capabilities/wechat/README.md.
+// Shipped as ops/prepare-wechat.mjs and run by hand, once, on an existing world (bootstrap does not call it: a world
+// without WeChat is the default). Until it has run, companion-wechat.service and companion-conversation-wechat.service
+// stay up idle; after it, restart the units (Authority reads the new credential at start).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

@@ -4,7 +4,9 @@
 // as fetchImpl. No provider is ever called. Never part of a release or a production unit;
 // the production gateway has no configurable upstream.
 //   node fake-model.mjs --release <release dir> --config <model-gateway.json> --script <rules.json> --log <requests.jsonl>
-// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, usage?: { prompt_tokens, completion_tokens } }]
+// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, usage?: { prompt_tokens, completion_tokens }, delayMs? }]
+// `delayMs` (1..10000): every answer of that rule comes that much later (logged as `delayMs`; `at` is when it was asked),
+// so a scenario can tell two turns that overlapped from two that ran one after the other.
 // The first rule whose `match` occurs in the newest user message applies. `propose` makes the
 // first answer a companion_scope propose tool call (evidence ref taken from the memory-hub note
 // that leads the newest user message); the answer after the tool result is `reply`. `retry` (with `propose`)
@@ -136,7 +138,7 @@ export function planReply(body, rules = []) {
   usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   const users = messages.filter(message => message?.role === 'user');
   const shape = { notes: users.map(message => splitUser(message.content).context).filter(Boolean), turns: users.length, hashes: messages.map(message => createHash('sha256').update(JSON.stringify(message)).digest('hex').slice(0, 16)) };
-  const base = { userText, system, context, rest, ...shape, afterTool, ...(afterTool ? { toolResult: textOf(toolResult.content) } : {}), usage, stream: body?.stream === true };
+  const base = { userText, system, context, rest, ...shape, afterTool, ...(afterTool ? { toolResult: textOf(toolResult.content) } : {}), usage, stream: body?.stream === true, ...(Number.isInteger(rule.delayMs) && rule.delayMs >= 1 && rule.delayMs <= 10000 ? { delayMs: rule.delayMs } : {}) };
   const ref = evidenceRef(context);
   if (base.stream && rule.propose && !afterTool && ref && body.tools?.some(tool => tool?.function?.name === 'companion_scope')) {
     const id = 'mock-' + createHash('sha256').update(ref).digest('hex').slice(0, 16);
@@ -195,8 +197,9 @@ export function createFakeUpstream({ scriptFile, logFile }) {
     const body = JSON.parse(options.body);
     let rules = []; try { rules = JSON.parse(fs.readFileSync(scriptFile, 'utf8')); } catch {}
     const plan = planReply(body, Array.isArray(rules) ? rules : []);
-    const entry = { at: Date.now(), stream: plan.stream, tools: Array.isArray(body.tools) ? body.tools.map(tool => tool?.function?.name ?? null) : [], userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool, ...(plan.afterTool ? { toolResult: plan.toolResult } : {}), ...(plan.consolidation ? { consolidation: true, maintenance: plan.maintenance } : {}), ...(plan.diary ? { diary: true, maintenance: plan.maintenance } : {}), ...(plan.openDiary ? { openDiary: true, maintenance: plan.maintenance } : {}), ...(plan.reflection ? { reflection: true, maintenance: plan.maintenance } : {}), answer: plan.kind === 'tool' ? { tool: plan.call } : { text: plan.text }, usage: plan.usage };
+    const entry = { at: Date.now(), stream: plan.stream, tools: Array.isArray(body.tools) ? body.tools.map(tool => tool?.function?.name ?? null) : [], userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool, ...(plan.afterTool ? { toolResult: plan.toolResult } : {}), ...(plan.consolidation ? { consolidation: true, maintenance: plan.maintenance } : {}), ...(plan.diary ? { diary: true, maintenance: plan.maintenance } : {}), ...(plan.openDiary ? { openDiary: true, maintenance: plan.maintenance } : {}), ...(plan.reflection ? { reflection: true, maintenance: plan.maintenance } : {}), answer: plan.kind === 'tool' ? { tool: plan.call } : { text: plan.text }, usage: plan.usage, ...(plan.delayMs ? { delayMs: plan.delayMs } : {}) };
     fs.appendFileSync(logFile, JSON.stringify(entry) + '\n', { mode: 0o600 });
+    if (plan.delayMs) await new Promise(resolve => setTimeout(resolve, plan.delayMs));
     return new Response(renderReply(plan), { status: 200, headers: { 'content-type': plan.stream ? 'text/event-stream' : 'application/json' } });
   };
 }

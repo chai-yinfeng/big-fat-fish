@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -141,6 +141,9 @@ export function WorldConsole({ t, standalone = false }) {
   const apiKeyInput = useRef(null);
   const [qq, setQQ] = useState(null);
   const qqCallerInput = useRef(null);
+  // WeChat (null: not prepared on this host, or its bridge does not answer): only the owner's remark code is set here.
+  const [wechat, setWeChat] = useState(null);
+  const wechatOwnerInput = useRef(null);
   const [memory, setMemory] = useState(null);
   const [forgetPreview, setForgetPreview] = useState(null);
   const [runtimeInfo, setRuntimeInfo] = useState(null);
@@ -259,7 +262,7 @@ export function WorldConsole({ t, standalone = false }) {
     for (const input of Object.values(providerInputs.current)) if (input) input.value = '';
     if (qqCallerInput.current) qqCallerInput.current.value = '';
     clearAudio(); clearReferenceInputs();
-    setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
+    setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setWeChat(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
     setPalette(null); setDrawer(false); setPeople(null); setMemoryFilter('');
     setQuota(null); setQuotaOpen(null); setQuotaHistory(null);
     setProviders(null); setProviderClear(null);
@@ -342,6 +345,11 @@ export function WorldConsole({ t, standalone = false }) {
     if (!mounted.current || generation.current !== current) return;
     setQQ({ loggedIn: value.loggedIn, connected: value.connected, configured: value.configured, callerConfigured: value.callerConfigured, paused: value.paused });
   }
+  async function loadWeChat(credential = token) {
+    const current = generation.current, value = await request('/wechat', undefined, credential).catch(() => null);
+    if (!mounted.current || generation.current !== current) return;
+    setWeChat(validWeChat(value) ? value : null);
+  }
   async function loadPeople(credential = token) {
     const current = generation.current;
     const [list, conversations] = [await request('/people', undefined, credential), await request('/conversations', undefined, credential)];
@@ -418,7 +426,7 @@ export function WorldConsole({ t, standalone = false }) {
     setRuntimeInfo(value); setSpeechDraft(value.speech.status === 'ready' ? { numThreads: value.speech.numThreads, maxTextChars: value.speech.maxTextChars } : null);
   }
   useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (tab === 'runtime') await loadStickers(token); if (standalone && tab === 'runtime') await loadRuntime(token); }); }, [token]);
-  useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadGroups(token); }); }, [token, tab]);
+  useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadGroups(token); await loadWeChat(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'initiative') void run(async () => { await loadWake(token); await loadInitiations(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'background') void run(() => loadJobs(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
@@ -1053,6 +1061,24 @@ export function WorldConsole({ t, standalone = false }) {
         text('qqCallerHint'), text('qqCallerPrivacy'),
         h('button', { type: 'submit', disabled: gated }, t('qqSave')))));
   }
+  // WeChat's one setting here: the owner's remark code (only while paused, as on QQ). Not shown where WeChat is not
+  // prepared; its online state is on the channel's row above.
+  function wechatSettings() {
+    if (!wechat) return null;
+    const gated = busy || !wechat.paused || !data.world.paused;
+    return h('section', { className: 'bff-card' }, cardHead(h('div', null, h('h2', null, t('wechatOwner.title')), text('wechatOwner.hint')),
+      button('wechatOwner.refresh', () => run(async () => { await loadWeChat(); await load(); }), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
+      h('div', { className: 'bff-stack-sm' }, text(wechat.configured ? 'wechatOwner.configured' : 'wechatOwner.notConfigured')),
+      (!data.world.paused || !wechat.paused) && alert('warn', t('wechatOwner.pauseRequired')),
+      h('form', { onSubmit: event => { event.preventDefault(); if (gated) return; void run(async () => {
+        await request('/wechat', wechatPayload(wechatOwnerInput.current?.value || ''));
+        if (wechatOwnerInput.current) wechatOwnerInput.current.value = '';
+        await loadWeChat(); await load(); setNotice(t('saved'));
+      }); } },
+      h('label', null, h('span', null, t('wechatOwner.code')), h('input', { ref: wechatOwnerInput, type: 'text', pattern: '[Zz][0-9]{2}', maxLength: 3, required: true, disabled: gated, autoComplete: 'off', spellCheck: false })),
+      text('wechatOwner.codeHint'),
+      h('button', { type: 'submit', disabled: gated }, t('wechatOwner.save'))));
+  }
   // Group chat on QQ (and WeChat: the groups its screen driver showed lately): every group her account is in, one row each, with a switch. Enabling asks first and says what
   // it means; there is no "leave the group" here, and a group that is not enabled is only a row: she is silent in it.
   function groupsCard() {
@@ -1327,6 +1353,7 @@ export function WorldConsole({ t, standalone = false }) {
             // A private conversation's ID carries account numbers on any channel: it is not shown.
             ...['sourceId', 'conversationId', 'personId', 'audience'].map(key => h('td', { key, className: key === 'personId' ? 'bff-mono' : '' }, binding.audience === 'private' && key === 'conversationId' ? t('privateConversation') : String(binding.personId ?? '').startsWith('group:') && ['conversationId', 'personId'].includes(key) ? t('groups.conversation') : String(binding[key] ?? '—')))))))) : text('noBindings')),
       qqSettings(),
+      wechatSettings(),
       groupsCard());
   }
   // Background: the content service's jobs, and the background consolidation (read on its button, as before).

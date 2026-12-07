@@ -104,13 +104,17 @@ export function retiredSessions(plan) {
   return plan.affectedStreams.flatMap(entry => retired(plan, entry));
 }
 
+/** The session roots an executor of a deployment may keep, under the data root: the first executor's (the one
+ * operator/execution-storage.json names) and the WeChat executor's (ops/prepare-wechat.mjs). */
+export const SESSIONS_ROOTS = Object.freeze(['conversation-data/sessions', 'conversation-wechat-data/sessions']);
+
 /** Offline forgetting (deploy/authority/purge-execution.mjs, with this executor stopped and the world paused; the
  * running executor forgets through `retiredSessions` and `SessionStore.remove`): every earlier memory epoch of an
  * affected stream is a retired session, and its file goes. `storage` is the deployment's operator/execution-storage.json,
  * `inside(root, file)` the caller's guard (absolute, under root, no symlink). `dryRun` only validates and counts; a
  * file already gone is not counted, so running the same plan again is harmless. -> { sessionsRemoved } */
 export function forget(plan, { base, storage, inside, dryRun = false }) {
-  if (storage?.sessionsRoot !== 'conversation-data/sessions') throw fail('EXECUTION_STORAGE_UNVERIFIED');
+  if (!SESSIONS_ROOTS.includes(storage?.sessionsRoot)) throw fail('EXECUTION_STORAGE_UNVERIFIED');
   const root = inside(base, path.join(base, storage.sessionsRoot));
   if (!fs.statSync(root).isDirectory()) throw fail('EXECUTION_STORAGE_UNVERIFIED');
   const files = [];

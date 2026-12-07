@@ -7,6 +7,8 @@
 //        (--segment: only the scenarios of that segment, see scenarioSegments; the caller resets the world before each)
 //        [--inference-socket <socket> --inference-token-file <file>]   (the staged gateway, for `gatewayCall` and `providerJob`)
 //        [--mock-control <socket>]   (the second, non-QQ channel: fake-channel.mjs, for the `mock*` steps)
+//        [--wechat-control <socket>]   (WeChat: the release's bridge and its own executor, the screen driver being
+//        capabilities/wechat/test/fake-driver.mjs, for the `wechat*` steps; without it those scenarios are skipped)
 // A scenario is { id, title, model: [rules for fake-model.mjs], steps: [...], finally: [...] };
 // each step is an object with exactly one key naming an entry of STEPS below. `{run}` anywhere in a
 // scenario becomes a token that is new on every replay, so a replay never mistakes the memory an
@@ -30,6 +32,9 @@ export function validateScenarios(data) {
   for (const [name, person] of Object.entries(people)) if (!MOCK_NAME.test(name) || !MOCK_QQ.test(person?.qq ?? '')) fail(`not visibly fake: ${name} ${person?.qq} (use MOCK-<NAME> and a 12-digit QQ number starting with 9999)`);
   if (new Set(Object.values(people).map(person => person.qq)).size !== Object.keys(people).length) fail('duplicate QQ number');
   if (Object.values(data.people).filter(person => person.owner).length !== 1) fail('exactly one person must be the owner');
+  // `wechat`: a known person's WeChat account, a remark code (capabilities/channels/wechat/manifest.js `account`), one per person.
+  const codes = Object.entries(data.wechat ?? {});
+  if (codes.some(([name, code]) => !data.people[name] || !/^Z\d{2}$/.test(code ?? '')) || new Set(codes.map(([, code]) => code)).size !== codes.length) fail('wechat: a known person each, a remark code of Z and two digits, one per person');
   // Groups are as visibly fake as people: MOCK- names, 12-digit numbers starting with 9999, members from `people`.
   const groups = data.groups ?? {};
   for (const [name, group] of Object.entries(groups)) if (!MOCK_NAME.test(name) || !MOCK_QQ.test(group?.id ?? '') || !Array.isArray(group.members) || group.members.some(member => !data.people[member])) fail(`not a visibly fake group of known people: ${name}`);
@@ -93,6 +98,11 @@ async function provenance(run, item, person, { source, verbatim = true }) {
 /** The second channel's names for a person: the account is the person's MOCK- name (fake-channel.mjs). */
 const mockActor = name => `mock:user:${name}`, mockStream = name => `mock:private:${name}`;
 const mock = (run, method, route, body) => typeof run.mock === 'function' ? run.mock(method, route, body) : fail('this replay has no second channel (--mock-control)');
+/** WeChat: a person's conversation there is that of their remark code; the screen driver's control socket. */
+const wechatStream = code => `wechat:private:${code}`;
+const wechat = (run, method, route, body) => typeof run.wechat === 'function' ? run.wechat(method, route, body) : fail('this replay has no WeChat (--wechat-control)');
+/** Does a scenario need WeChat (any `wechat*` step)? */
+export const usesWeChat = scenario => [...scenario.steps, ...(scenario.finally ?? [])].some(step => Object.keys(step ?? {})[0]?.startsWith('wechat'));
 
 export const STEPS = {
   /** Group chat (the fake OneBot's groups, set from the scenario file's `groups` when the replay starts).
@@ -289,6 +299,60 @@ export const STEPS = {
     const stream = conversations.find(item => item.capabilityId === 'mock' && item.streamId === mockStream(person));
     if (Boolean(actor) !== admitted || Boolean(stream) !== admitted) fail(`${person} on the second channel: actor bound=${Boolean(actor)}, conversation bound=${Boolean(stream)}, expected ${admitted}`);
     if (admitted && (actor.personId !== run.personId(as) || stream.personId !== run.personId(as))) fail(`${person} on the second channel is not the person ${as}`);
+  },
+  /** WeChat: the release's real bridge (capabilities/wechat) and its own conversation executor; the screen driver is
+   * fake-driver.mjs. A person's account there is their remark code (the scenario file's `wechat`). `wechatBind`: the
+   * owner's code through the operator (POST /wechat, the console's card): refused while the world runs, taken while it
+   * is paused; then the world runs again and the bridge says it is configured and logged in. */
+  async wechatBind(run, _ctx, { person }) {
+    const ownerAccount = run.wechatCode(person);
+    await run.setPaused(false);
+    let refused = false;
+    try { await run.operator('POST', '/wechat', { ownerAccount }); } catch (error) { if (!/ -> 409 /.test(error.message + ' ')) throw error; refused = true; }
+    if (!refused) fail('POST /wechat was taken while the world ran');
+    await run.setPaused(true);
+    if ((await run.operator('POST', '/wechat', { ownerAccount })).configured !== true) fail('the WeChat bridge did not take the owner\'s remark code');
+    await run.setPaused(false);
+    await run.poll(async () => { const status = await run.operator('GET', '/wechat'); return status.configured && status.loggedIn && !status.paused; }, 15000, 'the WeChat bridge is not configured, logged in and running');
+  },
+  /** A text the driver read off the screen in `from`'s conversation (OCR confidence 0.95 unless given). */
+  async wechatSay(run, ctx, { from, text, confidence = 0.95 }) {
+    ctx.observed.set('wechat:' + from, await run.messageCount(from, 'wechat'));
+    await wechat(run, 'POST', '/inject', { event: { account: run.wechatCode(from), kind: 'text', text, ocrConfidence: confidence } });
+  },
+  /** The next not-yet-matched message the driver typed to `to` must come and contain `contains`. */
+  async wechatExpectReply(run, ctx, { to, contains, timeoutMs = 60000 }) {
+    const code = run.wechatCode(to);
+    const message = await run.poll(async () => (await wechat(run, 'GET', '/sent')).sent.find(item => item.account === code && !ctx.matched.has('wechat:' + item.sendId)), timeoutMs, `nothing was typed to ${to} on WeChat`);
+    ctx.matched.add('wechat:' + message.sendId);
+    if (contains !== undefined && !message.text.includes(contains)) fail(`${to} got ${JSON.stringify(message.text.slice(0, 80))} on WeChat, expected it to contain ${JSON.stringify(contains)}`);
+  },
+  /** After `afterMs`, nothing unmatched was typed on WeChat to `to` (a name, a list or "*"). */
+  async wechatExpectSilence(run, ctx, { to, afterMs = 3000 }) {
+    await run.sleep(afterMs);
+    const codes = to === '*' ? null : list(to).map(name => run.wechatCode(name));
+    const extra = (await wechat(run, 'GET', '/sent')).sent.filter(item => !ctx.matched.has('wechat:' + item.sendId) && (!codes || codes.includes(item.account)));
+    if (extra.length) fail(`expected silence on WeChat, but ${extra[0].account} got ${JSON.stringify(extra[0].text.slice(0, 80))}`);
+  },
+  /** What the driver answers the next new sends: sent, failed or unknown (it never types a sendId twice). */
+  async wechatSendResult(run, _ctx, { status }) { await wechat(run, 'POST', '/send-result', { status }); },
+  /** The sends asked of the driver towards `to` (those containing `contains`) during this scenario: waits until there
+   * are `count`, then (after `afterMs`) there must be exactly `count`, every one typed with `status` when given. A send
+   * whose answer was not `sent` asked again would be one more. */
+  async wechatExpectSends(run, _ctx, { to, contains, count, status, afterMs = 0, timeoutMs = 60000 }) {
+    const code = run.wechatCode(to), mine = async () => { const value = await wechat(run, 'GET', '/sent'); return { calls: value.calls.filter(item => item.account === code && includes(item.text, { contains })), typed: value.sent.filter(item => item.account === code && includes(item.text, { contains })) }; };
+    let seen;
+    try { await run.poll(async () => (seen = await mine()).calls.length >= count, timeoutMs, 'timeout'); } catch (error) { if (error.message !== 'timeout') throw error; }
+    await run.sleep(afterMs);
+    seen = await mine();
+    if (seen.calls.length !== count) fail(`${seen.calls.length} send(s) to ${to} on WeChat were asked of the driver, expected ${count}`);
+    if (status !== undefined && seen.typed.some(item => item.status !== status)) fail(`a send to ${to} on WeChat ended ${seen.typed.find(item => item.status !== status).status}, expected ${status}`);
+  },
+  /** One person's turns ran one after the other: the model was asked once for each of `userTexts` (any channel), and
+   * each later request was asked only after the earlier one's answer came (its `delayMs`). */
+  async expectSerialTurns(run, ctx, { userTexts }) {
+    const asked = userTexts.map(text => { const found = run.modelLog(ctx).filter(entry => entry.stream && !entry.afterTool && entry.userText.includes(text)); if (found.length !== 1) fail(`the model was asked ${found.length} time(s) for ${JSON.stringify(text)}, expected 1`); return found[0]; }).sort((a, b) => a.at - b.at);
+    for (let i = 1; i < asked.length; i++) if (asked[i].at < asked[i - 1].at + (asked[i - 1].delayMs ?? 0)) fail(`the turns for ${JSON.stringify(asked[i - 1].userText.slice(0, 40))} and ${JSON.stringify(asked[i].userText.slice(0, 40))} overlapped`);
   },
   /** A channel as the operator's overview lists it (GET /world `channels`): it must be there, with these values. */
   async expectChannel(run, _ctx, { id, ...expected }) {
@@ -1307,12 +1371,14 @@ export class Runner {
   /** gateway(route, body) (optional) posts to the staged gateway's inference socket and resolves to "ok" or the refusal code. */
   /** gatewayAnswer(route, body) (optional) does the same and resolves to { value } (a JSON answer), { bytes, type } (a file) or { code }. */
   /** mock(method, route, body) (optional) is the control socket of the second channel (fake-channel.mjs). */
+  /** wechat(method, route, body) (optional) is the control socket of the fake WeChat screen driver (fake-driver.mjs). */
   /** `room` (optional): a passcode -> `{ status, text }` of the room page's POST /diary; `roomState`: of its GET /state. */
-  constructor({ data, operator, onebot, mock, gateway, gatewayAnswer, room, roomState, modelScript, modelLog, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), say = () => {} }) {
-    Object.assign(this, { data: validateScenarios(data), operator, onebot, mock, gateway, gatewayAnswer, room, roomState, modelScriptFile: modelScript, modelLogFile: modelLog, sleep, report: say });
+  constructor({ data, operator, onebot, mock, wechat, gateway, gatewayAnswer, room, roomState, modelScript, modelLog, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), say = () => {} }) {
+    Object.assign(this, { data: validateScenarios(data), operator, onebot, mock, wechat, gateway, gatewayAnswer, room, roomState, modelScriptFile: modelScript, modelLogFile: modelLog, sleep, report: say });
     this.owner = Object.keys(data.people).find(name => data.people[name].owner);
   }
   qq(name) { return this.data.people[name].qq; }
+  wechatCode(name) { return this.data.wechat?.[name] ?? fail(`${name} has no WeChat remark code in the scenario file`); }
   nameOf(qq) { return Object.keys(this.data.people).find(name => this.data.people[name].qq === qq) ?? qq; }
   /** The name Authority gave the person when they were admitted: on QQ, or (`"channel": "mock"`) on the second channel. */
   personId(name) { return this.data.people[name].owner ? 'person:owner' : this.data.people[name].channel === 'mock' ? 'person:mock:' + name : 'person:qq:' + this.qq(name); }
@@ -1352,7 +1418,7 @@ export class Runner {
     return (await this.memoryPages('')).flatMap(page => page.items).filter(item => item.kind === 'digest' && item.status === 'active' && item.scope?.kind === 'group' && item.streamId === this.groupStream(name) && typeof item.summary === 'string');
   }
   async messageCount(name, channel = 'qq') {
-    const row = (await this.operator('GET', '/conversations')).find(item => item.streamId === (channel === 'mock' ? mockStream(name) : `qq:${this.data.bot.qq}:private:${this.qq(name)}`));
+    const row = (await this.operator('GET', '/conversations')).find(item => item.streamId === (channel === 'mock' ? mockStream(name) : channel === 'wechat' ? wechatStream(this.wechatCode(name)) : `qq:${this.data.bot.qq}:private:${this.qq(name)}`));
     return row ? row.messages : -1;
   }
   logLines() { try { return fs.readFileSync(this.modelLogFile, 'utf8').split('\n').filter(Boolean); } catch (error) { if (error.code === 'ENOENT') return []; throw error; } }
@@ -1375,7 +1441,12 @@ export class Runner {
     await this.onebot('POST', '/friends', { friends: Object.entries(this.data.people).filter(([, person]) => person.friend).map(([name, person]) => ({ user_id: person.qq, nickname: name })) });
     // The groups the bot is in, each member's card being the member's MOCK- name (a scenario file without groups has none).
     if (this.data.groups) await this.onebot('POST', '/groups', { groups: Object.entries(this.data.groups).map(([name, group]) => ({ group_id: group.id, name, members: group.members.map(member => ({ user_id: this.qq(member), card: member, nickname: member })) })) });
+    // WeChat: its bridge has read the fake driver's state (it asks every few seconds).
+    if (typeof this.wechat === 'function') await this.poll(async () => { const status = await this.operator('GET', '/wechat'); return status.connected && status.loggedIn; }, 45000, 'the WeChat bridge never reached the fake screen driver');
     await this.setPaused(true);
+    // WeChat before QQ: until the owner has spoken, a notice to her goes to her newest private conversation, and the
+    // scenarios (S3's cap notice) expect QQ.
+    if (typeof this.wechat === 'function') await this.operator('POST', '/wechat', { ownerAccount: this.wechatCode(this.owner) });
     await this.operator('POST', '/qq', { allowedCallerUID: this.qq(this.owner) });
     await this.operator('POST', '/model', { model: 'deepseek-flash', apiKey: MOCK_MODEL_KEY });
     await this.setPaused(false);
@@ -1397,6 +1468,7 @@ export class Runner {
       fs.writeFileSync(this.modelScriptFile, JSON.stringify(scenario.model ?? []) + '\n', { mode: 0o600 });
       await this.onebot('POST', '/reset', {});
       if (typeof this.mock === 'function') await this.mock('POST', '/reset', {});
+      if (typeof this.wechat === 'function') await this.wechat('POST', '/reset', {});
       await each(scenario.steps);
     } catch (cause) { error = `step ${done + 1} ${JSON.stringify(scenario.steps[done] ?? null)}: ${cause.message}`; }
     const steps = done;
@@ -1410,6 +1482,8 @@ export class Runner {
     let setup = null;
     try { await this.prepare(); } catch (error) { setup = error.message; }
     for (const scenario of selected) {
+      // A replay without WeChat (a release or a host where it is not prepared) leaves its scenarios out, saying so.
+      if (typeof this.wechat !== 'function' && usesWeChat(scenario)) { this.report(`scenario ${scenario.id} SKIP ${scenario.title} -- no WeChat in this replay`); continue; }
       const result = setup ? { id: scenario.id, title: scenario.title, ok: false, steps: 0, error: 'setup: ' + setup } : await this.scenario(scenario);
       this.report(`scenario ${result.id} ${result.ok ? 'PASS' : 'FAIL'} ${result.title} (${result.steps}/${scenario.steps.length} steps)${result.error ? ' -- ' + result.error : ''}`);
       results.push(result);
@@ -1489,6 +1563,7 @@ async function main(argv) {
     onebot: (method, route, body) => request({ socketPath: args['onebot-control'], method, path: route }, body),
     ...(args['room-port'] ? roomCaller(Number(args['room-port'])) : {}),
     ...(args['mock-control'] ? { mock: (method, route, body) => request({ socketPath: args['mock-control'], method, path: route }, body) } : {}),
+    ...(args['wechat-control'] ? { wechat: (method, route, body) => request({ socketPath: args['wechat-control'], method, path: route }, body) } : {}),
     ...(args['inference-socket'] && args['inference-token-file'] ? { gateway: gatewayCaller(args['inference-socket'], fs.readFileSync(args['inference-token-file'], 'utf8').trim()), gatewayAnswer: gatewayReader(args['inference-socket'], fs.readFileSync(args['inference-token-file'], 'utf8').trim()) } : {}),
   });
   const only = args.only ? args.only.split(',') : null;

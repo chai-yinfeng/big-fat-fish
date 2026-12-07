@@ -96,6 +96,20 @@ test('wechat-bridge.json: required keys and ranges; unknown keys left out (refus
   fs.chmodSync(file, 0o644); assert.throws(() => load(file), { code: 'CONFIG_PERMISSIONS' });
 });
 
+test('main.mjs without its configuration file (not prepared yet) stays up idle and stops cleanly', async t => {
+  const dir = temp(t);
+  const child = spawn(process.execPath, [fileURLToPath(new URL('../main.mjs', import.meta.url)), '--config', path.join(dir, 'wechat-bridge.json')], { stdio: ['ignore', 'pipe', 'pipe'] });
+  t.after(() => child.kill('SIGKILL'));
+  let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; });
+  for (let i = 0; i < 200 && !stderr.includes('idle'); i++) await new Promise(resolve => setTimeout(resolve, 25));
+  assert.equal(stderr, 'WeChat transport not configured yet (no wechat-bridge.json); idle until restarted.\n');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  assert.equal(child.exitCode, null);
+  child.kill('SIGTERM');
+  assert.equal(await new Promise(resolve => child.once('exit', code => resolve(code))), 0);
+  assert.deepEqual(fs.readdirSync(dir), []);
+});
+
 test('main.mjs starts on its configuration and answers only the operator on its control socket', async t => {
   const dir = temp(t), token = randomBytes(32).toString('base64url'), driverSocket = path.join(dir, 'driver.sock'), controlSocket = path.join(dir, 'control.sock');
   const driver = await startFakeDriver({ socketPath: driverSocket }); t.after(() => driver.close());
