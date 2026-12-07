@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -141,6 +141,9 @@ export function WorldConsole({ t, standalone = false }) {
   const apiKeyInput = useRef(null);
   const [qq, setQQ] = useState(null);
   const qqCallerInput = useRef(null);
+  // WeChat (null: not prepared on this host, or its bridge does not answer): only the owner's remark code is set here.
+  const [wechat, setWeChat] = useState(null);
+  const wechatOwnerInput = useRef(null);
   const [memory, setMemory] = useState(null);
   const [forgetPreview, setForgetPreview] = useState(null);
   const [runtimeInfo, setRuntimeInfo] = useState(null);
@@ -185,6 +188,10 @@ export function WorldConsole({ t, standalone = false }) {
   const [jobs, setJobs] = useState(null);
   // "The same person": which account (an index pair, never an account number) goes to which person (an opaque label).
   const [attachDraft, setAttachDraft] = useState({ account: '', target: '', confirmed: false });
+  // "Merge into…": two people by their opaque labels (`from` goes, `into` stays), the preview read for them, and the
+  // confirmation; and the confirmation to undo the newest merge.
+  const [mergeDraft, setMergeDraft] = useState({ from: '', into: '', preview: null, confirmed: false });
+  const [mergeUndo, setMergeUndo] = useState(false);
   // Persona cards: the library, the card in the editor (null: the current one), its title,
   // tags and summary as typed (null: unchanged), the new-card form, and the switch or deletion awaiting confirmation.
   const [cards, setCards] = useState(null);
@@ -256,7 +263,7 @@ export function WorldConsole({ t, standalone = false }) {
     for (const input of Object.values(providerInputs.current)) if (input) input.value = '';
     if (qqCallerInput.current) qqCallerInput.current.value = '';
     clearAudio(); clearReferenceInputs();
-    setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
+    setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setWeChat(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
     setPalette(null); setDrawer(false); setPeople(null); setMemoryFilter('');
     setQuota(null); setQuotaOpen(null); setQuotaHistory(null);
     setProviders(null); setProviderClear(null);
@@ -279,6 +286,8 @@ export function WorldConsole({ t, standalone = false }) {
     const key = caught.code || 'network';
     // A group that could not be enabled: which condition was not met.
     if (typeof caught.reason === 'string' && Object.hasOwn(DICTIONARIES.en.groups.refused, caught.reason)) return t(`groups.refused.${caught.reason}`);
+    // A merge or its undo that was refused: why (one of them is in a turn, the owner cannot go, nothing to undo).
+    if (typeof caught.reason === 'string' && Object.hasOwn(DICTIONARIES.en.peoplePanel.merge.refused, caught.reason)) return t(`peoplePanel.merge.refused.${caught.reason}`);
     // Which field broke which rule, when the operator said so: "标签最多 6 个" rather than "内容不符合字段要求".
     const detail = key === 'validation_error' ? caught.detail : null;
     if (detail && Object.hasOwn(DICTIONARIES.en.errors.rules, detail.rule) && (!['maxChars', 'maxItems'].includes(detail.rule) || detail.limit)) {
@@ -336,6 +345,11 @@ export function WorldConsole({ t, standalone = false }) {
     if (!validQQ(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
     if (!mounted.current || generation.current !== current) return;
     setQQ({ loggedIn: value.loggedIn, connected: value.connected, configured: value.configured, callerConfigured: value.callerConfigured, paused: value.paused });
+  }
+  async function loadWeChat(credential = token) {
+    const current = generation.current, value = await request('/wechat', undefined, credential).catch(() => null);
+    if (!mounted.current || generation.current !== current) return;
+    setWeChat(validWeChat(value) ? value : null);
   }
   async function loadPeople(credential = token) {
     const current = generation.current;
@@ -413,7 +427,7 @@ export function WorldConsole({ t, standalone = false }) {
     setRuntimeInfo(value); setSpeechDraft(value.speech.status === 'ready' ? { numThreads: value.speech.numThreads, maxTextChars: value.speech.maxTextChars } : null);
   }
   useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (tab === 'runtime') await loadStickers(token); if (standalone && tab === 'runtime') await loadRuntime(token); }); }, [token]);
-  useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadGroups(token); }); }, [token, tab]);
+  useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadGroups(token); await loadWeChat(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'initiative') void run(async () => { await loadWake(token); await loadInitiations(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'background') void run(() => loadJobs(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
@@ -709,11 +723,70 @@ export function WorldConsole({ t, standalone = false }) {
         h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: attachDraft.confirmed, disabled: busy || !chosen || !target, onChange: event => setAttachDraft({ ...attachDraft, confirmed: event.target.checked }) }), h('span', null, t('peoplePanel.attach.confirm'))),
         h('button', { type: 'submit', disabled: busy || !ready }, t('peoplePanel.attach.save'))));
   }
+  // "Merge into…": one person is the same human as another. A preview (what moves from each side, which facts of one key
+  // differ, how the two settings come out) is read first; nothing is sent until it is there and confirmed. People by label.
+  function mergeCard() {
+    if (people.people.length < 2) return null;
+    const name = person => person.owner ? t('peoplePanel.owner') : person.label;
+    const froms = people.people.filter(person => !person.owner), intos = people.people.filter(person => person.label !== mergeDraft.from);
+    const preview = mergeDraft.preview, ready = Boolean(preview && mergeDraft.confirmed && !preview.inTurn);
+    const look = () => run(async () => {
+      const value = await request('/people/merge/preview', undefined, token, { from: mergeDraft.from, into: mergeDraft.into });
+      if (!validMergePreview(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+      setMergeDraft({ ...mergeDraft, preview: value, confirmed: false });
+    });
+    const kinds = ['facts', 'experiences', 'digests', 'notes', 'intents', 'appraisals'];
+    const sideCell = side => h('td', { className: 'bff-mono' }, side);
+    const shown = preview && h('div', { className: 'bff-stack-sm' },
+      h('div', { className: 'bff-table' }, h('table', null,
+        h('thead', null, h('tr', null, h('th', { scope: 'col' }, ''), h('th', { scope: 'col' }, name(preview.from)), h('th', { scope: 'col' }, name(preview.into)))),
+        h('tbody', null,
+          h('tr', { key: 'accounts' }, h('td', null, t('peoplePanel.account')), ...[preview.from, preview.into].map((side, index) => h('td', { key: index, className: 'bff-mono' }, side.actors.map(actor => `${actor.capabilityId} ${maskAccount(actor.externalActorId)}`).join(', ')))),
+          ...kinds.map(kind => h('tr', { key: kind }, h('td', null, t(`peoplePanel.merge.kinds.${kind}`)), sideCell(String(preview.from.counts[kind])), sideCell(String(preview.into.counts[kind])))),
+          h('tr', { key: 'diaries' }, h('td', null, t('peoplePanel.merge.diaries')), sideCell(String(preview.from.diaries)), sideCell(String(preview.into.diaries))),
+          h('tr', { key: 'relationship' }, h('td', null, t('peoplePanel.merge.relationship')), sideCell(String(preview.from.relationship)), sideCell(String(preview.into.relationship)))))),
+      h('p', { className: 'bff-small' }, `${t('peoplePanel.merge.reach')}: ${t(preview.settings.reach.merged ? 'peoplePanel.merge.on' : 'peoplePanel.merge.off')} · ${t('peoplePanel.merge.openDiary')}: ${t(preview.settings.openDiary.merged ? 'peoplePanel.merge.listed' : 'peoplePanel.merge.unlisted')}`),
+      // Same key, different value: both stay and are marked to be checked; nothing waits on it.
+      preview.conflicts.length ? h('div', null, h('p', { className: 'bff-small' }, badge(t('peoplePanel.merge.conflict'), 'warn'), ` ${t('peoplePanel.merge.conflictsHint')}`),
+        h('ul', { className: 'bff-small' }, ...preview.conflicts.map(pair => h('li', { key: `${pair.intoId}:${pair.fromId}` }, `${pair.key}: ${String(pair.fromValue ?? '')} ↔ ${String(pair.intoValue ?? '')}`)))) : text('peoplePanel.merge.noConflicts'),
+      preview.inTurn ? alert('warn', t('peoplePanel.merge.refused.in_turn')) : null,
+      h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: mergeDraft.confirmed, disabled: busy || preview.inTurn, onChange: event => setMergeDraft({ ...mergeDraft, confirmed: event.target.checked }) }), h('span', null, t('peoplePanel.merge.confirm'))));
+    return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.merge.title')), text('peoplePanel.merge.hint'),
+      h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); if (!ready) return; void run(async () => {
+        await request('/people/merge', { from: mergeDraft.from, into: mergeDraft.into });
+        setMergeDraft({ from: '', into: '', preview: null, confirmed: false }); await loadPeople(); setNotice(t('peoplePanel.merge.done'));
+      }); } },
+        h('label', null, h('span', null, t('peoplePanel.merge.from')), h('select', { value: mergeDraft.from, disabled: busy, onChange: event => setMergeDraft({ from: event.target.value, into: '', preview: null, confirmed: false }) },
+          h('option', { value: '' }, '—'), ...froms.map(person => h('option', { key: person.label, value: person.label }, person.label)))),
+        h('label', null, h('span', null, t('peoplePanel.merge.into')), h('select', { value: mergeDraft.into, disabled: busy || !mergeDraft.from, onChange: event => setMergeDraft({ ...mergeDraft, into: event.target.value, preview: null, confirmed: false }) },
+          h('option', { value: '' }, '—'), ...intos.map(person => h('option', { key: person.label, value: person.label }, name(person))))),
+        button('peoplePanel.merge.preview', look, { className: 'bff-ghost bff-sm', icon: 'eye', disabled: busy || !mergeDraft.from || !mergeDraft.into }),
+        shown,
+        h('button', { type: 'submit', disabled: busy || !ready }, t('peoplePanel.merge.save'))));
+  }
+  // The newest merge, while it can still be undone: who went into whom, and the undo (confirmed first). One that a forget
+  // made final (its backups were deleted) only says so.
+  function mergeUndoCard() {
+    const last = Array.isArray(people.merges) ? people.merges[0] : null;
+    const who = last ? `${time(last.at)} · ${last.from} → ${last.intoOwner ? t('peoplePanel.owner') : last.into}` : '';
+    if (last && !last.undoable && !last.undoneAt && last.forgottenAt) return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.merge.undoTitle')),
+      h('p', { className: 'bff-small' }, who), text('peoplePanel.merge.final'));
+    if (!last?.undoable) return null;
+    return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.merge.undoTitle')),
+      h('p', { className: 'bff-small' }, `${time(last.at)} · ${last.from} → ${last.intoOwner ? t('peoplePanel.owner') : last.into}${last.conflicts ? ` · ${t('peoplePanel.merge.conflict')} ${last.conflicts}` : ''}`),
+      text('peoplePanel.merge.undoHint'),
+      h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: mergeUndo, disabled: busy, onChange: event => setMergeUndo(event.target.checked) }), h('span', null, t('peoplePanel.merge.undoConfirm'))),
+      button('peoplePanel.merge.undo', () => run(async () => {
+        await request('/people/merge/undo', { id: last.id });
+        setMergeUndo(false); await loadPeople(); setNotice(t('peoplePanel.merge.undone'));
+      }), { className: 'bff-danger-ghost bff-sm', disabled: busy || !mergeUndo }));
+  }
   function peoplePage() {
     if (!people) return h('section', { className: 'bff-card' }, text('peoplePanel.pending'));
     const labels = Object.fromEntries(people.people.map(person => [person.personId, person]));
     const who = personId => labels[personId]?.owner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : h('code', null, labels[personId]?.label ?? '—');
     return h(React.Fragment, null,
+      mergeUndoCard(),
       h('section', { className: 'bff-card' }, cardHead(h('div', null, h('h2', null, t('peoplePanel.title')), text('peoplePanel.hint')),
         button('refresh', () => run(loadPeople), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
         h('p', { className: 'bff-small bff-muted' }, `${t('peoplePanel.admitted')}: ${people.admitted} / ${people.limit}`, people.qq && Number.isFinite(people.qq.friends) ? ` · ${t('peoplePanel.friends')}: ${people.qq.friends}` : ''),
@@ -722,6 +795,7 @@ export function WorldConsole({ t, standalone = false }) {
           h('tbody', null, ...people.people.map(person => h('tr', { key: person.label },
             h('td', null, who(person.personId)), h('td', { className: 'bff-mono' }, person.actors.map(actor => `${actor.capabilityId} ${maskAccount(actor.externalActorId)}`).join(', ')), h('td', { className: 'bff-mono' }, String(person.conversations))))))) : h('div', { className: 'bff-empty' }, icon('people'), h('p', null, t('peoplePanel.empty')))),
       attachCard(),
+      mergeCard(),
       h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.conversationsTitle')), text('peoplePanel.conversationsHint'),
         people.conversations.length ? h('div', { className: 'bff-table' }, h('table', null,
           h('thead', null, h('tr', null, ...['peoplePanel.person', 'source', 'audience', 'peoplePanel.messages', 'peoplePanel.lastActive', 'peoplePanel.epoch'].map(key => h('th', { key, scope: 'col' }, t(key))))),
@@ -989,6 +1063,24 @@ export function WorldConsole({ t, standalone = false }) {
         h('label', null, h('span', null, t('qqCallerUID')), h('input', { ref: qqCallerInput, type: 'text', inputMode: 'numeric', pattern: '[0-9]+', required: true, disabled: gated, autoComplete: 'off', spellCheck: false })),
         text('qqCallerHint'), text('qqCallerPrivacy'),
         h('button', { type: 'submit', disabled: gated }, t('qqSave')))));
+  }
+  // WeChat's one setting here: the owner's remark code (only while paused, as on QQ). Not shown where WeChat is not
+  // prepared; its online state is on the channel's row above.
+  function wechatSettings() {
+    if (!wechat) return null;
+    const gated = busy || !wechat.paused || !data.world.paused;
+    return h('section', { className: 'bff-card' }, cardHead(h('div', null, h('h2', null, t('wechatOwner.title')), text('wechatOwner.hint')),
+      button('wechatOwner.refresh', () => run(async () => { await loadWeChat(); await load(); }), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
+      h('div', { className: 'bff-stack-sm' }, text(wechat.configured ? 'wechatOwner.configured' : 'wechatOwner.notConfigured')),
+      (!data.world.paused || !wechat.paused) && alert('warn', t('wechatOwner.pauseRequired')),
+      h('form', { onSubmit: event => { event.preventDefault(); if (gated) return; void run(async () => {
+        await request('/wechat', wechatPayload(wechatOwnerInput.current?.value || ''));
+        if (wechatOwnerInput.current) wechatOwnerInput.current.value = '';
+        await loadWeChat(); await load(); setNotice(t('saved'));
+      }); } },
+      h('label', null, h('span', null, t('wechatOwner.code')), h('input', { ref: wechatOwnerInput, type: 'text', pattern: '[Zz][0-9]{2}', maxLength: 3, required: true, disabled: gated, autoComplete: 'off', spellCheck: false })),
+      text('wechatOwner.codeHint'),
+      h('button', { type: 'submit', disabled: gated }, t('wechatOwner.save'))));
   }
   // Group chat on QQ (and WeChat: the groups its screen driver showed lately): every group her account is in, one row each, with a switch. Enabling asks first and says what
   // it means; there is no "leave the group" here, and a group that is not enabled is only a row: she is silent in it.
@@ -1267,6 +1359,7 @@ export function WorldConsole({ t, standalone = false }) {
             // A private conversation's ID carries account numbers on any channel: it is not shown.
             ...['sourceId', 'conversationId', 'personId', 'audience'].map(key => h('td', { key, className: key === 'personId' ? 'bff-mono' : '' }, binding.audience === 'private' && key === 'conversationId' ? t('privateConversation') : String(binding.personId ?? '').startsWith('group:') && ['conversationId', 'personId'].includes(key) ? t('groups.conversation') : String(binding[key] ?? '—')))))))) : text('noBindings')),
       qqSettings(),
+      wechatSettings(),
       groupsCard());
   }
   // Background: the content service's jobs, and the background consolidation (read on its button, as before).
@@ -1401,6 +1494,9 @@ export function WorldConsole({ t, standalone = false }) {
       const parts = [role, proposal, machine, typeof item.source?.channel === 'string' ? item.source.channel : null].filter(Boolean);
       return h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.source')}: ${parts.length ? parts.join(' · ') : t('memoryPanel.sourceUnknown')}`);
     };
+    // A fact of the same key as another with a different value, marked when two people were merged: to be checked. A hint
+    // only: both are used as they are, and a later fact of that key replaces both.
+    const conflictMark = item => item.mergeConflict && typeof item.mergeConflict === 'object' && item.status === 'active' ? h('p', { className: 'bff-small' }, badge(t('peoplePanel.merge.conflict'), 'warn'), ` ${t('memoryPanel.mergeConflictHint')}`) : null;
     const owners = memory && Array.isArray(memory.people) ? memory.people.filter(person => /^p-[0-9a-f]{6}$/.test(person?.label)) : [];
     // Read-only: what background consolidation wrote. A digest is machine text, shown with what it covers.
     const isDigest = item => item.kind === 'digest' && item.source?.machine === 'digest';
@@ -1559,7 +1655,7 @@ export function WorldConsole({ t, standalone = false }) {
         h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, item.feeling),
         h('p', { className: 'bff-small bff-muted' }, t('memoryPanel.feelingNote'))) : null,
       looseQuote(item) && typeof item.evidence.quote === 'string' ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.notedQuote')}: ${item.evidence.quote}`) : null,
-      intentLine(item), origin(item), covered(item), sourceLines(item),
+      intentLine(item), origin(item), conflictMark(item), covered(item), sourceLines(item),
       h('form', { key: `when:${item.id}`, onSubmit: event => { event.preventDefault(); const value = event.currentTarget.elements.eventAt.value; const eventAt = value ? Date.parse(value) : null; if (eventAt !== null && !Number.isFinite(eventAt)) return; void mutate('/memory/retention', { entityId: memory.entityId, id: item.id, eventAt }); } },
         h('label', null, h('span', null, t('memoryEventTime')), h('input', { name: 'eventAt', type: 'datetime-local', disabled: busy, defaultValue: item.eventAt == null ? '' : new Date(item.eventAt - new Date(item.eventAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) })),
         button('memorySaveEventTime', undefined, { type: 'submit', className: 'bff-secondary bff-sm', icon: 'clock' })),

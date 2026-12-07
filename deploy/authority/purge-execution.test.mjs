@@ -8,6 +8,7 @@ import { ArtifactStore } from '../../capabilities/media/artifacts.js';
 import { createStickers } from '../../capabilities/media/stickers.js';
 import { conversationSessionId } from '../../capabilities/conversation/sessions.js';
 import { qqRequestId } from '../../capabilities/qq/worker-route.js';
+import { wechatRequestId } from '../../capabilities/wechat/source.js';
 
 const target = 'qq:100:private:200', other = 'qq:100:private:300';
 function fixture(t) {
@@ -101,6 +102,32 @@ test('forgetting cancels and removes background job records: jobs asked for by a
   fs.writeFileSync(file, '{broken'); f.sessions.again = path.join(f.base, 'conversation-data/sessions', conversationSessionId(target, 0) + '.jsonl'); fs.writeFileSync(f.sessions.again, '{}\n');
   await assert.rejects(purgeExecution({ base: f.base, plan: f.plan, checkStopped: () => {} }), { code: 'MEDIA_JOB_STATE' });
   assert.equal(fs.existsSync(f.sessions.again), true);
+});
+
+test('WeChat, once prepared: its executor\'s retired sessions go from its own root and the bridge\'s record becomes a tombstone; unprepared, nothing of it is touched', async t => {
+  const f = fixture(t), stream = 'wechat:private:Z00', eventId = 'wechat:Z00:4';
+  const plan = { ...f.plan, affectedStreams: [{ capabilityId: 'wechat', streamId: stream }], sourceEvents: [{ capabilityId: 'wechat', streamId: stream, eventId }] };
+  // Not prepared: no WeChat directories, nothing to do and nothing created.
+  assert.equal((await purgeExecution({ base: f.base, plan, checkStopped: () => {} })).executionSessionsRemoved, 0);
+  assert.equal(fs.existsSync(path.join(f.base, 'conversation-wechat-data')), false);
+  assert.equal(fs.existsSync(path.join(f.base, 'wechat-data')), false);
+  for (const dir of ['conversation-wechat-data/sessions', 'wechat-data']) fs.mkdirSync(path.join(f.base, dir), { recursive: true });
+  const session = epoch => { const file = path.join(f.base, 'conversation-wechat-data/sessions', conversationSessionId(stream, epoch) + '.jsonl'); fs.writeFileSync(file, '{}\n', { mode: 0o600 }); return file; };
+  const old = session(0), current = session(2);
+  const forgotten = wechatRequestId({ streamId: stream, eventId });
+  fs.writeFileSync(path.join(f.base, 'wechat-data/dispatch.json'), JSON.stringify({ cursor: 4, records: { [forgotten]: { status: 'answered' }, keep: { status: 'answered' } } }));
+  fs.writeFileSync(path.join(f.base, 'wechat-data/dispatch.pending.json'), JSON.stringify({ [forgotten]: { event: { text: 'fixture' } }, keep: {} }));
+  const result = await purgeExecution({ base: f.base, plan, checkStopped: () => {} });
+  assert.equal(result.executionSessionsRemoved, 1);
+  assert.deepEqual([fs.existsSync(old), fs.existsSync(current)], [false, true]);
+  // The QQ executor's sessions are another root: untouched by a WeChat plan.
+  assert.deepEqual([fs.existsSync(f.sessions.old), fs.existsSync(f.sessions.keep)], [true, true]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.base, 'wechat-data/dispatch.json'), 'utf8')).records, { [forgotten]: { status: 'forgotten' }, keep: { status: 'answered' } });
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(f.base, 'wechat-data/dispatch.pending.json'), 'utf8'))), ['keep']);
+  // A symlinked WeChat sessions root is refused before anything is erased.
+  fs.rmSync(path.join(f.base, 'conversation-wechat-data/sessions'), { recursive: true }); fs.symlinkSync(path.join(f.base, 'conversation-data/sessions'), path.join(f.base, 'conversation-wechat-data/sessions'));
+  await assert.rejects(purgeExecution({ base: f.base, plan: f.plan, checkStopped: () => {} }), /SYMLINK_REFUSED/);
+  assert.equal(fs.existsSync(f.sessions.old), true);
 });
 
 test('non-product root, live writers, old layouts and symlink targets are refused before erasure', async t => {

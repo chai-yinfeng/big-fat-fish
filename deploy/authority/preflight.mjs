@@ -33,7 +33,13 @@ function readJson(file) {
 }
 async function load(relative) { return import(pathToFileURL(path.join(tree, relative)).href); }
 
-// Each check mirrors what that service does at startup (see the named entry point).
+async function conversationConfig(file) {
+  const module = await load(fs.existsSync(path.join(tree, 'capabilities/conversation/conversation.mjs')) ? 'capabilities/conversation/conversation.mjs' : 'capabilities/conversation/main.mjs');
+  return module.loadConfig(file);
+}
+
+// Each check mirrors what that service does at startup (see the named entry point). `required` may depend on the data
+// root (a function of it).
 const CHECKS = [
   // authority/src/config.js load, as authority/src/main.js reads it (strict: unknown keys refused). Its paths are
   // sandbox paths (/authority/...), not host paths.
@@ -42,13 +48,16 @@ const CHECKS = [
   // ignored at startup, so a rollback never meets a key it does not know.
   { label: 'model-gateway.json', required: true, check: async file => (await load('model-gateway/config.mjs')).load(file, { strict: true }) },
   // capabilities/conversation/main.mjs loadConfig (bundled into conversation.mjs in a release).
-  { label: 'conversation.json', required: true, check: async file => {
-    const module = await load(fs.existsSync(path.join(tree, 'capabilities/conversation/conversation.mjs')) ? 'capabilities/conversation/conversation.mjs' : 'capabilities/conversation/main.mjs');
-    return module.loadConfig(file);
-  } },
+  { label: 'conversation.json', required: true, check: conversationConfig },
   // capabilities/qq/config.js load, as capabilities/qq/main.mjs reads it (strict: unknown keys refused). Keys only
   // DSH-era releases wrote are a warning.
   { label: 'qq-bridge.json', required: true, check: async (file, report) => (await load('capabilities/qq/config.js')).load(file, { strict: true, legacy: keys => keys.forEach(key => report.warn('qq-bridge.json', 'IGNORED_LEGACY_FIELD', key)) }) },
+  // WeChat (ops/prepare-wechat.mjs writes both files): capabilities/wechat/config.js load, as capabilities/wechat/main.mjs
+  // reads it (strict: unknown keys refused), and its own executor's configuration (the same loadConfig as
+  // conversation.json). Absent: not prepared, and both units stay up idle; once the bridge's file is there, the
+  // executor's is required too.
+  { label: 'wechat-bridge.json', required: false, check: async file => (await load('capabilities/wechat/config.js')).load(file, { strict: true }) },
+  { label: 'conversation-wechat.json', required: base => fs.existsSync(path.join(base, 'operator/wechat-bridge.json')), check: conversationConfig },
   // capabilities/memory/config.js load, as capabilities/memory/main.mjs reads it (strict: unknown keys refused). Keys
   // the worker no longer reads (purgeModule, stateFile, ...) are a warning.
   { label: 'memory-worker.json', required: true, check: async (file, report) => (await load('capabilities/memory/config.js')).load(file, { strict: true, legacy: keys => keys.forEach(key => report.warn('memory-worker.json', 'IGNORED_LEGACY_FIELD', key)) }) },
@@ -212,7 +221,7 @@ export async function preflight({ base = path.join(os.homedir(), '.local/share/c
   let authority = null;
   for (const spec of CHECKS) {
     const file = path.join(base, 'operator', spec.file ?? spec.label);
-    if (!fs.existsSync(file)) { if (spec.required) report.fail(spec.label, 'MISSING_CONFIG'); continue; }
+    if (!fs.existsSync(file)) { if (typeof spec.required === 'function' ? spec.required(base) : spec.required) report.fail(spec.label, 'MISSING_CONFIG'); continue; }
     let config;
     try { config = await spec.check(file, report); } catch (error) {
       // One line per unknown key (key names only, made safe for the line format by the config module).

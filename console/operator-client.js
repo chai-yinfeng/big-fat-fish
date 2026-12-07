@@ -32,6 +32,17 @@ export function qqPayload(allowedCallerUID) {
   if (!/^[0-9]+$/.test(uid)) throw Object.assign(new Error('invalid_qq_uid'), { code: 'invalid_qq_uid' });
   return { allowedCallerUID: uid };
 }
+/** The owner's WeChat conversation: the remark code the owner has as a friend of her WeChat account (Z00..Z99). */
+export function wechatPayload(ownerAccount) {
+  const account = String(ownerAccount ?? '').trim().toUpperCase();
+  if (!/^Z\d{2}$/.test(account)) throw Object.assign(new Error('invalid_wechat_account'), { code: 'invalid_wechat_account' });
+  return { ownerAccount: account };
+}
+/** GET /wechat: what the WeChat bridge reports (absent until ops/prepare-wechat.mjs has run). */
+export function validWeChat(value) {
+  return Boolean(value) && ['connected', 'loggedIn', 'configured', 'paused'].every(key => typeof value[key] === 'boolean')
+    && (value.driverState === null || typeof value.driverState === 'string');
+}
 /** The daily cap (CNY, 0.01–1000): the only spend setting. Below it everything runs; at it every model call stops. */
 export function spendPayload(draft) {
   const value = { dailyCapYuan: Number(draft?.dailyCapYuan) };
@@ -121,6 +132,19 @@ export async function readStickerFile(file) {
   if (!known) throw invalid();
   let binary = ''; for (let p = 0; p < bytes.length; p += 8192) binary += String.fromCharCode(...bytes.subarray(p, p + 8192));
   return btoa(binary);
+}
+/** Read-only query of GET /people/merge/preview: two people by their opaque labels, `from` folded into `into`. */
+export function mergeQuery({ from, into } = {}) {
+  if (![from, into].every(label => typeof label === 'string' && LABEL.test(label)) || from === into) throw new Error('invalid_merge_query');
+  return `?${new URLSearchParams({ from, into }).toString()}`;
+}
+/** GET /people/merge/preview: both sides (label, accounts, counts by kind), the conflicting facts, the settings as they
+ * would be, and whether either is in a turn. */
+export function validMergePreview(value) {
+  const counts = side => side && LABEL.test(side.label) && typeof side.owner === 'boolean' && Array.isArray(side.actors) && ['facts', 'experiences', 'digests', 'notes', 'intents', 'appraisals'].every(key => Number.isSafeInteger(side.counts?.[key]))
+    && Number.isSafeInteger(side.rows) && Number.isSafeInteger(side.conversations) && Number.isSafeInteger(side.diaries) && Number.isFinite(side.relationship);
+  return Boolean(value) && counts(value.into) && counts(value.from) && Array.isArray(value.conflicts) && value.conflicts.every(pair => typeof pair?.key === 'string' && typeof pair.intoId === 'string' && typeof pair.fromId === 'string')
+    && ['reach', 'openDiary'].every(key => ['into', 'from', 'merged'].every(part => typeof value.settings?.[key]?.[part] === 'boolean')) && typeof value.inTurn === 'boolean';
 }
 export function validPeople(value) {
   return value && Array.isArray(value.people) && value.people.every(p => typeof p.personId === 'string' && typeof p.label === 'string' && typeof p.owner === 'boolean' && Array.isArray(p.actors))
@@ -216,11 +240,11 @@ export function sourcesQuery({ id } = {}) {
 }
 export async function operatorRequest({ location, token, path, payload, query, fetchImpl = fetch, signal, sameOrigin = false }) {
   if (!token) throw Object.assign(new Error('authorization_required'), { code: 'authorization_required' });
-  if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/settings', '/self/reflection', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings', '/spend/people'].includes(path)) throw new Error('unsupported_operator_path');
-  if (['/model', '/model/test', '/memory/intent/delete', '/diary/open/listed', '/diary/open/code', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox/confirm', '/people/attach', '/spend/settings', '/providers/key', '/providers/clear', '/initiative/poke', '/initiative/wake', '/initiative/settings', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs/cancel', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/groups/enable', '/groups/disable', '/groups/settings'].includes(path) && payload === undefined) throw new Error('operator_post_required');
-  if (['/runtime', '/diary/open', '/people', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups', '/spend/people'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
-  if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
-  const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : memoryQuery(query)}`, {
+  if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/wechat', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/people/merge/preview', '/people/merge', '/people/merge/undo', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/settings', '/self/reflection', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings', '/spend/people'].includes(path)) throw new Error('unsupported_operator_path');
+  if (['/model', '/model/test', '/memory/intent/delete', '/diary/open/listed', '/diary/open/code', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox/confirm', '/people/attach', '/people/merge', '/people/merge/undo', '/spend/settings', '/providers/key', '/providers/clear', '/initiative/poke', '/initiative/wake', '/initiative/settings', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs/cancel', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/groups/enable', '/groups/disable', '/groups/settings'].includes(path) && payload === undefined) throw new Error('operator_post_required');
+  if (['/runtime', '/diary/open', '/people', '/people/merge/preview', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups', '/spend/people'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
+  if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image', '/people/merge/preview'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image', '/people/merge/preview'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
+  const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : path === '/people/merge/preview' ? mergeQuery(query) : memoryQuery(query)}`, {
     method: payload === undefined ? 'GET' : 'POST',
     mode: sameOrigin ? 'same-origin' : 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error',
     headers: { Authorization: `Bearer ${token}`, ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }) },

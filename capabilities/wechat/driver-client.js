@@ -39,11 +39,13 @@ export class DriverClient {
       req.end(payload);
     });
   }
-  /** -> { state, since, lastEventSeq } (checked). */
+  /** -> { state, since, lastEventSeq, groups } (checked). `groups`: the driver's list of groups it has read since it
+   * started (objects only, at most 200; each entry is checked by the bridge); [] when it sends none. */
   async state() {
     const value = await this.#request('GET', '/state', undefined, 10000);
     if (!DRIVER_STATES.includes(value?.state) || !Number.isSafeInteger(value.lastEventSeq) || value.lastEventSeq < 0) throw fail('DRIVER_RESPONSE_INVALID');
-    return { state: value.state, since: typeof value.since === 'string' ? value.since : null, lastEventSeq: value.lastEventSeq };
+    const groups = Array.isArray(value.groups) ? value.groups.filter(row => row && typeof row === 'object' && !Array.isArray(row)).slice(0, 200) : [];
+    return { state: value.state, since: typeof value.since === 'string' ? value.since : null, lastEventSeq: value.lastEventSeq, groups };
   }
   /** -> { events: [raw event], lastEventSeq }. Events are checked one by one by the bridge (source.js). */
   async events({ after, wait = 0 }) {

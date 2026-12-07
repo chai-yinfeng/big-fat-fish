@@ -36,7 +36,7 @@ from events import EventStore, iso
 from log import Log
 from nav import Navigator
 from ocr import OcrUnavailable, UnavailableOcr, load_engine
-from sender import SendLedger, Sender, result_of
+from sender import SendLedger, Sender, own_digest, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
 SEND_WAIT = 90.0
@@ -68,11 +68,11 @@ class Driver:
         self.ledger = SendLedger(os.path.join(sd, 'sends.json'), clock)
         known = set(cfg['known_accounts']) if cfg.get('known_accounts') else None
         self.nav = Navigator(backend, ocr, cal, sleep, known=known)
+        self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.sender = Sender(backend, ocr, self.nav, cal, self.ledger, self.own, hasher,
-                             self.check_state, self.log, clock=mono, sleep=sleep)
+                             self.check_state, self.log, clock=mono, sleep=sleep, templates=self.emoji)
         self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
         self.ocr_ready = not isinstance(ocr, UnavailableOcr)
-        self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.queue = queue.Queue()
         self.inflight = {}
         self.inflight_lock = threading.Lock()
@@ -80,6 +80,8 @@ class Driver:
         self.last_heartbeat = None
         self.last_recv = None
         self.last_send = None
+        self.groups = {}              # group account -> what /state says of it (since start-up)
+        self.groups_lock = threading.Lock()
         self.stop = threading.Event()
 
     # ---------- API used by server.py (other threads) ----------
@@ -89,7 +91,10 @@ class Driver:
 
     def state(self):
         st, since = self.tracker.snapshot()
-        return {'state': st, 'since': iso(since), 'lastEventSeq': self.events.last_seq()}
+        with self.groups_lock:
+            groups = sorted((dict(g) for g in self.groups.values()), key=lambda g: g['title'])
+        return {'state': st, 'since': iso(since), 'lastEventSeq': self.events.last_seq(),
+                'groups': groups}
 
     def events_since(self, after, wait):
         evs, last = self.events.since(after, wait)
@@ -206,6 +211,8 @@ class Driver:
         """Align what is on screen with the account's tail and emit events."""
         tail = self.tails.get(account)
         group = attribution.is_group(account)
+        if group:
+            self._saw_group(account)
         pairs = self._visible(group)
         key = lambda p: p[0]
         pages = 0
@@ -235,13 +242,25 @@ class Driver:
         if len(pairs) > a.start:
             self.last_recv = self.clock()
 
+    def _saw_group(self, account):
+        g = {'account': account, 'title': attribution.group_name(account),
+             'lastSeen': iso(self.clock())}
+        count = self.nav.member_counts.get(account)
+        if count is not None:
+            g['memberCount'] = count
+        with self.groups_lock:
+            self.groups[account] = g
+
     def _group(self, account, item=None):
         """The `group` field of a group chat's event ({} for a private chat):
-        speaker and mentionsSelf belong to a person's message only."""
+        speaker and mentionsSelf belong to a person's message only; system
+        says the event comes from a centred system line (a recall), which
+        never has a speaker."""
         if not attribution.is_group(account):
             return {}
         g = {'title': attribution.group_name(account),
              'speaker': item.speaker if item is not None else None,
+             'system': item is not None and item.side == bubbles.CENTER,
              'mentionsSelf': bool(item is not None and item.kind == 'text'
                                   and attribution.mentions_self(item.text, self.cfg.get('self_nicknames')))}
         count = self.nav.member_counts.get(account)
@@ -251,11 +270,12 @@ class Driver:
 
     def _emit(self, account, entry, item):
         if item.side == bubbles.RIGHT:
-            if not self.own.consume(account, entry[2]):
+            digest = own_digest(self.hasher, item.text) if item.kind == 'text' else entry[2]
+            if not self.own.consume(account, digest):
                 self.events.append(account, 'self_sent_elsewhere', **self._group(account))
             return
         if item.kind == 'recall':
-            self.events.append(account, 'recall', ocrConfidence=item.conf, **self._group(account))
+            self.events.append(account, 'recall', ocrConfidence=item.conf, **self._group(account, item))
         elif item.side == bubbles.LEFT and item.kind in EMIT_LEFT:
             fields = {}
             if item.kind == 'text':

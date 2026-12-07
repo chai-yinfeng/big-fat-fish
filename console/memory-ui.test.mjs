@@ -50,7 +50,7 @@ test('memory page is read-only about provenance: owner filter, older pages, opaq
   const people = [{ label: 'p-0f0f0f', owner: true, items: 1 }, { label: 'p-aaaaaa', owner: false, items: 2 }];
   const pages = {
     '/memory': { entityId: 'entity:test', memoryEpoch: 0, more: true, people, unowned: 1, diaries: [{ id: 'd1', kind: 'private', status: 'private', text: 'MOCK-私密日记' }],
-      items: [item('m3', 30, { personId: 'person:owner', personLabel: 'p-0f0f0f', personIsOwner: true, visibility: 'public' }), item('m2', 20)] },
+      items: [item('m3', 30, { personId: 'person:owner', personLabel: 'p-0f0f0f', personIsOwner: true, visibility: 'public' }), item('m2', 20, { mergeConflict: { mergeId: 'merge:1', at: 1 } })] },
     '/memory?beforeRevision=20': { entityId: 'entity:test', memoryEpoch: 0, more: false, people, unowned: 1, diaries: [{ id: 'd1', kind: 'private', status: 'private', text: 'MOCK-私密日记' }],
       items: [item('m1', 10), item('m0', 5, { type: 'notes', kind: 'learning', key: undefined, value: undefined, text: 'MOCK-学习笔记', personId: undefined, personLabel: null, source: { channel: 'reader', role: 'external', proposal: 'learning.note' } }), item('old', 1, { personLabel: null, personId: undefined, source: { channel: null, role: null, proposal: null } })] },
     '/memory?person=p-aaaaaa': { entityId: 'entity:test', memoryEpoch: 0, more: false, people, unowned: 1, diaries: [], items: [item('m2', 20), item('m1', 10)] },
@@ -74,6 +74,8 @@ test('memory page is read-only about provenance: owner filter, older pages, opaq
   let shown = cards();
   assert.ok(shown[0].includes('peoplePanel.owner') && shown[0].includes('memoryPanel.public') && shown[0].includes('memoryPanel.source: memoryPanel.role.user · memoryPanel.proposal.fact · qq'));
   assert.ok(shown[1].includes('p-aaaaaa') && !shown[1].includes('memoryPanel.public') && !shown[1].includes('peoplePanel.owner'));
+  // A fact marked when two people were merged (same key, different value): a hint to check, on that item only.
+  assert.ok(shown[1].includes('peoplePanel.merge.conflict') && shown[1].includes('memoryPanel.mergeConflictHint') && !shown[0].includes('peoplePanel.merge.conflict'));
   const options = () => nodes(render()).find(n => n.type === 'select').children.filter(Boolean).map(n => [n.props.value, n.children.join('')]);
   assert.deepEqual(options(), [['', 'memoryPanel.all'], ['p-0f0f0f', 'peoplePanel.owner (1)'], ['p-aaaaaa', 'p-aaaaaa (2)'], ['none', 'memoryPanel.unowned (1)']]);
   // Older page: appended after what is shown, cursor = the oldest revision on screen; then nothing more to load.

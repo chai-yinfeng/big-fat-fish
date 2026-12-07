@@ -27,6 +27,7 @@ read-only `/usr` runtime tree also needs an operator secret audit.
 | `authority-data/` | `/authority/state`, RW |
 | `ipc/authority/`, `ipc/operator/` | `/authority/ipc`, `/authority/operator`, RW |
 | `ipc/model-control/`, `ipc/qq-control/` | RO (connect only) |
+| `ipc/wechat-control/` | `/authority/wechat-control`, RO (connect only), only once `prepare-wechat.mjs` has made it |
 | `ipc/content/`, `authority-content/` | RO, only once content is prepared |
 | `operator/room-credential.json` | `/authority/room-credential.json`, RO file, only once `prepare-room.mjs` has run |
 | `room-config/room.token` | absent |
@@ -79,6 +80,16 @@ same seccomp/prctl options and `RestrictAddressFamilies=AF_UNIX AF_INET`. It is 
 socket and `room-config/room.token`, a credential that may `GET /v1/room` and nothing else. Its hash is kept in
 `operator/room-credential.json`, not in `authority.json`, so a release from before the room role (which refuses such
 a credential and never reads that file) still starts after a rollback.
+
+WeChat (phase 1, the owner's private chat only) has two units. `companion-conversation-wechat.service` is a second
+instance of the conversation executor with its own configuration (`operator/conversation-wechat.json`: its own socket,
+caller token, sessions and the `wechat` capability credential, so it reaches no QQ conversation) and the same options
+as `companion-conversation.service`. `companion-wechat.service` is the bridge (`capabilities/wechat/main.mjs`, requires
+the Authority and that executor) with `NoNewPrivileges` and `RestrictAddressFamilies=AF_UNIX`: it talks to the
+Authority, its executor, the screen driver and its own control socket, all Unix sockets. Until
+`ops/prepare-wechat.mjs` has written their configuration both stay up idle (no exit, so the deploy health check
+passes); restart after preparing. The two channels take turns with one person through the Authority's turn lease.
+The screen driver (the WeChat container) is not part of a release.
 
 ## Validation (no deployment)
 

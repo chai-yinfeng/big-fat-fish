@@ -2420,6 +2420,103 @@
         { "wake": { "enabled": false } },
         { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } }
       ]
+    },
+    {
+      "id": "WX1",
+      "title": "wechat-owner-binds-and-talks: the owner's remark code is bound through the operator (refused while the world runs); a message read off the screen is answered in the owner's WeChat conversation by the WeChat executor, with WeChat's part of the system message and the OCR line in her input; both lines are in Authority; nothing goes out on QQ",
+      "model": [
+        { "match": "WX1-{run} 微信里问一句", "reply": "MOCK-REPLY-WX1-{run} 收到" }
+      ],
+      "steps": [
+        { "noteMessages": { "person": "MOCK-OWNER", "channel": "wechat" } },
+        { "wechatBind": { "person": "MOCK-OWNER" } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX1-{run} 微信里问一句" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX1-{run} 收到" } },
+        { "expectPrompt": { "userText": "WX1-{run} 微信里问一句", "contains": "这段私聊在微信里", "in": "system" } },
+        { "expectPrompt": { "userText": "WX1-{run} 微信里问一句", "contains": "[渠道事实：微信消息由屏幕识别读出" } },
+        { "expectMessages": { "person": "MOCK-OWNER", "channel": "wechat", "added": 2 } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 2000 } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
+      "id": "WX2",
+      "title": "wechat-unknown-is-not-resent: a reply the driver answers `unknown` is typed once, never asked again and the model is not asked again; her next turn is told its sending state is unknown; a reply answered `sent` goes out once",
+      "model": [
+        { "match": "WX2-{run} 第一句", "reply": "MOCK-REPLY-WX2-{run} 回执不明" },
+        { "match": "WX2-{run} 第二句", "reply": "MOCK-REPLY-WX2-{run} 第二句的回复" }
+      ],
+      "steps": [
+        { "wechatSendResult": { "status": "unknown" } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX2-{run} 第一句" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "回执不明", "count": 1, "status": "unknown" } },
+        { "wechatSendResult": { "status": "sent" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "回执不明", "count": 1, "afterMs": 6000 } },
+        { "expectModelCalls": { "userText": "WX2-{run} 第一句", "count": 1 } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX2-{run} 第二句" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "第二句的回复", "count": 1, "status": "sent" } },
+        { "expectPrompt": { "userText": "WX2-{run} 第二句", "contains": "发送状态未知" } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "wechatSendResult": { "status": "sent" } },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
+      "id": "WX3",
+      "title": "qq-and-wechat-one-turn-at-a-time: the owner writes on QQ and on WeChat at once; the two bridges (two processes) take her turns one after the other through Authority's turn lease, each reply goes back where it was asked, and neither conversation's request holds the other's words",
+      "model": [
+        { "match": "WX3-{run} QQ这边", "reply": "MOCK-REPLY-WX3-{run} 回QQ", "delayMs": 3000 },
+        { "match": "WX3-{run} 微信这边", "reply": "MOCK-REPLY-WX3-{run} 回微信", "delayMs": 3000 }
+      ],
+      "steps": [
+        { "say": { "from": "MOCK-OWNER", "text": "WX3-{run} QQ这边" } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX3-{run} 微信这边" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX3-{run} 回QQ" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX3-{run} 回微信" } },
+        { "expectSerialTurns": { "userTexts": ["WX3-{run} QQ这边", "WX3-{run} 微信这边"] } },
+        { "expectPrompt": { "userText": "WX3-{run} 微信这边", "absent": "WX3-{run} QQ这边" } },
+        { "expectPrompt": { "userText": "WX3-{run} QQ这边", "absent": "WX3-{run} 微信这边" } },
+        { "expectSilence": { "to": "*", "afterMs": 2000 } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
+      "id": "WX4",
+      "title": "wechat-forget-both-confirm: a WeChat message the owner had her remember is forgotten; the WeChat bridge (its record) and the WeChat executor (the retired session) each confirm from the processes already running, the job closes, the world resumes and the fact is gone from her next WeChat turn",
+      "model": [
+        { "match": "WX4-{run} 请记住", "propose": { "type": "fact.report", "payload": { "key": "WX4 暗号", "value": "青瓷风铃-{run}", "quote": "我的暗号是青瓷风铃-{run}" } }, "reply": "MOCK-REPLY-WX4-{run} 记下了" },
+        { "match": "WX4-{run} 之后", "reply": "MOCK-AFTER-WX4-{run} 在" }
+      ],
+      "steps": [
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX4-{run} 请记住：我的暗号是青瓷风铃-{run}" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX4-{run} 记下了" } },
+        { "expectMemory": { "person": "MOCK-OWNER", "contains": "青瓷风铃-{run}" } },
+        { "forgetMessage": { "person": "MOCK-OWNER", "contains": "青瓷风铃-{run}", "source": "WX4-{run} 请记住" } },
+        { "expectCleanup": { "complete": true, "reports": { "bridge:wechat": { "dispatchForgotten": 1 }, "executor:wechat": { "sessionsRemoved": 1 } } } },
+        { "resume": {} },
+        { "expectMemory": { "person": "MOCK-OWNER", "absent": "青瓷风铃-{run}" } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX4-{run} 之后还在吗" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-AFTER-WX4-{run} 在" } },
+        { "expectPrompt": { "userText": "WX4-{run} 之后", "absent": "青瓷风铃-{run}" } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "resume": {} },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
     }
-  ]
+  ],
+  "wechat": { "MOCK-OWNER": "Z00" }
 }

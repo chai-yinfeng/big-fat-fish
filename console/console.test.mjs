@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { operatorRequest, operatorOrigin, personaPatch, personaDraft, personaExport, personaImport, validWorld, validModel, modelPayload, consumeOperatorFragment, TOKEN_KEY, qqPayload, validQQ } from './operator-client.js';
+import { operatorRequest, operatorOrigin, personaPatch, personaDraft, personaExport, personaImport, validWorld, validModel, modelPayload, consumeOperatorFragment, TOKEN_KEY, qqPayload, validQQ, wechatPayload, validWeChat } from './operator-client.js';
 import { loadConsole, fakeReact } from './test-harness.mjs';
 import { flattenDictionary } from './view.js';
 const location = { protocol: 'http:', hostname: '127.0.0.1' };
@@ -92,6 +92,42 @@ test('QQ UI saves only a paused logged-in sender, clears it, and hides saved num
   nodes(tree).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); assert.equal(calls.length, 3);
   states.qq = qq; states.data = { ...world, world: { ...world.world, paused: false } }; tree = render();
   assert.equal(nodes(tree).find(node => node.type === 'button' && node.children.includes('qqSave')).props.disabled, true);
+});
+test('WeChat: GET and POST /wechat only; the owner\'s remark code is saved only while paused, cleared, never shown; no card where WeChat is not prepared', async () => {
+  assert.deepEqual(wechatPayload(' z07 '), { ownerAccount: 'Z07' });
+  for (const bad of ['', 'Z7', 'Z001', 'Y01', '妈妈']) assert.throws(() => wechatPayload(bad), error => error.code === 'invalid_wechat_account');
+  const wechat = { connected: true, loggedIn: true, driverState: 'LOGGED_IN', configured: false, paused: true };
+  assert.equal(validWeChat(wechat), true); assert.equal(validWeChat({ ...wechat, driverState: null }), true); assert.equal(validWeChat({ ...wechat, configured: 'no' }), false); assert.equal(validWeChat(null), false);
+  for (const payload of [undefined, { ownerAccount: 'Z00' }]) {
+    await operatorRequest({ location, token: 'operator-test', path: '/wechat', payload, fetchImpl: async (url, options) => {
+      assert.equal(url, 'http://127.0.0.1:3082/wechat'); assert.equal(options.method, payload ? 'POST' : 'GET'); assert.equal(options.body, payload && '{"ownerAccount":"Z00"}');
+      return response({ ok: true, value: wechat });
+    } });
+  }
+  const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' } };
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'channels', busy: false, error: '', notice: '', modelName: 'deepseek-flash', qq: null, wechat: null }, calls = [];
+  const { React, refs, rendered } = fakeReact(states, { onElement: (type, props) => { if (type === 'input' && props.ref) props.ref.current ||= { value: '' }; } });
+  const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
+  const loaded = await loadConsole({ window: { location: { ...location, hash: '' }, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
+    fetch: async (url, options) => { calls.push({ url, method: options.method, payload: options.body && JSON.parse(options.body) }); return response({ ok: true, value: url.endsWith('/wechat') ? { ...wechat, configured: true } : world }); } });
+  const component = loaded.factory(() => React).WorldConsole, render = () => rendered(() => component({ t: key => key }));
+  const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
+  const card = tree => nodes(tree).find(node => node.type === 'section' && JSON.stringify(node).includes('wechatOwner.title'));
+  assert.equal(card(render()), undefined, 'not prepared: no card');
+  states.wechat = wechat;
+  let tree = render(), part = card(tree);
+  const input = nodes(part).find(node => node.type === 'input' && node.props.ref);
+  assert.equal(input.props.disabled, false); assert.equal(input.props.value, undefined);
+  refs.wechatOwnerInput.current.value = 'z00';
+  nodes(part).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
+  await new Promise(setImmediate); await new Promise(setImmediate);
+  assert.deepEqual(calls, [{ url: 'http://127.0.0.1:3082/wechat', method: 'POST', payload: { ownerAccount: 'Z00' } }, { url: 'http://127.0.0.1:3082/wechat', method: 'GET', payload: undefined }, { url: 'http://127.0.0.1:3082/world', method: 'GET', payload: undefined }]);
+  assert.equal(refs.wechatOwnerInput.current.value, ''); assert.ok(!JSON.stringify(render()).includes('Z00'));
+  assert.ok(JSON.stringify(card(render())).includes('wechatOwner.configured'));
+  states.data = { ...world, world: { ...world.world, paused: false } }; tree = render(); part = card(tree);
+  assert.equal(nodes(part).find(node => node.type === 'button' && node.children.includes('wechatOwner.save')).props.disabled, true);
+  assert.ok(JSON.stringify(part).includes('wechatOwner.pauseRequired'));
+  nodes(part).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); assert.equal(calls.length, 3);
 });
 test('operator fragment is consumed once, removed immediately, and never stores invalid values', () => {
   const writes = []; const replacements = [];

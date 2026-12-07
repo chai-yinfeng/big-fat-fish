@@ -197,6 +197,16 @@ def inner(box, pad):
     return (box[0] + pad, box[1] + pad, box[2] - pad, box[3] - pad)
 
 
+def read_text_box(img, box, colour, ocr, cal, templates):
+    """Text in a box on a plain background of the given colour (a bubble's
+    inside, the input box), small emoji read as [名称] or [表情]."""
+    found = emoji.find_emoji(img, box, colour, cal)
+    if found:
+        text, _ = emoji.read_text(img, box, colour, found, ocr, templates, cal)
+        return text
+    return ocr.read(img, box).text.strip()
+
+
 def read_items(img, ocr, cal, templates=None, group=False):
     """Visible messages, oldest first. Time separators are not messages and
     are left out. Small emoji in a text bubble become [名称] or [表情]

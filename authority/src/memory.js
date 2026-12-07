@@ -604,6 +604,8 @@ export class MemoryDomain {
         entityId:input.entityId,ids:input.ids
       });
       if(preview.memoryEpoch!==input.expectedMemoryEpoch||(input.expectedRevision!==undefined&&preview.revision!==input.expectedRevision))fail('CONFLICT','Forget preview is stale',409);
+      // Merge backups are whole copies of the database: all deleted, and no merge can be undone (person-merge.js).
+      this.forgetInPersonMerges();
        const people=new Set();
       for(const id of preview.memoryIds){
         const row=this.store.db.prepare('SELECT person_id FROM memory_items WHERE id=?').get(id);

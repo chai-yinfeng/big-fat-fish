@@ -19,6 +19,14 @@ import { groupFrom, HEARTBEAT_CHECK_MS } from './group.js';
 process.umask(0o077);
 async function main() {
   if (process.argv.length !== 4 || process.argv[2] !== '--config') throw new Error('WECHAT_CONFIG');
+  // Not prepared yet (ops/prepare-wechat.mjs writes the file): stay up doing nothing, as the room page does without its
+  // credential, so the release's unit passes the deploy's health check. Prepare, then restart the units.
+  if (!fs.existsSync(path.resolve(process.argv[3]))) {
+    process.stderr.write('WeChat transport not configured yet (no wechat-bridge.json); idle until restarted.\n');
+    const timer = setInterval(() => {}, 2 ** 30);
+    for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => clearInterval(timer));
+    return;
+  }
   const cfg = load(path.resolve(process.argv[3]));
   const authority = new AuthorityClient(cfg.authority), port = new ConversationPort(authority);
   const driver = new DriverClient({ socketPath: cfg.driverSocket });

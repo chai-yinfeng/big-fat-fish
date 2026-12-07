@@ -29,9 +29,9 @@ export function forgetPending(pending, sourceEvents) {
   return changed;
 }
 
-/** Offline forgetting, for the offline purge once WeChat is part of a release (not wired yet: see
- * capabilities/channels/wechat/manifest.js `forget`). Same contract as the QQ one: `inside(root, file)` is the
- * caller's guard, `dryRun` only validates and counts. -> { dispatchForgotten } */
+/** Offline forgetting (deploy/authority/purge-execution.mjs, with companion-wechat.service stopped; the declared
+ * owner in capabilities/channels/wechat/manifest.js `forget`). Same contract as the QQ one: `inside(root, file)` is
+ * the caller's guard, `dryRun` only validates and counts. -> { dispatchForgotten } */
 export function forget(plan, { base, inside, dryRun = false }) {
   const file = inside(base, path.join(base, 'wechat-data/dispatch.json'));
   if (!fs.existsSync(file) || !Array.isArray(plan.sourceEvents) || !plan.sourceEvents.length) return { dispatchForgotten: 0 };

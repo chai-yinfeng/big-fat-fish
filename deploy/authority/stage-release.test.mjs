@@ -76,6 +76,7 @@ test('every relative import in a built release resolves inside the release', t =
     'capabilities/media/video.test.js -> ../../deploy/staging/fake-ytdlp.mjs',
     'capabilities/speech/runner.test.js -> ../../deploy/authority/prepare-speech.mjs',
     'capabilities/speech/segments.test.js -> ../../deploy/authority/prepare-speech.mjs',
+    'capabilities/wechat/test/prepare.test.js -> ../../../deploy/authority/prepare-wechat.mjs',
     'deploy/qq/open-login.mjs -> ../authority/companion-sudo.mjs',
   ]);
   const missing = [];

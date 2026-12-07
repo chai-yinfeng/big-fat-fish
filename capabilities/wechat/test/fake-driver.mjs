@@ -3,8 +3,9 @@
 // Never part of a release. In-process use (tests):
 //   const driver = await startFakeDriver({ socketPath });
 //   driver.setState('QR_SHOWN')                     what GET /state answers
+//   driver.groups     the list GET /state answers as `groups` (push { account, title, lastSeen, memberCount? })
 //   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in); a group message:
-//                    account 'group:<title>' and group: { title, speaker, mentionsSelf, memberCount? }; a send whose
+//                    account 'group:<title>' and group: { title, speaker, mentionsSelf, system, memberCount? }; a send whose
 //                    account is 'group:<title>' goes to that group (recorded in `sent` like any other)
 //   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
 //                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
@@ -14,7 +15,9 @@
 //   await driver.close()
 // As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
 //   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
-//   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? }.
+//   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? };
+//   POST /reset -> forgets what was typed and asked (not the results of sendIds already asked), sends `sent` again,
+//   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -31,10 +34,10 @@ const answer = (res, status, value) => { res.writeHead(status, { 'content-type':
 /** `seq`: the last seq of an earlier life (a restarted driver continues from it). */
 export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.now() }) {
   let state = 'LOGGED_IN', since = new Date(clock()).toISOString(), result = 'sent';
-  const events = [], sent = [], calls = [], results = new Map(), waiters = new Set();
+  const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events,
+    sent, calls, events, groups,
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
     /** One event as the driver would produce it; `seq`, `eventId` and `at` are filled in unless given. */
@@ -51,7 +54,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
     try {
       const url = new URL(req.url, 'http://driver');
       if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: 'fake-0' });
-      if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq });
+      if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq, groups });
       if (req.method === 'GET' && url.pathname === '/events') {
         const after = Number(url.searchParams.get('after') ?? 0), wait = Number(url.searchParams.get('wait') ?? 0);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > 30) return answer(res, 400, { error: 'INVALID_REQUEST' });
@@ -107,6 +110,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         const value = await body(req);
         if (req.method === 'POST' && req.url === '/state') { driver.setState(value.state); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/inject') return answer(res, 200, { ok: true, value: { event: driver.inject(value.event) } });
+        if (req.method === 'POST' && req.url === '/reset') { driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/send-result' && ['sent', 'failed', 'unknown'].includes(value.status)) { driver.sendResult(value.reason ? { status: value.status, reason: value.reason } : value.status); return answer(res, 200, { ok: true, value: {} }); }
         answer(res, 404, { ok: false });
       } catch { answer(res, 400, { ok: false }); }

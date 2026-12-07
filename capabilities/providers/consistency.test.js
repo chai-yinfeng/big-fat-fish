@@ -274,8 +274,9 @@ test('configuration and forgetting: each declared loader exists, and the owners 
   const units = quoted(found(purge, /const units = \[([^\]]*)\]/, 'purge units')).map(unit => unit.replace(/\.service$/, ''));
   const called = [...found(purge, /const owners = \[([^]*?)\n\];/, 'purge owners').matchAll(/\['([^']+)',/g)].map(match => match[1]);
   // The offline purge stops the services whose files are forgotten and calls each one's forget; Authority's own rows
-  // are Authority's. A channel's bridge is declared in its channel's manifest.
-  const owners = [...Object.keys(FORGET_OWNERS).filter(owner => owner !== 'authority'), ...CHANNELS.filter(item => item.forget).map(item => item.forget.owner)];
+  // are Authority's. A channel's bridge is declared in its channel's manifest. WeChat's executor is a second instance
+  // of companion-conversation (its own configuration and sessions), so the purge stops and clears it too.
+  const owners = [...Object.keys(FORGET_OWNERS).filter(owner => owner !== 'authority'), ...CHANNELS.filter(item => item.forget).map(item => item.forget.owner), 'companion-conversation-wechat'];
   assert.deepEqual(sorted(units), sorted(owners));
   assert.deepEqual(sorted(called), sorted(owners));
 });

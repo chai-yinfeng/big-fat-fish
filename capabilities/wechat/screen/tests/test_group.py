@@ -3,7 +3,7 @@ import unittest
 import bubbles
 from attribution import GROUP_ACCOUNT, attribute, mentions_self
 from calibration import CALIBRATION
-from tests.synth import FakeOcr, FakeWeChat, Msg, cal_copy, left, make_driver, right, said
+from tests.synth import FakeOcr, FakeWeChat, Msg, cal_copy, left, make_driver, right, said, system
 from tests.test_sender import do_send
 
 GT = CALIBRATION['group']['title']
@@ -98,13 +98,35 @@ class GroupLoopTest(unittest.TestCase):
                           ('group:合成家人群', 'image', None)])
         self.assertEqual(evs[0]['eventId'], 'wechat:group:合成家人群:1')
         self.assertEqual([e['group'] for e in evs], [
-            {'title': '合成家人群', 'speaker': '合成甲', 'mentionsSelf': False, 'memberCount': 5},
-            {'title': '合成家人群', 'speaker': '合成乙', 'mentionsSelf': False, 'memberCount': 5},
-            {'title': '合成家人群', 'speaker': '合成乙', 'mentionsSelf': True, 'memberCount': 5},
-            {'title': '合成家人群', 'speaker': '合成甲', 'mentionsSelf': False, 'memberCount': 5},
-            {'title': '合成家人群', 'speaker': '合成甲', 'mentionsSelf': False, 'memberCount': 5}])
+            {'title': '合成家人群', 'speaker': '合成甲', 'mentionsSelf': False, 'system': False, 'memberCount': 5},
+            {'title': '合成家人群', 'speaker': '合成乙', 'mentionsSelf': False, 'system': False, 'memberCount': 5},
+            {'title': '合成家人群', 'speaker': '合成乙', 'mentionsSelf': True, 'system': False, 'memberCount': 5},
+            {'title': '合成家人群', 'speaker': '合成甲', 'mentionsSelf': False, 'system': False, 'memberCount': 5},
+            {'title': '合成家人群', 'speaker': '合成甲', 'mentionsSelf': False, 'system': False, 'memberCount': 5}])
         log = self.logs.stream.getvalue()
         self.assertNotIn('合成', log)                    # no title, nickname or text in the log
+
+    def test_system_line_in_a_group_is_marked_system(self):
+        self.s.incoming(FAMILY, said('合成甲', '在吗'))
+        self.driver.tick()
+        self.new_events()
+        self.s.incoming(FAMILY, system('合成甲撤回了一条消息'), system('合成丙加入了群聊'),
+                        said('合成乙', '好'))
+        self.driver.tick()
+        evs = self.new_events()
+        self.assertEqual([(e['kind'], e['group']['speaker'], e['group']['system']) for e in evs],
+                         [('recall', None, True), ('text', '合成乙', False)])   # a join line is no event
+
+    def test_state_lists_the_groups_seen(self):
+        self.assertEqual(self.driver.state()['groups'], [])
+        self.s.add_chat('Z01 妈妈', [left('早')])
+        self.s.incoming(FAMILY, said('合成甲', '好'))
+        self.driver.tick()
+        self.s.incoming('Z01 妈妈', left('在吗'))
+        self.driver.tick()
+        self.assertEqual(self.driver.state()['groups'], [
+            {'account': 'group:合成家人群', 'title': '合成家人群', 'memberCount': 5,
+             'lastSeen': '2027-01-15T08:00:00Z'}])
 
     def test_same_text_from_another_speaker_is_new(self):
         self.s.incoming(FAMILY, said('合成甲', '好'))
