@@ -131,6 +131,7 @@ export class MemoryDomain {
    * only: no person's private conversation and no group reads one.
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
    * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
+   * (engine.js `context()` gives a person's private conversation some of them by a path of its own, not by retrieval.)
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);

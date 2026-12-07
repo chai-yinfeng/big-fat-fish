@@ -43,7 +43,7 @@ test('context() records what it injected: entry IDs per block and sizes, for an 
   const other = tell(B, 'fact.report', { key: 'MOCK-代号', value: 'MOCK-蓝鲸队长二号' }, 'MOCK-蓝鲸队长二号');
   assert.deepEqual(a.contextTrace(), { capacity: TRACE_LIMIT, recorded: 0, traces: [] });
   const query = 'MOCK-蓝鲸队长 是谁', context = a.context('qq', { streamId: stream(A), query });
-  assert.deepEqual(Object.keys(context).sort(), ['capabilityId', 'chatThinking', 'continuationIds', 'continuationText', 'entityId', 'memoryEpoch', 'memoryIds', 'memoryText', 'personaRevision', 'personaText', 'profileText', 'revision', 'scope', 'text', 'world']);
+  assert.deepEqual(Object.keys(context).sort(), ['capabilityId', 'chatThinking', 'continuationIds', 'continuationText', 'entityId', 'memoryEpoch', 'memoryIds', 'memoryText', 'personaRevision', 'personaText', 'profileText', 'revision', 'scope', 'selfText', 'text', 'world']);
   assert.deepEqual([...context.memoryIds].sort(), [fact, experience].sort(), 'the response names the entries it rendered');
   const { traces: [trace], recorded } = a.contextTrace();
   assert.equal(recorded, 1);
@@ -51,8 +51,8 @@ test('context() records what it injected: entry IDs per block and sizes, for an 
     seq: 1, at: 1_800_000_000_000, capabilityId: 'qq', stream: trace.stream, person: opaquePerson(`person:qq:${A}`), owner: false, audience: 'private',
     entityId: 'entity:big-fat-fish', memoryEpoch: context.memoryEpoch, revision: context.revision, personaRevision: context.personaRevision,
     queryChars: query.length, budgetChars: 4000, candidates: 2,
-    chars: { total: context.text.length, persona: context.personaText.length, memory: context.memoryText.length, profile: 0, continuation: 0 },
-    sections: trace.sections, profile: [], continuation: [], queryTokens: trace.queryTokens, hits: trace.hits,
+    chars: { total: context.text.length, persona: context.personaText.length, memory: context.memoryText.length, profile: 0, continuation: 0, self: 0 },
+    sections: trace.sections, profile: [], continuation: [], self: [], queryTokens: trace.queryTokens, hits: trace.hits,
   });
   // How well each injected entry matched: counts only (distinct query tokens, and how many each entry holds).
   assert.deepEqual(Object.keys(trace.hits).sort(), [fact, experience].sort());

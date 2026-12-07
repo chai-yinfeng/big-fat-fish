@@ -4,7 +4,7 @@ import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope,
 import { POLICIES, validatePayload, review } from './policies.js';
 import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
-import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
+import { renderContextParts, renderProfile, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
@@ -765,8 +765,9 @@ export class Authority extends ReflectionDomain {
     }
   }
   context(capabilityId,input){
-    closed(input,['streamId','query','budgetChars','exclude','profile','windowFromAt'],['streamId']);
+    closed(input,['streamId','query','budgetChars','exclude','profile','selfDoc','windowFromAt'],['streamId']);
     if(input.profile!==undefined&&typeof input.profile!=='boolean')fail('VALIDATION_ERROR','profile must be boolean');
+    if(input.selfDoc!==undefined&&typeof input.selfDoc!=='boolean')fail('VALIDATION_ERROR','selfDoc must be boolean');
     if(input.windowFromAt!==undefined)integer(input.windowFromAt);
     const registered=capability(this.store,capabilityId),
     scope=contextScope(this.store,capabilityId,input.streamId),
@@ -793,6 +794,13 @@ export class Authority extends ReflectionDomain {
     // `budgetChars` and the retrieval cap; what it shows is not retrieved as well.
     // Her feeling in a digest is shown only to the card it was written under (cards.js).
     const continuation=renderContinuation(this.continuationEntries(scope,registered.policy,windowFromAt,exclude),CONTINUATION_CHARS,this.currentCardId(e.id));
+    // A person's own private conversation on a conversation channel (not a group, not her own, not a learning
+    // capability): the only place anything of hers (`person:self`) is shown outside her own conversation, and only by
+    // this path, never by retrieval (NOT_SELF still holds there).
+    const personal=scope.audience==='private'&&!group&&scope.personId!==SELF_PERSON&&registered.policy==='conversation.v1';
+    // `selfDoc`: also return her self document (the current persona card's current version) for the system text.
+    // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
+    const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.currentSelfDoc(e.id,this.currentCardId(e.id)):null);
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     rows=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt}),
     // The best-ranked few only; what is left out was not injected and can come in on a later call.
@@ -817,6 +825,8 @@ export class Authority extends ReflectionDomain {
       memoryIds:[...injected],
       // Stable for a person until their pinned items or facts change; '' unless `profile` was asked for.
       profileText:profile.text,
+      // Her self document; '' unless `selfDoc` was asked for in a person's private conversation and there is one.
+      selfText:selfDoc.text,
       // '' unless this is the person's own private conversation and `windowFromAt` was given. The caller keeps
       // `continuationIds` with the note it shows them in and passes them back as `exclude`, like `memoryIds`.
       continuationText:continuation.text,
@@ -836,8 +846,8 @@ export class Authority extends ReflectionDomain {
         seq:++this.traceSeq,at:this.now(),capabilityId,stream:opaqueStream(capabilityId,input.streamId),person:opaquePerson(scope.personId),owner:scope.personId==='person:owner',audience:scope.audience,
         entityId:e.id,memoryEpoch:result.memoryEpoch,revision:result.revision,personaRevision:result.personaRevision,
         queryChars:query.length,budgetChars:budget,candidates:rows.length,
-        chars:{total:rendered.text.length,persona:rendered.personaText.length,memory:rendered.memoryText.length,profile:profile.text.length,continuation:continuation.text.length},
-        sections,profile:profile.ids,continuation:continuation.ids,
+        chars:{total:rendered.text.length,persona:rendered.personaText.length,memory:rendered.memoryText.length,profile:profile.text.length,continuation:continuation.text.length,self:selfDoc.text.length},
+        sections,profile:profile.ids,continuation:continuation.ids,self:selfDoc.id?[selfDoc.id]:[],
         // How well each injected entry matched: the distinct query tokens, and how many of them each entry holds.
         queryTokens:Math.min(64,new Set(tokenize(query)).size),hits:Object.fromEntries(shown.filter(row=>injected.has(row.id)).map(row=>[row.id,row.hits]))
       });

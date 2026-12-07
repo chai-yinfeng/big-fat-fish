@@ -14,6 +14,10 @@ export const MAX_EXECUTION_TIMEOUT_MS = 600000;
 const MAX_EXCLUDED = 256;
 /** Authority's bound for a person's standing profile (authority/src/context.js PROFILE_CHARS). */
 const MAX_PROFILE_CHARS = 1000;
+/** Authority's bound for her self document in a person's private conversation (authority/src/context.js
+ * SELF_DOC_CHARS). Its own budget: it is not counted in the 4000 characters of persona and memory, so it never pushes
+ * retrieved memory out, and it sits in the system text after the persona. */
+const MAX_SELF_DOC_CHARS = 600;
 /** Authority's bounds for the continuation block (authority/src/context.js CONTINUATION_CHARS, CONTINUATION_ITEMS). */
 const MAX_CONTINUATION_CHARS = 800, MAX_CONTINUATION_ITEMS = 2;
 const KNOWN = new Set(['WORLD_PAUSED', 'EXECUTION_EPOCH_RETIRED', 'AUTHORITY_BINDING_REQUIRED', 'CONTEXT_UNAVAILABLE', 'ACTIVE_CONTEXT_LIMIT', 'TOOL_LOOP_LIMIT', 'REAL_USER_INPUT_REQUIRED']);
@@ -130,7 +134,7 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
  * transcript; runs of one session are serialized. Authority context is fetched
  * once per run with this run's real input as the query; pause and epoch are
  * re-checked before every later provider request. Request layout, for the
- * provider's prefix cache: stable system text (base prompt + the channel's part + persona +
+ * provider's prefix cache: stable system text (base prompt + the channel's part + persona + her self document +
  * the standing profile of the person in this conversation), then the persisted
  * dialogue. Each run's note leads its user message and is stored with it
  * (`hub.memoryIds` lists the memory it carries, the continuation block's digests
@@ -207,19 +211,25 @@ export function createConversationExecutor({ authority, content, store, model, s
     // `exclude`: memory the window already carries in an earlier note. `windowFromAt`: when the oldest
     // replayed run began; Authority may consolidate the dialogue before it. It does not change the context.
     async function runPrompt(exclude, windowFromAt) {
-      const context = await current(4000, query, { exclude, profile: !wake && !group, ...(windowFromAt === undefined ? {} : { windowFromAt }) });
+      // `selfDoc`: in a person's private conversation, her self document for the system text (every run there, so
+      // the system text stays the same bytes whatever kind of run it is).
+      const context = await current(4000, query, { exclude, profile: !wake && !group, selfDoc: !wake && !group, ...(windowFromAt === undefined ? {} : { windowFromAt }) });
       if (typeof context.personaText !== 'string' || typeof context.memoryText !== 'string' || context.personaText.length + context.memoryText.length > 4000 || ![context.revision, context.personaRevision].every(value => Number.isSafeInteger(value) && value >= 0)) throw fail('CONTEXT_UNAVAILABLE');
       if (typeof context.profileText !== 'string' || context.profileText.length > MAX_PROFILE_CHARS) throw fail('CONTEXT_UNAVAILABLE');
+      // An Authority of the release before sends none.
+      const selfText = context.selfText ?? '';
+      if (typeof selfText !== 'string' || selfText.length > MAX_SELF_DOC_CHARS || selfText && (wake || group)) throw fail('CONTEXT_UNAVAILABLE');
       if (!Array.isArray(context.memoryIds) || context.memoryIds.length > 64 || context.memoryIds.some(id => typeof id !== 'string' || !id || id.length > 256)) throw fail('CONTEXT_UNAVAILABLE');
       // The continuation block: machine digests of this person's dialogue that left the window. It goes into this
       // run's note, never into the system text, and its IDs are stored with the note like the retrieved ones.
       const continuationText = context.continuationText ?? '', continuationIds = context.continuationIds ?? [];
       if (typeof continuationText !== 'string' || continuationText.length > MAX_CONTINUATION_CHARS || !Array.isArray(continuationIds) || continuationIds.length > MAX_CONTINUATION_ITEMS || continuationIds.some(id => typeof id !== 'string' || !id || id.length > 256) || !continuationText !== !continuationIds.length) throw fail('CONTEXT_UNAVAILABLE');
       return {
-        // The same bytes on every run of this conversation until the persona or the person's profile changes.
+        // The same bytes on every run of this conversation until the persona, her self document (at most once a night)
+        // or the person's profile changes.
         // The channel part is fixed text of this repository, chosen by the channel Authority says this conversation is
         // on (the capability of the credential this executor calls with): never text from a request or a bridge.
-        system: (wake ? [SELF_PROMPT, context.personaText] : group ? [GROUP_PROMPT, channelGroupPrompt(context.capabilityId), context.personaText] : [BASE_PROMPT, channelPrompt(context.capabilityId), context.personaText, neutralizeNoteMarkers(context.profileText)]).filter(Boolean).join('\n\n'),
+        system: (wake ? [SELF_PROMPT, context.personaText] : group ? [GROUP_PROMPT, channelGroupPrompt(context.capabilityId), context.personaText] : [BASE_PROMPT, channelPrompt(context.capabilityId), context.personaText, neutralizeNoteMarkers(selfText), neutralizeNoteMarkers(context.profileText)]).filter(Boolean).join('\n\n'),
         // A length line only where the person said something to her: not in a run she starts herself (a poke included),
         // her wake-up or a group heartbeat.
         note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, evidence, initiated, carried, wake, heartbeat, brevity: initiated || wake || heartbeat ? '' : brevityLine(typedChars(input.text, group), group) }),

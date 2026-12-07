@@ -9,7 +9,9 @@
 // (memory.js `forgetPreview`) and is never given to a model. Nothing in a body says who said what.
 // Who reads them (memory.js `visibility()`): no person's private conversation, no group, no recall. In her own
 // conversation a `view` that has not lapsed is retrieved like her other notes; `wonder`, `want` and `selfdoc` are
-// in no retrieval at all (they are meant for her briefing only). None can be made public.
+// in no retrieval at all (they are meant for her briefing only). None can be made public. Apart from retrieval,
+// engine.js `context()` gives a person's private conversation the current card's `selfdoc` for the system text
+// (`selfDoc`, context.js `renderSelfDoc`); never a group, her own conversation or a learning capability.
 // This file is constants and plain functions; it imports nothing, so memory.js may read it.
 
 const DAY = 86400000;
