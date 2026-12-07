@@ -31,9 +31,21 @@ export function loadConfig(file) {
   return config;
 }
 
+/** A unit whose channel may not be prepared yet (companion-conversation-wechat.service): with `--idle-without-config`
+ * and no configuration file, the process stays up doing nothing until it is stopped (one stderr line), so the deploy's
+ * health check passes; running the channel's prepare script and restarting the units starts the executor for real. */
+function idle(message) {
+  process.stderr.write(message + '\n');
+  const timer = setInterval(() => {}, 2 ** 30);
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => clearInterval(timer));
+  return null;
+}
+
 export async function main(args = process.argv.slice(2)) {
   process.umask(0o077);
-  if (args.length !== 2 || args[0] !== '--config') throw fail('CONVERSATION_CONFIG');
+  const optional = args.length === 3 && args[2] === '--idle-without-config';
+  if (args.length !== (optional ? 3 : 2) || args[0] !== '--config') throw fail('CONVERSATION_CONFIG');
+  if (optional && absolute(args[1]) && !fs.existsSync(args[1])) return idle('Conversation executor not configured yet (no configuration file); idle until restarted.');
   const config = loadConfig(args[1]);
   const authority = new AuthorityClient(config.authority);
   const { model, streamFn } = createGatewayStream(config.gateway);

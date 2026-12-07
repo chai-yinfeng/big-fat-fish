@@ -156,5 +156,20 @@ class ContractTests(unittest.TestCase):
         for secret in ['console.token', 'admin.token', 'operator.sock', 'inference', '0.0.0.0']:
             self.assertNotIn(secret, room)
 
+    def test_wechat_units_are_unix_only_and_idle_until_prepared(self):
+        units = {p.name: p.read_text() for p in (ROOT / 'units').iterdir()}
+        executor, bridge = units['companion-conversation-wechat.service'], units['companion-wechat.service']
+        # The second executor: the same bundle and hardening as the first, its own configuration, idle without it.
+        for line in ['Requires=companion-authority.service companion-model.service', 'NoNewPrivileges=true', 'RestrictAddressFamilies=AF_UNIX\n',
+                     'SystemCallArchitectures=native', 'LockPersonality=true', 'RestrictRealtime=true', 'RestrictSUIDSGID=true', 'WantedBy=default.target',
+                     '/capabilities/conversation/conversation.mjs --config %h/.local/share/companion-world-v1/operator/conversation-wechat.json --idle-without-config\n']:
+            self.assertIn(line, executor)
+        for line in ['Requires=companion-authority.service companion-conversation-wechat.service', 'NoNewPrivileges=true', 'RestrictAddressFamilies=AF_UNIX\n',
+                     'WantedBy=default.target', '/capabilities/wechat/main.mjs --config %h/.local/share/companion-world-v1/operator/wechat-bridge.json\n']:
+            self.assertIn(line, bridge)
+        for text in (executor, bridge):
+            for option in ['ProtectSystem=', 'ReadWritePaths=', 'PrivateNetwork=', 'bwrap', 'AF_INET', 'ExecStartPre', 'qq-bridge', 'operator/conversation.json']:
+                self.assertNotIn(option, text)
+
 if __name__ == '__main__':
     unittest.main()

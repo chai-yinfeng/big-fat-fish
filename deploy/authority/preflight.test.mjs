@@ -39,6 +39,24 @@ test('a freshly initialized world passes, including speech and memory configs', 
   assert.deepEqual(result.checked.sort(), ['authority.json', 'content.json', 'conversation.json', 'execution-storage.json', 'memory-worker.json', 'model-gateway.json', 'qq-bridge.json', 'speech-models.json', 'speech.json']);
 });
 
+test('WeChat is checked only once ops/prepare-wechat.mjs has run: both of its files then, strictly', async t => {
+  const w = world(t);
+  const env = { ...process.env, HOME: w.home };
+  execFileSync(process.execPath, [path.join(here, 'prepare-wechat.mjs')], { env, stdio: 'ignore' });
+  let result = await preflight({ base: w.base, release: w.release });
+  assert.deepEqual(codes(result.failures), []);
+  assert.ok(result.checked.includes('wechat-bridge.json') && result.checked.includes('conversation-wechat.json'));
+  w.edit('wechat-bridge.json', c => { c.extra = 1; });
+  fs.rmSync(path.join(w.base, 'operator/conversation-wechat.json'));
+  result = await preflight({ base: w.base, release: w.release });
+  assert.deepEqual(codes(result.failures), ['wechat-bridge.json CONFIG_UNKNOWN_KEY extra', 'conversation-wechat.json MISSING_CONFIG']);
+  // Its token files must be there, as for QQ.
+  w.edit('wechat-bridge.json', c => { delete c.extra; });
+  execFileSync(process.execPath, [path.join(here, 'prepare-wechat.mjs')], { env, stdio: 'ignore' });
+  fs.rmSync(path.join(w.base, 'conversation-wechat-config/caller.token'));
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), ['wechat-bridge.json MISSING_PATH conversation.tokenFile']);
+});
+
 test('a speech.json prepared before long-audio support (no models.vad, maxAudioSeconds 30) still passes', async t => {
   const w = world(t);
   w.edit('speech.json', c => { delete c.models.vad; c.maxAudioSeconds = 30; });

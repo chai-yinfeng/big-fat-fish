@@ -29,6 +29,8 @@ function copy(relative, destination = relative) {
   const source = path.join(project, relative), target = path.join(output, destination);
   const stat = fs.lstatSync(source);
   if (path.basename(relative).startsWith('._') || path.basename(relative) === '.DS_Store' || stat.isSymbolicLink()) throw new Error('Unadmitted source artifact');
+  // Python's bytecode cache (capabilities/wechat/screen after its tests ran): generated, ignored by Git, never shipped.
+  if (stat.isDirectory() && path.basename(relative) === '__pycache__') return;
   if (stat.isDirectory()) {
     fs.mkdirSync(target, { recursive: true });
     for (const name of fs.readdirSync(source).sort()) copy(path.join(relative, name), path.join(destination, name));
@@ -39,10 +41,10 @@ function copy(relative, destination = relative) {
     record(destination, bytes, stat.mode);
   } else throw new Error('Unadmitted source entry');
 }
-for (const item of ['model-gateway', 'authority/src', 'authority/test', 'authority/package.json', 'authority/PROTOCOL.md', 'capabilities/qq', 'capabilities/memory', 'capabilities/media', 'capabilities/speech', 'capabilities/providers', 'capabilities/channels', 'deploy/qq', 'room']) copy(item);
+for (const item of ['model-gateway', 'authority/src', 'authority/test', 'authority/package.json', 'authority/PROTOCOL.md', 'capabilities/qq', 'capabilities/wechat', 'capabilities/memory', 'capabilities/media', 'capabilities/speech', 'capabilities/providers', 'capabilities/channels', 'deploy/qq', 'room']) copy(item);
 // Dependency-free conversation modules used by QQ, the purge and the shipped tests; the executor itself is bundled below.
 for (const item of ['index.js', 'executor.js', 'client.js', 'sessions.js', 'delivery.js', 'tools.js', 'tool-rules.js', 'package.json']) copy('capabilities/conversation/' + item);
-for (const item of ['bootstrap.mjs', 'prepare-model.mjs', 'prepare-qq.mjs', 'prepare-conversation.mjs', 'prepare-memory.mjs', 'prepare-speech.mjs', 'prepare-content.mjs', 'prepare-console.mjs', 'prepare-room.mjs', 'prepare-persona-inbox.mjs', 'install-speech.mjs', 'install-video.mjs', 'benchmark-speech.mjs', 'media-runtime.package.json', 'purge-execution.mjs', 'preflight.mjs', 'diag-export.mjs', 'tone-metrics.mjs', 'old-data-preview.mjs', 'config-keys.mjs', 'isolation/launch.py', 'isolation/units']) copy('deploy/authority/' + item, 'ops/' + item);
+for (const item of ['bootstrap.mjs', 'prepare-model.mjs', 'prepare-qq.mjs', 'prepare-conversation.mjs', 'prepare-memory.mjs', 'prepare-speech.mjs', 'prepare-content.mjs', 'prepare-console.mjs', 'prepare-room.mjs', 'prepare-wechat.mjs', 'prepare-persona-inbox.mjs', 'install-speech.mjs', 'install-video.mjs', 'benchmark-speech.mjs', 'media-runtime.package.json', 'purge-execution.mjs', 'preflight.mjs', 'diag-export.mjs', 'tone-metrics.mjs', 'old-data-preview.mjs', 'config-keys.mjs', 'isolation/launch.py', 'isolation/units']) copy('deploy/authority/' + item, 'ops/' + item);
 copy('console/dist', 'console-web');
 // One self-contained ESM file (pi-agent-core, pi-ai, openai SDK); no node_modules in a release.
 const bundle = 'capabilities/conversation/conversation.mjs';
