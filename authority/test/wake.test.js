@@ -7,7 +7,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { opaquePerson } from '../src/context.js';
-import { SELF_PERSON, WAKE, REACH, REASON_CATEGORIES, nextWake, refusedReason, refusedText, repeatsWords, withoutLabels, renderBriefing, renderCard, renderReachEvent } from '../src/wake.js';
+import { SELF_PERSON, WAKE, REACH, ACTIVITY, REASON_CATEGORIES, nextWake, wakePlan, refusedReason, refusedText, repeatsWords, withoutLabels, renderBriefing, renderCard, renderReachEvent } from '../src/wake.js';
 import { createAuthorityServer } from '../src/server.js';
 import { createOperatorServer } from '../src/operator.js';
 
@@ -58,7 +58,7 @@ test('off until the operator turns it on: nothing is scheduled or handed out, a 
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
   const shown = view();
   assert.deepEqual([shown.wake, shown.reach.enabled, shown.reach.recentMinutes, shown.reach.perWake, shown.reach.fuses, shown.fuse, shown.nextAt, shown.log, shown.moods, shown.notes],
-    [{ enabled: false, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, false, 30, 2, { per_day: 20 }, null, null, [], [], []]);
+    [{ enabled: false, count: 6, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, false, 30, 1, { per_day: 20 }, null, null, [], [], []]);
   assert.deepEqual(shown.reach.people.map(item => [item.person, item.owner, item.enabled]), [[label(OWNER), true, true], ...[A, B].map(uid => [label(uid), false, false]).sort((x, y) => x[0] < y[0] ? -1 : 1)]);
   assert.doesNotMatch(JSON.stringify(shown), IDENTIFYING);
   assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: 'off' });
@@ -69,7 +69,8 @@ test('off until the operator turns it on: nothing is scheduled or handed out, a 
   next(); next();
   assert.deepEqual(view().log[0].counts, { off: 1 });
   assert.equal(a.store.db.prepare('SELECT COUNT(*) AS n FROM streams WHERE stream_id=?').get(OWN).n, 0);
-  const invalid = [{}, { wake: {}, extra: 1 }, { wake: { enabled: 'yes' } }, { wake: { perDay: 8 } }, { wake: { times: [] } }, { wake: { times: ['10:00', '12:00', '19:00'] } }, { wake: { times: ['25:00'] } }, { wake: { times: ['10:00', '10:00'] } },
+  const invalid = [{}, { wake: {}, extra: 1 }, { wake: { enabled: 'yes' } }, { wake: { perDay: 8 } }, { wake: { times: ['10:00'] } }, { wake: { count: 0 } }, { wake: { count: 13 } }, { wake: { count: 1.5 } }, { wake: { count: '6' } },
+    { wake: { from: '25:00' } }, { wake: { to: '9:00' } }, { wake: { from: '22:00', to: '21:00' } }, { wake: { from: '10:00', to: '10:00' } }, { wake: { count: 12, from: '10:00', to: '10:11' } },
     { reach: { enabled: 1 } }, { reach: { people: { [label(C)]: true } } }, { reach: { people: { [person(A)]: true } } }, { reach: { people: { [label(A)]: 'on' } } }, { reach: { recentMinutes: -1 } }, { reach: { fuses: { per_day: 0 } } }, { reach: { fuses: { messages: 2 } } },
     // The three fuses an earlier release had are not settings any more.
     { reach: { fuses: { per_hour: 3 } } }, { reach: { fuses: { per_person_day: 4 } } }, { reach: { fuses: { per_person_week: 12 } } }];
@@ -77,12 +78,16 @@ test('off until the operator turns it on: nothing is scheduled or handed out, a 
   for (const body of [{ person: A }, { streamId: stream(A) }]) assert.throws(() => a.initiativeWake(body), { code: 'VALIDATION_ERROR' });
 });
 
-test('once or twice a day: she wakes at the set times, each shifted by up to half an hour; a time that was missed is not made up for', t => {
+test('a few times a day: she wakes at times drawn at random in the day\'s window, one in each part of it; the day\'s times are kept, and a time that was missed is not made up for', t => {
   const { a, next, view, clock, random, settings, done } = fixture(t);
-  assert.deepEqual(settings({ wake: { enabled: true } }).wake, { enabled: true, times: ['10:00', '19:00'] });
+  const at = (day, hour, minute = 0) => MIDNIGHT + day * DAY + hour * HOUR + minute * MINUTE, plan = () => JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value).plan;
+  assert.deepEqual(settings({ wake: { enabled: true } }).wake, { enabled: true, count: 6, from: '09:00', to: '23:00' });
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
-  assert.equal(view().nextAt, MIDNIGHT + 19 * HOUR);
-  clock.now = MIDNIGHT + 19 * HOUR - 1;
+  // 09:00-23:00 in six parts of 140 minutes, the middle of each (random 0.5): 10:10 12:30 14:50 17:10 19:30 21:50.
+  // It is 16:00: the times of today that have passed are not made up for.
+  assert.deepEqual(plan().times, [[10, 10], [12, 30], [14, 50], [17, 10], [19, 30], [21, 50]].map(([hour, minute]) => at(0, hour, minute)));
+  assert.equal(view().nextAt, at(0, 17, 10));
+  clock.now = at(0, 17, 10) - 1;
   assert.equal(next().initiation, null);
   clock.now += 1;
   const { initiation } = next();
@@ -97,17 +102,27 @@ test('once or twice a day: she wakes at the set times, each shifted by up to hal
   assert.throws(() => a.initiationAck('qq', { id: initiation.id, outcome: 'failed' }), { code: 'CONFLICT' });
   const [entry] = view().log;
   assert.deepEqual([entry.type, entry.reason, entry.outcome, entry.did, entry.reach, entry.fuses, entry.counts], ['wake', 'schedule', 'done', { rested: true }, [], [], { cards: 0, excluded: { reach_off: 3 }, diary: false, mood: false }]);
-  // The next one is tomorrow's first time, shifted by the jitter: here the earliest and (almost) the latest.
+  // The day's times are drawn once and kept (a restart reads them back): another draw changes nothing today.
   random.value = 0; next();
-  assert.equal(view().nextAt, MIDNIGHT + DAY + 10 * HOUR - 30 * MINUTE);
-  // The whole window passed (the bridge was down): nothing is made up for, the day's second time is next.
-  clock.now = MIDNIGHT + DAY + 12 * HOUR; random.value = 0.5;
+  assert.equal(view().nextAt, at(0, 19, 30));
+  // 19:30 passed by more than an hour (the bridge was down): nothing is made up for, the next of the day is next.
+  clock.now = at(0, 20, 31);
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
-  assert.deepEqual([view().nextAt, view().log.map(item => item.counts)], [MIDNIGHT + DAY + 19 * HOUR, [{ missed: 1 }, entry.counts]]);
-  // One time a day, set by the operator: scheduled afresh.
-  assert.deepEqual(settings({ wake: { times: ['21:30'] } }).wake, { enabled: true, times: ['21:30'] });
+  assert.deepEqual([view().nextAt, view().log.map(item => item.counts)], [at(0, 21, 50), [{ missed: 1 }, entry.counts]]);
+  clock.now = at(0, 21, 50);
+  done(next().initiation.id);
+  // Tomorrow's times are drawn for tomorrow: with random 0 each at the start of its part.
   next();
-  assert.equal(view().nextAt, MIDNIGHT + DAY + 21 * HOUR + 30 * MINUTE);
+  assert.deepEqual([view().nextAt, plan().times.map(time => (time - at(1, 9)) / MINUTE)], [at(1, 9), [0, 140, 280, 420, 560, 700]]);
+  // Set by the operator: drawn afresh and scheduled from now on (today's 21:30 has passed: tomorrow's is next).
+  random.value = 0.5;
+  assert.deepEqual(settings({ wake: { count: 1, from: '21:00', to: '22:00' } }).wake, { enabled: true, count: 1, from: '21:00', to: '22:00' });
+  next();
+  assert.equal(view().nextAt, at(1, 21, 30));
+  assert.deepEqual(settings({ wake: { enabled: false } }).wake, { enabled: false, count: 1, from: '21:00', to: '22:00' });
+  assert.deepEqual(settings({ wake: { enabled: true } }).wake, { enabled: true, count: 1, from: '21:00', to: '22:00' });
+  next();
+  assert.equal(view().nextAt, at(1, 21, 30));
   // A request to a person always goes before her own wake-up.
   clock.now = view().nextAt;
   a.observe('qq', { eventId: 'e-owner', streamId: stream(OWNER), actorId: `qq:${SELF}:user:${OWNER}`, role: 'user', text: 'MOCK-OWNER 在', at: clock.now - HOUR });
@@ -117,15 +132,22 @@ test('once or twice a day: she wakes at the set times, each shifted by up to hal
   assert.equal(next().initiation.kind, 'wake');
 });
 
-test('schedule arithmetic: the first time not used yet whose window is not over', () => {
-  const none = () => 0.5, at = (day, hour) => MIDNIGHT + day * DAY + hour * HOUR;
-  assert.deepEqual(nextWake(at(0, 9), [600, 1140], undefined, none), { slot: at(0, 10), at: at(0, 10) });
-  // Inside the window of 10:00 it is still that one; once used (`after`), the next.
-  assert.equal(nextWake(at(0, 10) + 20 * MINUTE, [1140, 600], undefined, none).slot, at(0, 10));
-  assert.equal(nextWake(at(0, 10) + 20 * MINUTE, [600, 1140], at(0, 10), none).slot, at(0, 19));
-  assert.equal(nextWake(at(0, 10) + 31 * MINUTE, [600, 1140], undefined, none).slot, at(0, 19));
-  assert.equal(nextWake(at(0, 20), [600, 1140], undefined, none).slot, at(1, 10));
-  assert.deepEqual([0, 1].map(value => nextWake(at(0, 9), [600], undefined, () => value).at - at(0, 10)), [-30 * MINUTE, 30 * MINUTE]);
+test('schedule arithmetic: the window cut into equal parts, one time in each; the first time not used yet that is not an hour past', () => {
+  const none = () => 0.5, at = (day, hour, minute = 0) => MIDNIGHT + day * DAY + hour * HOUR + minute * MINUTE, two = { count: 2, from: 600, to: 1200 };
+  assert.deepEqual(wakePlan(MIDNIGHT, two, none), [at(0, 12, 30), at(0, 17, 30)]);
+  assert.deepEqual(wakePlan(MIDNIGHT, two, () => 0), [at(0, 10), at(0, 15)]);
+  assert.ok(wakePlan(MIDNIGHT, two, () => 0.9999).every((time, index) => time >= at(0, 10 + 5 * index) && time < at(0, 15 + 5 * index)));
+  assert.deepEqual(nextWake(at(0, 9), two, undefined, undefined, none), { at: at(0, 12, 30), plan: { day: '2027-01-15', key: '2/600/1200', times: [at(0, 12, 30), at(0, 17, 30)] } });
+  // Up to an hour late it is still that one; once used (`after`), the next; more than an hour late, the next.
+  assert.equal(nextWake(at(0, 13, 30), two, undefined, undefined, none).at, at(0, 12, 30));
+  assert.equal(nextWake(at(0, 13), two, undefined, at(0, 12, 30), none).at, at(0, 17, 30));
+  assert.equal(nextWake(at(0, 13, 31), two, undefined, undefined, none).at, at(0, 17, 30));
+  assert.deepEqual(nextWake(at(0, 20), two, undefined, undefined, none), { at: at(1, 12, 30), plan: { day: '2027-01-16', key: '2/600/1200', times: [at(1, 12, 30), at(1, 17, 30)] } });
+  // A stored plan of that day and those settings is used as it is; one of another day or other settings is not.
+  const kept = { day: '2027-01-15', key: '2/600/1200', times: [at(0, 11), at(0, 13)] };
+  assert.equal(nextWake(at(0, 9), two, kept, undefined, () => 0).at, at(0, 11));
+  assert.equal(nextWake(at(0, 9), { ...two, to: 1260 }, kept, undefined, () => 0).at, at(0, 10));
+  assert.equal(nextWake(at(0, 9), two, { ...kept, day: '2027-01-14' }, undefined, () => 0).at, at(0, 10));
 });
 
 test('she does not wake while the world is paused, once the spend cap refused or with turns queued (each is counted with its reason); late at night she wakes like by day', t => {
@@ -235,6 +257,22 @@ test('a card is bounded: an intent is cut to 120 characters, the digests to 200 
   assert.ok(text.includes(`[${label(B)}]`) && !text.includes('MOCK-摘要乙'));
 });
 
+test('the cards of one briefing are bounded together: a card that does not fit is left out (counted as budget) and she still wakes', t => {
+  const { a, clock, say, propose, enable, wakeNow, view, done } = fixture(t);
+  const uids = Array.from({ length: 16 }, (_, index) => `999900000${100 + index}`);
+  for (const uid of uids) {
+    a.admitPerson('qq', admit(uid));
+    for (const n of [1, 2, 3]) assert.equal(propose(say(uid, `MOCK 第${n}件事`), 'intent.note', { text: `MOCK-打算${n} ` + '长'.repeat(110), quote: `第${n}件事` }).status, 'accepted');
+  }
+  clock.now += HOUR; enable(...uids);
+  const wake = wakeNow(), cards = [...wake.briefing.matchAll(/^\[p-[0-9a-f]{6}\][^]*?(?=\n\[p-|\n?$)/gm)].map(match => match[0]);
+  assert.ok(cards.length > 0 && cards.length < uids.length, String(cards.length));
+  assert.ok(cards.join('').length <= REACH.cardsChars);
+  done(wake.id);
+  const [entry] = view().log;
+  assert.deepEqual([entry.outcome, entry.counts.cards, entry.counts.excluded.budget], ['done', cards.length, uids.length + 1 - cards.length]); // the owner's card as well
+});
+
 test('briefing and event text: plain functions of what they are given', () => {
   const now = START, stats = { lastAt: now - 3 * DAY, lines14: 12, firstAt: now - 40 * DAY, reachedAt: now - 5 * DAY, unanswered: 2, reached7: 1 };
   const card = renderCard({ label: 'p-0a1b2c', stats, intents: [{ text: 'MOCK 问问', dueDate: null }], digests: [] }, now);
@@ -287,9 +325,11 @@ test('reach: a label must be one of this wake-up\'s cards, a sensitive reason dr
   const wake = wakeNow();
   // C has no card (the switch is off); a label of nobody; twice the same person.
   assert.deepEqual(reach([C, 'MOCK 想聊聊']), ['rejected:not_candidate']);
-  assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊聊'], [A, 'MOCK 想聊聊']), ['rejected:not_candidate', 'accepted']);
-  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, reach: [{ label: person(A), reason: 'MOCK' }, { label: label(A), reason: 'MOCK 一' }] }).reach, ['rejected:not_candidate', 'accepted']);
-  assert.deepEqual(reach([A, 'MOCK 一'], [A, 'MOCK 二']), ['accepted', 'rejected:duplicate']);
+  assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊聊']), ['rejected:not_candidate']);
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, reach: [{ label: person(A), reason: 'MOCK' }] }).reach, ['rejected:not_candidate']);
+  assert.deepEqual(reach([A, 'MOCK 一']), ['accepted']);
+  // One person a wake-up: a second is refused as a whole.
+  assert.throws(() => reach([A, 'MOCK 一'], [B, 'MOCK 二']), { code: 'VALIDATION_ERROR' });
   // Every category refuses; so does the old lexicon, a long number, an empty or an over-long reason.
   const refused = {
     'sensitive:health': 'MOCK 另一个人说他住院了，想问问', 'sensitive:finance': 'MOCK 听说工资的事', 'sensitive:romance': 'MOCK 另一个人分手了', 'sensitive:account': 'MOCK 想要个手机号',
@@ -299,11 +339,12 @@ test('reach: a label must be one of this wake-up\'s cards, a sensitive reason dr
   // Repeating a run of what somebody wrote is a quotation, whatever marks it carries.
   assert.deepEqual(reach([B, 'MOCK 有人最近在准备马拉松比赛训练']), ['rejected:sensitive:quote']);
   // The latest `reach` of a wake-up is the one that counts. B's reason names A by label: it is kept without the label.
-  assert.deepEqual(reach([B, `MOCK ${label(A)} 提到在练跑步，想问问 ${label(B)} 要不要一起`], [OWNER, 'MOCK 那件事 @不该有']), ['accepted', 'rejected:sensitive:account']);
+  assert.deepEqual(reach([OWNER, 'MOCK 那件事 @不该有']), ['rejected:sensitive:account']);
+  assert.deepEqual(reach([B, `MOCK ${label(A)} 提到在练跑步，想问问 ${label(B)} 要不要一起`]), ['accepted']);
   done(wake.id);
   const [entry] = view().log;
-  assert.deepEqual(entry.reach.map(item => [item.person, item.owner, item.check, item.reason]), [[label(B), undefined, 'accepted', 'MOCK 另一个人 提到在练跑步，想问问 对方 要不要一起'], [label(OWNER), true, 'rejected:sensitive:account', undefined]]);
-  assert.equal(entry.did.reach, 2);
+  assert.deepEqual(entry.reach.map(item => [item.person, item.owner, item.check, item.reason]), [[label(B), undefined, 'accepted', 'MOCK 另一个人 提到在练跑步，想问问 对方 要不要一起']]);
+  assert.equal(entry.did.reach, 1);
   // A refused reason is kept nowhere.
   assert.doesNotMatch(JSON.stringify([view(), a.store.db.prepare("SELECT value FROM metadata WHERE key IN ('initiative','initiative.log','initiations')").all()]), /不该有|住院|分手/);
   // What reaches B's conversation holds neither label.
@@ -334,12 +375,12 @@ test('6c: an accepted person gets a turn she starts in their own conversation, w
   say(OWNER, 'MOCK-OWNER 在');
   clock.now += HOUR; enable(A, B);
   const wake = wakeNow();
-  assert.deepEqual(reach([A, 'MOCK 想问问面试的事'], [B, 'MOCK 另一个人也有演出，想聊聊']), ['accepted', 'accepted']);
+  assert.deepEqual(reach([A, 'MOCK 想问问面试的事']), ['accepted']);
   // Nothing is registered while the wake-up is still out.
   assert.equal(a.initiationLog().items.length, 0);
   done(wake.id);
-  assert.deepEqual(a.initiationLog().items.map(item => [item.kind, item.source, item.person, item.status]).reverse(), [['proactive', 'reach', label(A), 'waiting'], ['proactive', 'reach', label(B), 'waiting']]);
-  // One at a time, each in that person's own conversation.
+  assert.deepEqual(a.initiationLog().items.map(item => [item.kind, item.source, item.person, item.status]), [['proactive', 'reach', label(A), 'waiting']]);
+  // In that person's own conversation.
   const first = next().initiation;
   assert.deepEqual(Object.keys(first).sort(), ['event', 'expiresAt', 'id', 'kind', 'light', 'memoryEpoch', 'streamId']);
   assert.deepEqual([first.kind, first.streamId, first.light, first.expiresAt], ['proactive', stream(A), true, clock.now + REACH.ttlMs]);
@@ -350,7 +391,10 @@ test('6c: an accepted person gets a turn she starts in their own conversation, w
   // Delivered: the intent whose day had come is settled, the one for next month stays.
   const intents = () => Object.fromEntries(a.listMemory({ limit: 100 }).items.filter(item => item.kind === 'intent').map(item => [item.text, item.state]));
   assert.deepEqual(intents(), { 'MOCK-打算甲 问问面试': 'done', 'MOCK-打算甲 问问搬家': 'open', 'MOCK-打算乙 问问演出': 'open' });
-  // B declines: nothing went out, nothing is settled or counted.
+  // At her next wake-up she names B, who declines: nothing went out, nothing is settled or counted.
+  const wakeB = wakeNow();
+  assert.deepEqual(reach([B, 'MOCK 另一个人也有演出，想聊聊']), ['accepted']);
+  done(wakeB.id);
   const second = next().initiation;
   assert.equal(second.streamId, stream(B));
   assert.doesNotMatch(second.event, /打算甲|面试|搬家/);
@@ -358,7 +402,7 @@ test('6c: an accepted person gets a turn she starts in their own conversation, w
   assert.equal(intents()['MOCK-打算乙 问问演出'], 'open');
   const people = () => Object.fromEntries(view().reach.people.map(item => [item.person, [item.reachedAt, item.unanswered, item.reached7]]));
   assert.deepEqual(people(), { [label(OWNER)]: [null, 0, 0], [label(A)]: [clock.now, 1, 1], [label(B)]: [null, 0, 0] });
-  assert.deepEqual(view().log[0].reach.map(item => [item.person, item.check, item.outcome]), [[label(A), 'accepted', 'sent'], [label(B), 'accepted', 'declined']]);
+  assert.deepEqual(view().log.filter(item => item.type === 'wake').flatMap(entry => entry.reach.map(item => [item.person, item.check, item.outcome])).sort(), [[label(A), 'accepted', 'sent'], [label(B), 'accepted', 'declined']].sort());
 
   // The record does not depend on the kept requests: with all of them gone it still stands, and her next card says so.
   a.store.db.prepare("DELETE FROM metadata WHERE key='initiations'").run();
@@ -407,36 +451,51 @@ test('forced rules still hold when the request is fetched: a switch turned off m
 });
 
 test('the high fuse (reach-outs a day) is a fault: the reach-out is refused, the owner is told once with a fixed notice, and nothing more is started that day', t => {
-  const { a, clock, say, view, settings, enable, wakeNow, done, reach, next } = fixture(t);
-  say(A, 'MOCK-A 嗯'); say(B, 'MOCK-B 嗯'); say(OWNER, 'MOCK-OWNER 在'); clock.now += HOUR; enable(A, B);
+  const { a, clock, say, view, settings, enable, next } = fixture(t);
+  // The owner last spoke on a second channel: her wake-ups run there, so one can run while a request to A waits for
+  // the QQ bridge.
+  a.registerCapability({ id: 'wx', policy: 'conversation.v1' });
+  a.bindActor({ capabilityId: 'wx', externalActorId: 'wx:user:owner', personId: 'person:owner' });
+  a.bindStream({ capabilityId: 'wx', streamId: 'wx:private:owner', personId: 'person:owner', audience: 'private' });
+  say(A, 'MOCK-A 嗯'); say(B, 'MOCK-B 嗯');
+  a.observe('wx', { eventId: 'e-wx', streamId: 'wx:private:owner', actorId: 'wx:user:owner', role: 'user', text: 'MOCK-OWNER 在', at: clock.now });
+  clock.now += HOUR; enable(A, B);
+  const wakeWx = () => { a.initiativeWake(); return a.initiationNext('wx').initiation; };
+  const reachWx = (uid, reason) => a.selfRecord('wx', { streamId: 'wx:self', reach: [{ label: label(uid), reason }] }).reach;
+  const doneWx = id => a.initiationAck('wx', { id, outcome: 'done' });
   assert.deepEqual(settings({ reach: { fuses: { per_day: 1 } } }).reach.fuses, { per_day: 1 });
-  const wake = wakeNow();
-  reach([A, 'MOCK 想聊聊'], [B, 'MOCK 也想聊聊']); done(wake.id);
+  const first = wakeWx();
+  assert.deepEqual(reachWx(A, 'MOCK 想聊聊'), ['accepted']); doneWx(first.id);
+  clock.now += MINUTE;
+  const second = wakeWx();
+  assert.equal(second.kind, 'wake');
+  reachWx(B, 'MOCK 也想聊聊'); doneWx(second.id);
   const [entry] = view().log.filter(item => item.type === 'wake');
-  assert.deepEqual([entry.reach.map(item => item.check), entry.fuses], [['accepted', 'rejected:fuse:per_day'], ['fuse:per_day']]);
+  assert.deepEqual([entry.reach.map(item => item.check), entry.fuses], [['rejected:fuse:per_day'], ['fuse:per_day']]);
   assert.deepEqual([view().fuse, view().log.find(item => item.type === 'skip').counts], [{ name: 'per_day', at: clock.now }, { 'fuse:per_day': 1 }]);
   // The request to A that had passed is stopped as well; the only thing handed out is the notice, to the owner.
-  const { initiation } = next();
-  assert.deepEqual(initiation, { id: initiation.id, kind: 'notice', streamId: stream(OWNER), memoryEpoch: 0, expiresAt: clock.now + REACH.ttlMs, notice: 'fuse' });
-  assert.equal(view().log.find(item => item.type === 'wake').reach[0].outcome, 'dropped:fuse');
-  assert.deepEqual(a.initiationAck('qq', { id: initiation.id, outcome: 'sent' }), { status: 'recorded' });
+  assert.deepEqual(next(), { initiation: null, reason: 'idle' });
+  const { initiation } = a.initiationNext('wx');
+  assert.deepEqual(initiation, { id: initiation.id, kind: 'notice', streamId: 'wx:private:owner', memoryEpoch: 0, expiresAt: clock.now + REACH.ttlMs, notice: 'fuse' });
+  assert.equal(view().log.filter(item => item.type === 'wake')[1].reach[0].outcome, 'dropped:fuse');
+  assert.deepEqual(a.initiationAck('wx', { id: initiation.id, outcome: 'sent' }), { status: 'recorded' });
   assert.deepEqual(a.initiationLog().items.map(item => [item.kind, item.owner, item.outcome]), [['notice', true, 'sent'], ['proactive', false, 'dropped:fuse']]);
   // No wake-up and no second notice for the rest of the Beijing day.
   assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: 'fuse' });
-  assert.deepEqual(next(), { initiation: null, reason: 'idle' });
+  assert.deepEqual(a.initiationNext('wx'), { initiation: null, reason: 'idle' });
   assert.equal(a.initiationLog().items.length, 2);
   // The next day she wakes again.
   clock.now += DAY;
   assert.equal(view().fuse, null);
-  const tomorrow = wakeNow();
+  const tomorrow = wakeWx();
   assert.equal(tomorrow.kind, 'wake');
   // The fuse counts what went out from the lasting record, to anybody: one to A that went out (partly) trips it for B.
-  reach([A, 'MOCK 想聊聊']); done(tomorrow.id);
+  reachWx(A, 'MOCK 想聊聊'); doneWx(tomorrow.id);
   a.initiationAck('qq', { id: next().initiation.id, outcome: 'partial' });
   clock.now += HOUR;
-  const more = wakeNow(); reach([B, 'MOCK 也聊聊']); done(more.id);
+  const more = wakeWx(); reachWx(B, 'MOCK 也聊聊'); doneWx(more.id);
   assert.deepEqual(view().log.find(item => item.type === 'wake').reach.map(item => item.check), ['rejected:fuse:per_day']);
-  assert.equal(next().initiation.kind, 'notice');
+  assert.equal(a.initiationNext('wx').initiation.kind, 'notice');
 });
 
 test('the three fuses an earlier release stored are ignored when read and kept as they are when the fuse is written (a rollback finds them)', t => {
@@ -446,13 +505,14 @@ test('the three fuses an earlier release stored are ignored when read and kept a
   const own = metadata(a, 'initiative');
   a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...own, reach: { ...own.reach, fuses: old } }));
   assert.deepEqual(view().reach.fuses, { per_day: 7 });
-  // Two people in one wake-up, then one of them again: none of the old limits of 1 stops her.
-  const wake = wakeNow(); reach([A, 'MOCK 想聊聊'], [B, 'MOCK 也想聊聊']); done(wake.id);
-  assert.deepEqual(view().log.find(item => item.type === 'wake').reach.map(item => item.check), ['accepted', 'accepted']);
-  for (let i = 0; i < 2; i++) a.initiationAck('qq', { id: next().initiation.id, outcome: 'sent' });
-  clock.now += 10 * MINUTE;
-  const again = wakeNow(); reach([A, 'MOCK 再聊聊']); done(again.id);
-  assert.deepEqual([view().log.find(item => item.type === 'wake').reach.map(item => item.check), view().fuse], [['accepted'], null]);
+  // Three reach-outs within the hour, two of them to A: none of the old limits of 1 stops her.
+  for (const [uid, reason] of [[A, 'MOCK 想聊聊'], [B, 'MOCK 也想聊聊'], [A, 'MOCK 再聊聊']]) {
+    const wake = wakeNow(); reach([uid, reason]); done(wake.id);
+    assert.deepEqual(view().log.find(item => item.type === 'wake').reach.map(item => item.check), ['accepted']);
+    a.initiationAck('qq', { id: next().initiation.id, outcome: 'sent' });
+    clock.now += 10 * MINUTE;
+  }
+  assert.equal(view().fuse, null);
   // Writing the fuse changes it alone; the old fields stay in the stored record as they were.
   assert.deepEqual(settings({ reach: { fuses: { per_day: 30 } } }).reach.fuses, { per_day: 30 });
   assert.deepEqual(metadata(a, 'initiative').reach.fuses, { ...old, per_day: 30 });
@@ -460,20 +520,19 @@ test('the three fuses an earlier release stored are ignored when read and kept a
   assert.deepEqual(metadata(a, 'initiative').reach.fuses, { ...old, per_day: 30 });
 });
 
-test('the other fuses: too many messages in one turn (the bridge refuses and reports it) and too many wake-ups in a day', t => {
+test('the other fuse: too many messages in one turn (the bridge refuses and reports it); wake-ups a day have none', t => {
   const { a, clock, say, view, enable, wakeNow, done, reach, next } = fixture(t);
   say(A, 'MOCK-A 嗯'); say(OWNER, 'MOCK-OWNER 在'); clock.now += HOUR; enable(A);
   const wake = wakeNow(); reach([A, 'MOCK 想聊聊']); done(wake.id);
   const { initiation } = next();
   a.initiationAck('qq', { id: initiation.id, outcome: 'dropped:fuse_messages' });
   assert.deepEqual([view().fuse?.name, view().reach.people.find(item => item.person === label(A)).reached7, next().initiation.kind], ['messages_per_turn', 0, 'notice']);
-  // 48 wake-ups in a Beijing day, however they came about.
+  // However many wake-ups a Beijing day already had, the next one runs: the day's times bound them, not a fuse.
   clock.now += DAY;
-  const log = Array.from({ length: WAKE.fuseWakesPerDay }, (_, index) => ({ id: `w-${index}`, type: 'wake', at: clock.now - index, endedAt: clock.now, reason: 'manual', outcome: 'done', counts: {}, did: { rested: true }, reach: [], fuses: [] }));
+  const log = Array.from({ length: 60 }, (_, index) => ({ id: `w-${index}`, type: 'wake', at: clock.now - index, endedAt: clock.now, reason: 'manual', outcome: 'done', counts: {}, did: { rested: true }, reach: [], fuses: [] }));
   a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative.log'").run(JSON.stringify(log));
-  a.initiativeWake(); next();
-  assert.equal(next().initiation.kind, 'notice');
-  assert.deepEqual([view().fuse.name, view().log.find(item => item.type === 'skip').counts], ['wakes_per_day', { missed: 1, 'fuse:wakes_per_day': 1 }]);
+  assert.equal(wakeNow().kind, 'wake');
+  assert.equal(view().fuse, null);
 });
 
 test('the reserved person is nobody: no account or conversation can be bound to it, nothing is observed in her conversation, and it is not listed as anyone\'s', t => {
@@ -525,6 +584,8 @@ test('her own conversation still sees no person\'s memory, and forgetting anythi
 test('a wake-up nobody reported is closed as unknown after 20 minutes and reaches out to nobody; the late report may still replace the outcome', t => {
   const { a, next, view, clock, say, enable, wakeNow, reach } = fixture(t);
   say(A, 'MOCK-A 嗯'); clock.now += HOUR; enable(A);
+  // Her one scheduled time late in the evening, so none falls due while this one is out.
+  a.initiationSettings({ wake: { count: 1, from: '22:00', to: '23:00' } });
   const wake = wakeNow();
   a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 写到一半' }); reach([A, 'MOCK 想聊聊']);
   clock.now += 19 * MINUTE;
@@ -548,17 +609,18 @@ test('a wake-up nobody reported is closed as unknown after 20 minutes and reache
 
 test('what the release before this stored is read or ignored: its tier, its day count, its schedule and its log entries', t => {
   const { a, next, view, clock, wakeNow, done } = fixture(t);
-  const old = { wake: { enabled: true, perDay: 8 }, outreach: { tier: 'yes', cardId: 'card:default', at: clock.now - HOUR }, nextAt: clock.now + 10 * MINUTE, lastWakeAt: clock.now - HOUR, due: { day: '2027-01-15', people: 1 },
+  const old = { wake: { enabled: true, perDay: 8, minutes: [600, 1140] }, slotAt: MIDNIGHT + 19 * HOUR, outreach: { tier: 'yes', cardId: 'card:default', at: clock.now - HOUR }, nextAt: clock.now + 10 * MINUTE, lastWakeAt: clock.now - HOUR, due: { day: '2027-01-15', people: 1 },
     moods: [{ text: 'MOCK 旧心情', at: clock.now - HOUR, wakeId: 'w-old' }], notes: [] };
   const entry = { id: 'w-old', type: 'wake', at: clock.now - HOUR, endedAt: clock.now - HOUR, reason: 'intent_due', outcome: 'done', counts: { wokeToday: 0, sinceLastMs: null, reachedToday: 0, intentPeople: 1, chattedPeople: 2 }, did: { outreach: 'yes', rested: false }, tier: 'yes',
     selection: { tier: 'yes', dryRun: true, candidates: [], excluded: [], noneWeight: 1, total: 1, chance: null, random: 0.5, result: 'none' }, second: null, fuses: [] };
   const put = (key, value) => a.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, JSON.stringify(value));
   put('initiative', old); put('initiative.log', [entry]);
-  // The switch stays as it was; the times are the default; the old three-hourly schedule is replaced; reaching out is off.
-  assert.deepEqual([view().wake, view().reach.enabled, view().nextAt, view().wokeToday, view().moods[0].text, view().log[0].id], [{ enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, false, null, 1, 'MOCK 旧心情', 'w-old']);
+  // The switch stays as it was; the count and window are the default (neither `perDay` nor the fixed times of day
+  // `minutes` is read); the old schedule (no day's plan) is replaced from now on; reaching out is off.
+  assert.deepEqual([view().wake, view().reach.enabled, view().wokeToday, view().moods[0].text, view().log[0].id], [{ enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, false, 1, 'MOCK 旧心情', 'w-old']);
   clock.now += 15 * MINUTE;
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
-  assert.equal(view().nextAt, MIDNIGHT + 19 * HOUR);
+  assert.equal(view().nextAt, MIDNIGHT + 17 * HOUR + 10 * MINUTE);
   const wake = wakeNow();
   assert.match(wake.briefing, /"MOCK 旧心情"/);
   done(wake.id);
@@ -578,8 +640,8 @@ test('routes: the executor writes through /v1/self with its channel credential a
     const req = http.request({ socketPath: path.join(root, socket), path: route, method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); });
     req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
   });
-  const set = (await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { enabled: true, times: ['09:30'] }, reach: { enabled: true, people: { [label(A)]: true } } })).value;
-  assert.deepEqual([set.wake, set.reach.enabled, set.reach.people.filter(item => item.enabled).map(item => item.person).sort()], [{ enabled: true, times: ['09:30'] }, true, [label(OWNER), label(A)].sort()]);
+  const set = (await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { enabled: true, count: 1, from: '09:00', to: '10:00' }, reach: { enabled: true, people: { [label(A)]: true } } })).value;
+  assert.deepEqual([set.wake, set.reach.enabled, set.reach.people.filter(item => item.enabled).map(item => item.person).sort()], [{ enabled: true, count: 1, from: '09:00', to: '10:00' }, true, [label(OWNER), label(A)].sort()]);
   assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { perDay: 6 } })).status, 400);
   assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/wake', { person: A })).status, 400);
   assert.equal((await call('op.sock', 'x'.repeat(40), 'POST', '/initiative/wake', {})).status, 401);
@@ -597,7 +659,7 @@ test('routes: the executor writes through /v1/self with its channel credential a
   const out = (await call('api.sock', tokens.qq, 'POST', '/v1/initiations/next', {})).value.initiation;
   assert.deepEqual([out.kind, out.streamId, out.light, typeof out.event], ['proactive', stream(A), true, 'string']);
   const shown = (await call('op.sock', tokens.operator, 'GET', '/initiative')).value;
-  assert.deepEqual([shown.wake, shown.moods.map(mood => mood.text), shown.log.map(entry => [entry.type, entry.outcome ?? entry.counts])], [{ enabled: true, times: ['09:30'], maxTimes: 2, jitterMinutes: 30, fuseWakesPerDay: 48, activityPerDay: 5 }, ['MOCK 还行'], [['wake', 'done'], ['skip', { busy: 1 }]]]);
+  assert.deepEqual([shown.wake, shown.moods.map(mood => mood.text), shown.log.map(entry => [entry.type, entry.outcome ?? entry.counts])], [{ enabled: true, count: 1, from: '09:00', to: '10:00', maxCount: 12, activityPerDay: 50 }, ['MOCK 还行'], [['wake', 'done'], ['skip', { busy: 1 }]]]);
   // The mood is on no other operator listing and in no capability answer.
   assert.doesNotMatch(JSON.stringify([(await call('op.sock', tokens.operator, 'GET', '/initiative/log')).value, (await call('op.sock', tokens.operator, 'GET', '/world')).value, (await call('api.sock', tokens.qq, 'POST', '/v1/context', { streamId: stream(OWNER), query: '还行' })).value]), /MOCK 还行/);
 });
@@ -847,7 +909,7 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   // The next briefing states the fact; her done want is no longer among what she has been thinking about.
   clock.now += HOUR;
   const second = wakeNow();
-  assert.ok(second.briefing.endsWith('今天你自己做过 1 件事（每天最多 5 件）。这只是事实，不是要求。'));
+  assert.ok(second.briefing.endsWith('今天你自己做过 1 件事。这只是事实，不是要求。'));
   assert.deepEqual(metadata(a, 'initiative').out.itemRefs, { i1: 'own-wonder' });
   // A sensitive title or excerpt is dropped whole; a read nobody reported on stays `started`.
   const sensitive = act({ action: 'read', url: 'http://health.example.org/a' });
@@ -855,10 +917,12 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   done(second.id);
   assert.deepEqual(metadata(a, 'initiative').activities.at(-1), { id: sensitive.activityId, at: clock.now, day: '2027-01-15', wakeId: second.id, cardId: 'card:default', kind: 'web', host: 'health.example.org', title: '', excerpt: '', status: 'done', doneAt: clock.now });
   assert.equal(a.selfMaterial('card:default').activities.length, 1);
-  // Five reads a Beijing day, whatever the number of wake-ups; the next day starts again.
+  // A fault guard on the reads of a Beijing day, whatever the number of wake-ups; the next day starts again.
+  const stored = metadata(a, 'initiative');
+  a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...stored, activityDay: { day: '2027-01-15', count: ACTIVITY.perDay - 3 } }));
   const readIn = () => { clock.now += HOUR; const wake = wakeNow(), result = act({ action: 'read', url: URL_ }).activity; done(wake.id); return result; };
   assert.deepEqual([readIn(), readIn(), readIn(), readIn()], ['accepted', 'accepted', 'accepted', 'rejected:daily_limit']);
-  assert.deepEqual([metadata(a, 'initiative').activityDay, metadata(a, 'initiative').activities.map(row => row.status)], [{ day: '2027-01-15', count: 5 }, ['done', 'done', 'started', 'started', 'started']]);
+  assert.deepEqual([metadata(a, 'initiative').activityDay, metadata(a, 'initiative').activities.map(row => row.status)], [{ day: '2027-01-15', count: ACTIVITY.perDay }, ['done', 'done', 'started', 'started', 'started']]);
   clock.now += DAY;
   assert.equal(readIn(), 'accepted');
   // The spend tier having refused her work today, or a fuse hit today, stops it as it stops everything she starts.
@@ -896,13 +960,14 @@ test('what she writes in a wake-up after a page she read in it is marked as such
   assert.deepEqual(record({ activityResult: { id: read.activityId, title: 'MOCK 页面', excerpt: 'MOCK 摘录' } }), { activityResult: 'recorded' });
   // After it: a mood and a note are kept with the mark; a reason is refused with its own code, and replaces the earlier one.
   assert.deepEqual(record({ mood: 'MOCK 心情 读之后', note: 'MOCK 随笔 读之后' }), { mood: 'accepted', note: 'accepted' });
-  assert.deepEqual(reach([A, 'MOCK 想聊聊天'], ['p-ffffff', 'MOCK 想聊']), ['rejected:after_read', 'rejected:not_candidate']);
+  assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊']), ['rejected:not_candidate']);
+  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['rejected:after_read']);
   done(first.id);
   const own = () => metadata(a, 'initiative');
   assert.deepEqual(own().moods.map(item => [item.text, item.afterRead]), [['MOCK 心情 读之前', undefined], ['MOCK 心情 读的时候', undefined], ['MOCK 心情 读之后', true]]);
   assert.deepEqual(own().notes.map(item => [item.text, item.afterRead]), [['MOCK 随笔 读之前', undefined], ['MOCK 随笔 读之后', true]]);
   const entry = view().log.find(item => item.id === first.id);
-  assert.deepEqual(entry.reach.map(item => item.check), ['rejected:after_read', 'rejected:not_candidate']);
+  assert.deepEqual(entry.reach.map(item => item.check), ['rejected:after_read']);
   assert.equal((a.store.db.prepare("SELECT value FROM metadata WHERE key='initiations'").get() ? metadata(a, 'initiations').items : []).filter(item => item.source === 'reach').length, 0, 'nobody is reached out to');
   // What the nightly reflection reads: the marked ones are outside content; a mood of a release before the mark is not.
   const material = a.selfMaterial('card:default');

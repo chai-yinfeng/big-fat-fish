@@ -82,8 +82,12 @@ function requestsOf(run, ctx, userText) {
 const MOCK_IMAGE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 /** Today's usage rows by capability (operator GET /usage). */
 const usageRows = async run => Object.fromEntries((await run.operator('GET', '/usage')).rows.map(row => [row.id, row]));
-/** Two times of the Beijing day (`HH:MM`), 6 and 12 hours after `now`: her wake-up times while a replay runs. */
-export const awayTimes = now => [6, 12].map(hours => { const minute = Math.floor((now + (8 + hours) * 3600000) / 60000) % 1440; return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`; });
+/** One hour of the Beijing day (`{ from, to }`, `HH:MM`) starting on the hour 6 hours after `now` (22:00 when that
+ * hour would run past midnight): the window of her one wake-up a day while a replay runs. */
+export const awayWindow = now => {
+  const hour = Math.floor((now + (8 + 6) * 3600000) / 3600000) % 24, from = Math.min(hour, 22), clock = h => `${String(h).padStart(2, '0')}:00`;
+  return { from: clock(from), to: clock(from + 1) };
+};
 const includes = (text, { contains, absent }) => (contains === undefined || text.includes(contains)) && (absent === undefined || !text.includes(absent));
 
 /** Step implementations. `run` is the Runner; `ctx` is per-scenario state. */
@@ -569,6 +573,14 @@ export const STEPS = {
       if (carrying !== 1) fail(`${carrying} memory-hub note(s) in the request for ${JSON.stringify(userText)} carry ${JSON.stringify(contains)}, expected exactly 1`);
     }
   },
+  /** Of the runs during this scenario whose typed text contains `userText`, exactly one was given a memory-hub note
+   * (its own, the newest) that carries `contains`, whatever the replayed window still holds of it. */
+  async expectNotedOnce(run, ctx, { userText, contains }) {
+    const runs = requestsOf(run, ctx, userText).filter(entry => !entry.afterTool);
+    if (!runs.every(entry => typeof entry.context === 'string')) fail('the model request log lacks context');
+    const carrying = runs.filter(entry => entry.context.includes(contains)).length;
+    if (carrying !== 1) fail(`${carrying} run(s) with ${JSON.stringify(userText)} were given a memory-hub note carrying ${JSON.stringify(contains)}, expected exactly 1`);
+  },
   /** Pin the active memory item of `person` that mentions `contains` (operator POST /memory/retention). */
   async pinMemory(run, _ctx, { person, contains, timeoutMs = 20000 }) {
     const mentions = item => item.personId === run.personId(person) && item.status === 'active' && [item.key, item.value, item.summary, item.text].filter(Boolean).join(' ').includes(contains);
@@ -1045,13 +1057,13 @@ export const STEPS = {
   },
   /** The world is paused (`resume` runs it again). */
   async pause(run) { await run.setPaused(true); },
-  /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch. Turned on, its two
-   * times of day are set by the runner 6 and 12 hours from now (Beijing), so no scheduled wake-up (each is shifted by up
-   * to half an hour) falls inside a replay: a scenario wakes her only with `wakeNow`. Times a scenario gives would be
-   * reached at some hour of the day, so none are accepted. */
+  /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch. Turned on, the
+   * runner sets one wake-up a day in an hour that starts 6 hours from now (Beijing), so no scheduled wake-up falls
+   * inside a replay: a scenario wakes her only with `wakeNow`. A count or window a scenario gives would be reached at
+   * some hour of the day, so none is accepted. */
   async wake(run, _ctx, { enabled, ...rest }) {
-    if (Object.keys(rest).length) fail(`wake: only "enabled" is given; the runner sets the times (${Object.keys(rest).join(', ')})`);
-    const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(enabled ? { times: awayTimes(Date.now()) } : {}) } })).wake;
+    if (Object.keys(rest).length) fail(`wake: only "enabled" is given; the runner sets the count and the window (${Object.keys(rest).join(', ')})`);
+    const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(enabled ? { count: 1, ...awayWindow(Date.now()) } : {}) } })).wake;
     if (set?.enabled !== enabled) fail(`the wake-up switch is ${set?.enabled}, expected ${enabled}`);
   },
   /** Reaching out through the same route (`reach`): the switch, one person's switch by name (`people`: { "MOCK-T":
@@ -1254,6 +1266,12 @@ export const STEPS = {
   /** The daily cap through the real operator route (POST /spend/settings): a number, or "spent" (what is spent so
    * far today, down to the fen and at least ¥0.01, so that the next paid call is refused); with `headroomYuan`,
    * "spent" is that much more, up to the fen (the next calls run until one costs more than that). */
+  /** How many lines of the person make a private chat lively (operator POST /conversation/settings `zestMessages`);
+   * the answer must carry the value set. */
+  async zestMessages(run, _ctx, { value }) {
+    const set = await run.operator('POST', '/conversation/settings', { zestMessages: value });
+    if (set?.zestMessages !== value) fail(`the lively-chat threshold is ${JSON.stringify(set?.zestMessages)}, expected ${value}`);
+  },
   async spendSettings(run, _ctx, { dailyCapYuan, headroomYuan = 0 }) {
     const spent = dailyCapYuan === 'spent' ? (await run.operator('GET', '/spend')).spentYuan : 0;
     const cap = dailyCapYuan !== 'spent' ? dailyCapYuan : Math.max(0.01, headroomYuan ? Math.ceil((spent + headroomYuan) * 100) / 100 : Math.floor(spent * 100) / 100);

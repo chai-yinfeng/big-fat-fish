@@ -14,7 +14,7 @@ import { prepareMemory } from '../authority/prepare-memory.mjs';
 import { prepareContent } from '../authority/prepare-content.mjs';
 import { prepareWeChat } from '../authority/prepare-wechat.mjs';
 import { createFakeOneBot } from './fake-onebot.mjs';
-import { Runner, STEPS, awayTimes, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY, usesWeChat } from './scenarios.mjs';
+import { Runner, STEPS, awayWindow, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY, usesWeChat } from './scenarios.mjs';
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
@@ -170,6 +170,11 @@ test('prefix steps compare whole logged requests: stable prefix, batch trim, rep
   await assert.rejects(once([user('第二问', memory), answer('好'), user('第三问', memory)]), /2 memory-hub note\(s\) in the request for "第三问" carry "MOCK-M 灯塔野餐", expected exactly 1/);
   // Typed text and answers are not notes: a memory that is only talked about was not injected.
   await assert.rejects(once([user('第二问 MOCK-M 灯塔野餐'), answer('MOCK-M 灯塔野餐'), user('第三问')]), /0 memory-hub note\(s\)/);
+  // Given once: one run's own note carries it, whatever later requests replay.
+  const noted = entries => { write(entries); return STEPS.expectNotedOnce(run, ctx, { userText: '问', contains: 'MOCK-M 灯塔野餐' }); };
+  await noted([entry('S', [user('第一问')]), entry('S', [user('第一问'), answer('好'), user('第二问', memory)]), entry('S', [user('第二问', memory), answer('好'), user('第三问')])]);
+  await assert.rejects(noted([entry('S', [user('第一问', memory)]), entry('S', [user('第一问', memory), answer('好'), user('第二问', memory)])]), /2 run\(s\) with "问" were given/);
+  await assert.rejects(noted([entry('S', [user('第一问')])]), /0 run\(s\)/);
   // A log written by an older fake model is refused instead of passing vacuously.
   fs.writeFileSync(log, JSON.stringify({ stream: true, userText: '第三问', system: 'S', context: '', rest: '[]' }) + '\n');
   for (const step of ['expectStablePrefix', 'expectBatchTrim', 'expectHistory', 'expectInjectedOnce']) await assert.rejects(STEPS[step](run, ctx, { userText: '第三问', contains: 'x', minMoves: 0, maxMoves: 0 }), /lacks hashes\/notes\/turns\/system/, step);
@@ -1052,14 +1057,16 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   page = { fuse: { name: 'per_day', at: 3 } };
   await STEPS.expectFuse(paged, {}, { name: 'per_day' });
   await assert.rejects(STEPS.expectFuse(paged, {}, { none: true }), /expected none/);
-  await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'wakes_per_day' }), /expected wakes_per_day/);
+  await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'messages_per_turn' }), /expected messages_per_turn/);
   const posted = [], setter = new Runner({ data: shipped(), sleep: async () => {}, operator: async (method, route, body) => { if (method === 'GET') return { people }; posted.push(body); return { wake: { enabled: true }, reach: { enabled: true, people: [{ person: 'p-0a1b2c', enabled: true }, { person: 'p-3d4e5f', enabled: true }] } }; } });
-  // Turned on, her times are 6 and 12 hours away (Beijing), so no scheduled wake-up falls inside a replay.
+  // Turned on, her one wake-up a day is in an hour 6 hours away (Beijing), so no scheduled wake-up falls inside a replay.
   const before = Date.now();
   await STEPS.wake(setter, {}, { enabled: true });
-  await assert.rejects(STEPS.wake(setter, {}, { enabled: true, times: ['10:00'] }), /the runner sets the times \(times\)/);
-  assert.ok([awayTimes(before), awayTimes(Date.now())].some(times => JSON.stringify(times) === JSON.stringify(posted[0].wake.times)), JSON.stringify(posted[0]));
-  assert.deepEqual(awayTimes(Date.UTC(2026, 11, 6, 10, 50)), ['00:50', '06:50']);
+  await assert.rejects(STEPS.wake(setter, {}, { enabled: true, count: 6 }), /the runner sets the count and the window \(count\)/);
+  assert.ok([awayWindow(before), awayWindow(Date.now())].some(window => JSON.stringify({ enabled: true, count: 1, ...window }) === JSON.stringify(posted[0].wake)), JSON.stringify(posted[0]));
+  assert.deepEqual(awayWindow(Date.UTC(2026, 11, 6, 10, 50)), { from: '00:00', to: '01:00' });
+  // 17:30 Beijing: six hours on would run past midnight, so the last hour of the day before it.
+  assert.deepEqual(awayWindow(Date.UTC(2026, 11, 6, 9, 30)), { from: '22:00', to: '23:00' });
   posted.length = 0;
   await STEPS.reach(setter, {}, { enabled: true, recentMinutes: 0, people: { 'MOCK-T': true }, fuses: { per_day: 1 } });
   assert.deepEqual(posted, [{ reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_day: 1 } } }]);
@@ -1228,6 +1235,13 @@ test('her own steps: what she read is listed by host and state with no link; an 
   await assert.rejects(STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', state: 'open' }), /is done, expected open/);
   memory = [];
   await STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', count: 0 });
+});
+
+test('zestMessages posts the lively-chat threshold alone and holds the answer to it', async () => {
+  const posted = [], run = { operator: async (method, route, body) => { posted.push([method, route, body]); return { chatThinking: false, zestMessages: body.zestMessages === 7 ? 6 : body.zestMessages }; } };
+  await STEPS.zestMessages(run, {}, { value: 3 });
+  assert.deepEqual(posted, [['POST', '/conversation/settings', { zestMessages: 3 }]]);
+  await assert.rejects(STEPS.zestMessages(run, {}, { value: 7 }), /threshold is 6, expected 7/);
 });
 
 test('her self document steps: the document of the card now current, its lock and clear; a mood that should be gone; batches counted from a noted point; a reflection held back by the spend tier; a reflection settled on the running day', async () => {

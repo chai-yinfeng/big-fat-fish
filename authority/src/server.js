@@ -8,7 +8,7 @@ import { CONTENT_ACTIONS, CONTENT_FIELDS } from '../../capabilities/providers/in
 const SCHEMAS = {
   '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
   '/v1/proposals': ['proposalId', 'observationId', 'type', 'payload'],
-  '/v1/context': ['streamId', 'query', 'budgetChars', 'exclude', 'profile', 'windowFromAt'],
+  '/v1/context': ['streamId', 'query', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'zest', 'windowFromAt'],
   '/v1/admin/capabilities': ['id', 'policy'],
   '/v1/admin/actors': ['capabilityId', 'externalActorId', 'personId'],
   '/v1/admin/streams': ['capabilityId', 'streamId', 'personId', 'audience', 'entityId'],

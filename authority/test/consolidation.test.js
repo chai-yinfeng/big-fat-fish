@@ -510,7 +510,7 @@ test('consolidation status and sources are operator reads: labels and counts in 
   ids.push(rollOut(A)); commit(answer(next().task.taskId, { facts: [{ key: 'MOCK-键', value: 'MOCK-A', quote: 'MOCK-A 说的话', ref: 'o1' }] }));
   a.processPending();
   const status = a.consolidationStatus();
-  assert.deepEqual(status.limits, { perDay: 24, perStreamPerDay: 2 });
+  assert.deepEqual(status.limits, { perDay: 200, perStreamPerDay: 2 });
   assert.deepEqual(status.extracted, { accepted: 1, pending: 0, rejected: {} });
   assert.deepEqual(status.streams.map(row => row.waiting), [0, 0, 0], 'nothing that left a window is still unconsolidated');
   assert.deepEqual(status.streams.map(row => [row.person, row.owner, row.behind.observations, row.calls, row.digests]).sort(), [[opaquePerson(person(A)), false, 0, 1, 1], [opaquePerson(person(B)), false, 1, 0, 0], [opaquePerson('person:owner'), true, 0, 0, 0]].sort());

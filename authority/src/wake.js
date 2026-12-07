@@ -1,7 +1,7 @@
 // Her private wake-up (design §3.0): a turn of her own, in a conversation that is nobody's. A scheduler here decides
-// when (once or twice a Beijing day; no model is asked); the bridge of the channel the owner last spoke on fetches it
+// when (a few times a Beijing day, at times drawn at random within a window of the day; no model is asked); the bridge of the channel the owner last spoke on fetches it
 // with its other initiated runs (`kind: 'wake'`), runs it and sends nothing. In it she may rest, write down a mood or a
-// note, and name up to two people she wants to reach out to, each with a short reason (`reach`).
+// note, and name one person she wants to reach out to, with a short reason (`reach`).
 // What she is told (the briefing): the time, her newest private diary and her last mood (both of the persona card now
 // current), and one small card for every person she may reach out to now. A person appears as an opaque label; a card
 // holds soft facts (counts and times), the text of her unsettled intents about that person and one or two machine
@@ -23,12 +23,12 @@ export { SELF_PERSON };
 /** Her own conversation on a channel (inside the channel's namespace, like every conversation ID). */
 export const selfStream = capabilityId => `${capabilityId}:self`;
 export const WAKE = Object.freeze({
-  /** When she wakes, minutes of the Beijing day (10:00 and 19:00): the default; the operator sets one or two. */
-  minutes: Object.freeze([10 * 60, 19 * 60]), maxTimes: 2,
-  /** Each is shifted at random by up to half an hour either way. */
-  jitterMs: 30 * MINUTE,
-  /** High fuse (design §3.4): more wake-ups than this in a day is a fault. */
-  fuseWakesPerDay: 48,
+  /** How many times a Beijing day she wakes, and the window of the day they fall in (minutes of the Beijing day,
+   * `from` up to `to`): the defaults; the operator sets 1..maxCount times and the window. The window is cut into
+   * `count` equal parts and one time is drawn at random in each (`wakePlan`), so they never bunch up. */
+  count: 6, maxCount: 12, from: 9 * 60, to: 23 * 60,
+  /** A wake-up due this long ago that nobody fetched (the bridge down, or busy all along) is missed, not made up for. */
+  lateMs: 60 * MINUTE,
   /** A wake-up held back because the bridge had turns queued is tried again this much later. */
   busyRetryMs: 5 * MINUTE,
   moodChars: 120, noteChars: 400, moods: 30, notes: 30, log: 300,
@@ -38,14 +38,17 @@ export const WAKE_OUTCOMES = Object.freeze(['done', 'failed', 'unknown', 'deferr
 /** Reaching out (design §3.0, §3.4). */
 export const REACH = Object.freeze({
   /** People she may name in one wake-up, and the length of a reason. */
-  perWake: 2, reasonChars: 80,
+  perWake: 1, reasonChars: 80,
   /** Forced rules: nobody both sides wrote to within this time (the default; the operator may change it), nobody with
    * an accepted boundary appraisal this recent. */
   recentMs: 30 * MINUTE, boundaryMs: 14 * DAY,
   /** Soft facts: what "lately" means for the other side's lines and for her own reach-outs. */
   chatterMs: 14 * DAY, reachedMs: 7 * DAY,
-  /** The cards of one briefing: how many, the size of an intent and of a card's digests, and of all cards together. */
-  cards: 20, intentChars: 120, digests: 2, digestChars: 200, cardsChars: 16000,
+  /** The cards of one briefing: how many, the size of an intent and of a card's digests, and of all cards together.
+   * `cardsChars` stays well under the executor's limit for one run (capabilities/conversation/window.js
+   * ACTIVE_CONTEXT_CHARS, 16000), which also has to hold the rest of the briefing, a search and a page read: a card
+   * that does not fit is left out (counted as `budget`), the wake-up still runs. */
+  cards: 20, intentChars: 120, digests: 2, digestChars: 200, cardsChars: 6000,
   /** A reach-out request nobody fetched within this time is void (two may wait for one bridge, one after the other). */
   ttlMs: 15 * MINUTE,
   /** The one high fuse, reach-outs a Beijing day (the operator may change it). Hitting it is a fault, not a limit.
@@ -55,9 +58,10 @@ export const REACH = Object.freeze({
   messagesPerTurn: 4,
 });
 /** What she does on her own in a wake-up (dreaming plan B, the web): she may search and read one page a search of
- * that wake-up returned. Reads a Beijing day and a wake-up, searches a wake-up, the length of a query, and what is kept
- * of a read (the host, a title, an excerpt: machine-cut outside content), the newest `kept` of them. */
-export const ACTIVITY = Object.freeze({ perDay: 5, readsPerWake: 1, searchesPerWake: 3, queryChars: 64, urlChars: 2048, titleChars: 80, excerptChars: 300, kept: 30 });
+ * that wake-up returned. Reads a Beijing day (a fault guard, not a limit she plans by: the wake-ups of a day bound
+ * them first) and a wake-up, searches a wake-up, the length of a query, and what is kept of a read (the host, a title,
+ * an excerpt: machine-cut outside content), the newest `kept` of them. */
+export const ACTIVITY = Object.freeze({ perDay: 50, readsPerWake: 1, searchesPerWake: 3, queryChars: 64, urlChars: 2048, titleChars: 80, excerptChars: 300, kept: 30 });
 export const LABEL = /p-[0-9a-f]{6}/g;
 
 export const beijingDay = at => new Date(at + BEIJING).toISOString().slice(0, 10);
@@ -70,14 +74,23 @@ export function ago(ms) {
   return minutes < 1 ? '不到 1 分钟' : minutes < 60 ? `${minutes} 分钟` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} 小时` : `${Math.round(minutes / 1440)} 天`;
 }
 
-/** The next scheduled wake-up: the first of the day's times (`minutes` of the Beijing day) later than `after` (the
- * time the last scheduled one stood for) whose half-hour either way is not over at `now`, shifted by up to the jitter
- * (`random` in [0,1)). `{ slot, at }`: the time it stands for and when it is due. One that was missed is not made up for. */
-export function nextWake(now, minutes, after, random) {
-  const midnight = beijingMidnight(now), sorted = [...minutes].sort((a, b) => a - b);
-  for (let day = 0; ; day++) for (const minute of sorted) {
-    const slot = midnight + day * DAY + minute * MINUTE;
-    if (slot > (after ?? -Infinity) && slot + WAKE.jitterMs >= now) return { slot, at: slot + Math.round((2 * random() - 1) * WAKE.jitterMs) };
+/** The times she wakes on the Beijing day that starts at `midnight`: the window `from`..`to` (minutes of the day) cut
+ * into `count` equal parts, one time drawn in each (`random` in [0,1)), in order. */
+export function wakePlan(midnight, { count, from, to }, random) {
+  const part = (to - from) * MINUTE / count;
+  return Array.from({ length: count }, (_, index) => midnight + from * MINUTE + Math.floor((index + random()) * part));
+}
+/** The next scheduled wake-up: the first time later than `after` (the last one scheduled) that is not more than
+ * `WAKE.lateMs` past at `now`, from the day's plan. `plan` is the stored `{ day, key, times }`: a day's times are drawn
+ * once and kept (a restart does not draw them again), and drawn afresh for a new day or new settings (`key`).
+ * `{ at, plan }`: when it is due, and the plan of its day to store. One that was missed is not made up for. */
+export function nextWake(now, settings, plan, after, random) {
+  const key = `${settings.count}/${settings.from}/${settings.to}`;
+  for (let day = 0; ; day++) {
+    const midnight = beijingMidnight(now) + day * DAY, name = beijingDay(midnight);
+    const times = plan?.day === name && plan.key === key && Array.isArray(plan.times) && plan.times.every(Number.isSafeInteger) ? plan.times : wakePlan(midnight, settings, random);
+    const at = times.find(time => time > (after ?? -Infinity) && time + WAKE.lateMs >= now);
+    if (at !== undefined) return { at, plan: { day: name, key, times } };
   }
 }
 
@@ -186,7 +199,7 @@ export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, 
     ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
     ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
     ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
-    ...(doneToday > 0 ? [`今天你自己做过 ${doneToday} 件事（每天最多 ${ACTIVITY.perDay} 件）。这只是事实，不是要求。`] : []),
+    ...(doneToday > 0 ? [`今天你自己做过 ${doneToday} 件事。这只是事实，不是要求。`] : []),
   ].join('\n');
 }
 /** What stands where a message would be in the turn she starts in one person's conversation (the bridge passes it on

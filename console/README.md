@@ -38,12 +38,12 @@ UI tests evaluate the shared view through `test-harness.mjs` with an injected fa
 Only display and navigation; every card reads and writes the same operator routes as before.
 
 - 系统状态: 概览 (world, 连接 = model/QQ login/WeChat state from what the page already reads, today's 花费 with the single cap, the room card, the folded 参数 panel), 花费 (spend per capability, 按人花费), 后台 (background jobs, 后台整理 status).
-- 核心: 人格, 人, 记忆 (six categories, below), 主动行为 (醒来: switch, times, wake log; 主动找人: switch, 每天找人次数, each person's switch, and the "try it on me" list).
+- 核心: 人格, 人, 记忆 (six categories, below), 主动行为 (醒来: switch, 每天醒来次数, 醒来时间窗, wake log; 主动找人: switch, 每天找人次数, each person's switch, and the "try it on me" list).
 - 能力与渠道: 能力 (runtime, models, provider keys, chat thinking, stickers), 渠道 (one card "渠道与绑定" with the channels and the conversation bindings, the QQ settings, groups).
 
 ## Parameter panel (overview)
 
-A `<details>` card, folded by default, of behaviour settings that already have a route; each row shows the setting, its current value and one sentence on what changing it does, and saves alone through the same route and checks as its card: 每日花费上限 (`POST /spend/settings {dailyCapYuan}`), 日常聊天思考 (`POST /conversation/settings {chatThinking}`), 定时醒来 and 醒来时间 (`POST /initiative/settings {wake:{enabled|times}}`), 主动找人, 最近聊过的间隔 and 每天找人次数 (`{reach:{enabled|recentMinutes|fuses:{per_day}}}`). The panel also shows, read-only and without input boxes: the random offset of the wake times, the most wake-ups a day, the wake-up fuse, the most people a wake-up may reach, the most pages read a day (`GET /initiative`), the consolidation batches a day and per conversation a day (`GET /memory/consolidation`). A value the route would refuse is refused in the page first. The original cards stay where they are.
+A `<details>` card, folded by default, of behaviour settings that already have a route; each row shows the setting, its current value and one sentence on what changing it does, and saves alone through the same route and checks as its card: 每日花费上限 (`POST /spend/settings {dailyCapYuan}`), 日常聊天思考 (`POST /conversation/settings {chatThinking}`), 定时醒来, 每天醒来次数 and 醒来时间窗 (`POST /initiative/settings {wake:{enabled|count|from,to}}`), 主动找人, 最近聊过的间隔 and 每天找人次数 (`{reach:{enabled|recentMinutes|fuses:{per_day}}}`), 兴头消息数 (`POST /conversation/settings {zestMessages}`, 1–200, read with the world; how many messages of the other person within the recent-chat gap make a private chat lively). The panel also shows, read-only and without input boxes: the most people a wake-up may reach (1), the fault guard on pages read a day (`GET /initiative`), the fault guard on consolidation batches a day and the batches per conversation a day (`GET /memory/consolidation`). A value the route would refuse is refused in the page first. The original cards stay where they are.
 
 ## Group chat (channels page)
 

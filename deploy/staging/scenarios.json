@@ -505,7 +505,7 @@
     },
     {
       "id": "SR1",
-      "title": "reflection: she writes a note in a wake-up, then goes over her own material once and keeps what passes the checks; an entry naming somebody by label or repeating a person's words is dropped; her items are hers alone and reach nobody's conversation; the request holds no label, account or line of anyone",
+      "title": "reflection: she writes a note in a wake-up, then goes over her own material once and keeps what passes the checks; an entry naming somebody by label or repeating a person's words is dropped; her items are hers alone and reach nobody's conversation (the two exceptions, her self document in private chats and her views and wonders in a lively private chat, are SR2's); the request holds no label, account or line of anyone",
       "model": [
         {
           "match": "私下时间",
@@ -824,8 +824,10 @@
     {
       "id": "SR2",
       "segment": 2,
-      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written; while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
+      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written, and from then on a person's private system text carries it while a group's does not; once a private chat is lively, one note of it carries her views and wonders (not her wants); while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
       "model": [
+        {"match": "MOCK-SR2-{run} 群里问", "reply": "MOCK-REPLY-SR2 群里答"},
+        {"match": "MOCK-SR2-{run}", "reply": "MOCK-REPLY-SR2 好"},
         {"match": "MOCK-随笔SR2-{run}", "self": {"mood": "MOCK-心情SR2-{run} 还在想那片潮水"}, "reply": "<休息>"},
         {"match": "私下时间", "self": [{"note": "MOCK-随笔SR2-{run} 今天一直在想潮水的事"}, {"activity": {"action": "search", "query": "MOCK-自查 潮水为什么有涨落"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"note": "MOCK-读后SR2-{run} 原来海这么大"}], "reply": "<休息>"},
         {"match": "MOCK-自省SR2 标记丙", "reflection": {"doc": {"text": "MOCK-文档SR2 我好像喜欢慢慢想一件事"}, "docFrom": ["@MOCK-自省SR2 想弄明白潮水", "@MOCK-随笔SR2-{run}"]}},
@@ -858,6 +860,22 @@
         {"triggerReflection": {}},
         {"expectReflection": {"added": 0, "refreshed": 0, "doc": "written", "rejected": {}}},
         {"expectSelfDoc": {"contains": "MOCK-文档SR2 我好像喜欢慢慢想一件事", "versions": 0, "locked": false}},
+        {"say": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 私聊问一句"}},
+        {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-SR2 好"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "contains": "[自我认识：", "in": "system"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "contains": "MOCK-文档SR2 我好像喜欢慢慢想一件事", "in": "system"}},
+        {"groupEnable": {"group": "MOCK-GROUP-A"}},
+        {"groupSay": {"group": "MOCK-GROUP-A", "from": "MOCK-GA", "text": "MOCK-SR2-{run} 群里问", "at": ["self"]}},
+        {"expectGroupReply": {"group": "MOCK-GROUP-A", "contains": "MOCK-REPLY-SR2 群里答"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "MOCK-文档SR2"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "自我认识"}},
+        {"zestMessages": {"value": 3}},
+        {"converse": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 兴头第{n}句", "times": 4, "reply": "MOCK-REPLY-SR2 好"}},
+        {"zestMessages": {"value": 10}},
+        {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "MOCK-自省SR2 那一页讲得很细也很长"}},
+        {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "最近在好奇的事（你自己的"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 兴头第4句", "absent": "想去海边走一走"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "那一页讲得很细也很长"}},
         {"selfDocLock": {"locked": true}},
         {"triggerReflection": {}},
         {"expectReflection": {"added": 0, "refreshed": 0, "doc": "doc_locked", "rejected": {"doc_locked": 1}}},
@@ -868,6 +886,7 @@
         {"expectSelfItem": {"contains": "MOCK-自省SR2", "count": 5}}
       ],
       "finally": [
+        {"zestMessages": {"value": 10}},
         {"selfDocLock": {"locked": false}},
         {"wake": {"enabled": false}}
       ]
@@ -2380,7 +2399,7 @@
       "id": "W5",
       "title": "reaching out: a high fuse is a fault: the reach-out is refused, the owner receives the fixed notice once, nobody else receives anything and she does not wake again that day",
       "model": [
-        { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 想聊聊近况" }, { "label": "{label:MOCK-OWNER}", "reason": "MOCK-理由 想聊聊今天" }] }, "reply": "<休息>" },
+        { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 想聊聊近况" }] }, "reply": "<休息>" },
         { "match": "你想找他", "reply": "MOCK-REPLY-W5-{run} 不该发出去" }
       ],
       "steps": [
@@ -2390,7 +2409,7 @@
         { "expectFuse": { "none": true } },
         { "wake": { "enabled": true } },
         { "wakeNow": {} },
-        { "expectWake": { "outcome": "done", "did": { "reach": 2, "rested": false }, "cards": 2, "fuse": "per_day" } },
+        { "expectWake": { "outcome": "done", "did": { "reach": 1, "rested": false }, "cards": 2, "fuse": "per_day" } },
         { "expectFuse": { "name": "per_day" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "[系统提醒] 主动找人的保险触发了", "timeoutMs": 150000 } },
         { "wakeNow": { "expect": "fuse" } },

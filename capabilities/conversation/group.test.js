@@ -39,7 +39,7 @@ test('a group run: its own system text with the channel\'s group part and the pe
   assert.deepEqual(f.gateway.state.marks, ['group']);
   // Authority is asked without the profile; the window is reported like any conversation's.
   const [{ windowFromAt, ...asked }] = contexts(f.authority.state);
-  assert.deepEqual(asked, { streamId: GROUP, query: '大肥鱼你觉得呢', budgetChars: 4000, exclude: [], profile: false });
+  assert.deepEqual(asked, { streamId: GROUP, query: '大肥鱼你觉得呢', budgetChars: 4000, exclude: [], profile: false, selfDoc: false, zest: false });
   assert.ok(Number.isSafeInteger(windowFromAt));
   // The note leads the user message; the group's lines follow it as they were given.
   const user = body.messages.at(-1);
@@ -54,6 +54,10 @@ test('a group run: its own system text with the channel\'s group part and the pe
   f.gateway.state.script.push(toolCall('companion_scope', { action: 'propose', type: 'fact.report', payload: { key: 'MOCK', value: 'MOCK', quote: 'MOCK' } }), reply('群里记不了'));
   await f.executor.execute(request(GROUP, { group: true }, 'qq-message-group-3')).catch(() => {});
   assert.deepEqual(f.authority.state.requests.filter(r => r.route !== '/v1/context'), []);
+  // Her self document never goes into a group: an Authority that sent one anyway is refused before any provider request.
+  f.authority.state.selfText = '[自我认识：MOCK-自我]';
+  await assert.rejects(f.executor.execute(request(GROUP, { group: true }, 'qq-message-group-4')), { code: 'CONTEXT_UNAVAILABLE' });
+  assert.equal(f.gateway.state.bodies.length, 4);
 });
 
 test('a group run only where Authority says it is a group, and nothing else runs there; `group` goes with no other kind of run', async t => {

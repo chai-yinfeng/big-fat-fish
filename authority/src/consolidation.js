@@ -20,8 +20,9 @@ import { INTENT, OPEN_INTENT_SQL, validDueDate } from './intents.js';
 
 const HOUR = 3600000, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export const CONSOLIDATION = Object.freeze({
-  /** Batches handed out per conversation and for the whole entity, per Beijing day. */
-  perStreamPerDay: 2, perDay: 24,
+  /** Batches handed out per conversation and for the whole entity, per Beijing day. `perDay` is a fault guard (the
+   * per-conversation count and the daily spend cap bound the work first); the nightly diary and reflection share it. */
+  perStreamPerDay: 2, perDay: 200,
   /** One batch: serialized size of its observations, the share of one observation, and their number. */
   batchChars: 4600, observationChars: 1500, batchObservations: 100,
   /** Unusable model answers for the same batch before it is skipped. */

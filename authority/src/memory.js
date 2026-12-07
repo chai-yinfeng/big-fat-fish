@@ -8,6 +8,7 @@ import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, intentState } from './intents.js';
 import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
+import { ZEST_KEY } from './zest.js';
 import { channel } from '../../capabilities/channels/index.js';
 
 const DAY=86400000;
@@ -131,6 +132,7 @@ export class MemoryDomain {
    * only: no person's private conversation and no group reads one.
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
    * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
+   * (engine.js `context()` gives a person's private conversation some of them by a path of its own, not by retrieval.)
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
@@ -640,6 +642,7 @@ export class MemoryDomain {
       this.store.db.prepare('DELETE FROM maintenance_tasks WHERE entity_id=?').run(input.entityId);
       // Her private time: the moods, notes and reasons made after reading what is now gone (the same set the preview listed).
       this.forgetInitiativeApply(preview.initiative);
+      this.forgetZest(input.entityId,preview);
       // Entity-wide: bump the entity epoch (every conversation restarts). Scoped:
       // bump only the affected streams, so other people's sessions survive.
       if(preview.epochScope==='entity')this.store.db.prepare('UPDATE entities SET memory_epoch=? WHERE id=?').run(preview.memoryEpoch+1,input.entityId);
@@ -669,6 +672,21 @@ export class MemoryDomain {
         },complete:false
       };
     });
+  }
+  /** What a forget does to the records of lively conversations (zest.js, metadata `zest`): every conversation it
+   * retires loses its record (all of them when it is entity-wide), and every other record loses the forgotten IDs.
+   * Inside the caller's transaction. */
+  forgetZest(entityId,preview){
+    const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(ZEST_KEY);
+    if(!row)return;
+    const all=JSON.parse(row.value),gone=new Set(preview.memoryIds);
+    if(preview.epochScope==='entity')delete all[entityId];
+    else{
+      const own=all[entityId]??{};
+      for(const stream of preview.affectedStreams)delete own[`${stream.capabilityId}\u0000${stream.streamId}`];
+      for(const record of Object.values(own))for(const list of ['pool','shown'])record[list]=(record[list]??[]).filter(id=>!gone.has(id));
+    }
+    this.store.db.prepare('UPDATE metadata SET value=? WHERE key=?').run(JSON.stringify(all),ZEST_KEY);
   }
   /** Removes her own items (self-items.js) made from one of her moods or notes (`derivedFrom.initiative`), and what
    * was made from those items; returns their IDs. Inside the caller's transaction (initiations.js `deleteSelfRecord`). */

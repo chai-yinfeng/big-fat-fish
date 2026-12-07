@@ -124,7 +124,7 @@ test('frozen tools: companion_scope and companion_content offer the written-out 
 // tool of its own, offered in her own conversation only: it is not among the three tools of a conversation with a
 // person (whose definitions and pinned hashes it leaves alone), no capability declaration offers anything through it,
 // and the frozen list above does not apply to it. Changing what it takes is changing this list.
-const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 2, fields: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read'], fields: ['action', 'query', 'url', 'about'], query: 64, url: 2048 } });
+const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read'], fields: ['action', 'query', 'url', 'about'], query: 64, url: 2048 } });
 
 test('companion_self: the private wake-up\'s own tool, apart from the three tools of a conversation and from every declaration', () => {
   const { name, parameters } = SELF_TOOL_SCHEMA;

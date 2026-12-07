@@ -12,7 +12,7 @@ const entry = (id, extra = {}) => ({ id, type: 'wake', at: AT, endedAt: AT + 400
 // An entry as the release before this one logged it: a tier and a pick worked through, no `reach`.
 const older = { id: 'w-old', type: 'wake', at: AT - 5, endedAt: AT, reason: 'intent_due', outcome: 'done', counts: { wokeToday: 1, sinceLastMs: null, reachedToday: 0, intentPeople: 1, chattedPeople: 2 }, did: { outreach: 'yes', rested: false }, tier: 'yes', selection: { tier: 'yes', dryRun: true, candidates: [], excluded: [], noneWeight: 1, total: 1, chance: null, random: 0.5, result: 'none' }, second: null, fuses: [] };
 const people = [{ person: 'p-0a1b2c', owner: true, enabled: true, lastAt: AT - 3600000, reachedAt: AT - 7200000, unanswered: 0, reached7: 1, openIntents: 0 }, { person: 'p-3d4e5f', owner: false, enabled: false, lastAt: AT - 86400000, reachedAt: null, unanswered: 0, reached7: 0, openIntents: 2 }];
-const view = (extra = {}) => ({ wake: { enabled: true, times: ['10:00', '19:00'], maxTimes: 2, jitterMinutes: 30 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, people }, fuse: null,
+const view = (extra = {}) => ({ wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, people }, fuse: null,
   nextAt: AT + 10800000, lastWakeAt: AT, out: null, wokeToday: 2,
   moods: [{ text: 'MOCK 有点想出去走走', at: AT, wakeId: 'w-2', cardId: 'card:default' }], notes: [{ text: 'MOCK 随笔：窗外在下雨', at: AT, wakeId: 'w-2', cardId: 'card:default' }],
   log: [entry('w-3', { did: { mood: 'accepted', reach: 2, rested: false }, reach: [{ person: 'p-0a1b2c', owner: true, check: 'accepted', reason: 'MOCK 想问问近况', initiationId: 'i-1', outcome: 'sent' }, { person: 'p-3d4e5f', check: 'rejected:sensitive:health' }] }),
@@ -49,12 +49,12 @@ test('wake paths: the page is a GET, the switches and "wake now" are POSTs; the 
   for (const path of ['/initiative/wake', '/initiative/settings']) await assert.rejects(operatorRequest({ location, token: 'operator-test', path, fetchImpl }), /operator_post_required/);
   assert.equal(validWake(view()), true);
   assert.equal(validWake(view({ fuse: { name: 'per_hour', at: AT } })), true);
-  const bad = [null, {}, { ...view(), wake: { enabled: 'yes', times: ['10:00'] } }, { ...view(), wake: { enabled: true, perDay: 8 } }, { ...view(), wake: { enabled: true, times: ['10'] } }, { ...view(), reach: undefined }, { ...view(), reach: { enabled: true, people: [{ person: 'person:qq:1', enabled: true }] } },
+  const bad = [null, {}, { ...view(), wake: { enabled: 'yes', count: 6, from: '09:00', to: '23:00' } }, { ...view(), wake: { enabled: true, perDay: 8 } }, { ...view(), wake: { enabled: true, times: ['10:00'] } }, { ...view(), wake: { enabled: true, count: 6, from: '9', to: '23:00' } }, { ...view(), reach: undefined }, { ...view(), reach: { enabled: true, people: [{ person: 'person:qq:1', enabled: true }] } },
     { ...view(), reach: { enabled: true, people: [{ person: 'p-0a1b2c' }] } }, { ...view(), fuse: {} }, { ...view(), moods: [{ text: 3, at: AT }] }, { ...view(), notes: null }, { ...view(), log: [{ type: 'other', at: AT }] }, { ...view(), log: [{ type: 'wake' }] }];
   for (const value of bad) assert.equal(validWake(value), false, JSON.stringify(value)?.slice(0, 120));
 });
 
-test('the initiative page: waking (switch, times), its log with whom she named and what became of it, reaching out (switch, fuses, each person\'s switch), then the try-once list; her moods and notes are essays on the memory page', async () => {
+test('the initiative page: waking (switch, count and window), its log with whom she named and what became of it, reaching out (switch, fuses, each person\'s switch), then the try-once list; her moods and notes are essays on the memory page', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.wake = view();
   const h = await harness(states, () => null);
@@ -63,7 +63,7 @@ test('the initiative page: waking (switch, times), its log with whom she named a
   assert.deepEqual(titles, ['wake.title', 'wake.log', 'wake.reachTitle', 'initiative.title']);
   const read = key => card(h, h.render(key => zh[key] || key), zh[key]);
   const section = read('wake.title'), shown = squeezed(h.textOf(section));
-  for (const part of ['定时醒来：已开启', '今天已醒 2', '醒来时间 10:00、19:00（±30 分钟）']) assert.ok(shown.includes(part), part);
+  for (const part of ['定时醒来：已开启', '今天已醒 2', '每天醒来次数 6', '醒来时间窗 09:00–23:00']) assert.ok(shown.includes(part), part);
   const reach = read('wake.reachTitle'), reachShown = squeezed(h.textOf(reach));
   for (const part of ['主动找人：已开启', '保险', '每天找人次数 20']) assert.ok(reachShown.includes(part), part);
   // One fuse only: none of the three an earlier release had.
@@ -98,7 +98,7 @@ test('the initiative page: waking (switch, times), its log with whom she named a
     [['MOCK 随笔：窗外在下雨', 'diaryPanel.card: card:default'], ['MOCK 有点想出去走走', 'diaryPanel.card: card:default']]);
   // Off, unavailable and empty.
   states.tab = 'initiative';
-  states.wake = view({ wake: { enabled: false, times: ['10:00', '19:00'] }, reach: { enabled: false, people: [] }, nextAt: null, moods: [], notes: [], log: [] });
+  states.wake = view({ wake: { enabled: false, count: 6, from: '09:00', to: '23:00' }, reach: { enabled: false, people: [] }, nextAt: null, moods: [], notes: [], log: [] });
   const off = h.textOf(h.render());
   for (const key of ['wake.off', 'wake.noPeople', 'wake.noLog', 'wake.next —']) assert.ok(off.includes(key), key);
   states.tab = 'memory';
@@ -109,9 +109,9 @@ test('the initiative page: waking (switch, times), its log with whom she named a
   assert.equal(h.nodes(card(h, h.render())).find(node => node.type === 'input'), undefined);
 });
 
-test('the switches, a person\'s switch, the times and "wake now" send what they say and read the page again; a blocked wake-up says why', async () => {
+test('the switches, a person\'s switch, the count, the window and "wake now" send what they say and read the page again; a blocked wake-up says why', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
-  states.wake = view({ wake: { enabled: false, times: ['10:00', '19:00'], maxTimes: 2 }, reach: { enabled: false, people } });
+  states.wake = view({ wake: { enabled: false, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, people } });
   let answer = { scheduledAt: AT, blocked: null };
   const h = await harness(states, (url, options) => options.method === 'POST' ? answer : view());
   const section = () => card(h, h.render());
@@ -125,12 +125,15 @@ test('the switches, a person\'s switch, the times and "wake now" send what they 
   // One person's switch names that person by the opaque label and nothing else.
   boxes()[3].props.onChange({ target: { checked: true } }); await settled();
   assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { reach: { people: { 'p-3d4e5f': true } } } }, reread]);
-  // The times: one or two HH:MM, sent as given.
-  const submit = async draft => { states.wakeDraft = draft; h.nodes(section()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settled(); };
-  await submit('09:30，20:15');
-  assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { wake: { times: ['09:30', '20:15'] } } }, reread]);
-  assert.equal(states.wakeDraft, '');
-  for (const bad of ['9:30', '25:00', '10:00 10:00', '08:00, 12:00, 19:00', 'x', ' ']) await submit(bad);
+  // The count and the window (two HH:MM, the earlier first), sent as given; either may be left empty.
+  const submit = async (draft, count = '') => { states.wakeDraft = draft; states.wakeCountDraft = count; h.nodes(section()).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settled(); };
+  await submit('09:30～20:15', '4');
+  assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { wake: { count: 4, from: '09:30', to: '20:15' } } }, reread]);
+  assert.deepEqual([states.wakeDraft, states.wakeCountDraft], ['', '']);
+  await submit('', '3');
+  assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/settings', method: 'POST', payload: { wake: { count: 3 } } }, reread]);
+  for (const bad of ['9:30-20:00', '25:00-26:00', '10:00-10:00', '20:00-08:00', '08:00 12:00 19:00', 'x', ' ']) await submit(bad);
+  for (const count of ['0', '13', '1.5']) await submit('', count);
   assert.deepEqual(h.calls.splice(0), []);
   // "Wake now": an empty body, then the page again.
   const press = async () => { h.nodes(section()).find(node => node.type === 'button' && h.textOf(node).includes('wake.now')).props.onClick(); await settled(); };

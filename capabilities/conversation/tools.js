@@ -113,17 +113,17 @@ export const ACTIVITY_TOOL_SCHEMA = ACTIVITY_TOOL_DEFINITION;
 // (its limits, and its filter of the query, which leaves her space); the content service is then called under her own
 // conversation's scope, like any content call. A page is read only from a link a search of this very run returned
 // (`linkFromThisRun`): she cannot open a link from her briefing, from memory or of her own making.
-export const SELF_MOOD_CHARS = 120, SELF_NOTE_CHARS = 400, SELF_REACH_PEOPLE = 2, SELF_REASON_CHARS = 80, SELF_QUERY_CHARS = 64, SELF_URL_CHARS = 2048;
+export const SELF_MOOD_CHARS = 120, SELF_NOTE_CHARS = 400, SELF_REACH_PEOPLE = 1, SELF_REASON_CHARS = 80, SELF_QUERY_CHARS = 64, SELF_URL_CHARS = 2048;
 export const SELF_TOOL_SCHEMA = {
   name: 'companion_self',
-  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (people you want to reach out to after this: none, one or two of the people on the cards you were just given, each with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. To do nothing, do not call this tool: just reply <休息>.',
+  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. To do nothing, do not call this tool: just reply <休息>.',
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
       mood: { type: 'string', maxLength: SELF_MOOD_CHARS, description: 'One sentence, at most 120 characters.' },
       note: { type: 'string', maxLength: SELF_NOTE_CHARS, description: 'At most 400 characters.' },
       reach: {
-        type: 'array', maxItems: SELF_REACH_PEOPLE, description: 'At most two people. Leave it out, or give an empty list, to reach out to nobody.',
+        type: 'array', maxItems: SELF_REACH_PEOPLE, description: 'At most one person. Leave it out, or give an empty list, to reach out to nobody.',
         items: {
           type: 'object', additionalProperties: false, required: ['label', 'reason'],
           properties: {

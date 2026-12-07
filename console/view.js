@@ -219,6 +219,7 @@ export function WorldConsole({ t, standalone = false }) {
   // Her private wake-up (GET /initiative) and the draft of its times of day.
   const [wake, setWake] = useState(null);
   const [wakeDraft, setWakeDraft] = useState('');
+  const [wakeCountDraft, setWakeCountDraft] = useState('');
   // The intent whose deletion awaits confirmation.
   const [intentConfirm, setIntentConfirm] = useState(null);
   // A card bundle chosen for import, awaiting confirmation: what it would do to the library
@@ -539,16 +540,18 @@ export function WorldConsole({ t, standalone = false }) {
       { id: 'dailyCap', value: spend ? `¥${spend.capYuan}` : null, input: { type: 'number', min: 0.01, max: 1000, step: 0.01 }, save: value => write('/spend/settings', () => spendPayload({ dailyCapYuan: value }), load) },
       { id: 'chatThinking', toggle: thinking, save: next => write('/conversation/settings', { chatThinking: next }, load) },
       { id: 'wake', toggle: wake ? wake.wake.enabled : null, save: next => write('/initiative/settings', { wake: { enabled: next } }, loadWake) },
-      { id: 'wakeTimes', value: wake ? wake.wake.times.join('、') : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: { times: wakeTimes(value, wake.wake.maxTimes ?? 2) } }), loadWake) },
+      { id: 'wakeCount', value: Number.isInteger(wake?.wake?.count) ? String(wake.wake.count) : null, input: { type: 'number', min: 1, max: wake?.wake?.maxCount ?? 12, step: 1 },
+        save: value => write('/initiative/settings', () => ({ wake: { count: number(value, 1, wake.wake.maxCount ?? 12) } }), loadWake) },
+      { id: 'wakeWindow', value: typeof wake?.wake?.from === 'string' ? `${wake.wake.from}–${wake.wake.to}` : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: wakeWindow(value) }), loadWake) },
       { id: 'reach', toggle: reach ? reach.enabled : null, save: next => write('/initiative/settings', { reach: { enabled: next } }, loadWake) },
       { id: 'recentMinutes', value: Number.isInteger(reach?.recentMinutes) ? `${reach.recentMinutes} ${t('wake.minutes')}` : null, input: { type: 'number', min: 0, max: 1440, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
       ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
+      // How many lines of the person within the recent-chat gap make a private conversation lively (Authority zest.js).
+      { id: 'zestMessages', value: Number.isInteger(data.conversation?.zestMessages) ? String(data.conversation.zestMessages) : null, input: { type: 'number', min: 1, max: 200, step: 1 },
+        save: value => write('/conversation/settings', () => ({ zestMessages: number(value, 1, 200) }), load) },
       // Fixed in the code, no route to change them: shown read-only, marked so, with no input.
-      { id: 'wakeJitter', fixed: Number.isFinite(wake?.wake?.jitterMinutes) ? `± ${wake.wake.jitterMinutes} ${t('wake.minutes')}` : null },
-      { id: 'wakeMaxTimes', fixed: Number.isInteger(wake?.wake?.maxTimes) ? String(wake.wake.maxTimes) : null },
-      { id: 'fuseWakesPerDay', fixed: Number.isInteger(wake?.wake?.fuseWakesPerDay) ? String(wake.wake.fuseWakesPerDay) : null },
       { id: 'reachPerWake', fixed: Number.isInteger(reach?.perWake) ? String(reach.perWake) : null },
       { id: 'activityPerDay', fixed: Number.isInteger(wake?.wake?.activityPerDay) ? String(wake.wake.activityPerDay) : null },
       { id: 'consolidationPerDay', fixed: Number.isInteger(consolidation?.limits?.perDay) ? String(consolidation.limits.perDay) : null },
@@ -1211,14 +1214,14 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', null, reason ? named(`initiative.reason.${reason}`, reason) : named(`initiative.note.${result}`, '—')));
         })))));
   }
-  // Her times of day as typed (one or two HH:MM, separated by spaces, commas or 、), checked before anything is sent.
-  const wakeTimes = (typed, maxTimes) => {
-    const wanted = typed.split(/[\s,，、]+/).filter(Boolean).map(value => value.replace('：', ':'));
-    if (!wanted.length || wanted.length > maxTimes || new Set(wanted).size !== wanted.length || wanted.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) throw Object.assign(new Error('invalid_wake'), { code: 'invalid_wake' });
-    return wanted;
+  // Her window of the day as typed (two HH:MM, the earlier first, e.g. 09:00-23:00), checked before anything is sent.
+  const wakeWindow = typed => {
+    const wanted = typed.replace(/：/g, ':').split(/\s*(?:-|–|—|~|～|到|至|\s)\s*/).filter(Boolean);
+    if (wanted.length !== 2 || wanted.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) || wanted[0] >= wanted[1]) throw Object.assign(new Error('invalid_wake'), { code: 'invalid_wake' });
+    return { from: wanted[0], to: wanted[1] };
   };
-  // Her initiative (design §3.0), the page of that name, from GET /initiative: waking (the switch, the times of day,
-  // "wake now"), the wake log (when and why she woke, how many cards she was given, what she did, whom she named, what
+  // Her initiative (design §3.0), the page of that name, from GET /initiative: waking (the switch, how many times a
+  // day and the window they are drawn in, "wake now"), the wake log (when and why she woke, how many cards she was given, what she did, whom she named, what
   // the checks said and whether anything went out), and reaching out (the switch, the fuses, each person's switch).
   // People appear as opaque labels. Her moods and notes are on the memory page (essays).
   function wakeCards() {
@@ -1226,7 +1229,7 @@ export function WorldConsole({ t, standalone = false }) {
     const head = (title, name) => cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon(name)), h('h2', null, t(title))),
       button('refresh', () => run(() => loadWake()), { className: 'bff-ghost bff-sm', icon: 'refresh' }));
     if (!wake) return [h('section', { className: 'bff-card', key: 'wake' }, head('wake.title', 'clock'), text('wake.hint'), text('wake.unavailable'))];
-    const { enabled, times, maxTimes = 2, jitterMinutes = 30 } = wake.wake, reach = wake.reach;
+    const { enabled, count, from, to, maxCount = 12 } = wake.wake, reach = wake.reach;
     const save = payload => run(async () => { await request('/initiative/settings', payload); await loadWake(); setNotice(t('saved')); });
     const tail = outcome => outcome.replace(/^[a-z]+:/, '');
     const ended = outcome => named(`wake.outcome.${outcome.replace(/:.*$/, '')}`, outcome) + (outcome.includes(':') ? `（${named(`wake.skip.${tail(outcome)}`, tail(outcome))}）` : '');
@@ -1250,13 +1253,16 @@ export function WorldConsole({ t, standalone = false }) {
       h('section', { className: 'bff-card', key: 'wake' }, head('wake.title', 'clock'),
         statusLine(`${t('wake.switch')}：${t(enabled ? 'wake.on' : 'wake.off')}`, enabled ? 'primary' : 'ok'),
         text('wake.hint'),
-        h('p', { className: 'bff-small bff-muted' }, `${t('wake.today')} ${wake.wokeToday ?? 0} · ${t('wake.next')} ${enabled && Number.isFinite(wake.nextAt) ? time(wake.nextAt) : '—'} · ${t('wake.times')} ${times.join('、')}（±${jitterMinutes} ${t('wake.minutes')}）`),
+        h('p', { className: 'bff-small bff-muted' }, `${t('wake.today')} ${wake.wokeToday ?? 0} · ${t('wake.next')} ${enabled && Number.isFinite(wake.nextAt) ? time(wake.nextAt) : '—'} · ${t('wake.count')} ${count} · ${t('wake.window')} ${from}–${to}`),
         h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ wake: { enabled: next } }); } }), h('span', null, t('wake.switch'))),
         h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); void run(async () => {
-          await request('/initiative/settings', { wake: { times: wakeTimes(wakeDraft, maxTimes) } }); setWakeDraft(''); await loadWake(); setNotice(t('saved'));
+          const counted = wakeCountDraft === '' ? {} : { count: Number(wakeCountDraft) };
+          if (counted.count !== undefined && !(Number.isInteger(counted.count) && counted.count >= 1 && counted.count <= maxCount)) throw Object.assign(new Error('invalid_param'), { code: 'invalid_param' });
+          await request('/initiative/settings', { wake: { ...counted, ...(wakeDraft === '' ? {} : wakeWindow(wakeDraft)) } }); setWakeDraft(''); setWakeCountDraft(''); await loadWake(); setNotice(t('saved'));
         }); } },
-          h('label', null, h('span', null, t('wake.timesLabel')), h('input', { type: 'text', value: wakeDraft, placeholder: times.join(', '), disabled: busy, onChange: event => setWakeDraft(event.target.value) })),
-          h('div', { className: 'bff-actions' }, h('button', { type: 'submit', className: 'bff-sm', disabled: busy || wakeDraft === '' }, t('wake.timesSave')),
+          h('label', null, h('span', null, t('wake.countLabel')), h('input', { type: 'number', min: 1, max: maxCount, step: 1, value: wakeCountDraft, placeholder: String(count), disabled: busy, onChange: event => setWakeCountDraft(event.target.value) })),
+          h('label', null, h('span', null, t('wake.windowLabel')), h('input', { type: 'text', value: wakeDraft, placeholder: `${from}-${to}`, disabled: busy, onChange: event => setWakeDraft(event.target.value) })),
+          h('div', { className: 'bff-actions' }, h('button', { type: 'submit', className: 'bff-sm', disabled: busy || (wakeDraft === '' && wakeCountDraft === '') }, t('wake.timesSave')),
             button('wake.now', () => run(async () => {
               const value = await request('/initiative/wake', {});
               await loadWake();

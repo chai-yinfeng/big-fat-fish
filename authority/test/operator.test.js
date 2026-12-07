@@ -91,15 +91,18 @@ test('the everyday-chat thinking switch: off by default, changed only by the ope
       let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(raw) }));
     }); req.on('error', reject); req.end(data ? JSON.stringify(data) : undefined);
   });
-  assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: false });
+  assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: false, zestMessages: 10 });
   assert.equal(authority.context('source', { streamId: 'private', query: 'x' }).chatThinking, false);
   const revision = authority.worldStatus().revision;
   // While the world runs: it changes no stored text, only the thinking of later requests.
-  assert.deepEqual((await call('POST', '/conversation/settings', { chatThinking: true })).body.value, { chatThinking: true });
-  assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: true });
+  assert.deepEqual((await call('POST', '/conversation/settings', { chatThinking: true })).body.value, { chatThinking: true, zestMessages: 10 });
+  assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: true, zestMessages: 10 });
   assert.equal(authority.context('source', { streamId: 'private', query: 'x' }).chatThinking, true);
   assert.equal(authority.worldStatus().revision, revision);
-  for (const body of [{}, { chatThinking: 'yes' }, { chatThinking: true, extra: 1 }]) assert.equal((await call('POST', '/conversation/settings', body)).status, 400);
-  assert.deepEqual((await call('POST', '/conversation/settings', { chatThinking: false })).body.value, { chatThinking: false });
+  for (const body of [{}, { chatThinking: 'yes' }, { chatThinking: true, extra: 1 }, { zestMessages: 0 }, { zestMessages: 201 }, { zestMessages: '10' }]) assert.equal((await call('POST', '/conversation/settings', body)).status, 400);
+  // The lively threshold (zestMessages) is set alone and leaves the other setting as it was.
+  assert.deepEqual((await call('POST', '/conversation/settings', { zestMessages: 4 })).body.value, { chatThinking: true, zestMessages: 4 });
+  assert.deepEqual((await call('POST', '/conversation/settings', { chatThinking: false })).body.value, { chatThinking: false, zestMessages: 4 });
+  assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: false, zestMessages: 4 });
   assert.equal(authority.context('source', { streamId: 'private', query: 'x' }).chatThinking, false);
 });

@@ -320,8 +320,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** Operator only; any of (there are no quiet hours to set: `quietHours` is refused like any unknown key):
-   * - `wake:{enabled?,times?}`: her private wake-up (off until the operator turns it on) and its one or two times of
-   *   day `['HH:MM',...]`.
+   * - `wake:{enabled?,count?,from?,to?}`: her private wake-up (off until the operator turns it on), how many times a
+   *   Beijing day (1..12) and the window of the day the times are drawn in (`'HH:MM'`, `from` before `to`).
    * - `reach:{enabled?,people?,recentMinutes?,fuses?}`: whether a wake-up may lead to a turn she starts (off until
    *   turned on); `people` `{<opaque label>: boolean}`, one person's switch (off for everyone but the owner until
    *   turned on); how recent a chat keeps a person out (0..1440 minutes); the high fuse of wake.js, `{per_day}` (1..1000). */
@@ -329,14 +329,15 @@ export class InitiationDomain extends OpenDiaryDomain {
     closed(input, ['wake', 'reach'], []);
     if (input.wake === undefined && input.reach === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
     const minuteOf = value => { const match = typeof value === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value) : null; if (!match) fail('VALIDATION_ERROR', 'Times are HH:MM'); return Number(match[1]) * 60 + Number(match[2]); };
-    let times = null;
+    let plan = null;
     if (input.wake !== undefined) {
-      closed(input.wake, ['enabled', 'times'], []);
+      closed(input.wake, ['enabled', 'count', 'from', 'to'], []);
       if (input.wake.enabled !== undefined && typeof input.wake.enabled !== 'boolean') fail('VALIDATION_ERROR', 'enabled must be boolean');
-      if (input.wake.times !== undefined) {
-        if (!Array.isArray(input.wake.times) || input.wake.times.length < 1 || input.wake.times.length > WAKE.maxTimes) fail('VALIDATION_ERROR', 'times holds one or two times of day');
-        times = input.wake.times.map(minuteOf).sort((a, b) => a - b);
-        if (new Set(times).size !== times.length) fail('VALIDATION_ERROR', 'times must differ');
+      if (input.wake.count !== undefined && !(Number.isInteger(input.wake.count) && input.wake.count >= 1 && input.wake.count <= WAKE.maxCount)) fail('VALIDATION_ERROR', 'count is out of range');
+      if (['count', 'from', 'to'].some(key => input.wake[key] !== undefined)) {
+        const stored = this.#wakeSettings(this.#initiative());
+        plan = { count: input.wake.count ?? stored.count, from: input.wake.from === undefined ? stored.from : minuteOf(input.wake.from), to: input.wake.to === undefined ? stored.to : minuteOf(input.wake.to) };
+        if (plan.to - plan.from < plan.count) fail('VALIDATION_ERROR', 'from must come before to');
       }
     }
     const reach = input.reach;
@@ -351,9 +352,10 @@ export class InitiationDomain extends OpenDiaryDomain {
       const now = this.now();
       const own = this.#initiative();
       if (input.wake) {
-        own.wake = { enabled: input.wake.enabled ?? this.#wakeSettings(own).enabled, minutes: times ?? this.#wakeSettings(own).minutes };
-        // New times: scheduled afresh from now on (a time of today that has passed is not made up for).
-        if (times) { delete own.nextAt; own.slotAt = now; }
+        const { enabled, count, from, to } = this.#wakeSettings(own);
+        own.wake = { enabled: input.wake.enabled ?? enabled, ...(plan ?? { count, from, to }) };
+        // New times: drawn afresh and scheduled from now on (a time of today that has passed is not made up for).
+        if (plan) { delete own.nextAt; delete own.plan; own.slotAt = now; }
       }
       if (reach) {
         const stored = own.reach ||= {};
@@ -373,7 +375,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (input.wake || reach) this.#saveInitiative(own);
       const wake = this.#wakeSettings(own);
       return {
-        ...(input.wake ? { wake: { enabled: wake.enabled, times: wake.minutes.map(clock) } } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
+        ...(input.wake ? { wake: { enabled: wake.enabled, count: wake.count, from: clock(wake.from), to: clock(wake.to) } } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
       };
     });
   }
@@ -391,10 +393,12 @@ export class InitiationDomain extends OpenDiaryDomain {
     return row ? JSON.parse(row.value) : [];
   }
   #saveWakeLog(log) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative.log',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(log.slice(-WAKE.log))); }
-  /** The switch and the times of day (minutes of the Beijing day). What an earlier release stored (`perDay`) is ignored. */
+  /** The switch, how many times a day and the window they are drawn in (minutes of the Beijing day). What an earlier
+   * release stored (`perDay`; `minutes`, fixed times of day) is ignored: without a valid count and window the defaults
+   * apply. */
   #wakeSettings(own) {
-    const minutes = own.wake?.minutes;
-    return { enabled: own.wake?.enabled === true, minutes: Array.isArray(minutes) && minutes.length >= 1 && minutes.length <= WAKE.maxTimes && minutes.every(validMinute) ? minutes : [...WAKE.minutes] };
+    const { count, from, to } = own.wake ?? {}, valid = Number.isInteger(count) && count >= 1 && count <= WAKE.maxCount && validMinute(from) && validMinute(to) && to - from >= count;
+    return { enabled: own.wake?.enabled === true, ...(valid ? { count, from, to } : { count: WAKE.count, from: WAKE.from, to: WAKE.to }) };
   }
   /** Reaching out: the switch (off until the operator turns it on), how recent a chat keeps a person out, the fuse.
    * Of the stored fuses only the ones wake.js knows are read: an earlier release's other three are ignored. */
@@ -405,6 +409,9 @@ export class InitiationDomain extends OpenDiaryDomain {
       fuses: Object.fromEntries(Object.entries(REACH.fuses).map(([name, limit]) => [name, valid(stored.fuses?.[name]) ? stored.fuses[name] : limit])),
     };
   }
+  /** How recent a chat keeps a person out of her wake-up (`recentMinutes`), in ms; also the window in which a private
+   * conversation counts as lively (zest.js). */
+  recentChatMs() { return this.#reachSettings(this.#initiative()).recentMs; }
   /** One person's switch: off until the operator turns it on, except the owner's own, which is on until turned off. */
   #switchOn(own, personId) { const set = own.reach?.people?.[personId]?.enabled; return typeof set === 'boolean' ? set : personId === OWNER; }
   /** Everyone with an account and a private conversation on a conversation channel (her own conversation is nobody's). */
@@ -568,14 +575,16 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (!settings.enabled) {
       // Off: nothing is scheduled; only a wake-up the operator asked for is counted.
       if (manual) this.#skip(log, 'off', now);
-      delete own.manualAt; delete own.nextAt; delete own.slotAt; delete own.holdUntil;
+      delete own.manualAt; delete own.nextAt; delete own.slotAt; delete own.plan; delete own.holdUntil;
       return done(null);
     }
-    // (A `nextAt` without its `slotAt` is the schedule of a release before this one: it is replaced.)
-    const schedule = () => { const next = nextWake(now, settings.minutes, own.slotAt, random); own.nextAt = next.at; own.slotAt = next.slot; };
+    // The day's times are drawn once and kept with the schedule (`plan`), so a restart does not draw them again.
+    const schedule = () => { const next = nextWake(now, settings, own.plan, own.slotAt, random); own.nextAt = next.at; own.slotAt = next.at; own.plan = next.plan; };
+    // A schedule without its plan is one of a release before this one (fixed times of day): it is replaced from now on.
+    if (!own.plan) { delete own.nextAt; own.slotAt = now; }
     if (!Number.isSafeInteger(own.nextAt) || !Number.isSafeInteger(own.slotAt)) schedule();
     // Nobody asked while it was due (the bridge was down, or busy all along): an hour past its time it is missed.
-    if (now > own.slotAt + 2 * WAKE.jitterMs) { this.#skip(log, 'missed', now); schedule(); }
+    if (now > own.slotAt + WAKE.lateMs) { this.#skip(log, 'missed', now); schedule(); }
     const scheduled = now >= own.nextAt;
     if (!manual && !scheduled || now < (own.holdUntil ?? 0)) return done(null);
     delete own.holdUntil;
@@ -586,7 +595,6 @@ export class InitiationDomain extends OpenDiaryDomain {
     // From here on what was due is used up, whether or not she wakes.
     delete own.manualAt; if (scheduled) delete own.nextAt;
     if (blocked) { this.#skip(log, blocked, now); return done(null); }
-    if (this.#wokeToday(log, now) >= WAKE.fuseWakesPerDay) { this.#tripFuse(own, log, state.items, 'wakes_per_day', now, world); return done(null); }
     // Her own conversation on this channel: bound to the reserved person, who is nobody.
     const entityId = bound?.entityId ?? target.entityId;
     if (!bound) {
@@ -716,7 +724,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     for (const key of ['mood', 'note']) if (input[key] !== undefined && typeof input[key] !== 'string') fail('VALIDATION_ERROR', `${key} must be a string`);
     if (input.reach !== undefined) {
-      if (!Array.isArray(input.reach) || input.reach.length > REACH.perWake) fail('VALIDATION_ERROR', 'reach names at most two people');
+      if (!Array.isArray(input.reach) || input.reach.length > REACH.perWake) fail('VALIDATION_ERROR', 'reach names at most one person');
       for (const item of input.reach) { closed(item, ['label', 'reason']); if (typeof item.label !== 'string' || item.label.length > 64 || typeof item.reason !== 'string' || item.reason.length > 2000) fail('VALIDATION_ERROR', 'reach entries are {label,reason}'); }
     }
     if (capability(this.store, capabilityId).policy !== 'conversation.v1') fail('FORBIDDEN', 'Not a conversation channel', 403);
@@ -926,8 +934,9 @@ export class InitiationDomain extends OpenDiaryDomain {
     const own = this.#initiative(), log = this.#wakeLog(), now = this.now(), settings = this.#wakeSettings(own);
     const newest = list => [...(list ?? [])].reverse().map(item => ({ id: recordId(item), text: item.text, at: item.at, wakeId: item.wakeId, cardId: item.cardId ?? DEFAULT_CARD_ID }));
     return {
-      // Besides the settings, fixed values shown read-only: the wake-up fuse and what she may do on her own a day.
-      wake: { enabled: settings.enabled, times: settings.minutes.map(clock), maxTimes: WAKE.maxTimes, jitterMinutes: WAKE.jitterMs / MINUTE, fuseWakesPerDay: WAKE.fuseWakesPerDay, activityPerDay: ACTIVITY.perDay },
+      // Besides the settings, fixed values shown read-only: the most times a day, and the fault guard on what she reads
+      // on her own a day.
+      wake: { enabled: settings.enabled, count: settings.count, from: clock(settings.from), to: clock(settings.to), maxCount: WAKE.maxCount, activityPerDay: ACTIVITY.perDay },
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),
