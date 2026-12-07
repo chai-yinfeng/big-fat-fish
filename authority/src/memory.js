@@ -602,6 +602,8 @@ export class MemoryDomain {
         entityId:input.entityId,ids:input.ids
       });
       if(preview.memoryEpoch!==input.expectedMemoryEpoch||(input.expectedRevision!==undefined&&preview.revision!==input.expectedRevision))fail('CONFLICT','Forget preview is stale',409);
+      // The undo record of the newest merge of two people (person-merge.js) keeps nothing of what goes.
+      this.forgetInPersonMerges(preview);
        const people=new Set();
       for(const id of preview.memoryIds){
         const row=this.store.db.prepare('SELECT person_id FROM memory_items WHERE id=?').get(id);

@@ -68,6 +68,16 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
     for (const [code, row] of heldWechat) groups.push({ capabilityId: 'wechat', groupId: code, name: '', memberCount: null, present: false, state: state(row), ...counts(row) });
     return { available: live !== null, wechatAvailable: seen !== null, settings: authority.groupSettings(), groups };
   }
+  /** Two people named by their opaque labels (as the console lists them) as person IDs; a label that names nobody known,
+   * or more than one person, is refused. */
+  function mergeParties(from, into) {
+    const known = authority.listPeople().people, find = label => {
+      const found = typeof label === 'string' && /^p-[0-9a-f]{6}$/.test(label) ? known.filter(person => person.label === label) : [];
+      if (found.length !== 1) throw Object.assign(new Error('Unknown person'), { statusCode: 400, code: 'INVALID_REQUEST' });
+      return found[0].personId;
+    };
+    return { from: find(from), into: find(into) };
+  }
   async function overview(authorization) {
     const state = authority.snapshot();
     // Her own conversation (bound to the reserved `person:self`, wake.js) is nobody's binding: not listed, not counted.
@@ -153,7 +163,13 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       if (req.method === 'GET' && req.url === '/world') { respond(200, { ok: true, value: await overview(req.headers.authorization) }); return; }
       if (req.method === 'GET' && req.url === '/people') {
         const qq = qqControl ? await qqControl('/qq/people', undefined, req.headers.authorization).catch(() => null) : null;
-        respond(200, { ok: true, value: { ...authority.listPeople(), qq } }); return;
+        // With the merges of two people (labels and counts; whether the newest can still be undone).
+        respond(200, { ok: true, value: { ...authority.listPeople(), qq, merges: authority.personMerges() } }); return;
+      }
+      // Read-only: what merging one person into another would move, and which facts conflict. People by their labels.
+      if (req.method === 'GET' && url.pathname === '/people/merge/preview') {
+        if ([...url.searchParams.keys()].some(key => !['from', 'into'].includes(key))) throw Object.assign(new Error('Invalid merge request'), { statusCode: 400, code: 'INVALID_REQUEST' });
+        respond(200, { ok: true, value: authority.previewPersonMerge(mergeParties(url.searchParams.get('from'), url.searchParams.get('into'))) }); return;
       }
       // The persona card library: every card with its persona, and which one is current.
       if (req.method === 'GET' && req.url === '/persona/cards') { respond(200, { ok: true, value: authority.listPersonaCards() }); return; }
@@ -278,6 +294,13 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/people/attach') {
         // One account of a channel is the same human as a person already known. Only here: no bridge can do this.
         value = authority.attachAccount(object(body, ['capabilityId', 'actorId', 'streamId', 'personId', 'move']));
+      } else if (req.url === '/people/merge') {
+        // One person is the same human as another: `from` is folded into `into` (labels as the console shows them).
+        object(body, ['from', 'into']);
+        value = authority.mergePeople(mergeParties(body.from, body.into));
+      } else if (req.url === '/people/merge/undo') {
+        // The newest merge, named by its id as the console listed it.
+        value = authority.undoPersonMerge(object(body, ['id']));
       } else if ((req.url === '/groups/enable' || req.url === '/groups/disable') && body?.capabilityId === 'wechat') {
         // A WeChat group, named by the WeChat bridge's opaque code for it. Enabling needs no pause and sends nothing;
         // before it the bridge says that its driver showed the group lately and, when the screen says how large it
