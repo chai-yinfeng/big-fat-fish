@@ -3,19 +3,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL, fileURLToPath } from 'node:url';
+const WECHAT_SESSIONS = 'conversation-wechat-data/sessions';
 const released = path.basename(path.dirname(fileURLToPath(import.meta.url))) === 'ops';
 const from = file => import((released ? '../' : '../../') + file);
 // Each service that keeps files forgets its own: forget(plan, { base, storage, inside, dryRun }). This script knows
 // none of their layouts; it checks the plan and the root, keeps the writers stopped, and runs them in this order.
+const sessions = (await from('capabilities/conversation/sessions.js')).forget;
 const owners = [
-  ['companion-conversation', (await from('capabilities/conversation/sessions.js')).forget],
+  ['companion-conversation', sessions],
   ['companion-qq', (await from('capabilities/qq/dispatch-forget.js')).forget],
   ['companion-content', (await from('capabilities/media/forget.js')).forget],
+  // WeChat (ops/prepare-wechat.mjs): its executor's own sessions root and the bridge's records; nothing on a world
+  // where it was never prepared.
+  ['companion-conversation-wechat', (plan, context) => fs.existsSync(context.inside(context.base, path.join(context.base, WECHAT_SESSIONS)))
+    ? sessions(plan, { ...context, storage: { ...context.storage, sessionsRoot: WECHAT_SESSIONS } }) : { sessionsRemoved: 0 }],
+  ['companion-wechat', (await from('capabilities/wechat/dispatch-forget.js')).forget],
 ];
 
 const fail = code => Object.assign(new Error(code), { code });
 const read = file => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { throw fail('EXECUTION_LOCAL_FORMAT_INVALID'); } };
-const units = ['companion-content.service', 'companion-qq.service', 'companion-conversation.service'];
+const units = ['companion-content.service', 'companion-qq.service', 'companion-conversation.service', 'companion-wechat.service', 'companion-conversation-wechat.service'];
 function stopped() {
   const r = spawnSync('systemctl', ['--user', 'show', ...units, '-p', 'ActiveState', '--value'], { encoding: 'utf8' });
   if (r.status !== 0 || r.stdout.trim().split(/\s+/).length !== units.length || r.stdout.trim().split(/\s+/).some(s => s !== 'inactive')) throw fail('EXECUTION_WRITERS_NOT_STOPPED');
@@ -49,8 +56,8 @@ export async function purgeExecution({ base, plan, checkStopped = stopped }) {
   const context = { base, storage: layout, inside };
   for (const [, forget] of owners) forget(plan, { ...context, dryRun: true });
   await checkStopped();
-  const [conversation, qq, content] = owners.map(([, forget]) => forget(plan, context));
-  return { sdkPurged: true, localSourcesPurged: true, platform: 'outside-control', executionSessionsRemoved: conversation.sessionsRemoved, mediaArtifactsRemoved: content.artifactsRemoved, stickersRemoved: content.stickersRemoved, stickersDetached: content.stickersDetached, jobRecordsRemoved: content.jobRecordsRemoved, speechScratchRemoved: content.speechScratchRemoved };
+  const [conversation, , content, wechatSessions] = owners.map(([, forget]) => forget(plan, context));
+  return { sdkPurged: true, localSourcesPurged: true, platform: 'outside-control', executionSessionsRemoved: conversation.sessionsRemoved + wechatSessions.sessionsRemoved, mediaArtifactsRemoved: content.artifactsRemoved, stickersRemoved: content.stickersRemoved, stickersDetached: content.stickersDetached, jobRecordsRemoved: content.jobRecordsRemoved, speechScratchRemoved: content.speechScratchRemoved };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {

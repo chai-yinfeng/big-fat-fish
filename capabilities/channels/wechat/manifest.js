@@ -8,12 +8,9 @@ export default {
   expression: { voice: false, images: false, faces: false, stickers: false, split: true },
   friends: true, account: '^Z\\d{2}$',
   receipts: 'unreliable',
-  // Not yet: null until the bridge ships. The bridge keeps only opaque hashes of message ids (and its send records),
-  // and can forget them (capabilities/wechat/bridge.js `forgetDispatch`, dispatch-forget.js `forget`), but a declared
-  // owner must also be a unit the offline purge stops and calls (deploy/authority/purge-execution.mjs), and the release
-  // does not carry capabilities/wechat yet. When it does, this becomes:
-  //   { owner: 'companion-wechat', what: 'the dedupe record of the forgotten message (an opaque hash), left as a tombstone' }
-  forget: null,
+  // The bridge keeps only opaque hashes of message ids (and its send records) and forgets its own (capabilities/wechat/
+  // bridge.js `forgetDispatch` while it runs, dispatch-forget.js `forget` in the offline purge, which stops it).
+  forget: { owner: 'companion-wechat', what: 'the dedupe record of the forgotten message (an opaque hash), left as a tombstone' },
   faceNames: [],
   prompt: '这段私聊在微信里。这里只能发文字：没有语音、图片、表情包和小表情。对方的消息是从屏幕上识别出来的，个别字可能认错；意思读不通时可以自然地问一句，不要装作看懂了。对方发来的图片、语音、卡片和表情你看不到也听不到，只会知道对方发了这样一条。',
   // Group conversations: she listens only in the groups the operator enabled (Authority's `enableGroup`); the bridge

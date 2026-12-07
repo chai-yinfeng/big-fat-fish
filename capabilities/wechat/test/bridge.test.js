@@ -288,17 +288,24 @@ test('runs she starts herself: to the owner, to a person Authority named, a noti
   assert.deepEqual(f.acks.at(-1), { id: 'w1', outcome: 'done' });
 });
 
-test('forgetting turns the record of a forgotten message into a tombstone; the bridge asks for no cleanup jobs while the channel declares none', async t => {
+test('forgetting turns the record of a forgotten message into a tombstone; the bridge, a declared party, forgets a cleanup job it is handed and confirms it', async t => {
   const f = await fixture(t);
   const event = f.say('Z01', '在吗'); await f.exchange();
   assert.deepEqual(f.bridge.forgetDispatch({ sourceEvents: [{ streamId: 'wechat:private:Z01', eventId: event.eventId }, { streamId: 'wechat:private:Z09', eventId: 'wechat:Z09:1' }] }), { dispatchForgotten: 1 });
   assert.deepEqual(f.bridge.state.records[rid(event)], { status: 'forgotten' });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.dir, 'dispatch.json'), 'utf8')).records[rid(event)], { status: 'forgotten' });
-  assert.equal(channel('wechat').forget, null);
-  assert.deepEqual(await f.bridge.pollForget(), { completed: 0 });
-  // The same event again is a tombstone: nothing is answered.
+  assert.equal(channel('wechat').forget.owner, 'companion-wechat');
+  // While it runs: Authority hands it the job (as `bridge`), it forgets its records of it and confirms.
+  const second = f.say('Z01', '还在吗'); await f.exchange();
+  const jobs = [{ id: 'cleanup-1', memoryEpoch: 1, affectedStreams: [{ streamId: 'wechat:private:Z01', memoryEpoch: 1 }], sourceEvents: [{ streamId: 'wechat:private:Z01', eventId: second.eventId }] }], acked = [];
+  f.authority.cleanupNext = async ({ party }) => { assert.equal(party, 'bridge'); return { job: jobs.shift() ?? null }; };
+  f.authority.cleanupAck = async value => { acked.push(value); return { status: 'confirmed' }; };
+  assert.deepEqual(await f.bridge.pollForget(), { completed: 1 });
+  assert.deepEqual(acked.map(({ id, party, report }) => [id, party, report.dispatchForgotten]), [['cleanup-1', 'bridge', 1]]);
+  assert.deepEqual(f.bridge.state.records[rid(second)], { status: 'forgotten' });
+  // The same events again are tombstones: nothing is answered.
   f.bridge.state.cursor = 0; await f.exchange();
-  assert.equal(f.requests.length, 1);
+  assert.equal(f.requests.length, 2);
 });
 
 test('a gap of the whole channel (account *) is told once to the next turn of each conversation, as nobody\'s words', async t => {
