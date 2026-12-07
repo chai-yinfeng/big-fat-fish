@@ -13,6 +13,7 @@ import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 import { TurnLeases } from './turns.js';
 import { LIMIT_KINDS, spendByPerson, spendView } from './limits.js';
+import { forgetInMerges, mergePeople, mergePreview, mergeRecords, undoMerge } from './person-merge.js';
 export {
   DEFAULT_ENTITY_ID
 }
@@ -249,6 +250,25 @@ export class Authority extends ReflectionDomain {
       this.adminAudit('person.attach',{capabilityId,actorId,streamId,personId,...(from===null?{}:{movedFrom:from})});
       return{capabilityId,actorId,streamId,personId,attached:true,movedFrom:from===null?null:opaquePerson(from)};
     });
+  }
+  /** Operator only (person-merge.js): two people are the same human. `{from, into}`: what folding `from` into `into`
+   * would move and which facts conflict (read-only); the merge itself (every account of `from` attached as above, and
+   * its memory moved too); and undoing the newest merge. A merge or an undo while either is in a turn is refused (409). */
+  previewPersonMerge(input){
+    return mergePreview(this,input);
+  }
+  mergePeople(input){
+    return mergePeople(this,input);
+  }
+  undoPersonMerge(input){
+    return undoMerge(this,input);
+  }
+  personMerges(){
+    return mergeRecords(this);
+  }
+  /** Inside forgetApply (memory.js): every merge backup is deleted and no merge can be undone any more. */
+  forgetInPersonMerges(){
+    forgetInMerges(this.store,this.now());
   }
   /** Operator-only listing: people derived from actor bindings (no persons table). */
   listPeople(){
