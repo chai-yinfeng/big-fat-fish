@@ -266,9 +266,9 @@ export class Authority extends ReflectionDomain {
   personMerges(){
     return mergeRecords(this);
   }
-  /** Inside forgetApply (memory.js): what is forgotten leaves the undo record of the newest merge too. */
-  forgetInPersonMerges(preview){
-    forgetInMerges(this.store,preview);
+  /** Inside forgetApply (memory.js): every merge backup is deleted and no merge can be undone any more. */
+  forgetInPersonMerges(){
+    forgetInMerges(this.store,this.now());
   }
   /** Operator-only listing: people derived from actor bindings (no persons table). */
   listPeople(){

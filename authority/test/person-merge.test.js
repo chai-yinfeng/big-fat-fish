@@ -196,7 +196,7 @@ test('a merge or an undo while either of them is in a turn is refused with 409',
   assert.ok(turn.granted);
 });
 
-test('forgetting B\'s words after a merge removes what was made of them, from memory and from the undo record', t => {
+test('forgetting B\'s words after a merge removes what was made of them, from memory, the merge record and the backups; the merge can no longer be undone', t => {
   const f = fixture(t), { a, sayB, digest, clock } = f;
   populate(f);
   const quote = '我对 MOCK-花生 过敏';
@@ -217,12 +217,29 @@ test('forgetting B\'s words after a merge removes what was made of them, from me
   for (const memoryId of [fact, derived, appraisal]) assert.equal(a.store.db.prepare('SELECT 1 FROM memory_items WHERE id=?').get(memoryId), undefined);
   const record = recordText();
   for (const gone of [fact, derived, appraisal, quote, 'MOCK-花生', 'MOCK-谢谢你记得', said, thanks]) assert.ok(!record.includes(gone), gone);
-  // Undo still works and recounts the scores from what is left.
+  // The backups were whole copies holding those words: all gone, and the merge can no longer be undone.
+  assert.deepEqual(fs.readdirSync(path.join(path.dirname(f.file), MERGE_BACKUP_DIR)), []);
+  assert.deepEqual(a.personMerges().map(merge => [merge.id, merge.undoable, merge.forgottenAt]), [[id, false, clock.now]]);
   clock.now += 1000;
-  a.undoPersonMerge({ id });
-  const relationships = a.snapshot().relationships;
-  assert.deepEqual([relationships[A].score, relationships[B].score], [1, 1]);
-  assert.ok(!JSON.stringify(relationships).includes('MOCK-谢谢你记得'));
+  assert.throws(() => a.undoPersonMerge({ id }), error => error.statusCode === 409 && error.reason === 'nothing_to_undo');
+});
+
+test('a forget that cannot delete the merge backups fails and changes nothing', t => {
+  const f = fixture(t), { a, sayA, file } = f;
+  const said = sayA('MOCK-要忘记的一句话');
+  const { id } = a.mergePeople({ from: B, into: A });
+  const directory = path.join(path.dirname(file), MERGE_BACKUP_DIR);
+  fs.chmodSync(directory, 0o500);
+  t.after(() => { try { fs.chmodSync(directory, 0o700); } catch { /* removed with the fixture */ } });
+  a.setWorldPaused({ paused: true });
+  const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [said] });
+  assert.throws(() => a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: [said], expectedMemoryEpoch: preview.memoryEpoch }), { code: 'MERGE_BACKUP_ERASE_FAILED' });
+  assert.equal(a.store.db.prepare('SELECT forgotten FROM observations WHERE id=?').get(said).forgotten, 0);
+  assert.equal(a.personMerges()[0].undoable, true);
+  fs.chmodSync(directory, 0o700);
+  a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: [said], expectedMemoryEpoch: preview.memoryEpoch });
+  assert.deepEqual(fs.readdirSync(directory), []);
+  assert.throws(() => a.undoPersonMerge({ id }), error => error.reason === 'nothing_to_undo');
 });
 
 test('settings that differ merge the safer way: her switch on only when on for both (the owner keeps their own); the open diary lists A if either was, A\'s passcode first', t => {

@@ -30,10 +30,8 @@
 // MERGE.backups kept): a last resort only. Undo never uses it (it would lose everything since).
 //
 // Forgetting stays complete: what was moved is an ordinary row of A that the forget closure finds through its sources.
-// The undo record holds IDs and, of content, only the relationship rows (whose evidence names the last appraisal and
-// its quote); forgetApply calls forgetInMerges, which drops forgotten IDs from the record and empties those rows to their
-// score when an appraisal of either person or the observation one of them cites is forgotten (the scores are then
-// recounted on undo).
+// Any forget (forgetApply calls forgetInMerges) deletes every merge backup, since each is a whole copy of the database
+// and holds what is forgotten, and ends the undo of every merge: the records keep labels and counts only.
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -173,7 +171,7 @@ export function mergeRecords(authority) {
   authority.store.check();
   return (read(authority.store, MERGES_KEY, { records: [] }).records).slice().reverse().map((record, index) => ({
     id: record.id, at: record.at, from: record.fromLabel, into: record.intoLabel, intoOwner: record.into === OWNER, counts: record.counts, conflicts: record.conflicts,
-    undoneAt: record.undoneAt ?? null, ...(record.undoneAt ? { returned: record.returned ?? 0 } : {}), undoable: index === 0 && !record.undoneAt && Boolean(record.undo),
+    undoneAt: record.undoneAt ?? null, ...(record.undoneAt ? { returned: record.returned ?? 0 } : {}), forgottenAt: record.forgottenAt ?? null, undoable: index === 0 && !record.undoneAt && Boolean(record.undo),
   }));
 }
 
@@ -323,11 +321,7 @@ export function undoMerge(authority, input) {
       const row = db.prepare('SELECT body FROM relationships WHERE entity_id=? AND person_id=?').get(entityId, personId);
       db.prepare('INSERT OR REPLACE INTO relationships(entity_id,person_id,body) VALUES(?,?,?)').run(entityId, personId, JSON.stringify({ ...(row ? JSON.parse(row.body) : {}), score: Math.min(100, score) }));
     };
-    if (undo.recount) {
-      // Something either of them was appraised for was forgotten after the merge: recounted, as forgetting does.
-      for (const entityId of Object.keys(undo.relationships)) for (const personId of [into, from]) if (db.prepare('SELECT 1 FROM relationships WHERE entity_id=? AND person_id=?').get(entityId, personId))
-        db.prepare('UPDATE relationships SET body=? WHERE entity_id=? AND person_id=?').run(JSON.stringify({ score: Math.min(100, db.prepare("SELECT COALESCE(SUM(json_extract(body,'$.delta')),0) AS score FROM memory_items WHERE entity_id=? AND person_id=? AND collection='appraisals'").get(entityId, personId).score) }), entityId, personId);
-    } else for (const row of db.prepare("SELECT id,entity_id AS entityId,person_id AS personId,json_extract(body,'$.delta') AS delta FROM memory_items WHERE collection='appraisals' AND person_id IN (?,?) AND revision>? ORDER BY revision").all(into, from, record.revision)) {
+    for (const row of db.prepare("SELECT id,entity_id AS entityId,person_id AS personId,json_extract(body,'$.delta') AS delta FROM memory_items WHERE collection='appraisals' AND person_id IN (?,?) AND revision>? ORDER BY revision").all(into, from, record.revision)) {
       if (moved.has(row.id) || !Number(row.delta)) continue;
       const current = db.prepare('SELECT body FROM relationships WHERE entity_id=? AND person_id=?').get(row.entityId, row.personId);
       setScore(row.entityId, row.personId, (current ? Number(JSON.parse(current.body).score) || 0 : 0) + Number(row.delta));
@@ -364,24 +358,23 @@ export function undoMerge(authority, input) {
   });
 }
 
-/** Inside forgetApply's transaction, before anything is deleted: what is forgotten leaves the undo record too. Forgotten
- * memory and diary IDs are dropped; when an appraisal of either person, or an observation a kept relationship row cites,
- * is forgotten, the kept relationship rows are cut down to their score and undo recounts the scores. */
-export function forgetInMerges(store, preview) {
-  const all = read(store, MERGES_KEY, null), record = all?.records?.at(-1), undo = record?.undo;
-  if (!undo) return;
-  const memory = new Set(preview.memoryIds), diaries = new Set(preview.diaryIds), sources = new Set(preview.sourceObservationIds);
-  undo.memory = undo.memory.filter(id => !memory.has(id));
-  undo.marks = undo.marks.filter(([id]) => !memory.has(id));
-  undo.diaries = undo.diaries.filter(id => !diaries.has(id));
-  const appraised = preview.memoryIds.some(id => {
-    const row = store.db.prepare('SELECT collection,person_id FROM memory_items WHERE id=?').get(id);
-    return row?.collection === 'appraisals' && (row.person_id === record.from || row.person_id === record.into);
-  });
-  const cites = body => body !== null && sources.has(JSON.parse(body).evidence?.observationId);
-  if (appraised || Object.values(undo.relationships).some(pair => cites(pair.into) || cites(pair.from))) {
-    for (const pair of Object.values(undo.relationships)) for (const side of ['into', 'from']) if (pair[side] !== null) pair[side] = JSON.stringify({ score: Number(JSON.parse(pair[side]).score) || 0 });
-    undo.recount = true;
+/** Inside forgetApply's transaction, before anything is deleted. A merge backup is a whole copy of the database, so it
+ * holds what is being forgotten: every file in `merge-backups/` is deleted, and no merge can be undone any more (the
+ * undo data, which names moved rows and keeps the relationship rows as they were, is dropped; undo then answers
+ * `nothing_to_undo`). A backup that cannot be deleted fails the forget (the transaction rolls back). */
+export function forgetInMerges(store, at) {
+  const file = store.db.location();
+  if (file) {
+    const directory = backupDirectory(file);
+    try {
+      for (const name of listMergeBackups(directory)) fs.rmSync(path.join(directory, name), { force: true });
+      if (listMergeBackups(directory).length) throw new Error('left behind');
+    } catch {
+      fail('MERGE_BACKUP_ERASE_FAILED', 'Could not delete the merge backups while forgetting', 500);
+    }
   }
+  const all = read(store, MERGES_KEY, null);
+  if (!all?.records?.some(record => record.undo)) return;
+  for (const record of all.records) if (record.undo) { delete record.undo; record.forgottenAt = at; }
   write(store, MERGES_KEY, all);
 }

@@ -753,9 +753,13 @@ export function WorldConsole({ t, standalone = false }) {
         shown,
         h('button', { type: 'submit', disabled: busy || !ready }, t('peoplePanel.merge.save'))));
   }
-  // The newest merge, while it can still be undone: who went into whom, and the undo (confirmed first).
+  // The newest merge, while it can still be undone: who went into whom, and the undo (confirmed first). One that a forget
+  // made final (its backups were deleted) only says so.
   function mergeUndoCard() {
     const last = Array.isArray(people.merges) ? people.merges[0] : null;
+    const who = last ? `${time(last.at)} · ${last.from} → ${last.intoOwner ? t('peoplePanel.owner') : last.into}` : '';
+    if (last && !last.undoable && !last.undoneAt && last.forgottenAt) return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.merge.undoTitle')),
+      h('p', { className: 'bff-small' }, who), text('peoplePanel.merge.final'));
     if (!last?.undoable) return null;
     return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.merge.undoTitle')),
       h('p', { className: 'bff-small' }, `${time(last.at)} · ${last.from} → ${last.intoOwner ? t('peoplePanel.owner') : last.into}${last.conflicts ? ` · ${t('peoplePanel.merge.conflict')} ${last.conflicts}` : ''}`),

@@ -189,8 +189,12 @@ test('"merge into…": a preview by labels first, then the confirmed merge; the 
   states.mergeUndo = true;
   undoButton().props.onClick(); await settle();
   assert.deepEqual(calls.filter(call => call.url.endsWith('/people/merge/undo')).map(call => [call.method, call.payload]), [['POST', { id: 'merge:1' }]]);
-  // Not undoable any more: no card.
-  states.people = { ...states.people, merges: [{ ...states.people.merges[0], undoable: false, undoneAt: 2 }] };
+  // Made final by a forget (its backups deleted): the card only says so, with no undo button.
+  states.people = { ...states.people, merges: [{ ...states.people.merges[0], undoable: false, forgottenAt: 3 }] };
+  assert.ok(JSON.stringify(undoCard()).includes('peoplePanel.merge.final'));
+  assert.equal(undoButton(), undefined);
+  // Undone: no card.
+  states.people = { ...states.people, merges: [{ ...states.people.merges[0], undoable: false, undoneAt: 2, forgottenAt: null }] };
   assert.equal(undoCard(), undefined);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/merge', fetchImpl: async () => ({}) }), /operator_post_required/);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/merge/preview', fetchImpl: async () => ({}) }), /operator_query_unsupported/);
