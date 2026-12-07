@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConsole, fakeReact } from './test-harness.mjs';
-import { operatorRequest, spendPayload, maskAccount, validSpend } from './operator-client.js';
+import { operatorRequest, spendPayload, maskAccount, validSpend, mergeQuery, validMergePreview } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const spend = { day: '2026-11-09', timezone: 'Asia/Shanghai', spentYuan: 1.2345, reservedYuan: 0.01, capYuan: 5, percent: 24.9, tier: 'normal', byTier: { conversation: 1.2, maintenance: 0.0345, vision: 0, web: 0, proactive: 0.002, activity: 0.5, generation: 0 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file',
@@ -31,7 +31,7 @@ function harness(states, responses) {
   const calls = [];
   const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
-  return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
+  return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout, URLSearchParams,
     fetch: async (url, options) => { calls.push({ url, method: options.method, payload: options.body && JSON.parse(options.body) }); return { ok: true, status: 200, json: async () => ({ ok: true, value: responses(url) }) }; } })
     .then(loaded => {
       const component = loaded.factory(() => React).WorldConsole;
@@ -128,4 +128,70 @@ test('channels page: one row per channel the API lists, with what its declaratio
   assert.ok(text.includes('qqChannelStatus.ready') && text.includes('"available"') && text.includes('"unknown"'));
   assert.equal(text.split('privateConversation').length - 1, 2);
   for (const raw of ['987654321', 'MOCK-SECOND-ACCOUNT']) assert.ok(!text.includes(raw), raw);
+});
+
+test('"merge into…": a preview by labels first, then the confirmed merge; the newest merge can be undone once confirmed; nothing raw is rendered', async () => {
+  const three = { ...people, people: [...people.people, { personId: 'person:mock:MOCK-SECOND-ACCOUNT', label: 'p-cccccc', owner: false, actors: [{ capabilityId: 'mock', externalActorId: 'mock:user:MOCK-SECOND-ACCOUNT' }], conversations: 1 }], admitted: 2, merges: [] };
+  const counts = { facts: 2, experiences: 0, digests: 1, notes: 0, intents: 1, appraisals: 1 };
+  const preview = {
+    from: { personId: 'person:mock:MOCK-SECOND-ACCOUNT', label: 'p-cccccc', owner: false, actors: [{ capabilityId: 'mock', externalActorId: 'mock:user:MOCK-SECOND-ACCOUNT' }], conversations: 1, counts, rows: 5, diaries: 0, relationship: 1 },
+    into: { personId: 'person:qq:987654321', label: 'p-bbbbbb', owner: false, actors: [{ capabilityId: 'qq', externalActorId: 'qq:100:user:987654321' }], conversations: 1, counts: { ...counts, digests: 0 }, rows: 4, diaries: 0, relationship: 2 },
+    conflicts: [{ key: 'MOCK-城市', intoId: 'f-1', intoValue: 'MOCK-北京', fromId: 'f-2', fromValue: 'MOCK-上海' }],
+    settings: { reach: { into: true, from: false, merged: false }, openDiary: { into: false, from: true, merged: true } }, inTurn: false,
+  };
+  assert.equal(validMergePreview(preview), true);
+  assert.equal(validMergePreview({ ...preview, inTurn: 'no' }), false);
+  assert.equal(mergeQuery({ from: 'p-cccccc', into: 'p-bbbbbb' }), '?from=p-cccccc&into=p-bbbbbb');
+  for (const bad of [{ from: 'p-cccccc' }, { from: 'person:qq:1', into: 'p-bbbbbb' }, { from: 'p-bbbbbb', into: 'p-bbbbbb' }]) assert.throws(() => mergeQuery(bad), /invalid_merge_query/);
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'people' };
+  states.people = { ...three, conversations };
+  const { render, nodes, calls } = await harness(states, url => url.includes('/people/merge/preview') ? preview : url.endsWith('/people') ? three : url.endsWith('/conversations') ? conversations : {});
+  const titled = key => nodes(render()).filter(node => node.type === 'section' && nodes(node).some(child => child.type === 'h2' && child.children.includes(key))).at(-1);
+  const card = () => titled('peoplePanel.merge.title');
+  const form = () => nodes(card()).find(node => node.type === 'form');
+  const submit = () => form().props.onSubmit({ preventDefault() {} });
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  const merges = () => calls.filter(call => call.url.endsWith('/people/merge'));
+  // The owner is never offered as the one who goes; the one who goes is not offered as the one kept.
+  states.mergeDraft = { from: 'p-cccccc', into: '', preview: null, confirmed: false };
+  const selects = nodes(form()).filter(node => node.type === 'select');
+  assert.deepEqual(nodes(selects[0]).filter(node => node.type === 'option').map(node => node.props.value), ['', 'p-bbbbbb', 'p-cccccc']);
+  assert.deepEqual(nodes(selects[1]).filter(node => node.type === 'option').map(node => node.props.value), ['', 'p-aaaaaa', 'p-bbbbbb']);
+  // Nothing is merged without a preview; the preview is a GET by labels.
+  states.mergeDraft = { from: 'p-cccccc', into: 'p-bbbbbb', preview: null, confirmed: true };
+  submit(); await settle();
+  assert.equal(merges().length, 0);
+  nodes(form()).find(node => node.type === 'button' && node.children.includes('peoplePanel.merge.preview')).props.onClick();
+  await settle();
+  assert.deepEqual(calls.filter(call => call.url.includes('/people/merge/preview')).map(call => [call.method, call.url.slice(call.url.indexOf('/people'))]), [['GET', '/people/merge/preview?from=p-cccccc&into=p-bbbbbb']]);
+  assert.equal(states.mergeDraft.preview.conflicts.length, 1);
+  // The preview shows both sides, the conflict marked to check, the settings as they come out; nothing raw.
+  const text = JSON.stringify(card());
+  assert.ok(text.includes('peoplePanel.merge.conflict') && text.includes('MOCK-城市: MOCK-上海 ↔ MOCK-北京') && text.includes('peoplePanel.merge.kinds.digests') && text.includes('peoplePanel.merge.off') && text.includes('peoplePanel.merge.listed'));
+  for (const raw of ['987654321', 'MOCK-SECOND-ACCOUNT', 'person:qq:', 'person:mock:']) assert.ok(!text.includes(raw), raw);
+  // Not confirmed: nothing. One of them in a turn: nothing either.
+  submit(); await settle();
+  assert.equal(merges().length, 0);
+  states.mergeDraft = { ...states.mergeDraft, preview: { ...preview, inTurn: true }, confirmed: true };
+  assert.ok(JSON.stringify(card()).includes('peoplePanel.merge.refused.in_turn'));
+  submit(); await settle();
+  assert.equal(merges().length, 0);
+  states.mergeDraft = { ...states.mergeDraft, preview, confirmed: true };
+  submit(); await settle();
+  assert.deepEqual(merges().map(call => [call.method, call.payload]), [['POST', { from: 'p-cccccc', into: 'p-bbbbbb' }]]);
+  assert.equal(JSON.stringify(states.mergeDraft), JSON.stringify({ from: '', into: '', preview: null, confirmed: false }));
+  // The newest merge, while undoable: shown at the top; undone only once confirmed, by its id.
+  states.people = { ...states.people, merges: [{ id: 'merge:1', at: 1, from: 'p-cccccc', into: 'p-bbbbbb', intoOwner: false, counts: {}, conflicts: 1, undoneAt: null, undoable: true }] };
+  const undoCard = () => titled('peoplePanel.merge.undoTitle');
+  const undoButton = () => nodes(undoCard()).find(node => node.type === 'button');
+  assert.ok(JSON.stringify(undoCard()).includes('p-cccccc → p-bbbbbb'));
+  assert.equal(undoButton().props.disabled, true);
+  states.mergeUndo = true;
+  undoButton().props.onClick(); await settle();
+  assert.deepEqual(calls.filter(call => call.url.endsWith('/people/merge/undo')).map(call => [call.method, call.payload]), [['POST', { id: 'merge:1' }]]);
+  // Not undoable any more: no card.
+  states.people = { ...states.people, merges: [{ ...states.people.merges[0], undoable: false, undoneAt: 2 }] };
+  assert.equal(undoCard(), undefined);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/merge', fetchImpl: async () => ({}) }), /operator_post_required/);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/merge/preview', fetchImpl: async () => ({}) }), /operator_query_unsupported/);
 });
