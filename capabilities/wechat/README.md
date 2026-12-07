@@ -80,14 +80,21 @@ screen shows no ids, only the title and nicknames, so:
   her next turn (each recorded once). All numbers can be overridden under `group` in `wechat-bridge.json` (checked; a bad
   value refuses the start); a production file does not write that key.
 
+## In the release
+
+- The release carries `capabilities/wechat` (with `screen/`) and `ops/prepare-wechat.mjs`, and two units:
+  `companion-wechat.service` (this bridge) and `companion-conversation-wechat.service` (a second executor with
+  `operator/conversation-wechat.json`). Until `ops/prepare-wechat.mjs` has run both stay up idle; run it by hand
+  (bootstrap does not), then restart. The preflight checks both configuration files only once `wechat-bridge.json`
+  exists.
+- Forgetting: the manifest's `forget.owner` is `companion-wechat`. Online, the bridge confirms its part (the forgotten
+  message's dedupe record becomes a tombstone); offline, `deploy/authority/purge-execution.mjs` stops both units, calls
+  `dispatch-forget.js` `forget` and clears the WeChat executor's retired sessions.
+- The console's channels page has a card for the owner's remark code (`GET/POST /wechat`).
+- Staging replays WX1–WX4 with `test/fake-driver.mjs` as the driver.
+
 ## Not done yet (before it can go live)
 
-- systemd unit `companion-wechat.service` and a second executor unit (`operator/conversation-wechat.json`), the
-  Authority unit's mount of `ipc/wechat-control` at `/authority/wechat-control`, the driver container.
-- `deploy/authority/build-release.mjs` does not copy `capabilities/wechat` or `prepare-wechat.mjs`; bootstrap does not
-  call it; the preflight does not check `wechat-bridge.json`.
-- Forgetting: the manifest's `forget` is null until the release carries the bridge and
-  `deploy/authority/purge-execution.mjs` stops `companion-wechat.service` and calls `dispatch-forget.js` `forget`; the
-  offline purge does not cover the WeChat executor's own sessions directory either.
-- The console has no page or form for WeChat (only the operator API above).
-- Staging scenarios with `test/fake-driver.mjs`.
+- The Authority unit's mount of `ipc/wechat-control` at `/authority/wechat-control` (a separate commit, pending the
+  owner's approval); without it the operator cannot reach the bridge.
+- The driver container.

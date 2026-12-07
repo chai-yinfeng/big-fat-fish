@@ -9,7 +9,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 包：`rapidocr==3.10.0`（PyPI 上当前维护的包；旧的 `rapidocr_onnxruntime` 停在 1.4.4、只支持 Python < 3.13，不用）+ `onnxruntime==1.32.0`，钉在 `requirements-ocr.txt`，和 `requirements.txt` 分开装。`rapidocr` 会带上 opencv-python-headless、Pillow、shapely、pyclipper 等依赖。
 - 模型：随 `rapidocr` wheel 分发（约 27 MB），运行时不下载：PaddleOCR 的 PP-OCRv6 small 检测和识别模型（`PP-OCRv6_det_small.onnx`、`PP-OCRv6_rec_small.onnx`）加 `ch_ppocr_mobile_v2.0_cls_mobile.onnx` 方向分类模型，由 RapidAI 转成 ONNX。换版本时要重新核对模型文件名和识别效果。
 - 启用：config 里 `"ocr_engine": "rapidocr"`。没装依赖时启动直接报错，提示装 `requirements-ocr.txt`。
-- `ocr.RapidOcr.read`：裁出框（RGB 转 BGR 交给 RapidOCR），多行按从上到下、行内从左到右拼接；换行处两侧有中日韩字符就直接相连，否则加一个空格（分不出人打的换行和自动折行，所以不保留换行）。置信度取各行**最小值**：整条消息的可信度取决于最差的一行，平均值会把一行乱码藏起来（桥在 0.8 以下标"可能识别错"）。空框返回 `('', 1.0)`。识别出的文字从不写日志。
+- `ocr.RapidOcr.read`：裁出框（RGB 转 BGR 交给 RapidOCR），多行按从上到下、行内从左到右拼接；换行处两侧有中日韩字符就直接相连，否则加一个空格（分不出人打的换行和自动折行，所以不保留换行）。置信度取各行**最小值**：整条消息的可信度取决于最差的一行，平均值会把一行乱码藏起来（桥在 0.9 以下标"可能识别错"，见 `source.js` `LOW_CONFIDENCE`）。空框返回 `('', 1.0)`。识别出的文字从不写日志。
 
 ## 结构
 
