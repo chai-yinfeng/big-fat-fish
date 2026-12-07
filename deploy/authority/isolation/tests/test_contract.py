@@ -76,6 +76,15 @@ class ContractTests(unittest.TestCase):
         self.assertIn(mount, self.mounts(command))
         self.assertNotIn('room-config', ' '.join(command))
 
+    def test_wechat_control_socket_is_mounted_read_only_only_once_prepared(self):
+        mount = ('--ro-bind', str(self.root / 'base/ipc/wechat-control'), '/authority/wechat-control')
+        self.assertNotIn(mount, self.mounts(self.command('authority')))
+        (self.root / 'base/ipc/wechat-control').mkdir()
+        command = self.command('authority')
+        self.assertIn(mount, self.mounts(command))
+        self.assertNotIn(('--bind', str(self.root / 'base/ipc/wechat-control'), '/authority/wechat-control'), self.mounts(command))
+        self.assertNotIn('wechat-worker', ' '.join(command))
+
     def test_persona_inbox_is_mounted_read_only_only_when_it_is_a_readable_directory(self):
         inbox = self.root / 'persona-inbox'
         mounts = lambda: self.mounts(launch.build_command('authority', *self.parameters, (), str(inbox)))

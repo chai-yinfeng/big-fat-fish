@@ -27,6 +27,7 @@ read-only `/usr` runtime tree also needs an operator secret audit.
 | `authority-data/` | `/authority/state`, RW |
 | `ipc/authority/`, `ipc/operator/` | `/authority/ipc`, `/authority/operator`, RW |
 | `ipc/model-control/`, `ipc/qq-control/` | RO (connect only) |
+| `ipc/wechat-control/` | `/authority/wechat-control`, RO (connect only), only once `prepare-wechat.mjs` has made it |
 | `ipc/content/`, `authority-content/` | RO, only once content is prepared |
 | `operator/room-credential.json` | `/authority/room-credential.json`, RO file, only once `prepare-room.mjs` has run |
 | `room-config/room.token` | absent |
