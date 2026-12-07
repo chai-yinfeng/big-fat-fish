@@ -94,6 +94,18 @@ class SenderTest(unittest.TestCase):
         self.assertEqual((r['status'], r['reason']), ('failed', 'readback_mismatch'))
         self.assertEqual((self.s.enter_count, self.s.input), (0, ''))
 
+    def test_text_with_small_emoji_is_sent_once(self):
+        # The input box and our bubble show the emoji as pictures; no template
+        # knows them, so they read back as [表情] and still count as a match.
+        self.s.emoji_pictures = True
+        text = '合成好的[微笑]明天见[OK]'
+        r = do_send(self.driver, 'Z01', text, 's1')
+        self.assertEqual(r, {'sendId': 's1', 'status': 'sent'})
+        self.assertEqual(self.s.enter_count, 1)
+        self.assertTrue(self.s.chats['Z01 妈妈'][-1].emoji)
+        kinds = [e['kind'] for e in self.driver.events.since(0)[0]]
+        self.assertNotIn('self_sent_elsewhere', kinds)     # our own bubble, read with [表情]
+
     def test_leftover_input_is_cleared_first(self):
         self.s.input = '上次没发完的字'
         r = do_send(self.driver, 'Z01', TEXT, 's1')
@@ -143,6 +155,13 @@ class LedgerTest(unittest.TestCase):
     def test_similarity(self):
         self.assertEqual(similarity('你 好', '你好'), 1.0)
         self.assertLess(similarity('你好呀今天', '乱乱'), 0.9)
+
+    def test_similarity_takes_emoji_as_wildcards(self):
+        self.assertEqual(similarity('好的[微笑]明天', '好的[表情]明天'), 1.0)
+        self.assertEqual(similarity('好的［微笑］', '好的[表情]'), 1.0)      # full-width brackets (NFKC)
+        self.assertLess(similarity('[微笑]', ''), 0.9)                      # an emoji still has to be there
+        self.assertLess(similarity('好[微笑]', '好'), 0.9)
+        self.assertLess(similarity('今天[微笑]下雨', '明天[表情]下雨'), 0.9)  # the rest must match
 
 
 if __name__ == '__main__':

@@ -70,20 +70,40 @@ export const GROUP_FACTS = Object.freeze({
   image: '[发了一张图片，未读取]', voice: '[发了一条语音，未转写]', card: '[发了一张卡片（链接、名片或小程序），未读取]', sticker: '[发了一个表情，未读取]',
   lowConfidence: '（这条是屏幕识别读出的，把握不大）',
 });
-/** One group event of the driver, or null when it is not one the bridge takes. Only a member's message is taken
- * (text, image, voice, card, sticker); a group's recall, gap or message from the phone is passed over.
+/** A group's system line (`group.system: true`: a recall, ...): what she is told for it. Never anybody's words, never a
+ * call, never recorded; a text one is the screen's reading, under `text`'s head. */
+export const GROUP_NOTICES = Object.freeze({
+  text: '[群系统提示，没有发言人，不是谁说的话；屏幕识别读出]',
+  recall: '[群系统提示：有人撤回了一条消息]',
+  gap: '[群系统提示：屏幕识别可能漏读了群里的一些消息]',
+  self_sent_elsewhere: '[群系统提示：有人在手机上用你的微信号在群里发了一条消息，那不是你说的]',
+});
+/** One group event of the driver, or null when it is not one the bridge takes. A member's message (text, image,
+ * voice, card, sticker, with a speaker):
  *   { seq, account, kind, at, group: { title, code, streamId, speaker, actorId, mentionsSelf, memberCount },
  *     message: { observation, typedText, line, queryText, chars, low } }
+ * A system line (`group.system: true`, DRIVER-API.md; it has no speaker): a text, recall, gap or message from the phone,
+ *   { seq, account, kind, at, group: { title, code, streamId, speaker: null, actorId: null, mentionsSelf: false, memberCount, system: true },
+ *     notice: { eventId, head, read } }
  * `title` and `speaker` are normalized (group.js `normal`); the observation's eventId is `wechat:group:<code>:<seq>`,
- * so neither the title nor a nickname is ever an identifier. `line` is what the member's line says (not yet flat). */
+ * so neither the title nor a nickname is ever an identifier. `line` is what the member's line says (not yet flat);
+ * `notice.head` is the fixed line she is told; `read` what the screen read of a text one (not yet flat; '' otherwise). */
 function groupEventFromDriver(event, now) {
   const { seq, account, kind } = event, info = event.group;
-  if (!Number.isSafeInteger(seq) || seq < 1 || !MESSAGES.includes(kind) || event.eventId !== `wechat:${account}:${seq}` || !info || typeof info !== 'object' || Array.isArray(info)) return null;
-  const raw = account.slice(GROUP_ACCOUNT.length), title = normal(raw), speaker = normal(info.speaker);
-  if (info.title !== raw || !title || [...title].length > MAX_TITLE_CHARS || !speaker || [...speaker].length > MAX_NICK_CHARS) return null;
-  const code = groupCode(title), streamId = groupStream(code), actorId = memberActor(code, speaker);
+  if (!Number.isSafeInteger(seq) || seq < 1 || event.eventId !== `wechat:${account}:${seq}` || !info || typeof info !== 'object' || Array.isArray(info)) return null;
+  // A member's line whose nickname was not read (`speaker: null` without `system`) is not taken: nobody to attribute it to.
+  const system = info.system === true;
+  if (!(system ? Object.hasOwn(GROUP_NOTICES, kind) : MESSAGES.includes(kind))) return null;
+  const raw = account.slice(GROUP_ACCOUNT.length), title = normal(raw), speaker = system ? null : normal(info.speaker);
+  if (info.title !== raw || !title || [...title].length > MAX_TITLE_CHARS || !system && (!speaker || [...speaker].length > MAX_NICK_CHARS)) return null;
+  const code = groupCode(title), streamId = groupStream(code), actorId = system ? null : memberActor(code, speaker);
   const parsed = typeof event.at === 'string' ? Date.parse(event.at) : NaN, at = Number.isSafeInteger(parsed) && parsed > 0 ? parsed : now;
   const memberCount = Number.isSafeInteger(info.memberCount) && info.memberCount >= 1 && info.memberCount <= 10000 ? info.memberCount : null;
+  if (system) {
+    const read = kind === 'text' && typeof event.text === 'string' ? event.text.replace(/\r\n?/g, '\n').trim() : '';
+    if (kind === 'text' && (!read || read.length > MAX_TEXT_CHARS)) return null;
+    return { seq, account, kind, at, group: { title, code, streamId, speaker: null, actorId: null, mentionsSelf: false, memberCount, system: true }, notice: { eventId: `wechat:group:${code}:${seq}`, head: GROUP_NOTICES[kind], read } };
+  }
   const head = { seq, account, kind, at, group: { title, code, streamId, speaker, actorId, mentionsSelf: info.mentionsSelf === true, memberCount } };
   const base = { eventId: `wechat:group:${code}:${seq}`, streamId, actorId, role: 'user', at };
   if (kind === 'text') {
