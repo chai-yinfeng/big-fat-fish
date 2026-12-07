@@ -73,7 +73,7 @@ test('a picture she cannot look at does not stop the turn: she is told she did n
   }
   await f.bridge.receive(f.event(14, image));
   await f.bridge.receive(f.event(15, [{ type: 'image', data: { file: 'trusted-onebot-image-reference', emoji_id: 'fixture' } }]));
-  assert.deepEqual(f.sent.map(item => item.message[0].data.text), Array(5).fill('我在。'));
+  assert.deepEqual(f.sent.map(item => item.message[0].data.text), Array(5).fill('我在'));
   for (const { input } of f.executions) { assert.match(input.text, /这次没能看图，你没有看到它的内容。不要编造它的内容。/); assert.doesNotMatch(input.text, /机器描述|合成测试表情图/); }
   assert.match(f.executions[0].input.text, /^看看这张/);
   assert.match(f.executions[4].input.text, /表情包 media:[\w-]+：这次没能看图/);
@@ -81,18 +81,6 @@ test('a picture she cannot look at does not stop the turn: she is told she did n
   await f.bridge.receive(f.event(16, [{ type: 'record', data: { file: 'trusted-onebot-file-reference' } }]));
   assert.equal(f.sent.at(-1).message[0].data.text, '这条附件暂时没有处理完成，我没有识别其内容。可以重试或改用文字。');
   assert.equal(f.executions.length, 5);
-});
-
-test('a person over their share of the spend cap gets silence: no reply, no notice to the owner, no attachment notice', async t => {
-  const f = fixture(t); await f.bridge.connection(true);
-  const over = async () => { throw Object.assign(new Error('PERSON_SPEND_LIMIT'), { code: 'PERSON_SPEND_LIMIT' }); };
-  f.executor.execute = over;
-  // Their picture is refused by the gateway as well (the content service says so as a spend refusal).
-  f.service.vision = async () => { throw Object.assign(new Error('CONTENT_SPEND_RESTRICTED'), { code: 'CONTENT_SPEND_RESTRICTED' }); };
-  await f.bridge.receive(f.event(41, [{ type: 'text', data: { text: '在吗' } }]));
-  await f.bridge.receive(f.event(42, [{ type: 'image', data: { file: 'trusted-onebot-image-reference' } }]));
-  assert.deepEqual([f.sent.length, Object.values(f.bridge.state.records).map(item => item.status), f.bridge.state.budgetNotice], [0, ['budget_person', 'budget_person'], undefined]);
-  assert.equal(f.observed.filter(item => item.role === 'user').length, 2);
 });
 
 test('with media: only the text of a reply is split; a voice reply and an attachment stay one message each', async t => {
@@ -108,10 +96,10 @@ test('with media: only the text of a reply is split; a voice reply and an attach
   assert.deepEqual(f.sent.slice(1).map(p => p.message[0].data.text), [long]); assert.deepEqual(gaps, []);
   f.executor.execute = async request => { const image = f.store.records().find(r => r.kind === 'image'); await f.content.call({ action: 'attach', streamId: 'qq:100:private:200', memoryEpoch: 0, requestId: request.requestId, ref: image.id }); return long; };
   await f.bridge.receive(f.event(23, [{ type: 'text', data: { text: '把这张图发回来' } }, { type: 'image', data: { file: 'trusted-image-reference' } }]));
-  assert.deepEqual(f.sent.slice(2).map(p => p.message[0].type === 'text' ? p.message[0].data.text : p.message[0].type), [sentence(1), sentence(2), 'image']);
-  assert.deepEqual(gaps, [10250, 8000]);
+  assert.deepEqual(f.sent.slice(2).map(p => p.message[0].type === 'text' ? p.message[0].data.text : p.message[0].type), [sentence(1), sentence(2), 'image'].map(text => text.replace(/。$/, '')));
+  assert.deepEqual(gaps, [10000, 8000]);
   assert.equal(Object.values(f.bridge.state.records).at(-1).receipts.length, 3);
-  assert.deepEqual(f.observed.slice(-3, -1).map(o => o.text), [sentence(1), sentence(2)]);
+  assert.deepEqual(f.observed.slice(-3, -1).map(o => o.text), [sentence(1), sentence(2)].map(text => text.replace(/。$/, '')));
 });
 
 test('a voice reply is synthesized without bracketed asides and emoticons; the recorded reply keeps them', async t => {
@@ -167,7 +155,7 @@ test('a voice reply is synthesized without face markers; the recorded reply keep
   assert.match(f.observed.at(-1).text, /在呢\[微笑\]，\[不存在\]也念/);
 });
 
-test('stickers: read as a sticker, described once by picture, a mall sticker by its name, an unrecognized one said so', async t => {
+test('stickers: read as a sticker, described once by picture, a mall sticker by its name, one not looked at said so', async t => {
   const f = fixture(t), looks = [], vision = f.service.vision; await f.bridge.connection(true);
   f.service.vision = async body => { looks.push(body.purpose); return vision(body); };
   const custom = { type: 'image', data: { file: 'trusted-sticker', sub_type: 1, summary: '[动画表情]' } };
@@ -181,11 +169,11 @@ test('stickers: read as a sticker, described once by picture, a mall sticker by 
   await f.bridge.receive(f.event(43, [{ type: 'text', data: { text: '狗头' } }, { type: 'image', data: { file: 'trusted-mall', emoji_id: 'MOCK-E', emoji_package_id: 'MOCK-P', summary: '[狗头]' } }]));
   assert.match(f.executions.at(-1).input.text, /表情包 media:[a-f0-9-]{36}：商城表情「狗头」（名字来自平台，不是看图识别）/);
   assert.deepEqual(looks, ['sticker']);
-  // The day's sticker looks are used up and the picture is not known.
-  f.service.vision = async () => { throw Object.assign(new Error('CONTENT_BUDGET_EXHAUSTED'), { code: 'CONTENT_BUDGET_EXHAUSTED' }); };
+  // The daily cap refused the look and the picture is not known.
+  f.service.vision = async () => { throw Object.assign(new Error('CONTENT_SPEND_RESTRICTED'), { code: 'CONTENT_SPEND_RESTRICTED' }); };
   f.service.stickers.described = () => null;
   await f.bridge.receive(f.event(44, [{ type: 'text', data: { text: '这个呢' } }, custom]));
-  assert.match(f.executions.at(-1).input.text, /表情包 media:[a-f0-9-]{36}：收到一张没见过的表情包，今天没有识别。不要编造它的内容。/);
+  assert.match(f.executions.at(-1).input.text, /表情包 media:[a-f0-9-]{36}：这次没能看图，你没有看到它的内容。不要编造它的内容。/);
   assert.equal(f.sent.length, 4, 'every message was answered');
 });
 
@@ -337,7 +325,7 @@ test('delivery report: after a turn the executor is told what really went out, p
   const sentence = n => `这是第${n}句话，它的长度刚好让两句放不进同一条消息里面去，所以一句一条。`, call = f.bridge.onebot.call;
   let sends = 0;
   f.bridge.onebot.call = async (action, params) => { if (action === 'send_private_msg' && ++sends === 2) throw new Error('ONEBOT_DELIVERY_UNKNOWN'); return call(action, params); };
-  assert.deepEqual(await say(89, '说长一点', sentence(1) + sentence(2) + sentence(3) + '[表情:合成测试表情]'), [{ kind: 'text', status: 'sent', chars: sentence(1).length }, { kind: 'text', status: 'unknown', chars: sentence(2).length }, { kind: 'text', status: 'unsent', chars: sentence(3).length }, { kind: 'sticker', status: 'unsent', marker: '[表情:合成测试表情]', description: '一张合成测试表情图', machine: true }]);
+  assert.deepEqual(await say(89, '说长一点', sentence(1) + sentence(2) + sentence(3) + '[表情:合成测试表情]'), [{ kind: 'text', status: 'sent', chars: sentence(1).length - 1 }, { kind: 'text', status: 'unknown', chars: sentence(2).length - 1 }, { kind: 'text', status: 'unsent', chars: sentence(3).length - 1 }, { kind: 'sticker', status: 'unsent', marker: '[表情:合成测试表情]', description: '一张合成测试表情图', machine: true }]);
   assert.equal(Object.values(f.bridge.state.records).at(-1).status, 'partial_unknown');
   f.bridge.onebot.call = call;
   // The reply was made but the conversation moved on before anything was sent (a new memory epoch): nothing went out.
@@ -373,7 +361,7 @@ test('delivery echo: what she writes in imitation of her replayed delivery lines
   assert.deepEqual(await say(102, '在呢［表情包:开心］[表情包 : 没发出]［送达情况:拆成 2 条发］'), ['在呢']);
   assert.equal(f.sent.at(-1).message.length, 1);
   // A paragraph that was only such a piece is not sent as an empty message.
-  assert.deepEqual(await say(103, '第一段。\n\n[送达情况：这条回复没有发出]\n\n第二段。'), ['第一段。', '第二段。']);
+  assert.deepEqual(await say(103, '第一段。\n\n[送达情况：这条回复没有发出]\n\n第二段。'), ['第一段', '第二段']);
   // Nothing else in the reply: nothing is sent, and the report says so.
   assert.deepEqual(await say(104, '[表情包：已发出，没有描述]'), []);
   assert.deepEqual(logs, ['qq delivery echo stripped']);

@@ -7,7 +7,7 @@ import { ContentClient } from '../media/client.js';
 import { channel, channelGroupPrompt, channelPrompt, CHANNEL_PROMPT_CHARS } from '../channels/index.js';
 import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
-import { createConversationExecutor, NOTE_OPEN, thinkingFor } from './agent.js';
+import { createConversationExecutor, NOTE_OPEN, thinkingFor, BREVITY } from './agent.js';
 import { GROUP_CALLED, DECLINE_MARK } from './executor.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
@@ -99,4 +99,18 @@ test('a group heartbeat: nobody called her; the note says so, thinking is off, t
   // Only with `group`; only `true`.
   for (const extra of [{ group: undefined }, { heartbeat: 'yes' }, { heartbeat: false }]) await assert.rejects(f.executor.execute(beat('wechat:heartbeat:3', extra)), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(extra));
   assert.deepEqual([thinkingFor({ heartbeat: true, chatThinking: true }), thinkingFor({ chatThinking: true })], ['off', 'high']);
+});
+
+test('length line in a group note: from the lines that called her (short up to 30, else the second line); none in a heartbeat', async t => {
+  const f = await setup(t);
+  f.gateway.state.script.push(reply('去呀'), reply('嗯'), reply(DECLINE_MARK));
+  await f.executor.execute(request(GROUP, { group: true }, 'qq-message-group-a'));
+  const long = `[群聊 · 带“${GROUP_CALLED}”的是对你说的]\n[${GROUP_CALLED} · MOCK-小明〔m-3fa2c1〕] ${'这周末大家打算一起去爬山，你要不要也来凑个热闹'.repeat(2)}`;
+  await f.executor.execute({ ...request(GROUP, { group: true }, 'qq-message-group-b'), input: { text: long, queryText: '爬山', evidence: [], group: true } });
+  await f.executor.execute({ scope: { streamId: GROUP, memoryEpoch: 0 }, requestId: 'qq-message-group-c', input: { text: lines, queryText: '爬山', group: true, heartbeat: true }, timeoutMs: 10000 });
+  const hub = body => body.messages.at(-1).content[0].text;
+  const [first, second, beat] = f.gateway.state.bodies;
+  assert.ok(hub(first).includes(BREVITY.short) && !hub(first).includes(BREVITY.medium));
+  assert.ok(hub(second).includes(BREVITY.medium) && !hub(second).includes(BREVITY.long));
+  for (const line of [BREVITY.short, BREVITY.medium, BREVITY.long]) assert.ok(!hub(beat).includes(line));
 });

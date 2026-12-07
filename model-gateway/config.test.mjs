@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { load, validate, KEYS, defaults } from './config.mjs';
+import { load, validate, KEYS } from './config.mjs';
 
 function file(t, value) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-gateway-config-')));
@@ -31,5 +31,4 @@ test('model-gateway.json: values the gateway refuses, missing keys and unsafe fi
   await assert.rejects(load(target), { code: 'CONFIG_PERMISSIONS' });
   fs.chmodSync(target, 0o600); fs.writeFileSync(target, '{broken');
   await assert.rejects(load(target), { code: 'CONFIG_UNREADABLE' });
-  assert.deepEqual(defaults.budgets, { web: 40, vision: 30 });
 });

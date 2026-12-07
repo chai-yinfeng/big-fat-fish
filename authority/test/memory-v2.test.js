@@ -150,7 +150,7 @@ test('forget erases source copies and descendants without spreading through an u
 test('natural aging follows frozen world time; pinning and bounded date recall retain important authorized events', t => {
   const { a, remember, advance } = fixture(t);
   const item = remember('星空下的散步', { type: 'experience.remember' });
-  const sourceAt = a.memoryRead('chat', { streamId: 'one', id: item.id }).item.evidence.at;
+  const sourceAt = a.memoryRead('chat', { streamId: 'one', id: item.id }).item.recordedAt;
   a.setWorldPaused({ paused: true, expectedRevision: 1 });
   advance(500 * 86400000);
   assert.equal(a.memorySearch('chat', { streamId: 'one', query: '星空' }).items.length, 1);
@@ -201,48 +201,29 @@ test('operator reads private diaries only explicitly and keeps forget pending un
   assert.equal(a.worldStatus().paused, true);
 });
 
-test('maintenance credential sees bounded accepted items only; private diaries stay private and public drafts require explicit material authorization', async t => {
+test('the old maintenance batch is gone for every credential; an old-format public draft can still be published', async t => {
   const { a, root, remember } = fixture(t);
   const source = remember('日落下的公园散步', { type: 'experience.remember' });
-  const credentials = [], clients = {};
+  const credentials = [], clients = {}, tokens = {};
   for (const [name, role] of [['conversation', 'capability'], ['maintenance', 'maintenance']]) {
     const token = randomBytes(32).toString('base64url'), tokenFile = path.join(root, name + '.token');
     fs.writeFileSync(tokenFile, token, { mode: 0o600 });
+    tokens[name] = token;
     credentials.push({ hash: createHash('sha256').update(token).digest('hex'), role, ...(role === 'maintenance' ? { entityId: DEFAULT_ENTITY_ID } : { capabilityId: 'chat' }) });
     clients[name] = new AuthorityClient({ socketPath: path.join(root, 'api.sock'), tokenFile });
   }
   const app = createAuthorityServer({ authority: a, socketPath: path.join(root, 'api.sock'), credentials });
   await app.start(); t.after(() => app.close());
-  const batch = await clients.maintenance.maintenanceBatch({ afterRevision: 0, mode: 'private' });
-  assert.equal(batch.items[0].id, source.id);
-  assert.equal(typeof batch.items[0].importance, 'number');
-  assert.equal(typeof batch.items[0].pinned, 'boolean');
-  assert.ok(batch.personaText.length <= 1000);
-  assert.ok(batch.items.reduce((n, row) => n + row.text.length, 0) <= 6000);
-  const saved = await clients.maintenance.writeDiary({ kind: 'private', text: '今天的安静私密日记', sourceIds: [source.id] });
-  assert.equal(saved.receipt.status, 'private');
-  assert.equal((await clients.maintenance.writeDiary({ kind: 'private', text: '今天的安静私密日记', sourceIds: [source.id] })).receipt.id, saved.receipt.id);
-  assert.equal((await clients.conversation.memoryRead({ streamId: 'one', id: saved.receipt.id })).item, null);
-  assert.doesNotMatch(a.context('chat', { streamId: 'one' }).text, /今天的安静私密日记/);
-  await assert.rejects(clients.conversation.maintenanceBatch({ mode: 'private' }), { status: 403 });
+  const post = (token, route, body) => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(root, 'api.sock'), method: 'POST', path: route, agent: false, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' } }, res => { res.resume(); res.on('end', () => resolve(res.statusCode)); });
+    req.on('error', reject); req.end(JSON.stringify(body));
+  });
+  for (const name of ['maintenance', 'conversation']) assert.equal(await post(tokens[name], '/v1/maintenance/batch', { mode: 'private' }), 403, name);
   await assert.rejects(clients.maintenance.context({ streamId: 'one' }), { status: 403 });
-  // Simulate a Host crash after Core committed but before its local cursor save.
-  const replay = await clients.maintenance.maintenanceBatch({ afterRevision: 0, mode: 'private' });
-  assert.deepEqual(replay.items, []);
-  assert.equal(replay.cursor, batch.cursor);
-  assert.equal(replay.committedReceipt.id, saved.receipt.id);
-  await assert.rejects(clients.maintenance.writeDiary({ kind: 'private', text: '重生成的不同文本仍应冲突', sourceIds: [source.id] }), { status: 409 });
-  const noLoop = await clients.maintenance.maintenanceBatch({ afterRevision: batch.cursor, mode: 'private' });
-  assert.deepEqual(noLoop.items, []);
-  assert.ok(noLoop.cursor >= saved.receipt.revision);
-  assert.deepEqual((await clients.maintenance.maintenanceBatch({ afterRevision: 0, mode: 'public' })).items, []);
-  assert.throws(() => a.savePublicDiaryDraft({ entityId: DEFAULT_ENTITY_ID, text: '公开草稿', sourceIds: [source.id] }), { code: 'FORBIDDEN' });
+  // A public draft the old task wrote (from material the operator made public) stays publishable.
   a.markMemoryPublic({ entityId: DEFAULT_ENTITY_ID, id: source.id });
-  const pub = await clients.maintenance.maintenanceBatch({ afterRevision: 0, mode: 'public' });
-  assert.equal(pub.items[0].id, source.id);
-  assert.equal(pub.items[0].evidence, undefined);
-  const draft = await clients.maintenance.writeDiary({ kind: 'public', text: '公园日落的公开草稿', sourceIds: [source.id] });
-  assert.equal(draft.receipt.status, 'draft');
-  assert.equal(a.publishDiary({ entityId: DEFAULT_ENTITY_ID, id: draft.receipt.id }).status, 'published');
-  assert.equal(a.listMemory().diaries.length, 2);
+  const draft = a.store.transaction(() => a.saveDiary(DEFAULT_ENTITY_ID, 'public', '公园日落的公开草稿', [source.id]));
+  assert.equal(draft.status, 'draft');
+  assert.equal(a.publishDiary({ entityId: DEFAULT_ENTITY_ID, id: draft.id }).status, 'published');
+  assert.equal(a.listMemory().diaries.length, 1);
 });

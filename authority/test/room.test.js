@@ -22,7 +22,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 async function fixture(t, { jobs } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'authority-room-'));
-  // 2027-01-15 16:00 in Beijing: day, outside the quiet hours.
+  // 2027-01-15 16:00 in Beijing: day, outside her night.
   const clock = { now: 1_800_000_000_000 };
   const authority = new Authority({ file: path.join(root, 'state.sqlite'), clock: () => clock.now });
   const tokens = { room: randomBytes(32).toString('hex'), capability: randomBytes(32).toString('hex'), admin: randomBytes(32).toString('hex'), maintenance: randomBytes(32).toString('hex') };
@@ -58,7 +58,7 @@ test('room grant: reads GET /v1/room (and a person\'s open diaries by passcode, 
   const { request, tokens } = await fixture(t);
   const ok = await request('GET', '/v1/room');
   assert.equal(ok.status, 200); assert.equal(ok.body.ok, true);
-  const posts = ['/v1/observations', '/v1/proposals', '/v1/context', '/v1/memory/search', '/v1/memory/read', '/v1/memory/recall', '/v1/people/admit', '/v1/diary/code', '/v1/initiations/next', '/v1/initiations/ack', '/v1/initiations/carry',
+  const posts = ['/v1/observations', '/v1/proposals', '/v1/context', '/v1/memory/search', '/v1/memory/read', '/v1/memory/recall', '/v1/people/admit', '/v1/diary/code', '/v1/initiations/next', '/v1/initiations/ack', '/v1/initiations/carry', '/v1/limits/hit',
     '/v1/content', '/v1/maintenance/batch', '/v1/maintenance/diary', '/v1/maintenance/consolidation/next', '/v1/maintenance/consolidation/commit',
     '/v1/admin/capabilities', '/v1/admin/actors', '/v1/admin/streams', '/v1/admin/persona', '/v1/room'];
   for (const route of posts) assert.equal((await request('POST', route, tokens.room, {})).status, 403, 'POST ' + route);
@@ -98,14 +98,16 @@ test('room state: only the contract keys, whatever people, messages and jobs exi
   authority.setWorldPaused({ paused: true }); say(OWNER, '今天好累啊');
   assert.equal((await read()).activity, 'idle');
   authority.setWorldPaused({ paused: false });
-  // Quiet hours (default 23:30-08:00 Beijing): asleep since they began; the running job no longer shows; a message wakes her.
+  // Her night (23:30-08:00 Beijing, fixed: it holds nothing back): asleep since it began; the running job no longer shows; a message wakes her.
   clock.now = 1_800_000_000_000 + 11 * HOUR;
   const asleep = await read();
   assert.deepEqual([asleep.activity, asleep.pose, asleep.lamp, asleep.clock.phase, asleep.since], ['sleeping', 'bed', 'off', 'night', clock.now - 3.5 * HOUR]);
   say(OWNER, '今天好累啊'); clock.now += 1000;
   assert.deepEqual([(await read()).activity, (await read()).lamp], ['replying', 'on']);
-  // The operator's own quiet hours are the ones in force.
-  clock.now += HOUR; authority.initiationSettings({ quietHours: { from: '00:00', to: '00:00' } });
+  // Nothing the operator sets moves it: an older release's quiet hours (none at all) are not read. From 08:00 the job shows again.
+  clock.now += HOUR; authority.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ items: [], quiet: { fromMinute: 0, toMinute: 0 } }));
+  assert.equal((await read()).activity, 'sleeping');
+  clock.now = 1_800_000_000_000 + 16 * HOUR;
   assert.equal((await read()).activity, 'working');
 });
 

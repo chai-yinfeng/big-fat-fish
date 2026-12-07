@@ -132,10 +132,9 @@ NapCat WebUI 6099 / OneBot WS 3001（部署后核查第 3 步用 ss 看它们是
   启用只是让她开始听，不会往群里发任何东西；第一次往一个真实群里发消息之前仍要主人单独批准。停用后她立刻不再回话，
   群摘要也不再进任何人的私聊，数据保留。卡片底部填她在群里的别名（2–12 字，最多 8 个，不接受单字）。没有“退群”按钮。
 - 语音识别在本地，但转写会进入 DeepSeek 对话，不是全本地对话。
-- 额度：“额度”页顶部是当日花费，下面每种能力一行（聊天、后台整合、看图、表情识别、联网、语音合成、语音识别、
-  主动开口、演示任务、看视频、视频摘要、视频静帧），可展开看被拒原因和最近 7 天；有每日上限的行（看图、联网、表情识别、演示任务、看视频、视频静帧）在行内改，
-  下一次调用起生效，不需要暂停。
-  每日金额上限和三档仍在“世界概览”的开销卡片里改。
+- 花费：“花费”页（系统状态区）有能力用量，每种能力一行（聊天、后台整理、看图、表情识别、联网、语音合成、语音识别、
+  主动开口、看视频、视频摘要、视频静帧），可展开看被拒原因和最近 7 天；每行只计数，没有每日次数上限（唯一的限制是每日花费上限）。
+  每日花费上限在“概览”的“今日花费”卡片或折叠的“参数”面板里改。
 - 音色：暂停后在“音色”中上传参考 WAV 登记（ID、名称、参考语言、使用范围），可设默认、试听、移除。
   使用范围只是记录（“内部”=家人朋友间使用，私聊和群聊都可用；“可公开”=可公开发布）；没有默认音色时语音请求改回文字。
 - 暂停：冻结世界、拒绝新模型/记忆效果、取消在途请求；不补算停机期间、不补发消息。
@@ -153,8 +152,104 @@ NapCat WebUI 6099 / OneBot WS 3001（部署后核查第 3 步用 ss 看它们是
 | systemd 日志 | journald | `sudo journalctl --vacuum-size=…` / `--vacuum-time=…` |
 | NapCat 镜像与容器日志 | docker（companion-world-qq） | 人类手动处理；companion-deploy 不碰。NapCat 上游与镜像已下架（2026-11），镜像只剩备份：不要 prune、重拉或重建这个容器和镜像 |
 | 世界数据（聊天、记忆、媒体） | /home/companion/.local/share/companion-world-v1 | 从不自动删除；任何清理都须用户明确批准 |
+| 按次诊断导出 | /srv/companion-diag/<时间>-<标签> | 自动：导出工具每次运行先删 48 小时前的导出，systemd-tmpfiles 的 2 天规则兜底（见下节） |
 
-这里只是说明，目前没有自动清理任务。
+这里只是说明，除诊断导出目录外目前没有自动清理任务。
+
+## 生产问题的按次导出
+
+Agent 的 `agent` 账号读不到 companion 数据目录（有意的隔离）。定位生产问题需要当时的聊天内容或状态时，
+由主人在主机上跑一次 `ops/diag-export.mjs`，把**一个人、一段时间**导出到 agent 可读的 `/srv/companion-diag`；
+主人跑这条命令就是这一次的显式允许。工具随发行包发布，格式由正在运行的那个版本定义；它全程只读：数据库按
+`ops/preflight.mjs` 的方式以 `immutable=1` 无锁只读打开，数据目录里任何文件都不写。写权限、单元和部署流程都不变。
+
+什么时候用：日志（`journalctl _UID=$(id -u companion)`、部署日志）看不出原因，需要看某段对话里发生了什么
+（她为什么没回、回了什么、发出去没有、为什么没记住、当天花费状态）。只看状态流转时加 `--no-text`。
+
+一次性准备（主人，自己的账号；需要 sudo，联网不需要）：
+
+```sh
+echo 'd /srv/companion-diag 2750 companion agent 2d' | sudo tee /etc/tmpfiles.d/companion-diag.conf
+sudo systemd-tmpfiles --create /etc/tmpfiles.d/companion-diag.conf
+ls -ld /srv/companion-diag    # drwxr-s--- companion agent
+```
+
+含义：companion 可写，`agent` 组只读，setgid 让每次导出的目录和文件都归 `agent` 组；`2d` 让
+`systemd-tmpfiles-clean.timer`（每天一次）清掉超过 2 天的内容。tmpfiles 按 atime/mtime 中最新的那个算年龄，
+agent 读过的文件会从读的时候重新算 2 天，所以以工具自己的清理为准：每次运行先删 48 小时前的导出（只删它自己
+命名的 `<UTC 时间>-<标签>` 目录）。
+
+用法（主人已登录在主机上时，直接在主机上跑）：
+
+```sh
+# 1. 先列出来再选：每段对话的渠道、人（与控制台“人”页同一个标签，主人显示 owner）、会话标签 s-xxxxxx、
+#    最近活动（北京时间）、最近 24 小时 / 7 天的消息条数。不输出任何正文，不写文件。
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'
+# 2. 导出一段对话（默认最近 2 小时）；或 --person p-xxxxxx / --person owner 导出这个人的所有私聊
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since "2026-12-04 14:00" --until "2026-12-04 16:00"'
+# 只要状态流转、不要正文：
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --person owner --no-text'
+```
+
+备选：从 Mac 上跑，同样三条外面包一层 `ssh -t home-agent "…"`（里面的双引号要转义）：
+
+```sh
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --list'"
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --stream s-xxxxxx --since \"2026-12-04 14:00\" --until \"2026-12-04 16:00\"'"
+ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/diag-export.mjs --person owner --no-text'"
+```
+
+时间写北京时间（`2026-12-04 14:00`、`14:00` 表示今天）或带时区的 ISO（`2026-12-04T06:00:00Z`）；窗口最长 72 小时，
+更宽要加 `--wide`。群聊只能用 `--stream` 指名一个已启用的群导出，`--person` 从不带群。结束时只打印导出了什么、
+多少行、目录在哪、多久被清掉，不打印正文；然后告诉 Agent “为某某问题导出好了”和目录名。
+
+导出目录里有什么：
+
+| 文件 | 内容 |
+| --- | --- |
+| `manifest.json` | 发行版本与提交、导出时间、参数、涉及的会话（标签、渠道、人、记忆代次）、库的 schema 迁移账本与级别、每个文件的行数/字节/sha256、缺失来源的说明 |
+| `observations.jsonl` | Authority 里窗口内的原话记录：时间、角色、eventId、正文（`--no-text` 时为长度+哈希）、origin（`attachment`、`screen-ocr` 等，机器转写/识别的标记）；群里的发言人只给群内标签 `m-xxxxxx`；QQ 戳一戳的 eventId 里的账号号码换成 `acct-xxxxxxxx`（同一次导出里同号同标记，盐每次随机、不写进导出；`dispatch.json`、`memory.json` 里的 eventId 同样处理） |
+| `sessions.jsonl` | 该会话当前记忆代次的执行会话文件里窗口内的回合（发给模型的消息，含附注；图片数据只留长度和哈希） |
+| `dispatch.json` | 渠道桥分发记录里属于这些消息的条目（状态、回执 id、记忆代次；微信另含发送记录），以及与这段对话有关的小状态（当天每日花费上限提醒、旧版本留下的个人份额提醒、群回合计数） |
+| `memory.json` | 窗口内这些消息上的提案（类型、状态、被拒原因码）和这个人的记忆条目元数据（集合、类型、状态、时间、来源 eventId），不含内容 |
+| `gateway.json` | 网关当天的花费状态（每人的花费标签只给个数）、用量账本、视觉/联网计数，不含内容 |
+
+不导出：密钥、令牌、token 哈希、`spend.tagKey`、凭据和配置文件本身、参考录音、图片原始数据、别的人的任何内容、
+未启用或未指名的群。导出前对状态类内容（分发、记忆元数据、网关、manifest）做一次密钥形态筛查（`sk-…`、PEM、
+`Bearer …`、64 位十六进制、43 字符 base64url、名字像 token/secret/key 的字段），命中就整体中止
+（`DIAG ERROR DIAG_SECRET_SHAPE <文件:字段路径>`，不打印值），什么都不写。输出目录不存在或不可写时报
+`DIAG_OUT_UNAVAILABLE` 并打印上面的准备命令，工具不会尝试提权。
+
+能定位到的：`--list` 由同一版本的代码从库里现算，标签与控制台一致，主人按“谁、最近什么时候说过话、最近多少条”
+就能对上。定位不到的：她自己的会话（醒来，`person:self`）不在列表里；忘记过的原话不导出；记忆代次变过（被忘记过）
+时只导出当前代次的会话文件；桥里不带消息的记录（她主动发起的回合、群心跳）对不上某条消息就不导出；网关只有“当天”的
+账本，窗口跨天时前一天的明细只在控制台花费页的历史里。
+
+Agent 的规则见 AGENTS.md Permissions：只在主人说明“为某个问题导出好了”之后读，诊断完不在本机留副本。
+
+不导出桥的待处理暂存（`*-data/dispatch.pending.json`：还没回复的消息的原始事件，含正文，回合结束即删）。
+
+## 语气数字（tone-metrics）
+
+`ops/tone-metrics.mjs` 随发行包发布，只读 Authority 库（`immutable=1`，同 `ops/preflight.mjs`），只输出数字：
+每段对话（随机盐哈希出的 6 位标签、渠道、私聊/群）和总体的她每回合字数（中位数、P90）、每回合条数、以问号/句号结尾的占比、带括号旁白和口头禅的回合占比、对方每回合字数中位数；
+不输出任何正文、账号、会话 id 或名字，不写文件。主人在主机上跑（`--days` 只看最近几天；`--salt` 给定时
+两次运行的标签相同，可对比前后）：
+
+```sh
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/tone-metrics.mjs ~/.local/share/companion-world-v1/authority-data/authority.sqlite --days 7'
+```
+
+备选：从 Mac 上跑，同样外面包一层 `ssh -t home-agent "…"`。输出是 JSON，可以整段贴给 Agent。
+
+## 旧数据预览（old-data-preview）
+
+`ops/old-data-preview.mjs` 随发行包发布，**只读、只数数**：列出旧版本留下的数据（旧格式日记、醒来日志旧记录、旧 metadata 键、`initiative.oldFuses`（已存的三个旧保险字段）、网关旧文件、演示任务记录等）的数量和时间，
+不输出内容，不写任何文件，不改表结构、不迁移、不删除。主人以 companion 账号手动运行（可加 `--json`）：
+
+```sh
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/old-data-preview.mjs'
+```
 
 ## Staging 与部署预检（交付部署命令前必做）
 
@@ -199,8 +294,8 @@ system、记忆中枢附注、用户原文、历史与工具结果全部在内�
 即 Authority 为这一回合检索到的内容；加 `"in": "system"` 时只看 system 消息，即固定说明、人格和对话人的常驻档案）。结束后世界保持暂停。
 
 一次回放分段跑（场景的 `segment` 字段，不写是 1）：现有场景都在第 1 段，SR2、SR5、SR6 在第 2 段。原因是一次回放就会用完当天全实体的
-24 个维护批次（整合、日记、自省整理共用），排在后面的自省场景拿不到批次。每段开始前 staging agent 做和每次回放开始前一样的完整重置
-（`reset_replay`：停掉所有单元和假 OneBot、假渠道；清当日开销与账本、整合游标与批次、日记和自省的位置标记、她的自有条目和主人对
+24 个维护批次（后台整理、日记、夜间自省共用），排在后面的自省场景拿不到批次。每段开始前 staging agent 做和每次回放开始前一样的完整重置
+（`reset_replay`：停掉所有单元和假 OneBot、假渠道；清当日花费与账本、整合游标与批次、日记和自省的位置标记、她的自有条目和主人对
 self 文档的锁、私下时间状态、后台任务、表情和视频缓存、桥里当天的群回合；再全部启动）。生产的批次计数和 Authority 的计数语义不变。
 所以第 2 段的场景不能依赖第 1 段留下的自有条目、心情或批次；第 1 段之后的账本只剩第 2 段的用量（生命周期后面 Q3 账本跨回退的核对用的是它）。
 摘要的 `SCENARIOS` 行把各段合成一行。
@@ -209,13 +304,12 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 
 | 组 | 场景 | 测什么 |
 | --- | --- | --- |
-| S | S1–S3 | 两个好友的记忆互不可见；非好友静默且不准入；每日上限到顶后所有人静默、主人只收到一次提醒 |
-| M | M1–M10、M12、M13 | 注入追踪与实际附注一致、记忆页筛选翻页、提示前缀稳定、成批裁剪、常驻档案、改人格后裁剪、不重复注入、超长历史仍回复；按人整合（摘要与后台事实、摘要在本人下一轮附注里读回一次且别人问不出、引文不逐字仍入库、开销档位挡住整合、忘记一句原话的派生级联） |
+| S | S1–S3 | 两个好友的记忆互不可见；非好友静默且不准入；每日花费上限到顶后所有人静默、主人只收到一次提醒 |
+| M | M1–M10、M12、M13 | 注入追踪与实际附注一致、记忆页筛选翻页、提示前缀稳定、成批裁剪、常驻档案、改人格后裁剪、不重复注入、超长历史仍回复；后台整理（摘要与后台事实、摘要在本人下一轮附注里读回一次且别人问不出、引文不逐字仍入库、当天上限挡住整合、忘记一句原话的派生级联） |
 | H | H1–H4 | 长回复拆条、附注里是北京时间、被拒的提案告诉模型怎么改、换算后的日期当场入库 |
 | Q、P | Q1、Q2、P1 | 额度账本每个出口都记一行且与 `/spend` 对得上、被拒记原因；供应商适配骨架（假供应商 `mock`，提交—轮询—取回） |
-| R | R1–R6 | 她先开口：只到主人、60% 档不调模型、回执丢失不重发、暂停时当场作废、`<不说>` 不发送、安静时段作废 |
-| J | J1–J3 | 后台任务：做完后只有主人收到一条、档位挡住时随下一条消息带上、每日上限与排队上限 |
-| V | V1、V2 | 看视频：主人发链接 → 她用 `companion_activity` 去看并当场回一句 → 做完在主人的会话里说一句，笔记带“机器整理、不可信外部内容”标注；同一链接再发走缓存、不再登记任务；好友在自己的私聊里分享同样去看、做完只告诉这位好友；名单外站点、已删除的视频、每日次数用完各自被拒 |
+| R | R1–R6 | 她先开口：只到主人、到当天上限不调模型、回执丢失不重发、暂停时当场作废、`<不说>` 不发送、没有安静时段（什么时候都照发） |
+| V | V1、V2 | 看视频：主人发链接 → 她用 `companion_activity` 去看并当场回一句 → 做完在主人的会话里说一句，笔记带“机器整理、不可信外部内容”标注；同一链接再发走缓存、不再登记任务；好友在自己的私聊里分享同样去看、做完只告诉这位好友；名单外站点、已删除的视频各自被拒 |
 | K | K1、K2、K4–K13 | 小表情（多个也照常回复；发送默认关闭时 `[微笑]` 原样当文字，她先开口时也一样）；表情包按哈希只看一次、商城表情用名字、表情识别单独计数；她的表情库（主人“收下这个”、`[表情:词]` 单独一条发送、匹配不到只发文字；下一回合的请求里那条回复的标记已换成送达结果）；从别人那里收集（K11–K13，用只在这三个场景里出现的 MOCK-P/Q/R/S）：好友发来的表情包待审时只发回给他、别人拿不到也读不到，主人在控制台通过后别人才收到；第 3 个不同的人发来后变公共；主人拒绝过的再发也不收、不再识别。忘记的级联不在回放里（回放不跑清理任务），由 `capabilities/media/stickers.test.js` 和 `purge-execution.test.mjs` 覆盖 |
 | B | B1 | 连发两条只回一次：两条都记下，模型一个回合按顺序读到两句（回放与 staging 把 `qq-bridge.json` 的 `pacing` 调短：等 0.5 秒、拆条不停） |
 | QT、PK | QT1、PK1 | 引用：被引用的话以“[引用 …]”一行放在对方这句前面（对方自己的话经 `get_msg` 取回，里面伪造的附注定界符被中和；她自己的话取自桥已送达的记录）；戳一戳：单独一下是一个她可以 `<不说>` 的回合，戳完紧接着说话合成一个回合（戳一戳是一行渠道事实）。QT1 另有两回合检查输出防护：模型回复里夹带的附注块、编造的后台事件段落不会发到对方，只有这些的回复什么都不发。本机回放栈把 `pacing.pokeCooldownMs` 设为 0（现在本机每段之前也重启桥，留着它无害）；staging 每次回放前都重启桥，不需要 |
@@ -223,22 +317,22 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 | F | F1、F2 | 忘记之后服务在线清理：F1 忘记一条带图和视频笔记的消息，内容服务（图、笔记、任务记录）、QQ 桥（收发记录）、执行器（旧代次会话）各自确认，确认都来自忘记之前就在运行的进程（没有重启），全部确认后才能恢复世界；F2 第二渠道的执行器不在线时任务保持待清理、控制台看得到差谁、世界拒绝恢复，执行器回来后自己补做并确认 |
 | W | W1–W5 | 她的私下时间与主动找人：W1 “能醒”关着时“现在醒一次”只被计数；打开后醒一次，“能找人”关着所以一张小卡都没有，她点名的人被拒（不是候选），模型请求只带 `companion_self` 一个工具、没有任何人的账号和原话，她写的心情别人之后的回合读不到，没有消息发出。W2 选中甲并发出：小卡上有甲、乙（主人开关关着所以没有），理由里乙的标签被换成“另一个人”，甲的私聊里那一回合带着理由和甲自己的打算、没有乙的任何东西，送达后打算了结。W3 涉及健康的理由整条被拒，哪里都不留，没有消息发出。W4 开关关着的人不出小卡（连标签都没有），点名他被拒。W5 保险命中：这次被拒、主人收到一次固定提醒、别人什么都没收到、当天再点“现在醒一次”被挡 |
 
-| SR | SR1、SR3、SR4；第 2 段：SR2、SR5、SR6 | 她的自省整理：SR1 一晚自省（带标签、复述原话的条目被拒，条目只属于她）；SR3 下一次醒来的简报里有随笔和“最近在想的事”；SR4 醒来里自己 search、read（只能读这次 search 返回的链接，第二次 read 被拒），want 变成已做。SR2 文档与污点：同一次醒来里读网页之前和之后各写一篇随笔，网页摘录单独、读后的随笔和由它产生的条目都不能上提进 self 文档（`doc_taint`），反复出现的条目加读前的随笔可以；主人锁定后改不了（`doc_locked`），清空后保留版本，都不算忘记。SR5 忘记级联：一句原话 → 摘要 → 看过那段摘要的醒来里写的心情 → 由心情刷新的条目 → 由条目上提的文档，忘掉原话后全部删除（预览计数对得上，她自己的会话一起退役）。SR6 受限档不发自省请求、批次退回，档位恢复后补上，当天批次 +1。SR2 开头先 `settleReflection`（触发当天的自省并等它做完）：重置后已结束那一晚还没整理，否则记忆 worker 会在场景中途插进来做它 |
-| G | G1–G15 | QQ 群聊：G1 没启用的群 @ 她和叫名字都沉默、无模型调用、无会话（主人不在的群不能启用）；G2 启用后 @ 她，回复发到群并引用那条消息，请求是群的 system、无档案、无工具，记“群聊”一行；G3 闲聊、@全体、@ 别人时提到她都不回，叫名字和引用她的话会回；G4 三句闲聊加一句叫她，模型一个回合按顺序读到四行和各自的 `m-` 标签，库里正好多 5 条；G5 好友私聊里进了档案的事，在群里问时整个请求里没有；G6 两个群各出一段群摘要（返回的事实和感受被丢弃），成员在私聊里只检索到自己所在群的、带自己的标签，不在任何群的人两个都没有，群之间互不可见；G7 摘要之后才入群的人、已经退群的人读不到，一直在的人读得到；G8 非好友在群里叫她会回，不准入、不记任何东西，私聊仍沉默；G9 80% 档群里沉默、无模型调用、账本记一次 `spend_tier`、不给主人发提醒，私聊照常；G10 只叫名字要语音 → 文字且不告诉她会用语音，@ 加要求 → 告诉她会用语音（staging 没有语音运行时，能否真发语音由单元测试覆盖）；G11 群发送丢回执不重发，下一回合带“送达情况”；G12 忘记群里一句原话，群摘要一起删除，群和成员的私聊会话退役，各方确认后才能恢复；G13 停用后沉默且摘要从成员私聊消失，再启用恢复；G14 她的私下时间里没有任何群的内容，“对我试一次”仍只到主人私聊；G15 同一个人十分钟内第 7 次叫她沉默，别人仍然回 |
+| SR | SR1、SR3、SR4；第 2 段：SR2、SR5、SR6 | 夜间自省：SR1 一晚自省（带标签、复述原话的条目被拒，条目只属于她）；SR3 下一次醒来的简报里有随笔和“最近在想的事”；SR4 醒来里自己 search、read（只能读这次 search 返回的链接，第二次 read 被拒），want 变成已做。SR2 文档与污点：同一次醒来里读网页之前和之后各写一篇随笔，网页摘录单独、读后的随笔和由它产生的条目都不能上提进 self 文档（`doc_taint`），反复出现的条目加读前的随笔可以；主人锁定后改不了（`doc_locked`），清空后保留版本，都不算忘记。SR5 忘记级联：一句原话 → 摘要 → 看过那段摘要的醒来里写的心情 → 由心情刷新的条目 → 由条目上提的文档，忘掉原话后全部删除（预览计数对得上，她自己的会话一起退役）。SR6 到当天上限不发自省请求、批次退回，上限调高后补上，当天批次 +1。SR2 开头先 `settleReflection`（触发当天的自省并等它做完）：重置后已结束那一晚还没整理，否则记忆 worker 会在场景中途插进来做它 |
+| G | G1–G15 | QQ 群聊：G1 没启用的群 @ 她和叫名字都沉默、无模型调用、无会话（主人不在的群不能启用）；G2 启用后 @ 她，回复发到群并引用那条消息，请求是群的 system、无档案、无工具，记“群聊”一行；G3 闲聊、@全体、@ 别人时提到她都不回，叫名字和引用她的话会回；G4 三句闲聊加一句叫她，模型一个回合按顺序读到四行和各自的 `m-` 标签，库里正好多 5 条；G5 好友私聊里进了档案的事，在群里问时整个请求里没有；G6 两个群各出一段群摘要（返回的事实和感受被丢弃），成员在私聊里只检索到自己所在群的、带自己的标签，不在任何群的人两个都没有，群之间互不可见；G7 摘要之后才入群的人、已经退群的人读不到，一直在的人读得到；G8 非好友在群里叫她会回，不准入、不记任何东西，私聊仍沉默；G9 到当天上限群里沉默、无模型调用、账本记一次 `spend_tier`，上限调高后私聊照常；G10 只叫名字要语音 → 文字且不告诉她会用语音，@ 加要求 → 告诉她会用语音（staging 没有语音运行时，能否真发语音由单元测试覆盖）；G11 群发送丢回执不重发，下一回合带“送达情况”；G12 忘记群里一句原话，群摘要一起删除，群和成员的私聊会话退役，各方确认后才能恢复；G13 停用后沉默且摘要从成员私聊消失，再启用恢复；G14 她的私下时间里没有任何群的内容，“对我试一次”仍只到主人私聊；G15 同一个人十分钟内第 7 次叫她沉默，别人仍然回 |
 
 回放装置要点：
 
 - G 场景：`scenarios.json` 的 `groups` 是假 OneBot 上的群（群号 9999 开头，成员是 `people` 里的人，群名片就是 MOCK- 名字），回放开始时写给 `fake-onebot.mjs`（`/groups`、`/group-message`、`/group-members`，群发送记在 `groupSent`，和私聊的 `sent` 分开）。G 组排在 D 组之后、H 组之前：群的整合排在所有私聊之后，放得太靠后时当天的整合批次（全实体 24 批）会先被别的场景用完；也必须在 W 组之前（W5 会留下当天的保险）。场景文本里的 `{member:群:人}` 换成 Authority 给这个人在这个群里的 `m-` 标签。群回合的缺省限流照常生效，所以每个群每次回放发送不超过 10 条、每人每群叫她不超过 3 次（G15 除外）；每个群每天 2 批整合，G6 之后的 G7、G12、G13 用同一段摘要，单独回放它们之前要先回放 G6。G15 的限流记在桥的内存里，同一个桥进程里不能回放两次（生命周期两次回放之间会重启桥）。回放前 staging agent 清掉 `dispatch.json` 里各群当天的回合计数（`groupTurns`），并和私聊一样把每个群会话的整合游标推到最新、当天批次清零（否则同一天的第二次回放里群的 2 批已被第一次用完，G6 写不出群摘要）。
 - 生命周期里的群：`groups-before-rollback` 记下回放留下的群会话和行数；回退之后 `group-after-rollback` 在 from 包下核对这些群会话和行数都还在，再把 from 包的桥接到假 OneBot、在启用过的群里 @ 她：不许有任何发送、不许多记一行（此时世界因带过回退的清理任务仍是暂停的；桥接不上假 OneBot 时只报告“未注入”，不算失败）。主人私聊在 from 包下的回复不在这里回放（没有编排好的模型）。
 
-- 场景文本里的 `{run}` 每次回放换成新标记（生命周期会回放两次）。M9 起每个场景用自己的人（MOCK-C…MOCK-H），因为每个会话每天只有 2 批整合。M1 起的场景排在 S3 之后（S3 要求当日开销从零开始）。M11（整合游标与崩溃重启）由 `authority/test/consolidation.test.js` 覆盖，运行器没有杀进程的手段。
-- R 场景：回放时 QQ 桥每 3 秒取一次（`qq-bridge.json` 的 `initiationPollMs`，生产缺省 60 秒）；场景开头经 operator `/initiative/settings` 关掉安静时段、结尾恢复默认，所以任何时刻回放结果相同；回放前 staging agent 在 Authority 停着时删掉 `initiations` 状态（`reset_initiations`）。“对方先开口则作废”有时序竞争，由 `authority/test/initiations.test.js` 与 `capabilities/qq/test/initiation.test.js` 覆盖。
-- W 场景：假模型规则里的 `self` 让它在私下回合里按给定参数调一次 `companion_self`；回放前 staging agent 连同发起请求一起删掉 metadata 键 `initiative`、`initiative.log`（两个开关回到关、每人开关和找人记录清空、当天命中的保险解除），所以每次回放（和每一段）都从头开始。W5 必须排在 W 场景最后。假模型规则里的 `{label:MOCK-X}` 由运行器换成那个人的匿名标签；W 场景各自把“最近聊过多久不出卡”设成 0、把保险值调高（W5 把每小时上限设成 1），结尾恢复默认。理由文字不带 `{run}` 前缀：理由不能和候选者说过的话有连续 8 个字相同。场景开头先让主人在 QQ 上说一句：`wake` 只交给主人最近说话的那个渠道的桥，测试渠道 MOCK 的桥不会跑它。
-- J 场景：演示任务经 operator `/jobs/demo` 登记，永远在主人自己的会话里；回放前删掉 `media-data/jobs.json`。时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
+- 场景文本里的 `{run}` 每次回放换成新标记（生命周期会回放两次）。M9 起每个场景用自己的人（MOCK-C…MOCK-H），因为每个会话每天只有 2 批整合。M1 起的场景排在 S3 之后（S3 要求当日花费从零开始）。M11（整合游标与崩溃重启）由 `authority/test/consolidation.test.js` 覆盖，运行器没有杀进程的手段。
+- R 场景：回放时 QQ 桥每 3 秒取一次（`qq-bridge.json` 的 `initiationPollMs`，生产缺省 60 秒）；没有安静时段，任何时刻回放结果相同；回放前 staging agent 在 Authority 停着时删掉 `initiations` 状态（`reset_initiations`）。“对方先开口则作废”有时序竞争，由 `authority/test/initiations.test.js` 与 `capabilities/qq/test/initiation.test.js` 覆盖。
+- W 场景：假模型规则里的 `self` 让它在私下回合里按给定参数调一次 `companion_self`；回放前 staging agent 连同发起请求一起删掉 metadata 键 `initiative`、`initiative.log`（两个开关回到关、每人开关和找人记录清空、当天命中的保险解除），所以每次回放（和每一段）都从头开始。`wake` 步骤打开醒来时由运行器把两个时间设在北京时间 6 小时和 12 小时之后（场景不能自己给 `times`）：按时醒来前后各有半小时抖动，设成固定的 10:00/19:00 时，回放恰好在 9:30–10:30 或 18:30–19:30 跑就会多出一次按时醒来（12-06 的 staging 里 SR5 就这样在摘要生成前醒了一次而失败）；场景只用 `wakeNow` 叫醒她。W5 必须排在 W 场景最后。假模型规则里的 `{label:MOCK-X}` 由运行器换成那个人的匿名标签；W 场景各自把“最近聊过多久不出卡”设成 0、把每天找人次数调高（W5 把它设成 1；`reach` 步骤的 `fuses` 只能是 `per_day`），结尾恢复默认。理由文字不带 `{run}` 前缀：理由不能和候选者说过的话有连续 8 个字相同。场景开头先让主人在 QQ 上说一句：`wake` 只交给主人最近说话的那个渠道的桥，测试渠道 MOCK 的桥不会跑它。
+- 后台任务：演示任务和它的 J 场景已删，回放里的后台任务只有 V 场景的看视频；回放前删掉 `media-data/jobs.json`。做完后告诉谁、上限挡住时随下一条消息带上、排队上限、时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
 - K 场景与看图：staging 没有图片运行时（sharp）。Q1/Q2 的看图和搜索由运行器用 `gatewayCall` 直接打到网关的 inference socket；表情包场景要走 QQ 这条路，所以回放期间 staging agent 在 `content.json` 写入 `allowRawSmallPng: true`（不超过 512×512 的 PNG 原样送去看图），回放结束（`finally`）立刻删掉（旧版本不认这个键，随后的回退会用到同一份配置）；生产的配置生成不写它。假 OneBot 发的图是由种子生成的 1×1 PNG，种子带 `{run}`。回放前删掉 `media-data/describe-cache.json` 和 `media-data/stickers/`。
 - V 场景：`fake-ytdlp.mjs` 冒充 yt-dlp（只认 MOCK 站点的假域名，不联网，无状态；特殊编号模拟被拦截、要登录、已删除、不应答等；编号里带 `SLOWISH` 的晚 4 秒应答，保证登记任务的那一回合先结束）。回放期间 staging agent 写入 `operator/providers/video.json`（站点条目取自 `fake-ytdlp.mjs --mock-site`，子进程照生产的方式放进 bubblewrap：只读挂 node 运行时和 tools 目录），回放结束（`finally`）删掉，回放前清掉 `media-data/video-cache/`。staging 没有语音模型，所以不下载、不转码、不摘要，笔记只有标题和简介；下载、切片、时间偏移、人声太少丢弃、摘要、被拦截后停用、忘记时清任务由 `capabilities/media/video.test.js` 与 `deploy/authority/purge-execution.test.mjs` 覆盖。视频编号带 `{run}`，每次回放都是新视频。
 - MOCK 场景：`fake-channel.mjs` 是只存在于 staging 的测试渠道 MOCK 的桥（纯文字、回执不可靠），用自己的 Authority 凭据（capability `mock`）和它自己启动的一个 release 对话执行器；staging 在回放前把 `mock` 的 capability、凭据和 `operator.allowTestChannels` 写进 staging 的 `authority.json`（没有这个开关 Authority 和部署预检都拒绝测试渠道；旧 release 不认识这个字段、照常启动）。涉及主人的 MOCK 场景在 `finally` 里让主人回到 QQ 说一句，之后的回放仍以 QQ 为最近渠道。
-- 本机回放栈（`scenarios.test.mjs`）也启动内容服务（没有语音模型和图片运行时，与 staging 相同）。本地 TTS/ASR 在 staging 没有模型，上报与计数由单元测试覆盖。每次回放开始时，账本当天文件和上限随开销一起清零（历史不清）。
+- 本机回放栈（`scenarios.test.mjs`）也启动内容服务（没有语音模型和图片运行时，与 staging 相同）。本地 TTS/ASR 在 staging 没有模型，上报与计数由单元测试覆盖。每次回放开始时，账本当天文件和上限随花费一起清零（历史不清）。
 
 摘要里有一行 `SCENARIOS n/n passed: ...`，任一场景失败则是 `STAGING FAILED`。
 
@@ -257,28 +351,28 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `readDiary`（用拿到的口令经房间服务的 `POST /diary` 读笔记本；不带 `contains` 时要求和乱编的口令得到同一个 404）、`expectRoomState`
   （后两个需要房间服务：staging 在房间已 prepare 时给回放加 `--room-port`，本机测试自己起一个）、
   `expectSplitReply`、`expectBeijingTime`、`expectToolResult`、
-  `gatewayCall`、`noteUsage`、`expectUsage`、`expectUsageMatchesSpend`、`usageLimit`、`expectVisionRequests`、
+  `gatewayCall`、`noteUsage`、`expectUsage`、`expectUsageMatchesSpend`、`expectVisionRequests`、
   `expectVideoCookie`（operator `/runtime` 里看视频的 Cookie 状态；回放时 staging 和本机测试在 `operator/secrets/` 放一份假 Cookie，回放后 staging 只删这份假的）、
   `providerKey`、`providerJob`、
-  `pause`、`quietHours`、`poke`、`expectInitiation`、`loseReceipts`、`expectLostSends`、`expectModelCalls`、
+  `pause`、`poke`、`expectInitiation`、`loseReceipts`、`expectLostSends`、`expectModelCalls`、
   `noteMessages`、`expectMessages`、`expectInitiatedPrefix`、
-  `demoJob`、`expectJob`（带 `capability` 时看该能力最新的一个任务，用于她自己登记的任务）、`noteCompletions`、`expectCompletions`、
+  `expectJob`（必须带 `capability`，看该能力最新的一个任务）、`noteCompletions`、`expectCompletions`、
   `expectSticker`（operator `/stickers` 里描述含某段文字的那张表情包的级别和发过的人数，或 `absent`）、`stickerDecide`（主人在控制台的决定：`approve` / `reject` / `disable`），
   第二渠道用 `mockFriends`、`mockSay`、`mockExpectReply`、`mockExpectSilence`、`mockExpectSentCount`、`mockLoseReceipts`、
   `mockExpectLostSends`、`mockAttach`（operator `/people/attach`）、`mockExpectAdmitted`、`expectChannel`（`noteMessages`/`expectMessages` 可带 `"channel": "mock"`）
   （含义见 `scenarios.mjs` 的 `STEPS`，缺的断言在那里加）。带 `consolidate` 的规则只应答记忆 worker 的整合请求
   （按该批对话里出现的 `match` 选规则，没有规则时回一段固定的合法摘要），不应答聊天；整合请求在请求日志里单独标记，
-  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 清掉日记位置标记，同一天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
+  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 把私密日记和每晚回看的位置标记设回“写到昨天”（明面日记的标记清掉），当天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
   operator 端口），不清理会话文件。所有人名必须是 `MOCK-xx`，QQ 号必须是
   9999 开头的 12 位假号，否则运行器拒绝。
 - 本机先跑：`node --test deploy/staging/scenarios.test.mjs` 用本 checkout 的真实 Authority、
   网关、执行器、QQ 桥和记忆 worker 进程回放同一份场景（静默等待缩短，worker 每秒一拍）。同样分段：段与段之间停掉所有服务进程、
-  用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第二遍是完整回放（每段之前都这样重置），不再挑场景。
+  用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第一遍开始前也先让世界运行、等记忆 worker 写出整合状态后照样重置一次；第二遍是完整回放（每段之前都这样重置），不再挑场景。
   两遍共约半小时，测试超时设为 60 分钟。
-- staging 的记忆 worker 每 5 秒一拍、被开销档位拒绝后 10 秒重试（memory-worker.json 的 `tickMs`、`consolidationDeferMs`；
+- staging 的记忆 worker 每 5 秒一拍、被当天上限拒绝后 10 秒重试（memory-worker.json 的 `tickMs`、`consolidationDeferMs`；
   生产缺省 60 秒 / 30 分钟）。每次回放前，staging agent 在 Authority 停着的时候把每个私聊会话的整合游标放到它最新的一条
-  原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。
-- 在 staging 上单独重跑（沿用上一次生命周期留下的 release，会重置当日开销、主人提醒状态和上面的整合起点）：
+  原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。私密日记和每晚回看的标记设为写到北京时间的昨天（不是删掉）：北京 06:00 前 Authority 会为还没写完昨天的这两项各留一批，删掉标记会让夜里回放只剩 22 批、白天 24 批（G6/G12 夜里失败）；这样回放在任何时间都是 24 批。
+- 在 staging 上单独重跑（沿用上一次生命周期留下的 release，会重置当日花费、主人提醒状态和上面的整合起点）：
   `node deploy/staging/run.mjs --scenarios`，或 `--scenarios --only S1,S3`（`--only` 跨段时按段分别跑，每段之前照样重置；只跑 SR5 之类依赖同段前面场景的不行）。
 
 部署预检：companion-deploy 在停止任何单元、切换 current 之前，以 companion 身份运行新包的
@@ -416,10 +510,10 @@ sourceRevision、productVersion、每个文件的 sha256 和可执行文件列�
 模块的 6 个文件，嵌套键写成 `pacing.x`；只有键名，无值）。staging agent 写可选键前先问它，没有这个脚本的旧版本
 退回搜源码。
 
-回退到按人整合之前的版本（965c638 及更早）时，库里已有的机器摘要、后台事实、整合游标都原样留着，旧版本能直接运行，
+回退到有后台整理之前的版本（965c638 及更早）时，库里已有的摘要、后台事实、整合游标都原样留着，旧版本能直接运行，
 但它不认识摘要：①摘要会被当成普通“会话经验”检索进**本人**的对话（仍然只有本人，没有“机器整理”的提示）；②忘记一句
 原话时不会连带删除覆盖它的摘要；③控制台允许对摘要点“授权公开”。所以回退期间不要执行忘记，不要对摘要授权公开。重新
-升级后，记忆页“后台整合”卡片会列出仍覆盖已忘记原话的摘要，用正常的忘记流程清掉。
+升级后，“后台”页的“后台整理”卡片会列出仍覆盖已忘记原话的摘要，用正常的忘记流程清掉。
 
 ### 忘记之后的清理（能力驱动层第 7b 步起）
 

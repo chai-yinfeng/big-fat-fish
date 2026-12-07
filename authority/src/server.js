@@ -22,8 +22,11 @@ const SCHEMAS = {
   '/v1/initiations/next': ['busy'],
   '/v1/initiations/ack': ['id', 'outcome'],
   '/v1/initiations/carry': ['streamId'],
+  '/v1/limits/hit': ['streamId', 'kind'],
+  '/v1/turns/begin': ['streamId', 'requestId'],
+  '/v1/turns/renew': ['leaseId'],
+  '/v1/turns/end': ['leaseId'],
   '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'],
-  '/v1/maintenance/batch': ['afterRevision', 'limit', 'mode'],
   '/v1/maintenance/diary': ['taskId', 'kind', 'text', 'sourceIds'],
   '/v1/maintenance/consolidation/next': [],
   '/v1/maintenance/consolidation/commit': ['taskId', 'outcome', 'digest', 'facts', 'intents'],
@@ -219,7 +222,7 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/commit') value = authority.reflectionCommit(grant.entityId, body);
-        else value = route === '/v1/maintenance/batch' ? authority.maintenanceBatch(grant.entityId, body) : authority.maintenanceDiary(grant.entityId, body);
+        else value = authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();
       else if (req.method === 'GET' && route === '/v1/admin/state') value = authority.snapshot();
@@ -249,6 +252,12 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/initiations/next') { value = authority.initiationNext(grant.capabilityId, body, await untoldJobs(grant)); await reportJobs(); }
         else if (route === '/v1/initiations/carry') { value = authority.initiationCarry(grant.capabilityId, body, await untoldJobs(grant)); await reportJobs(); }
         else if (route === '/v1/initiations/ack') { value = authority.initiationAck(grant.capabilityId, body); await reportJobs(); }
+        // A spend limit stopped a turn in a conversation of this channel: one entry and one notice for the owner a day.
+        else if (route === '/v1/limits/hit') value = authority.limitsHit(grant.capabilityId, body);
+        // One turn of a person at a time across channels: a lease in Authority's memory (turns.js).
+        else if (route === '/v1/turns/begin') value = authority.turnBegin(grant.capabilityId, body);
+        else if (route === '/v1/turns/renew') value = authority.turnRenew(grant.capabilityId, body);
+        else if (route === '/v1/turns/end') value = authority.turnEnd(grant.capabilityId, body);
         // Her private wake-up: what she writes down for herself, from inside the wake-up that is out on this channel.
         else if (route === '/v1/self') value = authority.selfRecord(grant.capabilityId, body);
         else if (route === '/v1/admin/capabilities') value = authority.registerCapability(body);

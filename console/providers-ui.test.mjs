@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { loadConsole } from './test-harness.mjs';
+import { loadConsole, fakeReact } from './test-harness.mjs';
 import { operatorRequest, providerKeyPayload, validProviders } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
@@ -8,20 +8,16 @@ const KEY = 'MOCK-PROVIDER-KEY-not-a-real-key';
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 const deepseek = { id: 'deepseek', title: 'DeepSeek', configured: true, operations: [], managed: 'model' };
 const mock = configured => ({ id: 'mock', title: 'MOCK provider', configured, operations: [{ name: 'mock.generate', mode: 'async' }], managed: 'providers' });
-// Hook positions in view.js: the provider list and the row awaiting a confirmed clear are states 30 and 31.
-const PROVIDERS = 30, CLEAR = 31;
 
 function harness(states, responses) {
-  const refs = [], calls = [];
-  let cursor = 0, refCursor = 0;
-  const React = { Fragment: 'fragment', useState: initial => { const i = cursor++; if (!(i in states)) states[i] = typeof initial === 'function' ? initial() : initial; return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }]; },
-    useRef: initial => refs[refCursor++] ||= { current: initial }, useEffect() {}, createElement: (type, props, ...children) => ({ type, props: props || {}, children: children.flat(Infinity) }) };
+  const calls = [];
+  const { React, rendered } = fakeReact(states);
   const storage = { getItem: () => 'operator-test', setItem() {}, removeItem() {} };
   return loadConsole({ window: { location, sessionStorage: storage }, sessionStorage: storage, AbortController, AbortSignal, setTimeout, clearTimeout,
     fetch: async (url, options) => { calls.push({ url: url.slice(url.indexOf('3082') + 4), method: options.method, payload: options.body && JSON.parse(options.body) }); return { ok: true, status: 200, json: async () => ({ ok: true, value: responses(url, options) }) }; } })
     .then(loaded => {
       const component = loaded.factory(() => React).WorldConsole;
-      const render = () => { cursor = 0; refCursor = 0; return component({ t: key => key }); };
+      const render = () => rendered(() => component({ t: key => key }));
       const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...tree.children.flatMap(nodes)];
       const textOf = node => typeof node === 'boolean' || node == null ? '' : typeof node !== 'object' ? String(node) : node.children.map(textOf).join(' ');
       return { render, nodes, calls, textOf };
@@ -52,8 +48,8 @@ test('provider key paths: the list is a GET, a key or a clear must POST, and a k
 });
 
 test('provider keys card: only the providers the gateway lists, DeepSeek pointing at the model form, no placeholder rows', async () => {
-  const states = ['operator-test', '', world, {}, 'runtime'];
-  states[PROVIDERS] = [deepseek];
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime' };
+  states.providers = [deepseek];
   const h = await harness(states, () => null);
   let { section, rows } = card(h, h.render());
   // A release: DeepSeek alone, shown as configured, with no input and no button of its own.
@@ -65,14 +61,14 @@ test('provider keys card: only the providers the gateway lists, DeepSeek pointin
   const titles = h.nodes(h.render()).filter(node => node.type === 'h2').map(node => h.textOf(node));
   assert.equal(titles.indexOf('providerKeys.title'), titles.indexOf('model') + 1);
   // The gateway could not be asked: the card says so and the page still shows.
-  states[PROVIDERS] = null;
+  states.providers = null;
   ({ section } = card(h, h.render()));
   assert.ok(h.textOf(section).includes('providerKeys.unavailable') && JSON.stringify(h.render()).includes('modelSave'));
 });
 
 test('provider keys card: a key is typed into a password field that is emptied on sending, and clearing takes two clicks', async () => {
-  const states = ['operator-test', '', world, {}, 'runtime'];
-  states[PROVIDERS] = [deepseek, mock(false)];
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime' };
+  states.providers = [deepseek, mock(false)];
   let stored = false;
   const h = await harness(states, (url, options) => {
     if (url.endsWith('/providers/key')) { stored = true; return { provider: 'mock', configured: true }; }
@@ -99,11 +95,11 @@ test('provider keys card: a key is typed into a password field that is emptied o
   const buttons = () => h.nodes(card(h, h.render()).rows['MOCK provider']).filter(node => node.type === 'button' && node.props.type === 'button');
   assert.deepEqual(buttons().map(node => h.textOf(node).trim()), ['providerKeys.clear']);
   buttons()[0].props.onClick();
-  assert.deepEqual([states[CLEAR], h.calls.length, buttons().map(node => h.textOf(node).trim())], ['mock', 2, ['providerKeys.clearConfirm']]);
+  assert.deepEqual([states.providerClear, h.calls.length, buttons().map(node => h.textOf(node).trim())], ['mock', 2, ['providerKeys.clearConfirm']]);
   buttons()[0].props.onClick();
   await settled();
   assert.deepEqual(h.calls.slice(2).map(call => [call.method, call.url, call.payload]), [['POST', '/providers/clear', { provider: 'mock' }], ['GET', '/providers', undefined]]);
-  assert.deepEqual([states[CLEAR], h.textOf(card(h, h.render()).rows['MOCK provider']).includes('providerKeys.missing')], [null, true]);
+  assert.deepEqual([states.providerClear, h.textOf(card(h, h.render()).rows['MOCK provider']).includes('providerKeys.missing')], [null, true]);
   // An empty field is refused in the browser; nothing is sent.
   const empty = { value: '   ' };
   h.nodes(card(h, h.render()).rows['MOCK provider']).find(node => node.type === 'input').props.ref(empty);

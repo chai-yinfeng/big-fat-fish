@@ -4,9 +4,9 @@ export default {
   // A turn she starts herself (an initiated run): driven by Authority and the channel, not called by the model.
   actions: [{ name: 'turn', mode: 'sync', model: false, content: null }],
   // Counted by the model gateway, one per chat-completion request of an initiated run (the executor marks them),
-  // with the tokens the provider reported. Its own spend category, the first to stop: refused from the 60% tier,
-  // before the provider is contacted. dailyLimit null: how often she may start is Authority's to decide.
-  meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], dailyLimit: null, spendCategory: 'proactive', stopTier: 'reduced', perPerson: false },
+  // with the tokens the provider reported. Its own spend category; refused only once the daily cap is used up. How
+  // often she may start is Authority's to decide.
+  meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], spendCategory: 'proactive', perPerson: false },
   credentials: [
     { name: 'provider API key', location: 'model-data/settings.json', holder: 'model-gateway' },
     { name: 'inference token', location: 'service-config/inference.token', holder: 'companion-conversation' },

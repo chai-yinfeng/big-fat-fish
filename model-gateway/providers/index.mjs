@@ -12,8 +12,8 @@
 //                                       // (a host also covers its subdomains)
 //     proxy: false,                     // true: reached through the host's outbound proxy when one is configured
 //     operations: {
-//       // '<capability id>.<action>': the capability (capabilities/providers) gives the ledger row, the daily
-//       // limit, the spend category and the tier that stops it.
+//       // '<capability id>.<action>': the capability (capabilities/providers) gives the ledger row and the
+//       // spend category its money counts under (the daily spend cap stops it).
 //       'image.generate': {
 //         mode: 'sync',                 // 'sync': the submit exchange answers with the result;
 //                                       // 'async': it may answer with a task that is polled until it ends

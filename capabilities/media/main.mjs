@@ -10,7 +10,6 @@ import { capabilityGateway, meteredSpeech } from './client.js';
 import { createContentOperator } from './operator.js';
 import { createJobs } from './jobs.js';
 import { forgetLive } from './forget.js';
-import { createDemoRunner } from './demo-job.js';
 import { createNormalizeImage } from './normalize.js';
 import { createVideoProvider } from '../providers/video/provider.js';
 import { load as loadConfig } from './config.js';
@@ -39,7 +38,7 @@ try {
   // are operator/secrets/video-cookies.txt beside it (each job copies them into its work directory).
   const video = createVideoProvider({ configFile: path.join(path.dirname(file), 'providers/video.json'), cookieFile: path.join(path.dirname(file), 'secrets/video-cookies.txt'), cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech, summarize: gateway.summarize, describeFrame: gateway.describeFrame, jobs: () => jobs });
   video.sweep({ start: true });
-  jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { demo: createDemoRunner(), video: video.runner, 'video-frames': video.framesRunner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
+  jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
   const { summarize: _summarize, describeFrame: _describeFrame, ...ports } = gateway;
   const media = new MediaService({ store, speech, ...ports, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video } });
   // Every request somebody is waiting for goes through the gate, so a yielding background job lets it go first.

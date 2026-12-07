@@ -60,7 +60,7 @@ test('the mock adapter end to end: key, submit, poll, fetch, with the spend mete
   // DeepSeek's own settings file is not created or touched by any of this.
   assert.equal(fs.existsSync(path.join(f.root, 'settings.json')), false);
 
-  // Async: the submit answers with a job, its estimate (0.02) is reserved and a daily slot is taken.
+  // Async: the submit answers with a job, its estimate (0.02) is reserved and a slot of the day is counted.
   const job = await submit(f);
   assert.deepEqual([job.status, job.value.state, job.value.operation, job.value.outputs], [200, 'pending', 'mock.generate', 0]);
   assert.match(job.value.job, /^[0-9a-f-]{36}$/);
@@ -71,7 +71,7 @@ test('the mock adapter end to end: key, submit, poll, fetch, with the spend mete
   assert.deepEqual(done.value, { job: job.value.job, operation: 'mock.generate', state: 'done', outputs: 1 });
   // Settled to what the provider reported (0.012), written to the ledger with its unit and elapsed time.
   const row = await f.settled(now => now.ok === 1);
-  assert.deepEqual([row.used, row.limit, row.calls, row.ok, row.failed, row.units, row.costYuan, row.busyMs, row.spendCategory], [1, 3, 1, 1, 0, { files: 1 }, 0.012, 4000, 'generation']);
+  assert.deepEqual([row.used, 'limit' in row, row.calls, row.ok, row.failed, row.units, row.costYuan, row.busyMs, row.spendCategory], [1, false, 1, 1, 0, { files: 1 }, 0.012, 4000, 'generation']);
   assert.deepEqual([(await f.spend()).reservedYuan, (await f.spend()).spentYuan, (await f.spend()).byTier.generation], [0, 0.012, 0.012]);
   // Asking again changes nothing and asks the provider nothing.
   const asked = f.seen.length;
@@ -100,7 +100,7 @@ test('the mock adapter end to end: key, submit, poll, fetch, with the spend mete
   assert.equal((await submit(f)).code, 'UNCONFIGURED');
 });
 
-test('refusals: daily limit, spend tier, pause, a failing task and a provider that says no', async t => {
+test('refusals: the daily cap, pause, a failing task and a provider that says no; the daily count never refuses', async t => {
   const f = await fixture(t);
   await f.control('/providers/key', { provider: 'mock', apiKey: KEY });
   // Malformed requests are not counted.
@@ -126,16 +126,14 @@ test('refusals: daily limit, spend tier, pause, a failing task and a provider th
   let row = await f.settled(now => now.failed === 2);
   assert.deepEqual([row.used, row.calls, row.ok, row.failed, row.denied, row.costYuan], [2, 2, 0, 2, { paused: 1 }, 0]);
   assert.deepEqual([(await f.spend()).spentYuan, (await f.spend()).reservedYuan], [0, 0]);
-  // The third slot of three, then the daily limit: refused before the provider, counted as daily_limit.
-  assert.equal((await submit(f, 'mock.sketch')).status, 200);
-  const sent = f.seen.length, over = await submit(f, 'mock.sketch');
-  assert.deepEqual([over.status, over.code, f.seen.length], [429, 'BUDGET_EXHAUSTED', sent]);
-  row = await f.settled(now => now.denied.daily_limit === 1);
-  assert.deepEqual([row.used, row.limit, row.denied, (await f.spend()).reservedYuan], [3, 3, { paused: 1, daily_limit: 1 }, 0]);
-  // The operator raises the limit on the quota page's route; the restricted spend tier then stops it instead.
-  assert.equal((await f.control('/usage/limits', { limits: { mock: 10 } })).status, 200);
-  assert.equal((await f.control('/spend/settings', { dailyCapYuan: 0.01, reducedPercent: 20, restrictedPercent: 30 })).status, 200);
-  const tier = await submit(f, 'mock.sketch');
+  // Past the old daily count of three: still sent, counted, never refused for the count (¥0.004 each).
+  for (let i = 0; i < 3; i++) assert.equal((await submit(f, 'mock.sketch')).status, 200);
+  row = await f.settled(now => now.used === 5);
+  assert.deepEqual([row.used, row.denied, 'limit' in row, (await f.spend()).reservedYuan, (await f.spend()).spentYuan], [5, { paused: 1 }, false, 0, 0.012]);
+  // The quota page's limit route is gone; the day's cap used up stops it before the provider.
+  assert.equal((await f.control('/usage/limits', { limits: { mock: 10 } })).status, 404);
+  assert.equal((await f.control('/spend/settings', { dailyCapYuan: 0.01 })).status, 200);
+  const sent = f.seen.length, tier = await submit(f, 'mock.sketch');
   assert.deepEqual([tier.status, tier.code, f.seen.length], [429, 'SPEND_RESTRICTED', sent]);
   assert.equal((await f.settled(now => now.denied.spend_tier === 1)).denied.spend_tier, 1);
 });

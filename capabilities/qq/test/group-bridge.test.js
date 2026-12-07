@@ -161,7 +161,7 @@ test('several people calling at once are answered by one turn; a long reply is a
   assert.equal(f.sends.length, 2);
   assert.deepEqual(f.sends.map(send => [send.action, send.message[0].type === 'reply' ? send.message[0].data.id : null]), [['send_group_msg', String(second.id)], ['send_group_msg', null]]);
   const sentText = f.sends.map(send => send.message.filter(segment => segment.type === 'text').map(segment => segment.data.text).join('')).join('');
-  assert.equal(sentText.replace(/\s/g, ''), f.executor.reply().replace(/\s/g, ''));
+  assert.equal(sentText.replace(/\s|。/g, ''), f.executor.reply().replace(/\s|。/g, ''));
   assert.deepEqual(f.records().map(record => record.status), ['sent', 'sent']);
   // The line that came after the calls waits for the next turn.
   assert.deepEqual(f.bridge.groups.get(STREAM).buffer.lines.map(line => line.text), ['路人的闲话']);
@@ -247,7 +247,7 @@ test('limits: messages per hour, turns queued, and a group turn never takes the 
   assert.deepEqual([f.bridge.groupActive, f.bridge.active], [0, 0]);
 });
 
-test('the spend tier, a pause and a group switched off are silence: no reply, no notice to the owner, nothing retried', async t => {
+test('the daily cap, a pause and a group switched off are silence: no reply, no notice to the owner, nothing retried', async t => {
   const f = await fixture(t);
   f.executor.reply = () => { throw Object.assign(new Error('BUDGET_EXHAUSTED'), { code: 'BUDGET_EXHAUSTED' }); };
   await f.call(301, [at(SELF), text('预算紧的时候')]);

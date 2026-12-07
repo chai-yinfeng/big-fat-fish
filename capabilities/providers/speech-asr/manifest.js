@@ -4,7 +4,7 @@ export default {
   actions: [{ name: 'transcribe', mode: 'sync', model: { tool: 'companion_content', input: { ref: { required: true } }, rules: ['scopeBound', 'worldGuard', 'derivedNotEvidence'] }, content: { action: 'transcribe', fields: ['ref'], source: 'none' } }],
   // Local and free: the content service reports each run to the ledger (count, seconds of audio
   // heard, elapsed time). Nothing is refused on its account.
-  meter: { kind: 'local', source: 'reported', unit: 'calls', units: ['audioSeconds'], dailyLimit: null, spendCategory: null, stopTier: null, perPerson: false },
+  meter: { kind: 'local', source: 'reported', unit: 'calls', units: ['audioSeconds'], spendCategory: null, perPerson: false },
   credentials: [],
   visibility: 'private',
   outputs: [{ type: 'transcript', derived: 'machine-transcript' }],

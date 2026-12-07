@@ -156,11 +156,8 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     if (!known && input.name !== undefined) known = this.stickers.remember(hash, { kind: 'mall', description: `商城表情「${input.name}」`, tags: [input.name], name: input.name });
     if (!known) {
       const image = await this.normalizeImage(original.data);
-      let result;
-      // A first look at a sticker counts in its own daily row (`purpose`), not in vision's. That row used up: not
-      // looked at, and said so; nothing is made up.
-      try { result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: sticker ? STICKER_QUESTION : DEFAULT_QUESTION, detail: 'low', ...(sticker ? { purpose: 'sticker' } : {}) }, scope.spendTag); }
-      catch (error) { if (sticker && error?.code === 'CONTENT_BUDGET_EXHAUSTED') return { kind: 'sticker', unrecognized: true, ...derived }; throw error; }
+      // A first look at a sticker counts in its own daily row (`purpose`), not in vision's.
+      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: sticker ? STICKER_QUESTION : DEFAULT_QUESTION, detail: 'low', ...(sticker ? { purpose: 'sticker' } : {}) }, scope.spendTag);
       if (typeof result.description !== 'string' || !result.description.trim() || result.description.length > 8000) throw fail('MEDIA_DESCRIPTION_INVALID');
       const { description, tags } = sticker ? splitTags(result.description) : { description: result.description.trim(), tags: [] };
       known = this.stickers.remember(hash, { kind: sticker ? 'sticker' : 'image', description, tags }); model = result.model;

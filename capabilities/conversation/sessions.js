@@ -15,7 +15,7 @@ export function conversationSessionId(streamId, memoryEpoch) {
  * crash can only leave an incomplete trailing line, which is ignored and cut.
  * A line with `delivery` (and no messages) is what the channel reported about the delivery of the run right before
  * it: `load` hands it out as `delivery` on that run's last assistant message, and `last` says which run is the
- * latest and whether it has one. A release that does not know such lines reads them as runs without messages. */
+ * latest, whether it has one, and the text of its reply (`text`, what that run returned). A release that does not know such lines reads them as runs without messages. */
 export class SessionStore {
   #dir;
   constructor(dir) {
@@ -62,7 +62,8 @@ export class SessionStore {
         messages.push(...run.messages);
         if (run.messages.length) last = { requestId: run.requestId, reply: run.messages.findLast(message => message?.role === 'assistant'), delivered: false };
       }
-      return { messages, validBytes, last: last && { requestId: last.requestId, delivered: last.delivered } };
+      const said = last?.reply && Array.isArray(last.reply.content) ? last.reply.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('') : '';
+      return { messages, validBytes, last: last && { requestId: last.requestId, delivered: last.delivered, text: said } };
     } finally { fs.closeSync(fd); }
   }
   append(sessionId, validBytes, run) {

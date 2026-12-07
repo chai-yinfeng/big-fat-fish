@@ -15,8 +15,9 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
   credentials to populate a new environment. The configured origin is public.
 - A generated/queued attachment is not delivery; require the platform receipt.
   If delivery status is unknown, do not blindly resend.
-- Machine transcripts/captions are derived content: label them as such and never
-  present them as the person's own words.
+- Platform-given text, and screen OCR read at high confidence, count as the person's
+  own words. Other machine output (transcripts, captions, low-confidence OCR) is
+  derived content: label it as such and never present it as the person's own words.
 - NapCat upstream is gone; never rebuild, re-pull or prune the NapCat container or
   image on home-agent; keep the frozen 4.18.42 image until it fails.
 
@@ -25,6 +26,10 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
   installing models, spending provider budget, or any data migration.
 - Test messages/voice to the user's own bound QQ: one approval from the user covers
   the rest of that session. Sending to anyone else or to a group needs its own approval.
+- Production diagnostic exports (docs/DEV_WORKFLOW.md "生产问题的按次导出"): read /srv/companion-diag only after the
+  user says an export for a named problem is ready, and only that export. Do not ask for more than the window and
+  conversation it covers. Never copy exported chat content into notes/, commit messages, CHANGELOG or any
+  Git-tracked file, never send it to an external service, and keep no copy on the Mac once the diagnosis is done.
 
 ## Release to production (details: docs/DEV_WORKFLOW.md "发布与回退")
 - Develop only on the Mac; the production host (SSH alias home-agent, x86_64;
@@ -66,8 +71,8 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
 
 ## Verification and records
 - Run the affected module first: node --run test:qq, test:speech, test:media,
-  test:memory, test:authority, test:conversation, test:console, test:model, test:git
-  or test:deploy. Full node --run test is for release,
+  test:memory, test:authority, test:conversation, test:console, test:model, test:git,
+  test:wechat, test:room or test:deploy. Full node --run test is for release,
   migration or cross-cutting changes.
 - Batch remote commands and return bounded summaries, not whole logs.
 - Report what really ran and what remains unverified; claim nothing without evidence.

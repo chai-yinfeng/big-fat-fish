@@ -4,23 +4,20 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Transform } from 'node:stream';
 import { StringDecoder } from 'node:string_decoder';
-import { SPEND_CATEGORIES, SPEND_STOP } from '../capabilities/providers/index.js';
+import { SPEND_CATEGORIES } from '../capabilities/providers/index.js';
 
 // Money is kept in integer micro-yuan (1 CNY = 1e6) to avoid float drift.
 const MICROS = 1_000_000;
 const BEIJING_MS = 8 * 3600000; // Asia/Shanghai has no DST; independent of the host TZ.
-// The spend categories and the tier that stops each come from the capability declarations
-// (capabilities/providers/index.js: SPEND_CATEGORIES, SPEND_STOP), e.g. `proactive`: the chat completions of a run she
-// starts herself; `activity`: model work for something she does besides talking.
-/** Categories no declaration is charged to yet, each with its stop tier. `generation`: what a provider adapter makes
- * (model-gateway/providers.mjs: pictures, video, converted voice); reserved here until a declaration for picture
- * generation claims it. */
-export const RESERVED_STOP = Object.freeze({ generation: 'restricted' });
-export const CATEGORIES = Object.freeze([...SPEND_CATEGORIES.map(row => row.category), ...Object.keys(RESERVED_STOP)]);
-/** Spend category -> the first tier at which it is refused. */
-export const STOP = Object.freeze({ ...SPEND_STOP, ...RESERVED_STOP });
-export const DEFAULT_SPEND_SETTINGS = Object.freeze({ dailyCapYuan: 5, reducedPercent: 60, restrictedPercent: 80, personPercent: 40 });
-/** The opaque tag Authority gives a person for the day (their share of the cap); the gateway knows nothing else of them. */
+// The spend categories come from the capability declarations (capabilities/providers/index.js: SPEND_CATEGORIES),
+// e.g. `proactive`: the chat completions of a run she starts herself; `activity`: model work for something she does
+// besides talking. They are only counted apart: the one daily cap stops all of them at once.
+/** Categories no declaration is charged to yet. `generation`: what a provider adapter makes (model-gateway/providers.mjs:
+ * pictures, video, converted voice); reserved here until a declaration for picture generation claims it. */
+export const RESERVED_CATEGORIES = Object.freeze(['generation']);
+export const CATEGORIES = Object.freeze([...SPEND_CATEGORIES.map(row => row.category), ...RESERVED_CATEGORIES]);
+export const DEFAULT_SPEND_SETTINGS = Object.freeze({ dailyCapYuan: 5 });
+/** The opaque tag Authority gives a person for the day (what their spend is counted under); the gateway knows nothing else of them. */
 export const PERSON_TAG = /^[A-Za-z0-9_-]{22}$/;
 // The most tags a day's state keeps (about 40 people at most use this): the state file stays small enough to be read.
 const MAX_TAGS = 256;
@@ -106,14 +103,11 @@ export function chatEstimate(pricing, model, body, maxTokens, at) {
   const chars = JSON.stringify([body.messages ?? [], body.tools ?? []]).length;
   return Math.ceil(chars * p.cacheMiss + maxTokens * p.output);
 }
+/** The settings file's one field this release reads. Fields an older release wrote (its tier and person-share
+ * percentages) are left in the file untouched and ignored. */
 export function validSpendSettings(value) {
-  return object(value) && typeof value.dailyCapYuan === 'number' && Number.isFinite(value.dailyCapYuan) && value.dailyCapYuan >= 0.01 && value.dailyCapYuan <= 1000
-    && [value.reducedPercent, value.restrictedPercent].every(v => typeof v === 'number' && Number.isFinite(v))
-    && value.reducedPercent > 0 && value.reducedPercent < value.restrictedPercent && value.restrictedPercent < 100
-    && (value.personPercent === undefined || personShare(value.personPercent));
+  return object(value) && typeof value.dailyCapYuan === 'number' && Number.isFinite(value.dailyCapYuan) && value.dailyCapYuan >= 0.01 && value.dailyCapYuan <= 1000;
 }
-// One person's share of the day's cap; 100 is no limit of their own.
-const personShare = value => typeof value === 'number' && Number.isFinite(value) && value >= 1 && value <= 100;
 /** Passes body bytes through unchanged while reading `usage` from SSE `data:` lines or a JSON body. */
 export function usageTap(streaming, onUsage) {
   const decoder = new StringDecoder('utf8'), whole = [];
@@ -157,18 +151,19 @@ async function writePrivate(file, value) {
   } finally { await handle?.close(); await fs.unlink(temporary).catch(error => { if (error.code !== 'ENOENT') throw error; }); }
 }
 const budgetError = () => Object.assign(new Error('The daily capability budget is exhausted'), { code: 'BUDGET_EXHAUSTED' });
-const personError = () => Object.assign(new Error('This person has used their share of the daily spend cap'), { code: 'PERSON_SPEND_LIMIT' });
 
 /**
  * Daily spend meter (Beijing day). Reserve an estimate before a provider call, settle
- * after it (unreported usage charges the reservation). Tiers: ≥reduced% stops proactive
- * work, ≥restricted% stops maintenance/vision/web/generation/activity, ≥100% refuses everything.
- * A call reserved for a person (their tag) is also counted under it, and refused once that tag has `personPercent` of
- * the cap: a fairness limit between people who share the cap, not a security boundary (a caller may leave the tag out).
+ * after it (unreported usage charges the reservation). One limit: below 100% of the daily cap everything runs; from
+ * 100% on every reservation is refused (BUDGET_EXHAUSTED) until the Beijing day ends.
+ * A call reserved for a person (their tag) is also counted under it, for the operator to see who used what; it is
+ * never refused for that.
  * It also adds up the day's reported chat token usage (measurement only: never used for the cap).
  */
 export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock = Date.now }) {
-  let settings = { ...DEFAULT_SPEND_SETTINGS }, pricing = DEFAULT_PRICING, pricingSource = 'default', queue = Promise.resolve();
+  // `storedSettings`: the settings file as read, older releases' fields and all; a change is written over it, so a
+  // release rolled back to still finds its own fields.
+  let settings = { ...DEFAULT_SPEND_SETTINGS }, storedSettings = {}, pricing = DEFAULT_PRICING, pricingSource = 'default', queue = Promise.resolve();
   const TOKENS = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'];
   const noTokens = () => Object.fromEntries(TOKENS.map(key => [key, 0]));
   const fresh = day => ({ schema: 1, day, spentMicros: 0, reservedMicros: 0, byTier: Object.fromEntries(CATEGORIES.map(c => [c, 0])), calls: 0, unreported: 0, tokens: noTokens(), byPerson: {} });
@@ -188,13 +183,8 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
     if (!person || !Object.hasOwn(state.byPerson, person) && Object.keys(state.byPerson).length >= MAX_TAGS) return;
     state = { ...state, byPerson: { ...state.byPerson, [person]: Math.max(0, (state.byPerson[person] ?? 0) + micros) } };
   }
-  const personLimit = () => settings.dailyCapYuan * MICROS * settings.personPercent / 100;
   const percent = () => (state.spentMicros + state.reservedMicros) / (settings.dailyCapYuan * MICROS) * 100;
-  function tier() {
-    const used = percent();
-    return used >= 100 ? 'exhausted' : used >= settings.restrictedPercent ? 'restricted' : used >= settings.reducedPercent ? 'reduced' : 'normal';
-  }
-  const ORDER = ['normal', 'reduced', 'restricted', 'exhausted'];
+  const exhausted = () => percent() >= 100;
   async function loadPricing() {
     // A price file written before the holiday data existed (offPeakDates: []) still gets the built-in holidays.
     const withHolidays = value => ({ ...value, peak: { ...value.peak, offPeakDates: [...new Set([...(value.peak.offPeakDates || []), ...HOLIDAYS])] } });
@@ -209,8 +199,7 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
     async start() {
       try {
         const stored = await readPrivate(settingsFile);
-        // A file from a release without the person share keeps its default.
-        if (validSpendSettings(stored)) settings = { dailyCapYuan: stored.dailyCapYuan, reducedPercent: stored.reducedPercent, restrictedPercent: stored.restrictedPercent, personPercent: stored.personPercent ?? DEFAULT_SPEND_SETTINGS.personPercent };
+        if (validSpendSettings(stored)) { settings = { dailyCapYuan: stored.dailyCapYuan }; storedSettings = stored; }
       }
       catch (error) { if (error.code !== 'ENOENT') throw error; }
       try {
@@ -231,36 +220,45 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
       roll();
       return {
         day: state.day, timezone: 'Asia/Shanghai', spentYuan: yuan(state.spentMicros), reservedYuan: yuan(state.reservedMicros), capYuan: settings.dailyCapYuan,
-        percent: Math.round(percent() * 10) / 10, tier: tier(), thresholds: { reducedPercent: settings.reducedPercent, restrictedPercent: settings.restrictedPercent, exhaustedPercent: 100 },
+        // `tier`: `normal` below the cap, `exhausted` from 100% on (everything paid is refused).
+        percent: Math.round(percent() * 10) / 10, tier: exhausted() ? 'exhausted' : 'normal',
         byTier: Object.fromEntries(CATEGORIES.map(c => [c, yuan(state.byTier[c] ?? 0)])), calls: state.calls, unreportedUsage: state.unreported,
         // The declared categories, each with the capabilities charged to it (the console's spend card: one line each).
         categories: SPEND_CATEGORIES.map(row => ({ category: row.category, capabilities: row.capabilities.map(({ id, title }) => ({ id, title })) })),
         window: isPeak(pricing, clock()) ? 'peak' : 'offPeak', pricing: pricingSource,
-        // Each person's share of the cap and how many have used theirs today; never the tags.
-        person: { percent: settings.personPercent, over: Object.values(state.byPerson).filter(micros => micros >= personLimit()).length },
         // Today's chat-completion token totals as the provider reported them (`requests` = responses that
         // reported usage; `reasoning` is part of `output`). Cache hit rate = cacheHit / (cacheHit + cacheMiss).
         tokens: { ...state.tokens },
       };
     },
     settings: () => ({ ...settings }),
+    /** The operator's view of the day by tag (the control socket only): what is counted under each tag, with what is
+     * held for calls in flight. The gateway still knows nobody: Authority, which makes the tags, matches them to
+     * people. `totalYuan` is the day's spend with what is held, like `percent`. */
+    people() {
+      roll();
+      return {
+        day: state.day, capYuan: settings.dailyCapYuan, totalYuan: yuan(state.spentMicros + state.reservedMicros),
+        tags: Object.entries(state.byPerson).map(([tag, micros]) => ({ tag, yuan: yuan(micros) })),
+      };
+    },
     updateSettings(input) {
       return serial(async () => {
         const next = { ...settings, ...input };
         if (!object(input) || Object.keys(input).some(k => !Object.hasOwn(DEFAULT_SPEND_SETTINGS, k)) || !validSpendSettings(next)) throw Object.assign(new Error('Invalid spend settings'), { code: 'INVALID_REQUEST' });
-        await writePrivate(settingsFile, next);
-        settings = next;
+        const written = { ...storedSettings, ...next };
+        await writePrivate(settingsFile, written);
+        settings = next; storedSettings = written;
       });
     },
-    /** `estimate(pricing, at)` returns micro-yuan. Throws BUDGET_EXHAUSTED when this kind of work is stopped, else
-     * PERSON_SPEND_LIMIT when `person` (a tag; anything else is nobody) has used their share of the cap. */
+    /** `estimate(pricing, at)` returns micro-yuan. Throws BUDGET_EXHAUSTED once the day's cap is used up. `person` (a
+     * tag; anything else is nobody) is whom the call is counted under. */
     reserve(category, estimate, person) {
       return serial(async () => {
         await loadPricing();
         roll();
-        if (ORDER.indexOf(tier()) >= ORDER.indexOf(STOP[category])) throw budgetError();
+        if (exhausted()) throw budgetError();
         const tag = typeof person === 'string' && PERSON_TAG.test(person) ? person : undefined;
-        if (tag && (state.byPerson[tag] ?? 0) >= personLimit()) throw personError();
         const at = clock(), amount = Math.max(0, Math.ceil(estimate(pricing, at)));
         const handle = { id: randomUUID(), category, amount, at, pricing, ...(tag ? { person: tag } : {}) };
         reservations.set(handle.id, handle);

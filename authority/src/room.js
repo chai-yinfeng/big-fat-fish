@@ -9,6 +9,10 @@ export const PHONE_MS = 90000;
 const POSE = { idle: 'sitting', replying: 'phone', working: 'laptop', sleeping: 'bed' };
 const time = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const minuteOf = at => Math.floor((at + BEIJING) % DAY / 60000);
+/** Her night in the room, Beijing wall clock, 23:30 until 08:00: only what the page shows (she is asleep); it holds
+ * nothing back (there are no quiet hours). */
+export const ROOM_NIGHT = Object.freeze({ fromMinute: 23 * 60 + 30, toMinute: 8 * 60 });
+export const roomNight = at => { const minute = minuteOf(at); return minute >= ROOM_NIGHT.fromMinute || minute < ROOM_NIGHT.toMinute; };
 
 function state(now, activity, since) {
   const minute = minuteOf(now), phase = minute < 300 ? 'night' : minute < 450 ? 'dawn' : minute < 1050 ? 'day' : minute < 1170 ? 'dusk' : 'night';
@@ -16,10 +20,10 @@ function state(now, activity, since) {
   return { version: 1, source: 'authority', at: now, since, clock: { timezone: 'Asia/Shanghai', minute, phase }, weather: 'clear',
     lamp: activity !== 'sleeping' && (phase === 'dusk' || phase === 'night') ? 'on' : 'off', activity, pose: POSE[activity] };
 }
-/** `now` in milliseconds; `paused` the world; `quiet` `{ now, fromMinute }` (inside the quiet hours, and the minute of
- * the Beijing day they begin); `jobs` the content service's job rows (only `status` and `startedAt` are read);
+/** `now` in milliseconds; `paused` the world; `quiet` `{ now, fromMinute }` (inside her night, ROOM_NIGHT, and the
+ * minute of the Beijing day it begins); `jobs` the content service's job rows (only `status` and `startedAt` are read);
  * `lastAts` times of recent messages. A missing or malformed input is ignored. In order: a conversation moved just
- * now -> phone (also at night); quiet hours -> asleep; a job is running -> working; otherwise idle. */
+ * now -> phone (also at night); her night -> asleep; a job is running -> working; otherwise idle. */
 export function roomProjection({ now, paused, quiet, jobs, lastAts } = {}) {
   if (time(now) === null) throw new Error('Invalid now');
   const lastAt = Math.max(-1, ...(Array.isArray(lastAts) ? lastAts : []).map(time).filter(at => at !== null && at <= now));

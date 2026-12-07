@@ -286,12 +286,17 @@ class ConsolidationResetTests(unittest.TestCase):
             state = {'e': {'since': 5, 'day': '2026-11-10', 'calls': 7, 'deferredAt': 9, 'diary': {'lastDay': '2026-11-10', 'issued': 't3'}, 'openDiary': {'issued': 't4', 'people': {'p1': {'lastDay': '2026-11-10'}}}, 'streams': {'qq\0MOCK-a': {'calls': 2, 'invalid': 2, 'issued': 't1', 'skipped': 1, 'digests': 3, 'lastObservationId': 'o1'}}}}
             db.execute("INSERT INTO metadata VALUES('consolidation',?)", (json.dumps(state),))
             db.commit()
-            self.assertEqual(sa.reset_consolidation(database), 2)
+            # 04:00 Beijing on 2026-11-11: the diary and the reflection are marked written up to the day before.
+            self.assertEqual(sa.reset_consolidation(database, now=1794340800), 2)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
-            self.assertEqual(after, {'e': {'since': 5, 'day': '2026-11-10', 'calls': 0, 'streams': {
+            self.assertEqual(after, {'e': {'since': 5, 'day': '2026-11-10', 'calls': 0, 'diary': {'lastDay': '2026-11-10'}, 'reflection': {'lastDay': '2026-11-10'}, 'streams': {
                 'qq\0MOCK-a': {'calls': 0, 'invalid': 0, 'skipped': 1, 'digests': 3, 'lastObservationId': 'o2'},
                 'qq\0MOCK-b': {'calls': 0, 'invalid': 0, 'lastObservationId': 'o3'}}}})
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
+            # Noon of the same Beijing day marks the same: the replay's daily batches do not depend on the hour.
+            sa.reset_consolidation(database, now=1794369600)
+            again = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
+            self.assertEqual([again['e']['diary'], again['e']['reflection']], [{'lastDay': '2026-11-10'}, {'lastDay': '2026-11-10'}])
             db.close()
 
     def test_her_reflection_restarts_and_her_own_items_of_earlier_replays_are_removed(self):
@@ -314,9 +319,9 @@ class ConsolidationResetTests(unittest.TestCase):
             # The owner's lock of her self document, as a replay that died before unlocking it would leave it.
             db.execute("INSERT INTO metadata VALUES('reflection',?)", (json.dumps({'e': {'cards': {'card:default': {'locked': True, 'clearedAt': 9}}}}),))
             db.commit()
-            sa.reset_consolidation(database)
+            sa.reset_consolidation(database, now=1795906800)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
-            self.assertNotIn('reflection', after['e'])
+            self.assertEqual(after['e']['reflection'], {'lastDay': '2026-11-28'})
             self.assertEqual(db.execute("SELECT key FROM metadata WHERE key='reflection'").fetchall(), [])
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
             self.assertEqual(db.execute('SELECT id FROM memory_items ORDER BY id').fetchall(), [('f1',), ('l1',), ('n1',)])
@@ -400,6 +405,11 @@ class InitiationReplayTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])
             # Her private wake-up starts over too: its switch, schedule, moods and notes, and the wake log.
             db.executemany('INSERT INTO metadata VALUES(?,?)', [('initiative', '{"wake":{"enabled":true},"lastWakeAt":1}'), ('initiative.log', '[{"type":"wake","id":"MOCK"}]')])
+            db.commit()
+            self.assertTrue(sa.reset_initiations(database))
+            self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])
+            # An older release's owner decisions about spend limits hold its once-a-day owner notice: they start over as well.
+            db.execute("INSERT INTO metadata VALUES('ownerDecisions',?)", ('[{"id":"MOCK","kind":"budget_exhausted","status":"open"}]',))
             db.commit()
             self.assertTrue(sa.reset_initiations(database))
             self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])

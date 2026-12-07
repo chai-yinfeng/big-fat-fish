@@ -4,8 +4,8 @@ export default {
   // A conversation turn is driven by the channel, not called by the model.
   actions: [{ name: 'turn', mode: 'sync', model: false, content: null }],
   // Counted by the model gateway itself, one per chat-completion request (a turn makes 1–12), with the
-  // tokens the provider reported. dailyLimit null: bounded by the daily spend cap only, refused at the 100% tier.
-  meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], dailyLimit: null, spendCategory: 'conversation', stopTier: 'exhausted', perPerson: false },
+  // tokens the provider reported. Bounded by the daily spend cap only, like everything paid.
+  meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], spendCategory: 'conversation', perPerson: false },
   credentials: [
     { name: 'provider API key', location: 'model-data/settings.json', holder: 'model-gateway' },
     { name: 'inference token', location: 'service-config/inference.token', holder: 'companion-conversation' },

@@ -110,6 +110,33 @@ export class AuthorityClient {
     if (!text(value.streamId)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/initiations/carry', value);
   }
+  /** A conversation channel's credential: the day's cap (`kind`: `budget_exhausted`) stopped a turn in this
+   * conversation of the channel. Authority tells the owner once a day; the answer is only `{recorded}`. */
+  async limitsHit(value) {
+    closed(value, ['streamId', 'kind'], ['streamId', 'kind']);
+    if (!text(value.streamId) || value.kind !== 'budget_exhausted') throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/limits/hit', value);
+  }
+  /** A conversation channel's credential, before a turn of one of its conversations: `{granted:true, leaseId, ttlMs}`
+   * (leaseId null for a group conversation, which takes no lease) or `{granted:false, retryAfterMs}` while the same
+   * person has a turn under way elsewhere. */
+  async turnBegin(value) {
+    closed(value, ['streamId', 'requestId'], ['streamId', 'requestId']);
+    if (!text(value.streamId) || !text(value.requestId)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/begin', value);
+  }
+  /** The lease is still needed: `{renewed}`. */
+  async turnRenew(value) {
+    closed(value, ['leaseId'], ['leaseId']);
+    if (!text(value.leaseId, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/renew', value);
+  }
+  /** The turn has ended: `{released}` (the same lease again: false). */
+  async turnEnd(value) {
+    closed(value, ['leaseId'], ['leaseId']);
+    if (!text(value.leaseId, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/turns/end', value);
+  }
   async initiationAck(value) {
     closed(value, ['id', 'outcome'], ['id', 'outcome']);
     if (!text(value.id) || !text(value.outcome, 64)) throw fail('INVALID_REQUEST');
@@ -128,13 +155,6 @@ export class AuthorityClient {
     closed(value, ['id', 'memoryEpoch', 'party', 'report'], ['id', 'memoryEpoch', 'party']);
     if (!text(value.id) || !Number.isSafeInteger(value.memoryEpoch) || !['bridge', 'executor'].includes(value.party) || value.report !== undefined && !object(value.report)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/cleanup/ack', value);
-  }
-  async maintenanceBatch(value = {}) {
-    closed(value, ['afterRevision', 'limit', 'mode'], []);
-    const batch = await this.#request('POST', '/v1/maintenance/batch', value);
-    this.maintenanceTasks ||= {};
-    if (batch?.taskId) this.maintenanceTasks[value.mode || 'private'] = batch.taskId;
-    return batch;
   }
   async writeDiary(value) {
     closed(value, ['taskId', 'kind', 'text', 'sourceIds'], ['kind', 'text', 'sourceIds']);

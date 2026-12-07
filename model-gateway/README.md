@@ -77,7 +77,7 @@ a body with `thinking.type=disabled` is sent with thinking disabled (no
 world's `chatThinking` switch, off by default; runs she starts herself and runs
 with a background event think; a poke follows the switch); nothing else of the body
 chooses thinking or its effort. `POST /v1/memory/completions` (consolidation, the
-diary, public drafts) always thinks (enabled, high) with an output cap of 4096
+diaries, the nightly reflection) always thinks (enabled, high) with an output cap of 4096
 (`MAINTENANCE_MAX_TOKENS`, reasoning included; also the default); the caller cannot
 turn it off (the body is closed). An answer may then end with
 `finish_reason: length`: the memory worker retries it instead of reporting it
@@ -129,30 +129,54 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   characters at the miss price plus max output) and settles to the reported usage;
   no usage charges the reservation; a provider error releases it; a reservation
   held across a restart is charged.
-- Tiers (defaults 60/80/100 of a ¥5 cap): ≥reduced refuses the chat completions of a run she starts herself (category `proactive`: a
-  `/v1/chat/completions` request with the header `x-companion-run: initiated`, set only by the conversation executor),
-  ≥restricted refuses `/v1/memory/completions`, `/v1/activity/completions`, vision and web, and the chat completions of a turn in a
-  group conversation (category `group`, usage row `group-chat`: the same request with `x-companion-run: group`), ≥100% refuses every
-  call with 429 `BUDGET_EXHAUSTED` before contacting the provider. A vision/web call
-  refused by the spend tier answers 429 `SPEND_RESTRICTED` (the daily call count stays
-  `BUDGET_EXHAUSTED`); QQ then stays silent instead of sending the attachment notice. The cap includes
-  the owner's own chats.
-- One person's share (`personPercent`, default 40, 1–100; 100 is no limit of their own). A caller may name whose a call
-  is with the header `x-companion-person: <tag>`: a 22-character tag Authority derives for a friend's private
-  conversation (a keyed hash of the person and the Beijing day; the owner, groups and her own conversation have none).
-  It is read for ordinary chat (pokes included), `/v1/activity/completions`, vision and web; ignored for maintenance,
-  runs she starts herself and group turns; never sent to the provider. `spend.json` adds `byPerson: {tag: micro-yuan}`
-  (spent and held; at most 256 tags; emptied with the day). Once a tag has `personPercent` of the cap, its calls answer
-  429 `PERSON_SPEND_LIMIT` before the provider is contacted; the tiers are checked first. This is a fairness limit, not
-  a security boundary: the holders of the inference token may leave the tag out.
-  A release without this keeps a day's `byPerson` as it was and does not add to it, ignores `personPercent`, and drops
-  it from `spend-settings.json` when its spend settings are saved (the next upgrade then starts from 40).
-- Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,thresholds,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,person:{percent,over},tokens:{requests,cacheHit,cacheMiss,output,reasoning}}`
-  (`tokens`: the day's reported chat/maintenance usage, observation only);
-  (`person.over`: how many tags have used their share today; no tag is ever answered);
-  `POST /spend/settings {dailyCapYuan?,reducedPercent?,restrictedPercent?,personPercent?}` validates
-  0.01 ≤ cap ≤ 1000 and 0 < reduced < restricted < 100, persists atomically and
-  applies to the next reservation without restart or pause.
+- One cap (default ¥5), the only limit: below 100% every call runs; at 100% every call is refused with 429
+  `BUDGET_EXHAUSTED` before the provider is contacted, whatever its category: a reply, a run she starts herself
+  (category `proactive`: a `/v1/chat/completions` request with the header `x-companion-run: initiated`, set only by
+  the conversation executor), a turn in a group conversation (category `group`, usage row `group-chat`: the same
+  request with `x-companion-run: group`), `/v1/memory/completions`, `/v1/activity/completions`, vision and web. A
+  vision/web call refused at the cap answers 429 `SPEND_RESTRICTED` (its usage reason stays `spend_tier`); QQ then
+  stays silent instead of sending the attachment notice. The cap includes the owner's own chats.
+- Spend by person. A caller may name whose a call is with the header `x-companion-person: <tag>`: a 22-character tag
+  Authority derives for a friend's private conversation (a keyed hash of the person and the Beijing day; the owner,
+  groups and her own conversation have none). It is read for ordinary chat (pokes included),
+  `/v1/activity/completions`, vision and web; ignored for maintenance, runs she starts herself and group turns; never
+  sent to the provider. `spend.json` adds `byPerson: {tag: micro-yuan}` (spent and held; at most 256 tags; emptied with
+  the day). It only counts: no call is ever refused for a person's own spend.
+- Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,tokens:{requests,cacheHit,cacheMiss,output,reasoning}}`
+  (`tier`: `normal`, or `exhausted` once the cap is used up; `tokens`: the day's reported chat/maintenance usage,
+  observation only); `GET /spend/people` → `{day,capYuan,totalYuan,tags:[{tag,yuan}]}`: the day by tag, for Authority
+  to match to people (it holds the key; the gateway still knows nobody), only on the control socket, which only
+  Authority's operator server calls, with the operator's token; `POST /spend/settings {dailyCapYuan}` validates
+  0.01 ≤ cap ≤ 1000 (any other field is 400), persists atomically and applies to the next reservation without restart
+  or pause. Fields an older release wrote to `spend-settings.json` (`reducedPercent`, `restrictedPercent`,
+  `personPercent`) and a day's `grants` in `spend.json` are kept as they are and not read, so a rollback reads its own.
+
+## 花费：与 Authority、桥和控制台的衔接（中文）
+
+“每日花费上限是唯一的限制”这条契约在 [ARCHITECTURE.md](../ARCHITECTURE.md)“花费”；上面一节是网关自己的计量，这里是其余各方怎么配合
+（原在 ARCHITECTURE.md）。
+
+- 每日花费上限按北京时间日，默认 ¥5（控制台可改）：不到 100% 一切照常，到 100% 网关直接拒绝所有模型调用（回复、她先开口、群聊、后台整理、
+  看图、联网、视频摘要和静帧），桥对任何人静默。chat 按流式 usage 计价，区分高峰/闲时。看图、联网只计次数，没有每日次数上限，只受每日
+  上限约束。
+- 到上限的提醒：桥遇到每日花费上限用完（`budget_exhausted`）时经 `POST /v1/limits/hit` 上报（只报自己渠道的会话）；Authority 每北京日给主人
+  排一条固定提醒（桥里写死的文字：额度用完、明天恢复、谁用了多少看控制台；不带金额，不调模型；当天记在 metadata `initiations` 的
+  `limitNotices` 里，不改表结构；没有安静时段，什么时候都照发）。
+- 按人花费：Authority 给非主人的私聊 scope 带一个 `spendTag`（对人和北京日期的带密钥哈希，网关认不出是谁、也连不上两天；密钥在 metadata
+  `spend.tagKey`），执行器（只在普通聊天和戳一戳）与内容服务（看图、联网、看视频的摘要和静帧）以请求头 `x-companion-person` 带给网关，
+  网关按标签累计（`spend.json` `byPerson`），只计数、从不因此拒绝。金额只在控制台请求时由 Authority 用转发的操作员令牌向网关读
+  （`/spend/people`，Authority 不保存金额、不持有网关凭据），控制台花费页“按人花费”按人显示（不透明标签；人员页数据已读过时附渠道和打码
+  账号）。她先开口的回合、群聊、后台整理不带标签。标签不进模型上下文、会话文件和日志；后台任务的标签只在内存里，重启后重跑的任务不记到
+  任何人头上。
+- 旧版本留下的 `ownerDecisions`、设置文件里的档位和份额字段、`usage-limits.json` 原样保留、不再读取（回退时旧版本照常读它们）。
+- 同一处按日累计上报的 token（命中/未命中输入、输出、其中推理、请求数），控制台概览显示缓存命中率；只用于观察，不参与上限。
+- 她先开口的回合记在 `proactive` 类别。醒来的回合同样记在 `proactive` 类（开思考）：按 deepseek-flash 的价目估算（推断，未实测），每次醒来
+  一到两次模型请求，输入主要是她自己会话的重放窗口（稳定后约 8k–15k token），不命中缓存时高峰约 ¥0.02–0.04、闲时减半，每天 8 次约
+  ¥0.1–0.25；每次都跑满输出上限的最坏情况约 ¥0.9/天，到每日花费上限就停。
+- 能力用量账本（控制台“花费”页“能力用量”）：每种声明过的能力一行（聊天、后台整理、看图、表情识别、联网、语音合成、语音识别、主动开口、
+  看视频、视频摘要、视频静帧；旧版本留下的演示任务行原样保留、不再显示），各行只计数、没有每日次数上限（看视频按每天新看的视频数计，缓存
+  命中不占；视频静帧的钱记 `vision` 类）。视频摘要的钱记在 `activity` 类别，到每日花费上限停，停了笔记就不做摘要。账本只观察：钱仍以
+  `spend.json` 为准，整合批次仍在 Authority。本地 TTS/ASR 由 content 服务事后上报，账本不可用不影响发语音。
 
 ## Activity completions
 
@@ -160,8 +184,8 @@ TZ) in three private files next to the settings file: `spend.json` (state),
 talking; today the content service's summary of a video's machine transcript
 (`capabilities/providers/video`). It has the bounded shape of `/v1/memory/completions` (no tools,
 `stream:false`, at most 3 system/user messages and 8000 characters) but with thinking disabled and output capped
-at 1536 tokens (`ACTIVITY_MAX_TOKENS`) but its own usage row (`video-note`) and spend category (`activity`, refused from
-the restricted tier on with 429). An older release has no such route (404): the caller then files
+at 1536 tokens (`ACTIVITY_MAX_TOKENS`) but its own usage row (`video-note`) and spend category (`activity`, refused at
+the cap with 429). An older release has no such route (404): the caller then files
 its note without a summary.
 
 ## Usage ledger
@@ -171,22 +195,22 @@ day): one row per declared capability (`capabilities/providers/index.js`: chat, 
 vision, web, speech-tts, speech-asr). It only observes and shows; it never refuses a model call
 and a ledger that cannot be written never fails or delays one.
 
-- Files: `usage-ledger.json` (today), `usage-history.jsonl` (one line per finished day, the
-  newest 90) and `usage-limits.json` (operator overrides of daily limits). No earlier release
-  reads them, and an unreadable or invalid one is started afresh instead of stopping the gateway.
+- Files: `usage-ledger.json` (today) and `usage-history.jsonl` (one line per finished day, the
+  newest 90); an older release's `usage-limits.json` (its overrides of daily limits) is left as it is
+  and not read. No earlier release reads the first two, and an unreadable or invalid one is started afresh instead of stopping the gateway.
 - Money stays with the spend meter: `spend.json` is unchanged and each row's cost is what
   `settle` charged. `capability-usage.json` is unchanged too and still holds the vision/web
   daily counts (an older release refuses to start on a file with unknown fields); the ledger
   reads `visionCalls` / `webCalls` from it as the rows' `used`. Consolidation's batch limits stay
   in Authority (`GET /memory/consolidation`). A row of a capability this release does not declare
   (counted by a newer release before a rollback) is kept in today's file, unseen.
-- A row: `used` (what counts against `limit`), `limit` / `limitDefault` (null: none), `calls`,
-  `ok`, `failed`, `denied` by reason (`daily_limit`, `spend_tier`, `paused`, `quiet_hours`,
+- A row: `used` (today's count; no row has a daily limit), `calls`,
+  `ok`, `failed`, `denied` by reason (`daily_limit` only from an older release, `spend_tier`, `paused`, `quiet_hours`,
   `cooldown`, `not_configured`, `busy`, `blocked`), `units` (chat and consolidation: reported
   `inputTokens` / `outputTokens`; speech: `chars`, `audioSeconds`), `costYuan`, `busyMs`.
-- A picture of `/v1/vision/describe` marked `purpose` takes a slot of its own row instead of vision's daily
-  count: `sticker` (a first look at a sticker, 20 a day) or `frame` (a still of a shared video, row `video-frame`,
-  18 a day); the money stays in the `vision` spend category, so the restricted tier stops them like vision. Any
+- A picture of `/v1/vision/describe` marked `purpose` is counted in its own row instead of vision's:
+  `sticker` (a first look at a sticker) or `frame` (a still of a shared video, row `video-frame`); the money stays
+  in the `vision` spend category, so the cap stops them like vision. Any
   other `purpose` is 400. The mark is set by the content service; the gateway does not tell the holders of the
   inference token apart (they share it). What keeps the model from setting it is the executor's tool layer: no
   model tool has a field that reaches `purpose`, and Authority's `/v1/content` passes none.
@@ -195,13 +219,12 @@ and a ledger that cannot be written never fails or delays one.
 - Inference socket (the `inference.token` holders): `POST /v1/usage/record
   {capability,outcome:'ok'|'failed'|'denied',reason?,units?,busyMs?}` for a capability its own
   process runs (today the content service's local TTS/ASR; never a gateway-counted row, never
-  money), and `POST /v1/usage/reserve {capability}` to take a daily slot of such a capability
-  (429 `BUDGET_EXHAUSTED` when none is left, 409 while paused; no declared capability needs it yet).
-- Control socket: `GET /usage` → `{day,timezone,rows:[{id,title,kind,unit,used,limit,limitDefault,calls,ok,failed,denied,units,costYuan,busyMs,spendCategory,stopTier}]}`;
+  money), and `POST /v1/usage/reserve {capability}` to count one use of such a capability before it runs
+  (never refused for a count; no declared capability needs it yet).
+- Control socket: `GET /usage` → `{day,timezone,rows:[{id,title,kind,unit,used,calls,ok,failed,denied,units,costYuan,busyMs,spendCategory}]}`;
   `GET /usage/history?days=7` (1–90) → `{timezone,days:[{day,rows:{id:{…}}}]}` newest first, only
-  the capabilities used that day; `POST /usage/limits {limits:{id:0–1000|null}}` for a
-  capability declared with a daily limit (vision, web), applied to the next call; `null`
-  returns to the default. After a rollback the older release enforces its own 12/20.
+  the capabilities used that day. There is no route to change a daily limit; after a rollback the older
+  release enforces its own defaults (and `usage-limits.json`, if it wrote one).
 
 ## Provider adapters
 
@@ -224,8 +247,8 @@ ledger.
   removes it → `{provider,configured}`. Both apply to the next call and need no pause. `deepseek` and
   unknown providers answer 400.
 - An operation is named `<capability id>.<action>` (`image.generate`). The capability declaration
-  (`capabilities/providers`) gives its ledger row, daily limit (`POST /usage/limits` changes it), spend
-  category (`generation`, refused from the restricted tier on) and units. An adapter whose operation
+  (`capabilities/providers`) gives its ledger row, spend
+  category (`generation`, refused at the cap) and units. An adapter whose operation
   names no gateway-counted capability stops the gateway from being built. `mode` is `sync` (the submit
   exchange answers with the result: OpenAI, MiniMax and Seedream pictures) or `async` (it answers with a
   task that is polled: Seedance video, Replicate predictions).

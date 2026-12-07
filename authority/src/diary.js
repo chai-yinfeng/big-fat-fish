@@ -59,7 +59,7 @@ function within(rows, budget, shape) {
 export class DiaryDomain extends ConsolidationDomain {
   /** What she has to write from for one Beijing day, under one persona card: the digests of the dialogue that
    * ended that day (every person, each under an opaque label; her feeling only when it was written under this
-   * card), her own notes of that day, and her newest earlier private diaries of this card. `refs`: short ref ->
+   * card), her own notes of that day written under this card, and her newest earlier private diaries of this card. `refs`: short ref ->
    * memory ID. Over the budget the pinned and the newer digests stay. */
   #material(e, day, cardId) {
     const from = dayStart(day), to = from + DAY, refs = {};
@@ -71,7 +71,8 @@ export class DiaryDomain extends ConsolidationDomain {
     const digests = within(found.sort((a, b) => b.pinned - a.pinned || b.toAt - a.toAt), DIARY.digestChars, digestRow).sort((a, b) => a.toAt - b.toAt)
       .map((memory, index) => { const ref = 'd' + (index + 1); refs[ref] = memory.id; return { ref, ...digestRow(memory) }; });
     const noteRow = memory => ({ kind: memory.kind, text: String(memory.text ?? '') });
-    const written = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection='notes' AND kind IN ('outer','inner') AND status='active' AND json_extract(body,'$.at')>=? AND json_extract(body,'$.at')<?").all(e.id, from, to)
+    // Her notes of that day written under this card only (cards.js); one without a card id is the default card's.
+    const written = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection='notes' AND kind IN ('outer','inner') AND status='active' AND json_extract(body,'$.at')>=? AND json_extract(body,'$.at')<? AND COALESCE(json_extract(body,'$.cardId'),?)=?").all(e.id, from, to, DEFAULT_CARD_ID, cardId)
       .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(String(memory.text ?? '')));
     const notes = within(written.sort((a, b) => b.at - a.at), DIARY.noteChars, noteRow).sort((a, b) => a.at - b.at)
       .map((memory, index) => { const ref = 'n' + (index + 1); refs[ref] = memory.id; return { ref, ...noteRow(memory) }; });
@@ -180,7 +181,7 @@ export class DiaryDomain extends ConsolidationDomain {
     });
   }
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer, 'invalid' (unusable answer) or
-   * 'deferred' (the gateway's spend tier refused the call: the reservation is returned). */
+   * 'deferred' (the gateway's daily spend cap refused the call: the reservation is returned). */
   diaryCommit(entityId, input) {
     closed(input, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
     identifier(input.taskId);

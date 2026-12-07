@@ -32,27 +32,20 @@ export function qqPayload(allowedCallerUID) {
   if (!/^[0-9]+$/.test(uid)) throw Object.assign(new Error('invalid_qq_uid'), { code: 'invalid_qq_uid' });
   return { allowedCallerUID: uid };
 }
-/** Daily cap (CNY) and tier percentages: 0 < reduced < restricted < 100 (exhausted is always 100%). One person's share
- * of the cap (1–100) is sent only when the draft has it: a gateway that reports none takes no such setting. */
+/** The daily cap (CNY, 0.01–1000): the only spend setting. Below it everything runs; at it every model call stops. */
 export function spendPayload(draft) {
-  const value = { dailyCapYuan: Number(draft?.dailyCapYuan), reducedPercent: Number(draft?.reducedPercent), restrictedPercent: Number(draft?.restrictedPercent), ...(draft?.personPercent === undefined ? {} : { personPercent: Number(draft.personPercent) }) };
-  if (!(value.dailyCapYuan >= 0.01 && value.dailyCapYuan <= 1000) || !(value.reducedPercent > 0 && value.reducedPercent < value.restrictedPercent && value.restrictedPercent < 100) || value.personPercent !== undefined && !(value.personPercent >= 1 && value.personPercent <= 100)) {
+  const value = { dailyCapYuan: Number(draft?.dailyCapYuan) };
+  if (!(value.dailyCapYuan >= 0.01 && value.dailyCapYuan <= 1000)) {
     throw Object.assign(new Error('invalid_spend_settings'), { code: 'invalid_spend_settings' });
   }
   return value;
 }
 export function validSpend(value) {
   return value && typeof value.day === 'string' && ['spentYuan', 'reservedYuan', 'capYuan', 'percent'].every(key => Number.isFinite(value[key]))
-    && ['normal', 'reduced', 'restricted', 'exhausted'].includes(value.tier) && Number.isFinite(value.thresholds?.reducedPercent) && Number.isFinite(value.thresholds?.restrictedPercent)
+    && ['normal', 'exhausted'].includes(value.tier)
     && value.byTier && typeof value.byTier === 'object';
 }
-/** One capability's daily limit: a whole number of 0–1000, or null to return to its default. */
-export function limitsPayload(id, value) {
-  const limit = value === null ? null : Number(value);
-  if (typeof id !== 'string' || !id || limit !== null && (String(value).trim() === '' || !Number.isSafeInteger(limit) || limit < 0 || limit > 1000)) throw Object.assign(new Error('invalid_usage_limit'), { code: 'invalid_usage_limit' });
-  return { limits: { [id]: limit } };
-}
-const usageNumbers = row => ['used', 'calls', 'ok', 'failed', 'busyMs', 'costYuan'].every(key => Number.isFinite(row?.[key])) && (row.limit === null || Number.isFinite(row.limit))
+const usageNumbers = row => ['used', 'calls', 'ok', 'failed', 'busyMs', 'costYuan'].every(key => Number.isFinite(row?.[key]))
   && row.denied && typeof row.denied === 'object' && row.units && typeof row.units === 'object';
 /** POST /providers/key: a provider's key as typed (trimmed, printable, no spaces). */
 export function providerKeyPayload(provider, apiKey) {
@@ -88,10 +81,9 @@ export function jobNotice(job) {
   if (state === 'closed') return { state: /^[a-z_]{1,32}$/.test(head) ? head : 'closed', reason };
   return { state, reason: state === 'carry' ? reason ?? (/^[a-z_]{1,32}$/.test(head) ? head : null) : null };
 }
-/** GET /usage: today's row per capability (model-gateway usage ledger). */
+/** GET /usage: today's row per capability (model-gateway usage ledger); counts only, no row has a limit. */
 export function validUsage(value) {
-  return value && typeof value.day === 'string' && Array.isArray(value.rows) && value.rows.every(row => typeof row.id === 'string' && typeof row.title === 'string' && ['paid', 'local'].includes(row.kind) && usageNumbers(row)
-    && (row.limitDefault === null || Number.isFinite(row.limitDefault)));
+  return value && typeof value.day === 'string' && Array.isArray(value.rows) && value.rows.every(row => typeof row.id === 'string' && typeof row.title === 'string' && ['paid', 'local'].includes(row.kind) && usageNumbers(row));
 }
 /** GET /usage/history: finished days, newest first; a day lists only the capabilities that were used. */
 export function validUsageHistory(value) {
@@ -202,6 +194,13 @@ export function validReflection(value) {
     // What she read on her own (an Authority before it sends none).
     && (value.activities === undefined || Array.isArray(value.activities) && value.activities.every(row => typeof row?.id === 'string' && Number.isFinite(row.at) && typeof row.status === 'string'));
 }
+const LABEL = /^p-[0-9a-f]{6}$/, money = value => Number.isFinite(value) && value >= 0;
+/** GET /spend/people: today's spend by person (opaque labels), what matches nobody now, and the rest (the owner's own
+ * chats, groups, her own runs, background work). */
+export function validSpendPeople(value) {
+  return typeof value?.day === 'string' && ['capYuan', 'totalYuan', 'unmatchedYuan', 'rest'].every(key => money(value[key])) && Array.isArray(value.people)
+    && value.people.every(row => typeof row?.personId === 'string' && LABEL.test(row.label) && money(row.yuan) && Number.isFinite(row.percentOfCap));
+}
 /** What changed from one version of a text to the next, by character: the part that went and the part that came
  * (what the two share at both ends is left out). */
 export function textChange(from, to) {
@@ -217,9 +216,9 @@ export function sourcesQuery({ id } = {}) {
 }
 export async function operatorRequest({ location, token, path, payload, query, fetchImpl = fetch, signal, sameOrigin = false }) {
   if (!token) throw Object.assign(new Error('authorization_required'), { code: 'authorization_required' });
-  if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/usage/limits', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/settings', '/self/reflection', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/demo', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings'].includes(path)) throw new Error('unsupported_operator_path');
-  if (['/model', '/model/test', '/memory/intent/delete', '/diary/open/listed', '/diary/open/code', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox/confirm', '/people/attach', '/spend/settings', '/usage/limits', '/providers/key', '/providers/clear', '/initiative/poke', '/initiative/wake', '/initiative/settings', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs/demo', '/jobs/cancel', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/groups/enable', '/groups/disable', '/groups/settings'].includes(path) && payload === undefined) throw new Error('operator_post_required');
-  if (['/runtime', '/diary/open', '/people', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
+  if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/settings', '/self/reflection', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings', '/spend/people'].includes(path)) throw new Error('unsupported_operator_path');
+  if (['/model', '/model/test', '/memory/intent/delete', '/diary/open/listed', '/diary/open/code', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox/confirm', '/people/attach', '/spend/settings', '/providers/key', '/providers/clear', '/initiative/poke', '/initiative/wake', '/initiative/settings', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs/cancel', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/groups/enable', '/groups/disable', '/groups/settings'].includes(path) && payload === undefined) throw new Error('operator_post_required');
+  if (['/runtime', '/diary/open', '/people', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups', '/spend/people'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
   if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
   const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : memoryQuery(query)}`, {
     method: payload === undefined ? 'GET' : 'POST',

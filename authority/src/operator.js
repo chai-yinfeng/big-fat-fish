@@ -1,7 +1,7 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_PERSONA } from './persona.js';
 import { readInbox } from './persona-inbox.js';
 import { SELF_PERSON } from './identity.js';
@@ -18,8 +18,16 @@ async function json(req, limit = 98304) {
   catch { throw Object.assign(new Error('Invalid JSON'), { statusCode: 400, code: 'INVALID_REQUEST' }); }
 }
 
+/** The gateway's spend status as the console gets it: never a person tag (the console sees people, by
+ * `/spend/people`, never tags), whatever the gateway put in it. */
+function untagged(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+  const { tags, byPerson, grants, ...rest } = value;
+  return rest;
+}
+
 /** Human control plane. Its socket/token are never mounted to the model worker. */
-export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentControl, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
+export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
   if (!path.isAbsolute(socketPath) || !/^[a-f0-9]{64}$/.test(tokenHash) || !Array.isArray(origins)) throw new Error('Invalid operator configuration');
   if (personaInboxDir !== undefined && (typeof personaInboxDir !== 'string' || !path.isAbsolute(personaInboxDir))) throw new Error('Invalid operator configuration');
   const expected = Buffer.from(tokenHash, 'hex');
@@ -79,12 +87,14 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
     }
     return {
       world: authority.worldStatus(), persona: { revision: state.personaRevision, value: state.persona, default: DEFAULT_PERSONA },
-      counts: { facts: state.facts.length, notes: state.notes.length, experiences: state.experiences.length, pending: authority.health().pending },
+      counts: { facts: state.facts.length, notes: state.notes.length, experiences: state.experiences.length, pending: authority.health().pending,
+        // The memory page's six categories, counted the way that page lists them (numbers only).
+        memory: authority.memoryCounts() },
       channels, bindings, model: modelControl ? await modelControl('/model', undefined, authorization) : { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' },
       // The world's conversation settings (whether everyday chat thinks).
       conversation: authority.conversationSettings(),
       // Today's spend (Beijing day) from the model gateway; null when unavailable.
-      spend: modelControl ? await modelControl('/spend', undefined, authorization).catch(() => null) : null,
+      spend: modelControl ? untagged(await modelControl('/spend', undefined, authorization).catch(() => null)) : null,
     };
   }
   const server = http.createServer({ maxHeaderSize: 8192 }, async (req, res) => {
@@ -183,7 +193,14 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       }
       if (req.method === 'GET' && req.url === '/spend') {
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
-        respond(200, { ok: true, value: await modelControl('/spend', undefined, req.headers.authorization) }); return;
+        respond(200, { ok: true, value: untagged(await modelControl('/spend', undefined, req.headers.authorization)) }); return;
+      }
+      // Today's spend by person: the gateway's day by tag, fetched with this request's own token, matched to people here.
+      if (req.method === 'GET' && req.url === '/spend/people') {
+        if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
+        const value = authority.spendByPerson(await modelControl('/spend/people', undefined, req.headers.authorization));
+        if (!value) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
+        respond(200, { ok: true, value }); return;
       }
       // Today's usage per capability and the finished days before it, from the model gateway's ledger (same proxying as /spend).
       if (req.method === 'GET' && (req.url === '/usage' || url.pathname === '/usage/history')) {
@@ -245,7 +262,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Her self document of one persona card: locked against the nightly reflection, or emptied; and one of her
         // items removed (none of these is a forget; no pause needed).
         '/self/doc/lock': 'setSelfDocLock', '/self/doc/clear': 'clearSelfDoc', '/self/item/delete': 'deleteSelfItem',
-        '/diary/draft': 'savePublicDiaryDraft', '/diary/publish': 'publishDiary',
+        // An old-format public draft (the public half of the old diary task, which no longer writes any) can still be published.
+        '/diary/publish': 'publishDiary',
         // Who gets an open diary, and a new passcode for one of them (shown to the owner once).
         '/diary/open/listed': 'setOpenDiaryListed', '/diary/open/code': 'resetOpenDiaryCode',
       };
@@ -307,12 +325,6 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/initiative/poke') {
         // "Try it on me": the body is empty, so the request can only ever be about the owner's own conversation.
         value = authority.initiationPoke(object(body, []));
-      } else if (req.url === '/jobs/demo') {
-        // The demonstration job, registered in the owner's own conversation: the body can name nobody (only how long it waits).
-        object(body, ['seconds']);
-        if (body.seconds !== undefined && !(Number.isInteger(body.seconds) && body.seconds >= 1 && body.seconds <= 120)) throw Object.assign(new Error('Invalid demo job'), { statusCode: 400, code: 'INVALID_REQUEST' });
-        if (!contentControl) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
-        value = await contentControl(authority.ownerContentScope(), { action: 'jobStart', capability: 'demo', input: body.seconds === undefined ? {} : { seconds: body.seconds }, requestId: 'operator:' + randomUUID() });
       } else if (req.url === '/jobs/cancel') {
         object(body, ['id']);
         if (typeof body.id !== 'string' || !/^job:[a-f0-9-]{36}$/.test(body.id)) throw Object.assign(new Error('Invalid job'), { statusCode: 400, code: 'INVALID_REQUEST' });
@@ -329,18 +341,14 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Whether everyday chat thinks; runs she starts herself think regardless. Applies from the next run on.
         value = authority.setConversationSettings(object(body, ['chatThinking']));
       } else if (req.url === '/initiative/settings') {
-        value = authority.initiationSettings(object(body, ['quietHours', 'wake', 'reach']));
+        value = authority.initiationSettings(object(body, ['wake', 'reach']));
       } else if (req.url === '/initiative/wake') {
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));
       } else if (req.url === '/spend/settings') {
-        object(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent', 'personPercent']);
+        object(body, ['dailyCapYuan']);
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
         value = await modelControl('/spend/settings', body, req.headers.authorization);
-      } else if (req.url === '/usage/limits') {
-        object(body, ['limits']);
-        if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
-        value = await modelControl('/usage/limits', body, req.headers.authorization);
       } else if (req.url === '/providers/key' || req.url === '/providers/clear') {
         object(body, req.url === '/providers/key' ? ['provider', 'apiKey'] : ['provider']);
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });

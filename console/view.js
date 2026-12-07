@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, limitsPayload, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, modelPayload, spendPayload, validSpend, validPeople, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -15,19 +15,62 @@ const STICKER_PAGE = 20;
 const THEME_KEY = 'companion-world:theme';
 // Only a display preference: which type the memory page shows (a type name, never content).
 const MEMORY_KIND_KEY = 'companion-world:memory-kind:v1';
-// Type buttons always offered on the memory page, in this order; any other type found in the list follows them.
-const MEMORY_KINDS = ['facts', 'experiences', 'digest', 'notes', 'intent'];
-// Data-driven navigation: a new page adds one entry here and one renderer below.
-// `key` is the G+letter shortcut.
-const NAV = [
-  { id: 'overview', icon: 'overview', key: 'O' },
-  { id: 'persona', icon: 'persona', key: 'P' },
-  { id: 'channels', icon: 'channels', key: 'C' },
-  { id: 'people', icon: 'people', key: 'U' },
-  { id: 'memory', icon: 'memory', key: 'M' },
-  { id: 'quota', icon: 'wallet', key: 'Q' },
-  { id: 'runtime', icon: 'runtime', key: 'R' },
+// Type buttons always offered on the memory page's facts and records, in this order; any other type found there follows them.
+const MEMORY_KINDS = ['facts', 'experiences', 'notes', 'intent'];
+// Authority's default page size for GET /memory: a page with this many diaries may have older ones behind it.
+const DIARY_PAGE = 50;
+// The tabs of the memory page: facts and records, digests, essays (her moods and notes shown as one), diaries, her
+// self-knowledge (one document a persona card) and her notes on herself made in conversation.
+const MEMORY_TABS = ['facts', 'digests', 'essays', 'diary', 'selfDoc', 'selfNotes'];
+const MEMORY_TAB_ICONS = { facts: 'note', digests: 'sparkles', essays: 'pin', diary: 'note', selfDoc: 'persona', selfNotes: 'memory' };
+// "How to read this page": every mark, state and term the page shows, by section, each once. Each entry is the label(s) as
+// the page shows them (dictionary keys, or `=text` for a literal) and the key of its one-sentence explanation. The source
+// line's machine words are the badges' words (digest, extracted) or her reflection's, explained there.
+const MEMORY_GUIDE = [
+  ['tabs', [
+    [['memoryPage.tab.facts'], 'tabFacts'], [['memoryPage.tab.digests'], 'tabDigests'], [['memoryPage.tab.essays'], 'tabEssays'],
+    [['memoryPage.tab.diary'], 'tabDiary'], [['memoryPage.tab.selfDoc'], 'tabSelfDoc'], [['memoryPage.tab.selfNotes'], 'tabSelfNotes']]],
+  ['marks', [
+    [['memoryPanel.kind.facts'], 'facts'], [['memoryPanel.kind.experiences'], 'experiences'],
+    [['memoryPanel.kind.notes'], 'notes'], [['memoryPanel.kind.intent'], 'intent'], [['memoryPanel.kind.appraisals'], 'appraisals'],
+    [['memoryPage.status.active'], 'active'], [['memoryPage.status.superseded'], 'superseded'], [['memoryPage.status.archived'], 'archived'],
+    [['memoryPinned'], 'pinned'], [['memoryPanel.intentStates.open', 'memoryPanel.intentStates.done', 'memoryPanel.intentStates.expired'], 'intentStates'],
+    [['peoplePanel.owner'], 'owner'], [['=p-xxxxxx'], 'label'], [['memoryPanel.unowned'], 'unowned'], [['selfPanel.hers'], 'hers'], [['groups.conversation'], 'group'],
+    [['memoryPanel.public'], 'public'],
+    [['memoryPanel.extractedBadge'], 'extractedBadge'], [['memoryPanel.looseQuoteBadge'], 'looseQuote']]],
+  ['digest', [
+    [['memoryPanel.machineBadge'], 'machineBadge'], [['memoryPanel.covers', 'memoryPanel.lines'], 'covers'], [['memoryPanel.feeling'], 'feeling']]],
+  ['source', [
+    [['memoryPanel.role.user'], 'roleUser'], [['memoryPanel.role.assistant'], 'roleAssistant'], [['memoryPanel.role.external'], 'roleExternal'],
+    [['memoryPanel.proposal.fact', 'memoryPanel.proposal.experience', 'memoryPanel.proposal.appraisal', 'memoryPanel.proposal.learning', 'memoryPanel.proposal.self', 'memoryPanel.proposal.intent'], 'proposal'],
+    [['memoryPanel.sourceUnknown'], 'sourceUnknown'],
+    [['memoryPanel.notedQuote'], 'notedQuote'], [['memoryPanel.showSources'], 'showSources'], [['memoryEventTime'], 'eventTime']]],
+  ['diary', [
+    [['diaryPanel.private'], 'private'], [['diaryPanel.open', 'diaryPanel.for'], 'open'], [['diaryPanel.card'], 'card'], [['diaryPanel.legacy'], 'legacy'],
+    [['memoryPublicDraft', 'memoryPublishedDiary', 'diaryPanel.legacyPublic'], 'legacyPublic']]],
+  ['self', [
+    [['selfPanel.reflection'], 'reflection'], [['selfPanel.doc'], 'doc'],
+    [['selfPanel.kind.wonder', 'selfPanel.kind.want', 'selfPanel.kind.view'], 'selfKinds'], [['selfPanel.taint'], 'taint'],
+    [['selfPanel.current'], 'current'], [['selfPanel.locked'], 'locked']]],
 ];
+// Data-driven navigation: three areas (the system's state; what Authority owns; her capabilities and the channels),
+// each a list of pages. A new page adds one entry here and one renderer below. `key` is the G+letter shortcut.
+const AREAS = ['status', 'core', 'abilities'];
+const NAV = [
+  { id: 'overview', area: 'status', icon: 'overview', key: 'O' },
+  { id: 'quota', area: 'status', icon: 'wallet', key: 'Q' },
+  { id: 'background', area: 'status', icon: 'clock', key: 'B' },
+  { id: 'persona', area: 'core', icon: 'persona', key: 'P' },
+  { id: 'people', area: 'core', icon: 'people', key: 'U' },
+  { id: 'memory', area: 'core', icon: 'memory', key: 'M' },
+  { id: 'initiative', area: 'core', icon: 'sparkles', key: 'I' },
+  { id: 'runtime', area: 'abilities', icon: 'runtime', key: 'R' },
+  { id: 'channels', area: 'abilities', icon: 'channels', key: 'C' },
+];
+// The parameter panel (overview, folded): only settings about how she behaves that the existing operator routes read
+// and write. Each row is a key under `params` in the locales (label and one sentence of what changing it does).
+// The one high fuse of reaching out (an earlier release had three more; their old log entries keep their labels).
+const FUSES = ['per_day'];
 // Inline icon geometry (24px grid, Lucide-style strokes) so the page needs no icon font or CDN.
 const circle = (cx, cy, r) => `M${cx - r} ${cy}a${r} ${r} 0 1 0 ${2 * r} 0a${r} ${r} 0 1 0 ${-2 * r} 0`;
 const rect = (x, y, w, hh, r) => `M${x + r} ${y}h${w - 2 * r}a${r} ${r} 0 0 1 ${r} ${r}v${hh - 2 * r}a${r} ${r} 0 0 1 ${-r} ${r}h${2 * r - w}a${r} ${r} 0 0 1 ${-r} ${-r}v${2 * r - hh}a${r} ${r} 0 0 1 ${r} ${-r}z`;
@@ -114,44 +157,42 @@ export function WorldConsole({ t, standalone = false }) {
   const referenceConsentInput = useRef(null);
   const audioObjectURL = useRef(null);
   const [personaPreview, setPersonaPreview] = useState(null);
-  // Shell-only state (appended so existing hook order is unchanged).
+  // Shell-only state. Tests address every state and ref by its name (test-harness.mjs), so hooks may be added or moved freely.
   const [theme, setTheme] = useState(readTheme);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(null);
   const keyHandler = useRef(null);
   const gPressedAt = useRef(0);
-  // People/spend state (appended after the shell hooks for the same reason).
+  // People/spend state.
   const [people, setPeople] = useState(null);
-  const [spendDraft, setSpendDraft] = useState(null);
-  // Memory page filter: '' (everyone), an opaque person label, or 'none' (appended, same reason).
+  // Memory page filter: '' (everyone), an opaque person label, or 'none'.
   const [memoryFilter, setMemoryFilter] = useState('');
-  // Consolidation status and the source lines read for single items (appended, same reason). Never stored in the browser.
+  // Consolidation status and the source lines read for single items. Never stored in the browser.
   const [consolidation, setConsolidation] = useState(null);
   const [memorySources, setMemorySources] = useState({});
-  // Quota page (appended, same reason): today's usage with spend and consolidation, the open row, its history, limit drafts.
+  // Quota page: today's usage with spend and consolidation, the open row, its history.
   const [quota, setQuota] = useState(null);
   const [quotaOpen, setQuotaOpen] = useState(null);
   const [quotaHistory, setQuotaHistory] = useState(null);
-  const [limitDraft, setLimitDraft] = useState({});
-  // Provider keys (appended, same reason): who holds a key, the row whose clearing awaits confirmation, the key inputs.
+  // Provider keys: who holds a key, the row whose clearing awaits confirmation, the key inputs.
   // A typed key lives only in its uncontrolled input until it is sent; it is never state and never read back.
   const [providers, setProviders] = useState(null);
   const [providerClear, setProviderClear] = useState(null);
   const providerInputs = useRef({});
-  // Runs she was asked to start herself (appended, same reason): the newest ones and how each ended.
+  // Runs she was asked to start herself: the newest ones and how each ended.
   const [initiations, setInitiations] = useState(null);
   // Background jobs of the content service (GET /jobs); null until loaded or when it cannot answer.
   const [jobs, setJobs] = useState(null);
   // "The same person": which account (an index pair, never an account number) goes to which person (an opaque label).
   const [attachDraft, setAttachDraft] = useState({ account: '', target: '', confirmed: false });
-  // Persona cards (appended, same reason): the library, the card in the editor (null: the current one), its title,
+  // Persona cards: the library, the card in the editor (null: the current one), its title,
   // tags and summary as typed (null: unchanged), the new-card form, and the switch or deletion awaiting confirmation.
   const [cards, setCards] = useState(null);
   const [cardEdit, setCardEdit] = useState(null);
   const [cardMeta, setCardMeta] = useState(null);
   const [cardNew, setCardNew] = useState(CARD_NEW);
   const [cardConfirm, setCardConfirm] = useState(null);
-  // Her sticker library on the channels page (appended, same reason): the list (GET /stickers; null until loaded or
+  // Her sticker library on the channels page: the list (GET /stickers; null until loaded or
   // when the content service cannot answer), the pictures read so far as data URLs by hash (page state only, never
   // stored), the row being renamed, the upload form's words, the threshold as typed, and how many rows are shown.
   const [stickers, setStickers] = useState(null);
@@ -166,29 +207,34 @@ export function WorldConsole({ t, standalone = false }) {
   // only in this page's state until the memory page is left.
   const [openDiary, setOpenDiary] = useState(null);
   const [openDiaryCode, setOpenDiaryCode] = useState(null);
-  // Memory page type filter ('all' or a type), remembered for this browser tab (appended, same reason).
+  // Memory page type filter ('all' or a type), remembered for this browser tab.
   const [memoryKind, setMemoryKind] = useState(() => { try { const value = sessionStorage.getItem(MEMORY_KIND_KEY); return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value) ? value : 'all'; } catch { return 'all'; } });
-  // Her private wake-up (GET /initiative) and the draft of its times of day (appended,
-  // same reason: tests address the states above by position).
+  // Her private wake-up (GET /initiative) and the draft of its times of day.
   const [wake, setWake] = useState(null);
   const [wakeDraft, setWakeDraft] = useState('');
-  // The intent whose deletion awaits confirmation (appended, same reason).
+  // The intent whose deletion awaits confirmation.
   const [intentConfirm, setIntentConfirm] = useState(null);
-  // A card bundle chosen for import, awaiting confirmation (appended, same reason): what it would do to the library
+  // A card bundle chosen for import, awaiting confirmation: what it would do to the library
   // and the stamp of the library it was previewed against.
   const [cardSync, setCardSync] = useState(null);
-  // Group chat (GET /groups), the group whose enabling awaits confirmation and the draft of her other names
-  // (appended, same reason).
+  // Group chat (GET /groups), the group whose enabling awaits confirmation and the draft of her other names.
   const [groups, setGroups] = useState(null);
   const [groupConfirm, setGroupConfirm] = useState(null);
   const [groupNames, setGroupNames] = useState(null);
   // What she keeps for herself (GET /self/reflection; read on request on the memory page) and the one thing of hers
-  // the owner is about to remove (appended, same reason).
+  // the owner is about to remove.
   const [selfView, setSelfView] = useState(null);
   const [selfConfirm, setSelfConfirm] = useState(null);
-  // The card bundle in the persona inbox (GET /persona/inbox; appended, same reason): null when the inbox is off,
+  // The card bundle in the persona inbox (GET /persona/inbox): null when the inbox is off,
   // else what the route said plus, for a pending bundle, its plan against the library and the library's stamp.
   const [cardInbox, setCardInbox] = useState(null);
+  // Memory page: which of its three tabs is shown, and the memory item and diary (a day or an
+  // old-format diary) open in the detail pane (null: the first one in the list).
+  const [memoryTab, setMemoryTab] = useState('facts');
+  const [memoryPick, setMemoryPick] = useState(null);
+  const [diaryPick, setDiaryPick] = useState(null);
+  // The parameter panel: each row's value as typed (by row name; absent: unchanged).
+  const [paramDraft, setParamDraft] = useState({});
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -210,8 +256,8 @@ export function WorldConsole({ t, standalone = false }) {
     if (qqCallerInput.current) qqCallerInput.current.value = '';
     clearAudio(); clearReferenceInputs();
     setToken(''); setInput(''); setData(null); setDraft(null); setQQ(null); setMemory(null); setForgetPreview(null); setRuntimeInfo(null); setSpeechDraft(null); setConfirmRemove(false); setNotice('');
-    setPalette(null); setDrawer(false); setPeople(null); setSpendDraft(null); setMemoryFilter('');
-    setQuota(null); setQuotaOpen(null); setQuotaHistory(null); setLimitDraft({});
+    setPalette(null); setDrawer(false); setPeople(null); setMemoryFilter('');
+    setQuota(null); setQuotaOpen(null); setQuotaHistory(null);
     setProviders(null); setProviderClear(null);
     setInitiations(null); setJobs(null);
     setCards(null); setCardEdit(null); setCardMeta(null); setCardNew(CARD_NEW); setCardConfirm(null); setIntentConfirm(null); setCardSync(null);
@@ -219,6 +265,7 @@ export function WorldConsole({ t, standalone = false }) {
     stickerLoaded.current = new Set(); setStickers(null); setStickerImages({}); setStickerEdit(null); setStickerNew(STICKER_NEW); setStickerThreshold(''); setStickerShown(STICKER_PAGE);
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
     setSelfView(null); setSelfConfirm(null); setCardInbox(null);
+    setMemoryTab('facts'); setMemoryPick(null); setDiaryPick(null); setParamDraft({});
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -299,10 +346,13 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadQuota(credential = token) {
     const current = generation.current, usage = await request('/usage', undefined, credential);
     if (!validUsage(usage)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    // The spend bar and the consolidation batches have their own routes; without either the table still shows.
+    // The spend bar, the consolidation batches and spend by person have their own routes; without any of them the
+    // table still shows.
     const spend = await request('/spend', undefined, credential).catch(() => null), batches = await request('/memory/consolidation', undefined, credential).catch(() => null);
+    const byPerson = await request('/spend/people', undefined, credential).catch(() => null);
     if (!mounted.current || generation.current !== current) return;
-    setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null });
+    setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null,
+      people: validSpendPeople(byPerson) ? byPerson : null });
     setQuotaHistory(null);
   }
   // Who holds a key; a gateway that cannot answer leaves the card saying so, the rest of the page still shows.
@@ -361,12 +411,14 @@ export function WorldConsole({ t, standalone = false }) {
     if (!mounted.current || generation.current !== current) return;
     setRuntimeInfo(value); setSpeechDraft(value.speech.status === 'ready' ? { numThreads: value.speech.numThreads, maxTextChars: value.speech.maxTextChars } : null);
   }
-  useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (standalone && tab === 'runtime') await loadRuntime(token); }); }, [token]);
-  useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadStickers(token); await loadInitiations(token); await loadJobs(token); await loadWake(token); await loadGroups(token); }); }, [token, tab]);
+  useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (tab === 'runtime') await loadStickers(token); if (standalone && tab === 'runtime') await loadRuntime(token); }); }, [token]);
+  useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadGroups(token); }); }, [token, tab]);
+  useEffect(() => { if (token && tab === 'initiative') void run(async () => { await loadWake(token); await loadInitiations(token); }); }, [token, tab]);
+  useEffect(() => { if (token && tab === 'background') void run(() => loadJobs(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'persona') void run(async () => loadInbox(await loadCards(token), token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'quota') void run(() => loadQuota(token)); }, [token, tab]);
-  useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); if (standalone) await loadRuntime(token); }); }, [tab]);
+  useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); await loadStickers(token); if (standalone) await loadRuntime(token); }); }, [tab]);
   // Shell effects: theme attribute, toast lifetime, scroll reset, global shortcuts.
   useEffect(() => {
     try {
@@ -389,12 +441,26 @@ export function WorldConsole({ t, standalone = false }) {
   const alert = (tone, content, props = {}) => h('div', { className: `bff-alert ${tone}`, ...props }, icon(tone === 'info' ? 'info' : 'alert'), h('p', null, content));
   const statusLine = (label, tone) => h('p', { role: 'status', className: 'bff-row' }, badge(label, tone, h('span', { className: 'bff-dot' })));
   const cardHead = (title, ...actions) => h('div', { className: 'bff-card-head' }, title, actions.some(Boolean) ? h('div', { className: 'bff-actions' }, ...actions) : null);
+  // A folded "how to read" card: under `base` in the locales a title, an intro, section headings (a section named null
+  // has none) and one sentence per entry; each term is shown as the page shows it (dictionary keys, `=text` a literal).
+  const guideCard = (base, sections) => h('details', { className: 'bff-card bff-guide' }, h('summary', null, icon('info'), t(`${base}.title`)), h('div', { className: 'bff-guide-body' },
+    text(`${base}.intro`),
+    ...sections.map(([section, entries]) => h('div', { key: section ?? 'all', className: 'bff-stack-sm' }, section ? h('h3', null, t(`${base}.section.${section}`)) : null,
+      h('dl', { className: 'bff-guide-list' }, ...entries.flatMap(([keys, id]) => [h('dt', { key: `t:${id}` }, keys.map(key => key.startsWith('=') ? key.slice(1) : t(key)).join(' / ')), h('dd', { key: `d:${id}` }, t(`${base}.entry.${id}`))]))))));
+  // Who a row of spend by person is: the opaque label, with the channel and the partly masked account when the People
+  // page's data (already loaded) knows the person. The person ID itself is never shown.
+  const personWho = (personId, label) => {
+    const person = people?.people?.find(entry => entry.personId === personId), accounts = person && !person.owner ? person.actors.map(actor => `${actor.capabilityId === 'qq' ? 'QQ' : actor.capabilityId} ${maskAccount(actor.externalActorId)}`) : [];
+    return accounts.length ? `${label}（${accounts.join('、')}）` : label;
+  };
   const effectiveTheme = theme === 'system' ? (systemDark() ? 'dark' : 'light') : theme;
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   function go(key) {
-    if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setConsolidation(null); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); }
+    if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); setMemoryPick(null); setDiaryPick(null); }
     setSelfConfirm(null);
-    if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); setLimitDraft({}); }
+    if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); }
+    if (key !== 'background') setConsolidation(null);
+    if (key !== 'overview') setParamDraft({});
     if (key !== 'persona') setCardConfirm(null);
     setTab(key); setDrawer(false);
   }
@@ -427,15 +493,77 @@ export function WorldConsole({ t, standalone = false }) {
         h('dl', { className: 'bff-kv' }, ...['worldTime', 'realTime', 'revision'].map((key, index) => h('div', { key },
           h('dt', null, t(key)), h('dd', { className: index < 2 ? '' : 'bff-mono' }, index === 0 ? time(data.world.worldNow) : index === 1 ? time(data.world.realNow) : data.world.revision)))),
         alert('info', t('pauseHint'))),
-      h('div', { className: 'bff-grid' }, ...[['facts', 'note'], ['notes', 'pin'], ['experiences', 'sparkles'], ['pending', 'inbox']].map(([key, name]) => h('dl', { key, className: 'bff-card bff-stat' },
-        h('dt', null, icon(name), t(key)), h('dd', null, data.counts[key])))),
-      roomCard(),
+      connectivityCard(),
       spendCard(),
-      data.channels.length > 0 && h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('channels')), button('shell.manage', () => go('channels'), { className: 'bff-ghost bff-sm', icon: 'chevron' })),
-        h('div', null, ...data.channels.map(channel => h('div', { className: 'bff-list-row', key: channel.id }, h('span', { className: 'bff-tile' }, icon('channels')),
-          h('div', { className: 'bff-grow' }, h('div', { className: 'bff-row' }, h('strong', null, channel.name || channel.id), badge(t(channelStatus(channel)), channelTone(channel))),
-            h('p', { className: 'bff-small bff-muted' }, `${t(channel.enabled ? 'enabled' : 'disabled')} · ${t('boundStreams')}: ${channel.boundStreams}`)))))),
+      roomCard(),
+      paramsPanel(),
       text('snapshot'));
+  }
+  // Whether each part answers, from the world read alone (no request of its own): the model gateway and every channel
+  // with what its bridge reports (QQ's login among them). The channels' settings and bindings are on the channels page.
+  function connectivityCard() {
+    const model = data.model, modelTone = model.status === 'verified' ? 'ok' : model.status === 'error' ? 'danger' : model.status === 'unconfigured' ? 'warn' : 'primary';
+    return h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('connectivity.title')), button('shell.manage', () => go('channels'), { className: 'bff-ghost bff-sm', icon: 'chevron' })),
+      h('div', null,
+        h('div', { className: 'bff-list-row', key: 'model' }, h('span', { className: 'bff-tile' }, icon('cpu')),
+          h('div', { className: 'bff-grow' }, h('div', { className: 'bff-row' }, h('strong', null, t('model')), badge(t(`modelStatus.${model.status}`), modelTone)))),
+        ...data.channels.map(channel => h('div', { className: 'bff-list-row', key: channel.id }, h('span', { className: 'bff-tile' }, icon('channels')),
+          h('div', { className: 'bff-grow' }, h('div', { className: 'bff-row' }, h('strong', null, channel.name || channel.id), badge(t(channelStatus(channel)), channelTone(channel))),
+            h('p', { className: 'bff-small bff-muted' }, `${t(channel.enabled ? 'enabled' : 'disabled')} · ${t('boundStreams')}: ${channel.boundStreams}`))))),
+      data.channels.length ? null : text('noChannels'));
+  }
+  // The parameter panel, folded: opening it reads her wake-up settings once (GET /initiative); the rest comes with the
+  // world read. One row a parameter: the noun, the value in force, one sentence of what changing it does, and its own
+  // save, which writes through the route and the checks of the card the parameter also lives on.
+  function paramsPanel() {
+    const spend = validSpend(data.spend) ? data.spend : null, thinking = typeof data.conversation?.chatThinking === 'boolean' ? data.conversation.chatThinking : null;
+    const reach = wake?.reach, fuses = reach?.fuses && typeof reach.fuses === 'object' ? reach.fuses : null;
+    const number = (value, min, max) => { const n = Number(value); if (!Number.isInteger(n) || n < min || n > max) throw Object.assign(new Error('invalid_param'), { code: 'invalid_param' }); return n; };
+    // (A payload given as a function is made inside the run, so a value refused by its check shows like any error.)
+    const write = (path, payload, reload) => run(async () => { await request(path, typeof payload === 'function' ? payload() : payload); await reload(); setParamDraft({}); setNotice(t('saved')); });
+    const rows = [
+      { id: 'dailyCap', value: spend ? `¥${spend.capYuan}` : null, input: { type: 'number', min: 0.01, max: 1000, step: 0.01 }, save: value => write('/spend/settings', () => spendPayload({ dailyCapYuan: value }), load) },
+      { id: 'chatThinking', toggle: thinking, save: next => write('/conversation/settings', { chatThinking: next }, load) },
+      { id: 'wake', toggle: wake ? wake.wake.enabled : null, save: next => write('/initiative/settings', { wake: { enabled: next } }, loadWake) },
+      { id: 'wakeTimes', value: wake ? wake.wake.times.join('、') : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: { times: wakeTimes(value, wake.wake.maxTimes ?? 2) } }), loadWake) },
+      { id: 'reach', toggle: reach ? reach.enabled : null, save: next => write('/initiative/settings', { reach: { enabled: next } }, loadWake) },
+      { id: 'recentMinutes', value: Number.isInteger(reach?.recentMinutes) ? `${reach.recentMinutes} ${t('wake.minutes')}` : null, input: { type: 'number', min: 0, max: 1440, step: 1 },
+        save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
+      ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
+        save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
+      // Fixed in the code, no route to change them: shown read-only, marked so, with no input.
+      { id: 'wakeJitter', fixed: Number.isFinite(wake?.wake?.jitterMinutes) ? `± ${wake.wake.jitterMinutes} ${t('wake.minutes')}` : null },
+      { id: 'wakeMaxTimes', fixed: Number.isInteger(wake?.wake?.maxTimes) ? String(wake.wake.maxTimes) : null },
+      { id: 'fuseWakesPerDay', fixed: Number.isInteger(wake?.wake?.fuseWakesPerDay) ? String(wake.wake.fuseWakesPerDay) : null },
+      { id: 'reachPerWake', fixed: Number.isInteger(reach?.perWake) ? String(reach.perWake) : null },
+      { id: 'activityPerDay', fixed: Number.isInteger(wake?.wake?.activityPerDay) ? String(wake.wake.activityPerDay) : null },
+      { id: 'consolidationPerDay', fixed: Number.isInteger(consolidation?.limits?.perDay) ? String(consolidation.limits.perDay) : null },
+      { id: 'consolidationPerStream', fixed: Number.isInteger(consolidation?.limits?.perStreamPerDay) ? String(consolidation.limits.perStreamPerDay) : null },
+    ];
+    const row = item => {
+      const label = t(`params.${item.id}.label`), typed = paramDraft[item.id];
+      const known = item.toggle !== undefined ? item.toggle !== null : item.value !== null;
+      return h('div', { key: item.id, className: 'bff-param' },
+        h('div', { className: 'bff-grow' }, h('strong', null, label), h('p', { className: 'bff-small bff-muted' }, t(`params.${item.id}.hint`))),
+        item.fixed !== undefined
+          ? h('div', { className: 'bff-row' }, h('span', { className: 'bff-mono' }, item.fixed ?? '—'), badge(t('params.readonly'), '', icon('lock')))
+          : item.toggle !== undefined
+          ? h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', name: `param-${item.id}`, 'aria-label': label, checked: item.toggle === true, disabled: busy || !known, onChange: event => { const next = event.target.checked; void item.save(next); } }),
+            h('span', null, known ? t(item.toggle ? 'wake.on' : 'wake.off') : '—'))
+          : h('form', { className: 'bff-row', onSubmit: event => { event.preventDefault(); if (typed !== undefined && typed !== '') void item.save(typed); } },
+            h('span', { className: 'bff-mono' }, known ? item.value : '—'),
+            h('input', { name: `param-${item.id}`, 'aria-label': label, ...item.input, value: typed ?? '', disabled: busy || !known, onChange: event => setParamDraft({ ...paramDraft, [item.id]: event.target.value }) }),
+            h('button', { type: 'submit', className: 'bff-sm', disabled: busy || !known || typed === undefined || typed === '' }, t('params.save'))));
+    };
+    // Opening it reads her wake-up settings and the consolidation limits once (each only if not read yet; a gateway or
+    // an Authority without the consolidation route leaves those two rows at a dash).
+    const open = () => run(async () => {
+      if (!wake) await loadWake();
+      if (!consolidation) { const value = await request('/memory/consolidation').catch(() => null); if (Number.isInteger(value?.limits?.perDay) && Number.isInteger(value.limits.perStreamPerDay) && Number.isFinite(value.calls) && Array.isArray(value.streams) && Array.isArray(value.staleDigestIds)) setConsolidation(value); }
+    });
+    return h('details', { className: 'bff-card bff-fold', onToggle: event => { if (event.currentTarget.open && (!wake || !consolidation)) void open(); } },
+      h('summary', null, icon('runtime'), t('params.title')),
+      h('div', { className: 'bff-stack-sm bff-params' }, text('params.hint'), ...rows.map(row)));
   }
   // Her room page, forwarded to this machine by open-world.mjs's SSH tunnel; only when it said on which port.
   function roomCard() {
@@ -450,15 +578,11 @@ export function WorldConsole({ t, standalone = false }) {
   function spendCard() {
     const spend = validSpend(data.spend) ? data.spend : null;
     const head = cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('wallet')), h('h2', null, t('spend.title'))),
-      spend && badge(t(`spend.tier.${spend.tier}`), { normal: 'ok', reduced: 'primary', restricted: 'warn', exhausted: 'danger' }[spend.tier], h('span', { className: 'bff-dot' })));
+      spend && badge(t(`spend.tier.${spend.tier}`), spend.tier === 'exhausted' ? 'danger' : 'ok', h('span', { className: 'bff-dot' })));
     if (!spend) return h('section', { className: 'bff-card' }, head, text('spend.unavailable'));
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`;
     // Today's token totals; absent from a gateway that does not report them.
     const tokens = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
-    // One person's share of the cap and how many have used theirs; absent from a gateway without it.
-    const person = Number.isFinite(spend.person?.percent) && Number.isFinite(spend.person?.over) ? spend.person : null;
-    const current = { dailyCapYuan: String(spend.capYuan), reducedPercent: String(spend.thresholds.reducedPercent), restrictedPercent: String(spend.thresholds.restrictedPercent), ...(person ? { personPercent: String(person.percent) } : {}) };
-    const draftValue = spendDraft || current;
     return h('section', { className: 'bff-card' }, head,
       h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}`), h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan}`)),
       h('div', { className: `bff-progress ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } })),
@@ -471,15 +595,9 @@ export function WorldConsole({ t, standalone = false }) {
         h('dt', null, t(`spend.tokens.${key}`)), h('dd', { className: 'bff-mono' }, value)))),
       tokens && text('spend.tokens.hint'),
       text('spend.hint'),
-      person && h('p', { className: 'bff-small' }, `${t('spend.personOver')} ${person.over}`),
-      person && text('spend.personHint'),
-      h('form', { onSubmit: event => { event.preventDefault(); void run(async () => {
-        await request('/spend/settings', spendPayload(draftValue)); setSpendDraft(null); await load(); setNotice(t('saved'));
-      }); } },
-      h('div', { className: 'bff-form-grid' }, ...[['dailyCapYuan', 0.01, 1000, 0.01], ['reducedPercent', 1, 98, 1], ['restrictedPercent', 2, 99, 1], ...(person ? [['personPercent', 1, 100, 1]] : [])].map(([key, min, max, step]) => h('label', { key },
-        h('span', null, t(`spend.${key}`)), h('input', { name: key, type: 'number', min, max, step, required: true, value: draftValue[key], disabled: busy, onChange: event => setSpendDraft({ ...draftValue, [key]: event.target.value }) })))),
-      text('spend.settingsHint'),
-      h('button', { type: 'submit', disabled: busy }, icon('save'), t('spend.save'))));
+      // The cap is only shown here; it is changed in the parameter panel below.
+      h('dl', { className: 'bff-kv' }, h('div', null, h('dt', null, t('params.dailyCap.label')), h('dd', { className: 'bff-mono' }, `¥${spend.capYuan}`))),
+      text('spend.capHint'));
   }
   // Quota: the day's spend on top, then one row per capability from the gateway's usage ledger (GET /usage).
   // Rows come from the capability declarations, so a new capability shows up without a change here.
@@ -489,18 +607,20 @@ export function WorldConsole({ t, standalone = false }) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`, number = value => value.toLocaleString('en-US');
     const duration = ms => ms < 1000 ? `${Math.round(ms)} ms` : ms < 60000 ? `${Math.round(ms / 100) / 10} s` : `${Math.round(ms / 6000) / 10} min`;
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
-    const TIERS = ['normal', 'reduced', 'restricted', 'exhausted'], nowrap = { whiteSpace: 'nowrap' };
+    const nowrap = { whiteSpace: 'nowrap' };
     const refusals = denied => Object.values(denied).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
     const reasons = denied => Object.entries(denied).map(([reason, n]) => `${named(`quotaPanel.reason.${reason}`, reason)} ${n}`).join(' · ');
-    const amount = row => row.limit === null ? number(row.used) : `${number(row.used)} / ${number(row.limit)}`;
+    const amount = row => number(row.used);
     const measured = row => Object.entries(row.units).map(([unit, value]) => `${named(`quotaPanel.units.${unit}`, unit)} ${number(value)}`);
     const refused = row => [refusals(row.denied) ? `${t('quotaPanel.denied')} ${refusals(row.denied)}` : '', row.failed ? `${t('quotaPanel.failed')} ${row.failed}` : ''].filter(Boolean).join(' · ') || '—';
     const elapsed = row => !row.calls ? '—' : [`${t('quotaPanel.average')} ${duration(row.busyMs / row.calls)}`, row.kind === 'local' ? `${t('quotaPanel.total')} ${duration(row.busyMs)}` : '',
       row.kind === 'local' && row.units.audioSeconds > 0 ? `${t('quotaPanel.realtime')} ${Math.round(row.busyMs / 10 / row.units.audioSeconds) / 100}×` : ''].filter(Boolean).join(' · ');
     const extras = row => [row.id === 'consolidation' && batches ? `${t('quotaPanel.batches')} ${batches.calls} / ${batches.limits.perDay}` : '', ...measured(row)].filter(Boolean).join(' · ');
     function status(row) {
-      if (row.limit !== null && row.used >= row.limit || row.id === 'consolidation' && batches?.paused === 'daily') return badge(t('quotaPanel.status.limitReached'), 'warn');
-      if (spend && row.stopTier && TIERS.indexOf(spend.tier) >= TIERS.indexOf(row.stopTier)) return badge(t(`quotaPanel.status.stopped.${row.stopTier}`), 'danger');
+      // Consolidation's own batches a day (Authority's) are the one count that still stops anything.
+      if (row.id === 'consolidation' && batches?.paused === 'daily') return badge(t('quotaPanel.status.limitReached'), 'warn');
+      // The day's cap used up stops every capability that costs money.
+      if (spend?.tier === 'exhausted' && row.kind === 'paid') return badge(t('quotaPanel.status.stopped'), 'danger');
       return row.kind === 'local' ? badge(t('quotaPanel.status.local')) : badge(t('quotaPanel.status.normal'), 'ok');
     }
     // The finished days are read once, when a row is first opened.
@@ -509,22 +629,10 @@ export function WorldConsole({ t, standalone = false }) {
       setQuotaOpen(id);
       if (!quotaHistory) void run(async () => { const value = await request('/usage/history'); if (!validUsageHistory(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' }); setQuotaHistory(value); });
     };
-    const saveLimit = (row, value) => run(async () => {
-      const next = await request('/usage/limits', limitsPayload(row.id, value));
-      if (!validUsage(next)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-      setQuota({ ...quota, usage: next }); setLimitDraft({ ...limitDraft, [row.id]: undefined }); setNotice(t('saved'));
-    });
     function detail(row) {
-      const draftValue = limitDraft[row.id] ?? String(row.limit ?? '');
       const days = quotaHistory ? quotaHistory.days.slice(0, 7).filter(day => day.rows[row.id]) : null;
       return h('div', { className: 'bff-quota-detail' },
         refusals(row.denied) ? h('p', { className: 'bff-small' }, `${t('quotaPanel.deniedToday')}: ${reasons(row.denied)}`) : null,
-        row.limitDefault !== null && h('form', { className: 'bff-row', onSubmit: event => { event.preventDefault(); void saveLimit(row, draftValue); } },
-          h('label', null, h('span', null, `${t('quotaPanel.limit')} (${t('quotaPanel.limitDefault')} ${row.limitDefault})`),
-            h('input', { name: `limit-${row.id}`, type: 'number', min: 0, max: 1000, step: 1, required: true, value: draftValue, disabled: busy, onChange: event => setLimitDraft({ ...limitDraft, [row.id]: event.target.value }) })),
-          h('button', { type: 'submit', disabled: busy }, icon('save'), t('quotaPanel.limitSave')),
-          row.limit !== row.limitDefault && button('quotaPanel.limitReset', () => saveLimit(row, null), { className: 'bff-ghost bff-sm', icon: 'reset' })),
-        row.limitDefault !== null && text('quotaPanel.limitHint'),
         h('h3', null, t('quotaPanel.history')),
         !days ? text('loading') : !days.length ? text('quotaPanel.historyEmpty') : h('div', { className: 'bff-table' }, h('table', null,
           h('thead', null, h('tr', null, ...['day', 'usage', 'outcome', 'cost', 'time', 'refused'].map(key => h('th', { key, scope: 'col' }, t(`quotaPanel.columns.${key}`))))),
@@ -539,14 +647,12 @@ export function WorldConsole({ t, standalone = false }) {
     const tokens = spend && ['cacheHit', 'cacheMiss'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
     return h(React.Fragment, null,
       h('section', { className: 'bff-card' }, cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('wallet')), h('h2', null, t('quotaPanel.spendTitle'))),
-        spend && badge(t(`spend.tier.${spend.tier}`), { normal: 'ok', reduced: 'primary', restricted: 'warn', exhausted: 'danger' }[spend.tier], h('span', { className: 'bff-dot' })),
+        spend && badge(t(`spend.tier.${spend.tier}`), spend.tier === 'exhausted' ? 'danger' : 'ok', h('span', { className: 'bff-dot' })),
         button('refresh', () => run(loadQuota), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
         !spend ? text('spend.unavailable') : h(React.Fragment, null,
           h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}${tokens && tokens.cacheHit + tokens.cacheMiss ? ` · ${t('spend.tokens.hitRate')} ${Math.round(tokens.cacheHit / (tokens.cacheHit + tokens.cacheMiss) * 1000) / 10}%` : ''}`),
             h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan} (${spend.percent}%)`)),
-          h('div', { className: `bff-progress bff-ticks ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } }),
-            ...[spend.thresholds.reducedPercent, spend.thresholds.restrictedPercent].map(percent => h('b', { key: percent, style: { left: `${percent}%` } }))),
-          h('p', { className: 'bff-small bff-muted' }, `${spend.thresholds.reducedPercent}% ${t('spend.tier.reduced')} · ${spend.thresholds.restrictedPercent}% ${t('spend.tier.restricted')} · 100% ${t('spend.tier.exhausted')}`)),
+          h('div', { className: `bff-progress ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } }))),
         text('quotaPanel.spendHint')),
       h('section', { className: 'bff-card' }, h('h2', null, `${t('quotaPanel.title')} · ${usage.day}`), text('quotaPanel.hint'),
         h('div', { className: 'bff-table' }, h('table', null,
@@ -555,10 +661,27 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', { style: nowrap }, h('strong', null, named(`quotaPanel.rows.${row.id}`, row.title))), h('td', { style: nowrap }, t(`quotaPanel.kind.${row.kind}`)),
             h('td', null, h('span', { className: 'bff-mono' }, `${amount(row)} ${named(`quotaPanel.unit.${row.unit}`, '')}`.trim()), extras(row) ? h('p', { className: 'bff-small bff-muted' }, extras(row)) : null),
             h('td', { className: 'bff-mono', style: nowrap }, row.kind === 'paid' ? yuanText(row.costYuan) : '—'), h('td', null, elapsed(row)), h('td', null, refused(row)),
-            // The status is the quota's (count and spend tier); a capability that failed today says so beside it.
+            // The status is the quota's (the day's cap); a capability that failed today says so beside it.
             h('td', { style: nowrap }, h('div', { className: 'bff-row' }, status(row), row.failed > 0 ? badge(`${t('quotaPanel.failedToday')} ${row.failed}`, 'danger') : null)),
             h('td', { style: nowrap }, h('button', { type: 'button', className: 'bff-ghost bff-sm', disabled: busy, 'aria-expanded': quotaOpen === row.id, onClick: () => open(row.id) }, icon(quotaOpen === row.id ? 'up' : 'down'), t(quotaOpen === row.id ? 'quotaPanel.less' : 'quotaPanel.more')))),
-          quotaOpen === row.id ? h('tr', { key: `${row.id}:detail` }, h('td', { colSpan: 8 }, detail(row))) : null].filter(Boolean)))))));
+          quotaOpen === row.id ? h('tr', { key: `${row.id}:detail` }, h('td', { colSpan: 8 }, detail(row))) : null].filter(Boolean)))))),
+      peopleSpendCard(quota.people));
+  }
+  // Today's spend by person (GET /spend/people): one row each, then what matches nobody now and the rest. Counted
+  // only: nobody is stopped for their own spend. A gateway that cannot answer leaves one sentence.
+  function peopleSpendCard(view) {
+    const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`, nowrap = { whiteSpace: 'nowrap' };
+    const row = (key, who, yuan, extra = ['']) => h('tr', { key }, h('td', null, who), h('td', { className: 'bff-mono', style: nowrap }, yuanText(yuan)), ...extra.map((value, index) => h('td', { key: index, className: 'bff-mono' }, value)));
+    return h(React.Fragment, null, guideCard('quotaGuide', [[null, [[['spendPeople.restShort'], 'rest']]]]),
+      h('section', { className: 'bff-card' }, h('h2', null, t('spendPeople.title')),
+      !view ? text('spendPeople.unavailable') : h(React.Fragment, null,
+        h('p', { className: 'bff-small bff-muted' }, `${t('spendPeople.total')} ${yuanText(view.totalYuan)} / ¥${view.capYuan}`),
+        h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          h('thead', null, h('tr', null, ...['who', 'yuan', 'percent'].map(key => h('th', { key, scope: 'col' }, t(`spendPeople.columns.${key}`))))),
+          h('tbody', null,
+            ...view.people.map(person => row(person.personId, personWho(person.personId, person.label), person.yuan, [`${person.percentOfCap}%`])),
+            view.unmatchedYuan > 0 ? row('unmatched', t('spendPeople.unmatched'), view.unmatchedYuan) : null,
+            row('rest', t('spendPeople.rest'), view.rest)))))));
   }
   // "The same person": an account that was admitted as someone new (a second channel of somebody already known) is
   // moved, with its private conversation, to that person. Options carry indexes and opaque labels, never an account.
@@ -982,7 +1105,6 @@ export function WorldConsole({ t, standalone = false }) {
       cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('sparkles')), h('h2', null, t('initiative.title'))),
         button('refresh', () => run(() => loadInitiations()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('initiative.hint'),
-      typeof initiations?.quietHours?.from === 'string' && typeof initiations.quietHours.to === 'string' && h('p', { className: 'bff-small bff-muted' }, `${t('initiative.quiet')}: ${initiations.quietHours.from}–${initiations.quietHours.to}`),
       h('div', { className: 'bff-actions' }, button('initiative.poke', () => run(async () => {
         const value = await request('/initiative/poke', {});
         await loadInitiations();
@@ -997,21 +1119,23 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', null, reason ? named(`initiative.reason.${reason}`, reason) : named(`initiative.note.${result}`, '—')));
         })))));
   }
-  // Her private time (design §3.0): the two switches (may she wake, may she reach out), the times of day, each
-  // person's switch, "wake now", her moods and notes (her own words; read here and in her next briefing, nowhere else)
-  // and the wake log: when and why she woke, how many cards she was given, what she did, whom she named, what the
-  // checks said and whether anything went out. People appear as opaque labels.
-  function wakeCard() {
-    const forget = (kind, item) => typeof item.id === 'string' ? button('selfPanel.delete', () => setSelfConfirm({ type: 'record', kind, id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null;
+  // Her times of day as typed (one or two HH:MM, separated by spaces, commas or 、), checked before anything is sent.
+  const wakeTimes = (typed, maxTimes) => {
+    const wanted = typed.split(/[\s,，、]+/).filter(Boolean).map(value => value.replace('：', ':'));
+    if (!wanted.length || wanted.length > maxTimes || new Set(wanted).size !== wanted.length || wanted.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) throw Object.assign(new Error('invalid_wake'), { code: 'invalid_wake' });
+    return wanted;
+  };
+  // Her initiative (design §3.0), the page of that name, from GET /initiative: waking (the switch, the times of day,
+  // "wake now"), the wake log (when and why she woke, how many cards she was given, what she did, whom she named, what
+  // the checks said and whether anything went out), and reaching out (the switch, the fuses, each person's switch).
+  // People appear as opaque labels. Her moods and notes are on the memory page (essays).
+  function wakeCards() {
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
-    const head = cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('sparkles')), h('h2', null, t('wake.title'))),
+    const head = (title, name) => cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon(name)), h('h2', null, t(title))),
       button('refresh', () => run(() => loadWake()), { className: 'bff-ghost bff-sm', icon: 'refresh' }));
-    if (!wake) return h('section', { className: 'bff-card' }, head, text('wake.hint'), text('wake.unavailable'));
+    if (!wake) return [h('section', { className: 'bff-card', key: 'wake' }, head('wake.title', 'clock'), text('wake.hint'), text('wake.unavailable'))];
     const { enabled, times, maxTimes = 2, jitterMinutes = 30 } = wake.wake, reach = wake.reach;
     const save = payload => run(async () => { await request('/initiative/settings', payload); await loadWake(); setNotice(t('saved')); });
-    // (A mood or a note has an ID from Authority; one listed without it, by an older Authority, cannot be removed here.)
-    const words = (list, empty, kind) => !list.length ? text(empty) : h('div', { className: 'bff-table' }, h('table', null, h('tbody', null, ...list.map((item, index) => h('tr', { key: `${item.at}:${index}` },
-      h('td', { style: { whiteSpace: 'nowrap' } }, time(item.at)), h('td', null, item.text), h('td', null, forget(kind, item)))))));
     const tail = outcome => outcome.replace(/^[a-z]+:/, '');
     const ended = outcome => named(`wake.outcome.${outcome.replace(/:.*$/, '')}`, outcome) + (outcome.includes(':') ? `（${named(`wake.skip.${tail(outcome)}`, tail(outcome))}）` : '');
     const did = entry => entry.outcome !== 'done' ? ended(entry.outcome)
@@ -1028,43 +1152,48 @@ export function WorldConsole({ t, standalone = false }) {
         item.reason ? ` · ${t('wake.reasonGiven')}“${item.reason}”` : '');
     };
     const day = at => Number.isFinite(at) ? time(at) : '—';
-    return h('section', { className: 'bff-card' }, head,
-      statusLine(`${t('wake.switch')}：${t(enabled ? 'wake.on' : 'wake.off')} · ${t('wake.reachSwitch')}：${t(reach.enabled ? 'wake.on' : 'wake.off')}`, enabled ? 'primary' : 'ok'),
-      wake.fuse ? statusLine(`${t('wake.fuse')}${named(`wake.skip.fuse:${wake.fuse.name}`, wake.fuse.name)}`, 'danger') : null,
-      text('wake.hint'),
-      h('p', { className: 'bff-small bff-muted' }, `${t('wake.today')} ${wake.wokeToday ?? 0} · ${t('wake.next')} ${enabled && Number.isFinite(wake.nextAt) ? time(wake.nextAt) : '—'} · ${t('wake.times')} ${times.join('、')}（±${jitterMinutes} ${t('wake.minutes')}）`),
-      h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ wake: { enabled: next } }); } }), h('span', null, t('wake.switch'))),
-      h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: reach.enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ reach: { enabled: next } }); } }), h('span', null, t('wake.reachSwitch'))),
-      h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); void run(async () => {
-        const wanted = wakeDraft.split(/[\s,，、]+/).filter(Boolean).map(value => value.replace('：', ':'));
-        if (!wanted.length || wanted.length > maxTimes || new Set(wanted).size !== wanted.length || wanted.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value))) throw Object.assign(new Error('invalid_wake'), { code: 'invalid_wake' });
-        await request('/initiative/settings', { wake: { times: wanted } }); setWakeDraft(''); await loadWake(); setNotice(t('saved'));
-      }); } },
-        h('label', null, h('span', null, t('wake.timesLabel')), h('input', { type: 'text', value: wakeDraft, placeholder: times.join(', '), disabled: busy, onChange: event => setWakeDraft(event.target.value) })),
-        h('div', { className: 'bff-actions' }, h('button', { type: 'submit', className: 'bff-sm', disabled: busy || wakeDraft === '' }, t('wake.timesSave')),
-          button('wake.now', () => run(async () => {
-            const value = await request('/initiative/wake', {});
-            await loadWake();
-            setNotice(value?.blocked ? `${t('wake.blocked')}${named(`wake.skip.${value.blocked}`, value.blocked)}` : t('wake.asked'));
-          }), { className: 'bff-primary bff-sm', icon: 'sparkles' }))),
-      h('h3', null, t('wake.people')),
-      !reach.people.length ? text('wake.noPeople') : h('div', { className: 'bff-table' }, h('table', null,
-        h('thead', null, h('tr', null, ...['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'].map(key => h('th', { key, scope: 'col' }, t(`wake.person.${key}`))))),
-        h('tbody', null, ...reach.people.map(item => h('tr', { key: item.person },
-          h('td', { className: 'bff-mono' }, item.person, item.owner ? ` ${t('wake.owner')}` : ''),
-          h('td', null, h('input', { type: 'checkbox', 'aria-label': `${t('wake.person.allowed')} ${item.person}`, checked: item.enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ reach: { people: { [item.person]: next } } }); } })),
-          h('td', null, day(item.lastAt)), h('td', null, day(item.reachedAt)), h('td', null, String(item.unanswered ?? 0)), h('td', null, String(item.reached7 ?? 0)), h('td', null, String(item.openIntents ?? 0))))))),
-      h('h3', null, t('wake.moods')), words(wake.moods, 'wake.noMoods', 'mood'),
-      h('h3', null, t('wake.notes')), words(wake.notes, 'wake.noNotes', 'note'),
-      h('h3', null, t('wake.log')),
-      !wake.log.length ? text('wake.noLog') : h('div', { className: 'bff-table' }, h('table', null,
-        h('thead', null, h('tr', null, ...['time', 'reason', 'cards', 'did', 'reach'].map(key => h('th', { key, scope: 'col' }, t(`wake.columns.${key}`))))),
-        h('tbody', null, ...wake.log.slice(0, 40).map(entry => entry.type === 'skip'
-          ? h('tr', { key: 'skip:' + entry.day }, h('td', { style: { whiteSpace: 'nowrap' } }, entry.day), h('td', { colSpan: 4 }, `${t('wake.skipped')}: ${Object.entries(entry.counts ?? {}).map(([reason, count]) => `${named(`wake.skip.${reason}`, reason)} ×${count}`).join('、')}`))
-          : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
-              // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
-              h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached))))))),
-      selfConfirmDialog());
+    // The fuses in force (an older Authority does not list them: no line rather than made-up numbers).
+    const fuses = FUSES.filter(name => Number.isInteger(reach.fuses?.[name]));
+    return [
+      h('section', { className: 'bff-card', key: 'wake' }, head('wake.title', 'clock'),
+        statusLine(`${t('wake.switch')}：${t(enabled ? 'wake.on' : 'wake.off')}`, enabled ? 'primary' : 'ok'),
+        text('wake.hint'),
+        h('p', { className: 'bff-small bff-muted' }, `${t('wake.today')} ${wake.wokeToday ?? 0} · ${t('wake.next')} ${enabled && Number.isFinite(wake.nextAt) ? time(wake.nextAt) : '—'} · ${t('wake.times')} ${times.join('、')}（±${jitterMinutes} ${t('wake.minutes')}）`),
+        h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ wake: { enabled: next } }); } }), h('span', null, t('wake.switch'))),
+        h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); void run(async () => {
+          await request('/initiative/settings', { wake: { times: wakeTimes(wakeDraft, maxTimes) } }); setWakeDraft(''); await loadWake(); setNotice(t('saved'));
+        }); } },
+          h('label', null, h('span', null, t('wake.timesLabel')), h('input', { type: 'text', value: wakeDraft, placeholder: times.join(', '), disabled: busy, onChange: event => setWakeDraft(event.target.value) })),
+          h('div', { className: 'bff-actions' }, h('button', { type: 'submit', className: 'bff-sm', disabled: busy || wakeDraft === '' }, t('wake.timesSave')),
+            button('wake.now', () => run(async () => {
+              const value = await request('/initiative/wake', {});
+              await loadWake();
+              setNotice(value?.blocked ? `${t('wake.blocked')}${named(`wake.skip.${value.blocked}`, value.blocked)}` : t('wake.asked'));
+            }), { className: 'bff-primary bff-sm', icon: 'sparkles' })))),
+      h('section', { className: 'bff-card', key: 'log' }, head('wake.log', 'note'),
+        !wake.log.length ? text('wake.noLog') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          h('thead', null, h('tr', null, ...['time', 'reason', 'cards', 'did', 'reach'].map(key => h('th', { key, scope: 'col' }, t(`wake.columns.${key}`))))),
+          h('tbody', null, ...wake.log.slice(0, 40).map(entry => entry.type === 'skip'
+            ? h('tr', { key: 'skip:' + entry.day }, h('td', { style: { whiteSpace: 'nowrap' } }, entry.day), h('td', { colSpan: 4 }, `${t('wake.skipped')}: ${Object.entries(entry.counts ?? {}).map(([reason, count]) => `${named(`wake.skip.${reason}`, reason)} ×${count}`).join('、')}`))
+            : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
+                // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
+                h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),
+      h('section', { className: 'bff-card', key: 'reach' }, head('wake.reachTitle', 'people'),
+        statusLine(`${t('wake.reachSwitch')}：${t(reach.enabled ? 'wake.on' : 'wake.off')}`, reach.enabled ? 'primary' : 'ok'),
+        wake.fuse ? statusLine(`${t('wake.fuse')}${named(`wake.skip.fuse:${wake.fuse.name}`, wake.fuse.name)}`, 'danger') : null,
+        text('wake.reachHint'),
+        h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: reach.enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ reach: { enabled: next } }); } }), h('span', null, t('wake.reachSwitch'))),
+        fuses.length ? h(React.Fragment, null, h('h3', null, t('wake.fuses')),
+          h('dl', { className: 'bff-kv' }, ...fuses.map(name => h('div', { key: name }, h('dt', null, t(`params.fuse_${name}.label`)), h('dd', { className: 'bff-mono' }, String(reach.fuses[name])))))) : null,
+        h('h3', null, t('wake.people')),
+        text('wake.peopleHint'),
+        !reach.people.length ? text('wake.noPeople') : h('div', { className: 'bff-table' }, h('table', null,
+          h('thead', null, h('tr', null, ...['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'].map(key => h('th', { key, scope: 'col' }, t(`wake.person.${key}`))))),
+          h('tbody', null, ...reach.people.map(item => h('tr', { key: item.person },
+            h('td', { className: 'bff-mono' }, item.person, item.owner ? ` ${t('wake.owner')}` : ''),
+            h('td', null, h('input', { type: 'checkbox', 'aria-label': `${t('wake.person.allowed')} ${item.person}`, checked: item.enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ reach: { people: { [item.person]: next } } }); } })),
+            h('td', null, day(item.lastAt)), h('td', null, day(item.reachedAt)), h('td', null, String(item.unanswered ?? 0)), h('td', null, String(item.reached7 ?? 0)), h('td', null, String(item.openIntents ?? 0)))))))),
+    ];
   }
   // What she keeps for herself, read on request (the memory page): an Authority without the route answers 404 and
   // the read fails like any other.
@@ -1093,8 +1222,7 @@ export function WorldConsole({ t, standalone = false }) {
         setNotice(t('saved'));
       }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setSelfConfirm(null));
   }
-  // Background jobs: the demonstration job is registered here, in the owner's own QQ conversation (the request names
-  // nobody), and the list shows each job's state, result, why one was refused and how telling the person ended.
+  // Background jobs: the list shows each job's state, result, why one was refused and how telling the person ended.
   function jobsCard() {
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
     const tone = status => status === 'done' ? 'ok' : ['failed', 'expired'].includes(status) ? 'danger' : ['rejected', 'cancelled'].includes(status) ? 'warn' : 'primary';
@@ -1103,11 +1231,6 @@ export function WorldConsole({ t, standalone = false }) {
       cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('sparkles')), h('h2', null, t('jobs.title'))),
         button('refresh', () => run(() => loadJobs()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('jobs.hint'),
-      h('div', { className: 'bff-actions' }, button('jobs.demo', () => run(async () => {
-        const value = await request('/jobs/demo', {});
-        await loadJobs();
-        setNotice(value?.status === 'rejected' ? `${t('jobs.refused')}${named(`jobs.code.${value.failureCode}`, value.failureCode ?? '')}` : t('jobs.queued'));
-      }), { className: 'bff-primary', icon: 'sparkles' })),
       !jobs ? text('jobs.unavailable') : !jobs.jobs.length ? text('jobs.empty') : h('div', { className: 'bff-table' }, h('table', null,
         h('thead', null, h('tr', null, ...['time', 'job', 'status', 'notice', 'result', 'action'].map(key => h('th', { key, scope: 'col' }, t(`jobs.columns.${key}`))))),
         h('tbody', null, ...jobs.jobs.slice(0, 10).map(job => h('tr', { key: job.id },
@@ -1120,25 +1243,33 @@ export function WorldConsole({ t, standalone = false }) {
           h('td', null, job.result ?? '—'),
           h('td', null, ['queued', 'running'].includes(job.status) ? button('jobs.cancel', () => run(async () => { await request('/jobs/cancel', { id: job.id }); await loadJobs(); }), { className: 'bff-ghost bff-sm' }) : null)))))));
   }
+  // Channels: one card for every channel the API lists (what its bridge reports, what its declaration says it can carry)
+  // with the conversations bound to them; then QQ's own settings and the groups.
   function channels() {
     return h(React.Fragment, null,
-      data.channels.length ? h('section', { className: 'bff-card' }, ...data.channels.map(channel => h('div', { className: 'bff-list-row', key: channel.id },
-        h('span', { className: 'bff-tile' }, icon('channels')),
-        h('div', { className: 'bff-grow' }, h('div', { className: 'bff-row' }, h('h2', null, channel.name || channel.id), h('code', { className: 'bff-subtle' }, channel.id)),
-          h('p', { className: 'bff-small bff-muted' }, `${t(channel.enabled ? 'enabled' : 'disabled')} · ${t('boundStreams')}: ${channel.boundStreams}`),
-          channelFeatures(channel) ? h('p', { className: 'bff-small bff-muted' }, channelFeatures(channel)) : null),
-        badge(t(channelStatus(channel)), channelTone(channel), h('span', { className: 'bff-dot' }))))) : text('noChannels'),
+      h('section', { className: 'bff-card' }, h('h2', null, t('bindingsTitle')),
+        data.channels.length ? h('div', null, ...data.channels.map(channel => h('div', { className: 'bff-list-row', key: channel.id },
+          h('span', { className: 'bff-tile' }, icon('channels')),
+          h('div', { className: 'bff-grow' }, h('div', { className: 'bff-row' }, h('strong', null, channel.name || channel.id), h('code', { className: 'bff-subtle' }, channel.id)),
+            h('p', { className: 'bff-small bff-muted' }, `${t(channel.enabled ? 'enabled' : 'disabled')} · ${t('boundStreams')}: ${channel.boundStreams}`),
+            channelFeatures(channel) ? h('p', { className: 'bff-small bff-muted' }, channelFeatures(channel)) : null),
+          badge(t(channelStatus(channel)), channelTone(channel), h('span', { className: 'bff-dot' }))))) : text('noChannels'),
+        h('h3', null, t('bindings')),
+        data.bindings.length ? h('div', { className: 'bff-table' }, h('table', null,
+          h('thead', null, h('tr', null, ...['source', 'conversation', 'person', 'audience'].map(key => h('th', { key, scope: 'col' }, t(key))))),
+          h('tbody', null, ...data.bindings.map((binding, index) => h('tr', { key: `${binding.sourceId}:${index}` },
+            // A private conversation's ID carries account numbers on any channel: it is not shown.
+            ...['sourceId', 'conversationId', 'personId', 'audience'].map(key => h('td', { key, className: key === 'personId' ? 'bff-mono' : '' }, binding.audience === 'private' && key === 'conversationId' ? t('privateConversation') : String(binding.personId ?? '').startsWith('group:') && ['conversationId', 'personId'].includes(key) ? t('groups.conversation') : String(binding[key] ?? '—')))))))) : text('noBindings')),
       qqSettings(),
-      initiationCard(),
-      jobsCard(),
-      wakeCard(),
-      groupsCard(),
-      stickersCard(),
-      h('section', { className: 'bff-card' }, h('h2', null, t('channels')), data.bindings.length ? h('div', { className: 'bff-table' }, h('table', null,
-        h('thead', null, h('tr', null, ...['source', 'conversation', 'person', 'audience'].map(key => h('th', { key, scope: 'col' }, t(key))))),
-        h('tbody', null, ...data.bindings.map((binding, index) => h('tr', { key: `${binding.sourceId}:${index}` },
-          // A private conversation's ID carries account numbers on any channel: it is not shown.
-          ...['sourceId', 'conversationId', 'personId', 'audience'].map(key => h('td', { key, className: key === 'personId' ? 'bff-mono' : '' }, binding.audience === 'private' && key === 'conversationId' ? t('privateConversation') : String(binding.personId ?? '').startsWith('group:') && ['conversationId', 'personId'].includes(key) ? t('groups.conversation') : String(binding[key] ?? '—')))))))) : text('noBindings')));
+      groupsCard());
+  }
+  // Background: the content service's jobs, and the background consolidation (read on its button, as before).
+  function background() {
+    return h(React.Fragment, null, jobsCard(), consolidationCard());
+  }
+  // Initiative: waking, its log, reaching out, and the runs she was asked to start (with "try it on me").
+  function initiative() {
+    return h(React.Fragment, null, ...wakeCards(), initiationCard());
   }
   function modelSettings() {
     const model = data.model;
@@ -1207,20 +1338,47 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadMemory(filter = memoryFilter) {
     const value = await request('/memory', undefined, token, filter ? { person: filter } : undefined);
     if (!validMemory(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    setMemory(value);
+    setMemory({ ...value, diariesMore: !filter && value.diaries.length >= DIARY_PAGE });
   }
-  // The next (older) page of the same filter, appended to what is shown.
-  async function loadMoreMemory() {
-    const value = await request('/memory', undefined, token, { ...(memoryFilter ? { person: memoryFilter } : {}), beforeRevision: Math.min(...memory.items.map(item => item.revision)) });
+  // The next (older) page of the same filter, appended to what is shown: items or diaries, each list paged by its own
+  // oldest revision. Authority pages both lists with the one cursor and says `more` only for the items; a full page of
+  // diaries (its default page size) means older ones may remain. Only the list asked for is taken from the answer, so
+  // neither list gets a gap.
+  async function loadMoreMemory(list = 'items') {
+    const oldest = memory[list].map(entry => entry.revision).filter(Number.isFinite);
+    if (!oldest.length) return;
+    const value = await request('/memory', undefined, token, { ...(memoryFilter ? { person: memoryFilter } : {}), beforeRevision: Math.min(...oldest) });
     if (!validMemory(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    const shown = new Set(memory.items.map(item => item.id));
-    setMemory({ ...memory, items: [...memory.items, ...value.items.filter(item => !shown.has(item.id))], more: value.more === true });
+    const shown = new Set(memory[list].map(entry => entry.id)), added = value[list].filter(entry => !shown.has(entry.id));
+    setMemory(list === 'items' ? { ...memory, items: [...memory.items, ...added], more: value.more === true }
+      : { ...memory, diaries: [...memory.diaries, ...added], diariesMore: value.diaries.length >= DIARY_PAGE });
   }
   function dialog(title, body, actions, onCancel) {
     // Modal confirmation: backdrop click and Escape cancel unless a request is running.
     return h('div', { className: 'bff-overlay', onClick: event => { if (event.target === event.currentTarget && !busy) onCancel(); } },
       h('section', { className: 'bff-dialog', role: 'alertdialog', 'aria-modal': true, 'aria-labelledby': 'bff-dialog-title' },
         h('h3', { id: 'bff-dialog-title' }, title), ...body, h('div', { className: 'bff-actions' }, ...actions)));
+  }
+  // Background consolidation (the digests and extracted facts), read on its button; counts and opaque labels only.
+  function consolidationCard() {
+    const validConsolidation = value => value && Array.isArray(value.streams) && Array.isArray(value.staleDigestIds) && Number.isFinite(value.calls) && Number.isFinite(value.limits?.perDay) && Number.isFinite(value.limits?.perStreamPerDay);
+    const refused = counts => Object.values(counts?.rejected || {}).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
+    return h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('consolidation.title')),
+      button('consolidation.read', () => run(async () => { const value = await request('/memory/consolidation'); if (!validConsolidation(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' }); setConsolidation(value); }), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
+      text('consolidation.hint'),
+      consolidation && h(React.Fragment, null,
+        consolidation.paused === 'spend' || consolidation.paused === 'daily' ? alert('warn', t(`consolidation.paused.${consolidation.paused}`)) : null,
+        consolidation.staleDigestIds.length ? alert('warn', `${t('consolidation.stale')}: ${consolidation.staleDigestIds.length}`) : null,
+        h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.today')} (${consolidation.day}): ${consolidation.calls} / ${consolidation.limits.perDay} · ${t('consolidation.perConversation')}: ${consolidation.limits.perStreamPerDay} · ${t('consolidation.lastRun')}: ${consolidation.lastCommittedAt ? time(consolidation.lastCommittedAt) : '—'}`),
+        h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.extracted')}: ${consolidation.extracted?.accepted ?? 0} · ${t('consolidation.refused')}: ${refused(consolidation.extracted)}`),
+        // An older Authority counts intents within `extracted` and sends no `extractedIntents`: no line rather than a fake zero.
+        consolidation.extractedIntents ? h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.extractedIntents')}: ${consolidation.extractedIntents.accepted ?? 0} · ${t('consolidation.refused')}: ${refused(consolidation.extractedIntents)}`) : null,
+        consolidation.streams.length ? h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          h('thead', null, h('tr', null, ...['peoplePanel.person', 'consolidation.behind', 'consolidation.waiting', 'consolidation.callsToday', 'consolidation.digests', 'consolidation.skipped', 'consolidation.lastRun'].map(key => h('th', { key, scope: 'col' }, t(key))))),
+          h('tbody', null, ...consolidation.streams.map(row => h('tr', { key: row.stream },
+            h('td', null, row.owner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : h('code', null, row.person)),
+            ...[row.behind?.observations, row.waiting, row.calls, row.digests, row.skipped].map((value, index) => h('td', { key: index, className: 'bff-mono' }, String(value ?? 0))),
+            h('td', null, row.lastAt ? time(row.lastAt) : '—')))))) : null));
   }
   function memories() {
     const mutate = (path, payload) => run(async () => { await request(path, payload); await loadMemory(); setNotice(t('saved')); });
@@ -1245,12 +1403,19 @@ export function WorldConsole({ t, standalone = false }) {
     const kindOf = item => isDigest(item) ? 'digest' : isIntent(item) ? 'intent' : String(item.type);
     // An intent: whose it is (the owner badge above), the Beijing day it is due and its state as Authority reports it.
     const intentLine = item => isIntent(item) ? h('p', { className: 'bff-small' }, `${t('memoryPanel.intentDue')}: ${typeof item.dueDate === 'string' && item.dueDate ? item.dueDate : t('memoryPanel.intentNoDue')} · ${t('memoryPanel.intentState')}: ${['open', 'done', 'expired'].includes(item.state) ? t(`memoryPanel.intentStates.${item.state}`) : String(item.state ?? '')}`) : null;
-    const kinds = memory ? [...MEMORY_KINDS, ...new Set(memory.items.map(kindOf).filter(kind => !MEMORY_KINDS.includes(kind)))] : MEMORY_KINDS;
+    // Which tab lists an item: a digest under digests; her notes on herself made in conversation under their own tab; her
+    // items from the nightly reflection only in her self-knowledge (read there); everything else under facts and records.
+    const tabOf = item => isDigest(item) ? 'digests' : item.personIsSelf === true ? (item.source?.machine === 'reflection' ? null : 'selfNotes') : 'facts';
+    const listed = tab => memory ? memory.items.filter(item => tabOf(item) === tab) : [];
+    const kinds = memory ? [...MEMORY_KINDS, ...new Set(listed('facts').map(kindOf).filter(kind => !MEMORY_KINDS.includes(kind)))] : MEMORY_KINDS;
     const shownKind = kinds.includes(memoryKind) ? memoryKind : 'all';
     // A type this page has no name for is shown as it is.
-    const kindLabel = kind => ['all', ...MEMORY_KINDS, 'appraisals'].includes(kind) ? t(`memoryPanel.kind.${kind}`) : kind;
+    const kindLabel = kind => ['all', ...MEMORY_KINDS, 'digest', 'appraisals'].includes(kind) ? t(`memoryPanel.kind.${kind}`) : kind;
     const pickKind = kind => { setMemoryKind(kind); try { sessionStorage.setItem(MEMORY_KIND_KEY, kind); } catch {} };
-    const shownItems = memory ? memory.items.filter(item => shownKind === 'all' || kindOf(item) === shownKind) : [];
+    const pageTab = MEMORY_TABS.includes(memoryTab) ? memoryTab : 'facts';
+    const shownItems = pageTab === 'facts' ? listed('facts').filter(item => shownKind === 'all' || kindOf(item) === shownKind) : listed(pageTab);
+    // A persona card by its name: from the card library or her self-knowledge when either was read, else its ID.
+    const cardName = id => cards?.cards.find(card => card.id === id)?.title || selfView?.cards.find(card => card.cardId === id)?.title || id;
     const covered = item => isDigest(item) && Number.isFinite(item.fromAt) && Number.isFinite(item.toAt) && Array.isArray(item.derivedFrom)
       ? h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.covers')}: ${time(item.fromAt)} – ${time(item.toAt)} · ${t('memoryPanel.lines')}: ${item.derivedFrom.length}`) : null;
     // The observations behind one machine-written item: read on click, kept only in this page's state.
@@ -1293,31 +1458,11 @@ export function WorldConsole({ t, standalone = false }) {
             if (typeof value?.code !== 'string') throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
             setOpenDiaryCode({ label: person.label, owner: person.owner === true, code: value.code }); await loadOpenDiary();
           }), { className: 'bff-ghost bff-sm', icon: 'refresh' }) : null)))))));
-    const validConsolidation = value => value && Array.isArray(value.streams) && Array.isArray(value.staleDigestIds) && Number.isFinite(value.calls) && Number.isFinite(value.limits?.perDay) && Number.isFinite(value.limits?.perStreamPerDay);
-    const refused = counts => Object.values(counts?.rejected || {}).reduce((sum, n) => sum + (Number.isFinite(n) ? n : 0), 0);
     const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
     // How her last reflection went: counts, what became of the self document, and why entries were refused (codes).
     const reflected = last => !last ? '' : ` · ${t('selfPanel.last')} ${last.day ?? ''}: ${t('selfPanel.added')} ${last.added ?? 0} · ${t('selfPanel.refreshed')} ${last.refreshed ?? 0} · ${t('selfPanel.dropped')} ${last.dropped ?? 0}`
       + (last.doc ? ` · ${t('selfPanel.doc')}: ${named(`selfPanel.rejected.${last.doc}`, last.doc)}` : '')
       + (Object.keys(last.rejected ?? {}).length ? ` · ${t('consolidation.refused')}: ${Object.entries(last.rejected).map(([code, count]) => `${named(`selfPanel.rejected.${code}`, code)} ×${count}`).join('、')}` : '');
-    const consolidationCard = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('consolidation.title')),
-      button('consolidation.read', () => run(async () => { const value = await request('/memory/consolidation'); if (!validConsolidation(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' }); setConsolidation(value); }), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
-      text('consolidation.hint'),
-      consolidation && h(React.Fragment, null,
-        consolidation.paused === 'spend' || consolidation.paused === 'daily' ? alert('warn', t(`consolidation.paused.${consolidation.paused}`)) : null,
-        consolidation.staleDigestIds.length ? alert('warn', `${t('consolidation.stale')}: ${consolidation.staleDigestIds.length}`) : null,
-        h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.today')} (${consolidation.day}): ${consolidation.calls} / ${consolidation.limits.perDay} · ${t('consolidation.perConversation')}: ${consolidation.limits.perStreamPerDay} · ${t('consolidation.lastRun')}: ${consolidation.lastCommittedAt ? time(consolidation.lastCommittedAt) : '—'}`),
-        h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.extracted')}: ${consolidation.extracted?.accepted ?? 0} · ${t('consolidation.refused')}: ${refused(consolidation.extracted)}`),
-        // An older Authority counts intents within `extracted` and sends no `extractedIntents`: no line rather than a fake zero.
-        consolidation.extractedIntents ? h('p', { className: 'bff-small bff-muted' }, `${t('consolidation.extractedIntents')}: ${consolidation.extractedIntents.accepted ?? 0} · ${t('consolidation.refused')}: ${refused(consolidation.extractedIntents)}`) : null,
-        consolidation.streams.length ? h('div', { className: 'bff-table' }, h('table', null,
-          h('thead', null, h('tr', null, ...['peoplePanel.person', 'consolidation.behind', 'consolidation.waiting', 'consolidation.callsToday', 'consolidation.digests', 'consolidation.skipped', 'consolidation.lastRun'].map(key => h('th', { key, scope: 'col' }, t(key))))),
-          h('tbody', null, ...consolidation.streams.map(row => h('tr', { key: row.stream },
-            h('td', null, row.owner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : h('code', null, row.person)),
-            ...[row.behind?.observations, row.waiting, row.calls, row.digests, row.skipped].map((value, index) => h('td', { key: index, className: 'bff-mono' }, String(value ?? 0))),
-            h('td', null, row.lastAt ? time(row.lastAt) : '—')))))) : null,
-        // Her nightly reflection shares these batches (an older Authority sends no `reflection`: no line).
-        consolidation.reflection ? h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.reflection')}: ${t('selfPanel.lastDay')} ${consolidation.reflection.lastDay ?? '—'} · ${t('selfPanel.skipped')} ${consolidation.reflection.skipped ?? 0}${reflected(consolidation.reflection.last)}`) : null));
     // What she keeps for herself, persona card by persona card: her items (a curiosity, something she wants to do, a
     // view), her self document with the versions it replaced, the owner's lock. Read on request, like the status above.
     const lapse = item => item.state === 'done' || !Number.isFinite(item.expiresAt) ? '—' : time(item.expiresAt);
@@ -1329,39 +1474,36 @@ export function WorldConsole({ t, standalone = false }) {
       setCardEdit(card.cardId); setCardMeta(null); setDraft({ ...fresh, identity: [fresh.identity, card.doc.text].filter(Boolean).join('\n') }); setPersonaPreview(null);
       go('persona'); setNotice(t('selfPanel.raised'));
     });
-    const selfCard = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('selfPanel.title')),
+    // Her self-knowledge, persona card by persona card, read as one document: the self document, then her items in the
+    // order Authority lists them, each with its delete; the owner's lock, "raise into the persona", clear, the versions
+    // it replaced (folded). Then what she read on her own. Read on request.
+    const selfDocView = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('selfPanel.title')),
       button('selfPanel.read', () => run(loadSelf), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('selfPanel.hint'),
       selfView && h(React.Fragment, null,
         h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.reflection')}: ${t('selfPanel.lastDay')} ${selfView.reflection.lastDay ?? '—'} · ${t('selfPanel.skipped')} ${selfView.reflection.skipped}${reflected(selfView.reflection.last)}`),
-        ...selfView.cards.map(card => h('div', { key: card.cardId, className: 'bff-stack-sm' },
+        ...selfView.cards.map(card => h('article', { key: card.cardId, className: 'bff-stack-sm bff-selfdoc' },
           h('div', { className: 'bff-actions' }, badge(`${t('diaryPanel.card')}: ${card.title || card.cardId}`), card.current ? badge(t('selfPanel.current'), 'primary') : null, card.locked ? badge(t('selfPanel.locked'), 'warn') : null),
-          h('h3', null, t('selfPanel.doc')),
           card.doc ? h('p', { style: { whiteSpace: 'pre-wrap' } }, card.doc.text) : h('p', { className: 'bff-muted' }, t(Number.isFinite(card.clearedAt) ? 'selfPanel.docCleared' : 'selfPanel.docEmpty')),
+          ...card.items.map(item => h('div', { key: item.id, className: 'bff-list-row' },
+            h('div', { className: 'bff-grow' }, h('p', { style: { whiteSpace: 'pre-wrap' } }, item.text),
+              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.lapses')} ${lapse(item)}`,
+                item.taint ? h(React.Fragment, null, ' ', badge(t('selfPanel.taint'), 'warn')) : null)),
+            button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))),
+          !card.doc && !card.items.length ? text('selfPanel.noItems') : null,
           h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', name: 'selfDocLocked', checked: card.locked, disabled: busy, onChange: event => { const locked = event.target.checked; void run(async () => { await request('/self/doc/lock', { cardId: card.cardId, locked }); await loadSelf(); setNotice(t('saved')); }); } }), h('span', null, t('selfPanel.lock'))),
           card.doc ? h('div', { className: 'bff-actions' },
             button('selfPanel.raise', () => raise(card), { className: 'bff-ghost bff-sm', icon: 'note' }),
             button('selfPanel.clear', () => setSelfConfirm({ type: 'doc', cardId: card.cardId, text: card.doc.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })) : null,
           // Each earlier version with what the next one changed in it (the part that went, the part that came).
-          card.versions.length ? h('details', null, h('summary', null, `${t('selfPanel.versions')} (${card.versions.length})`),
+          card.versions.length ? h('details', { className: 'bff-fold' }, h('summary', null, `${t('selfPanel.versions')} (${card.versions.length})`),
             ...card.versions.map((version, index) => { const next = index === 0 ? card.doc : card.versions[index - 1], change = next ? textChange(version.text, next.text) : null;
               return h('div', { key: version.id }, h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${Number.isFinite(version.at) ? time(version.at) : '—'}: ${version.text}`),
-                change && (change.removed || change.added) ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('selfPanel.changed')}: − ${change.removed || '—'} · + ${change.added || '—'}`) : null); })) : null,
-          h('h3', null, t('selfPanel.items')),
-          !card.items.length ? text('selfPanel.noItems') : h('div', { className: 'bff-table' }, h('table', null,
-            h('thead', null, h('tr', null, ...['kind', 'text', 'source', 'refreshed', 'lapses', 'state', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.columns.${key}`))))),
-            h('tbody', null, ...card.items.map(item => h('tr', { key: item.id },
-              h('td', null, named(`selfPanel.kind.${item.kind}`, item.kind)),
-              h('td', { style: { whiteSpace: 'pre-wrap' } }, item.text),
-              h('td', null, named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—')), item.taint ? h(React.Fragment, null, ' ', badge(t('selfPanel.taint'), 'warn')) : null),
-              h('td', { className: 'bff-mono' }, String(item.refreshCount ?? 0)),
-              h('td', { style: { whiteSpace: 'nowrap' } }, lapse(item)),
-              h('td', null, badge(named(`selfPanel.state.${item.state}`, item.state), ['active', 'open'].includes(item.state) ? 'ok' : '')),
-              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))))))))),
+                change && (change.removed || change.added) ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('selfPanel.changed')}: − ${change.removed || '—'} · + ${change.added || '—'}`) : null); })) : null)),
         // What she read on her own in her wake-ups: when, where (the host only), what was kept of it (machine-cut
         // outside content) and whether the read was reported done.
         Array.isArray(selfView.activities) ? h(React.Fragment, null, h('h3', null, t('selfPanel.activities')),
-          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table' }, h('table', null,
+          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
             h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
             h('tbody', null, ...selfView.activities.map(row => h('tr', { key: row.id },
               h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
@@ -1369,9 +1511,61 @@ export function WorldConsole({ t, standalone = false }) {
               h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
               h('td', null, badge(named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn')),
               h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))) : null));
-    return h(React.Fragment, null,
-      h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryTitle')),
-        button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' }),
+    // Her essays: the moods and notes she wrote when she woke, one list newest first (stored apart, shown together),
+    // each with the persona card it was written under. Read from GET /initiative; each removed one by one.
+    // (One listed without an ID, by an older Authority, cannot be removed here.)
+    const essays = wake ? [...wake.moods.map(entry => ({ ...entry, recordKind: 'mood' })), ...wake.notes.map(entry => ({ ...entry, recordKind: 'note' }))]
+      .sort((a, b) => (Number.isFinite(b.at) ? b.at : 0) - (Number.isFinite(a.at) ? a.at : 0)) : [];
+    const essaysView = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryPage.tab.essays')),
+      button('memoryPage.readEssays', () => run(() => loadWake()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
+      text('memoryPage.essaysHint'),
+      wake && (!essays.length ? text('memoryPage.noEssays') : h('div', { className: 'bff-table bff-scroll' }, h('table', null, h('tbody', null, ...essays.map((entry, index) => h('tr', { key: `${entry.recordKind}:${entry.id ?? index}` },
+        h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)),
+        h('td', { style: { whiteSpace: 'pre-wrap' } }, entry.text),
+        h('td', null, typeof entry.cardId === 'string' ? badge(`${t('diaryPanel.card')}: ${cardName(entry.cardId)}`) : null),
+        h('td', null, typeof entry.id === 'string' ? button('selfPanel.delete', () => setSelfConfirm({ type: 'record', kind: entry.recordKind, id: entry.id, text: entry.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null))))))));
+    // The detail pane under the list on a narrow screen: brought into view when an entry is picked there.
+    const reveal = () => { try { if (matchMedia('(max-width: 860px)').matches) setTimeout(() => document.getElementById('bff-memory-detail')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0); } catch {} };
+    const snippet = value => { const line = String(value ?? '').replace(/\s+/g, ' ').trim(); return line.length > 40 ? `${line.slice(0, 40)}…` : line; };
+    const dayOf = value => { const date = new Date(value); return Number.isFinite(value) && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : ''; };
+    const itemText = item => item.summary || item.text || `${item.key || ''}: ${item.value || ''}`;
+    // A state other than in force: superseded (or what Authority says), or archived by natural forgetting.
+    const itemState = item => item.status && item.status !== 'active' ? badge(named(`memoryPage.status.${item.status}`, String(item.status)))
+      : item.archived === true ? badge(t('memoryPage.status.archived')) : null;
+    const pickRow = (props, picked, ...children) => h('button', { type: 'button', className: 'bff-pick', 'aria-current': picked ? 'true' : undefined, ...props }, ...children);
+    const pane = (picked, empty, body) => h('article', { className: 'bff-card bff-memory bff-pane', id: 'bff-memory-detail', key: 'detail', 'aria-live': 'polite' }, picked ? body : h('p', { className: 'bff-muted' }, t(empty)));
+    const guide = guideCard('memoryGuide', MEMORY_GUIDE);
+    const tabs = h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPage.tabs') },
+      ...MEMORY_TABS.map(id => h('button', { key: id, type: 'button', name: 'memoryTab', className: `${pageTab === id ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': pageTab === id, onClick: () => setMemoryTab(id) }, t(`memoryPage.tab.${id}`))));
+    const readButton = button('memoryReadExplicitly', () => run(loadMemory), { className: 'bff-primary bff-sm', icon: 'eye' });
+    // Memory: the compact list on the left, the picked item (the first one until another is picked) whole on the right.
+    const item = memory ? shownItems.find(entry => entry.id === memoryPick) || shownItems[0] : null;
+    const itemDetail = item => h(React.Fragment, null,
+      h('div', { className: 'bff-actions' }, badge(kindLabel(kindOf(item)), 'primary'), itemState(item), item.pinned ? badge(t('memoryPinned'), 'primary', icon('pin')) : null,
+        belongs(item), item.visibility === 'public' ? badge(t('memoryPanel.public'), 'ok') : null,
+        isDigest(item) ? badge(t('memoryPanel.machineBadge'), 'warn') : item.source?.machine === 'extracted' ? badge(t('memoryPanel.extractedBadge')) : null,
+        looseQuote(item) ? badge(t('memoryPanel.looseQuoteBadge'), 'warn') : null),
+      h('p', { style: { whiteSpace: 'pre-wrap' } }, itemText(item)),
+      // Her feeling is the persona card's it was written under (one without a card is the default card's), never shared:
+      // the digest's text above is the same for every card.
+      isDigest(item) && typeof item.feeling === 'string' && item.feeling ? h('div', { className: 'bff-stack-sm' },
+        h('div', { className: 'bff-actions' }, h('strong', { className: 'bff-small' }, t('memoryPanel.feeling')), badge(`${t('memoryPanel.feelingCard')}: ${cardName(typeof item.cardId === 'string' ? item.cardId : 'card:default')}`, 'primary')),
+        h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, item.feeling),
+        h('p', { className: 'bff-small bff-muted' }, t('memoryPanel.feelingNote'))) : null,
+      looseQuote(item) && typeof item.evidence.quote === 'string' ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.notedQuote')}: ${item.evidence.quote}`) : null,
+      intentLine(item), origin(item), covered(item), sourceLines(item),
+      h('form', { key: `when:${item.id}`, onSubmit: event => { event.preventDefault(); const value = event.currentTarget.elements.eventAt.value; const eventAt = value ? Date.parse(value) : null; if (eventAt !== null && !Number.isFinite(eventAt)) return; void mutate('/memory/retention', { entityId: memory.entityId, id: item.id, eventAt }); } },
+        h('label', null, h('span', null, t('memoryEventTime')), h('input', { name: 'eventAt', type: 'datetime-local', disabled: busy, defaultValue: item.eventAt == null ? '' : new Date(item.eventAt - new Date(item.eventAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) })),
+        button('memorySaveEventTime', undefined, { type: 'submit', className: 'bff-secondary bff-sm', icon: 'clock' })),
+      h('div', { className: 'bff-actions' },
+        button(item.pinned ? 'memoryUnpin' : 'memoryPin', () => mutate('/memory/retention', { entityId: memory.entityId, id: item.id, pinned: !item.pinned }), { className: 'bff-ghost bff-sm', icon: 'pin' }),
+        item.source?.machine || looseQuote(item) ? readSources(item) : null,
+        isIntent(item) ? button('memoryPanel.intentDelete', () => setIntentConfirm({ id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null,
+        item.visibility !== 'public' && item.kind !== 'inner' && item.kind !== 'digest' && !isIntent(item) && item.personIsSelf !== true && button('memoryPublicAuthorize', () => mutate('/memory/public', { entityId: memory.entityId, id: item.id }), { className: 'bff-ghost bff-sm', icon: 'shield' }),
+        preview(item.id)));
+    const memoryView = h(React.Fragment, null,
+      h('section', { className: 'bff-card' }, cardHead(h('h2', null, t(`memoryPage.tab.${pageTab}`)),
+        readButton,
         // Who has not yet confirmed that their own files of the forgotten content are gone (Authority's confirmation table).
         button('memoryCleanupRefresh', () => run(async () => {
           const pending = (await request('/memory/cleanup/status')).jobs.filter(job => job.status === 'pending');
@@ -1385,49 +1579,61 @@ export function WorldConsole({ t, standalone = false }) {
           h('option', { value: '' }, t('memoryPanel.all')),
           ...owners.map(person => h('option', { key: person.label, value: person.label }, `${person.owner ? t('peoplePanel.owner') : person.label} (${person.items})`)),
           memory.unowned > 0 || memoryFilter === 'none' ? h('option', { value: 'none' }, `${t('memoryPanel.unowned')} (${memory.unowned || 0})`) : null)),
-        memory && text('memoryPanel.hint'),
-        memory && h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.shown')}: ${memory.items.length}`)),
-      consolidationCard,
-      selfCard,
-      openDiaryCard,
-      memory && h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPanel.kindFilter') },
-        ...['all', ...kinds].map(kind => h('button', { key: kind, type: 'button', name: 'memoryKind', className: `${shownKind === kind ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': shownKind === kind, onClick: () => pickKind(kind) }, kindLabel(kind)))),
-      memory && h(React.Fragment, null,
-        shownKind !== 'all' && memory.items.length > 0 && !shownItems.length ? h('p', { className: 'bff-muted' }, t('memoryPanel.kindEmpty')) : null,
-        ...shownItems.map(item => h('article', { className: 'bff-card bff-memory', key: item.id },
-          h('div', { className: 'bff-actions' }, badge(item.type, 'primary'), badge(item.status), item.pinned ? badge(t('memoryPinned'), 'primary', icon('pin')) : null,
-            belongs(item), item.visibility === 'public' ? badge(t('memoryPanel.public'), 'ok') : null,
-            isDigest(item) ? badge(t('memoryPanel.machineBadge'), 'warn') : item.source?.machine === 'extracted' ? badge(t('memoryPanel.extractedBadge')) : null,
-            looseQuote(item) ? badge(t('memoryPanel.looseQuoteBadge'), 'warn') : null),
-          h('p', { style: { whiteSpace: 'pre-wrap' } }, item.summary || item.text || `${item.key || ''}: ${item.value || ''}`),
-          isDigest(item) && typeof item.feeling === 'string' && item.feeling ? h('p', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.feeling')}: ${item.feeling}`) : null,
-          looseQuote(item) && typeof item.evidence.quote === 'string' ? h('p', { className: 'bff-small bff-muted', style: { whiteSpace: 'pre-wrap' } }, `${t('memoryPanel.notedQuote')}: ${item.evidence.quote}`) : null,
-          intentLine(item), origin(item), covered(item), sourceLines(item),
-          h('form', { onSubmit: event => { event.preventDefault(); const value = event.currentTarget.elements.eventAt.value; const eventAt = value ? Date.parse(value) : null; if (eventAt !== null && !Number.isFinite(eventAt)) return; void mutate('/memory/retention', { entityId: memory.entityId, id: item.id, eventAt }); } },
-            h('label', null, h('span', null, t('memoryEventTime')), h('input', { name: 'eventAt', type: 'datetime-local', disabled: busy, defaultValue: item.eventAt == null ? '' : new Date(item.eventAt - new Date(item.eventAt).getTimezoneOffset() * 60000).toISOString().slice(0, 16) })),
-            button('memorySaveEventTime', undefined, { type: 'submit', className: 'bff-secondary bff-sm', icon: 'clock' })),
-          h('div', { className: 'bff-actions' },
-            button(item.pinned ? 'memoryUnpin' : 'memoryPin', () => mutate('/memory/retention', { entityId: memory.entityId, id: item.id, pinned: !item.pinned }), { className: 'bff-ghost bff-sm', icon: 'pin' }),
-            item.source?.machine || looseQuote(item) ? readSources(item) : null,
-            isIntent(item) ? button('memoryPanel.intentDelete', () => setIntentConfirm({ id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null,
-            item.visibility !== 'public' && item.kind !== 'inner' && item.kind !== 'digest' && !isIntent(item) && item.personIsSelf !== true && button('memoryPublicAuthorize', () => mutate('/memory/public', { entityId: memory.entityId, id: item.id }), { className: 'bff-ghost bff-sm', icon: 'shield' }),
-            preview(item.id)))),
-        ...diaryDays.map(day => h('article', { className: 'bff-card bff-memory', key: 'diary:' + day },
-          h('h3', null, `${t('diaryPanel.day')} ${day}`),
-          ...memory.diaries.filter(diary => dated(diary) && diary.day === day).map(diary => h('div', { key: diary.id },
-            h('div', { className: 'bff-actions' }, badge(t(kindKey(diary)), diary.kind === 'open' ? 'ok' : '', icon('note')),
-              diary.kind === 'open' ? h(React.Fragment, null, h('span', { className: 'bff-small bff-muted' }, t('diaryPanel.for')), belongs(diary)) : null, diaryCard(diary)),
-            h('p', { style: { whiteSpace: 'pre-wrap' } }, diary.text),
-            h('div', { className: 'bff-actions' }, preview(diary.id)))))),
-        ...memory.diaries.filter(diary => !dated(diary)).map(diary => h('article', { className: 'bff-card bff-memory', key: diary.id },
-          h('div', { className: 'bff-actions' }, badge(t(diary.kind === 'private' ? 'memoryPrivateDiary' : diary.status === 'published' ? 'memoryPublishedDiary' : 'memoryPublicDraft'), diary.kind === 'private' ? '' : 'primary', icon('note')),
-            badge(t(diary.kind === 'private' ? 'diaryPanel.legacy' : 'diaryPanel.legacyPublic'))),
+        memory && h('p', { className: 'bff-small bff-muted' }, `${t('memoryPanel.shown')}: ${listed(pageTab).length}`),
+        pageTab === 'digests' ? text('memoryPage.digestsHint') : pageTab === 'selfNotes' ? text('memoryPage.selfNotesHint') : null,
+        memory && pageTab === 'facts' && h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('memoryPanel.kindFilter') },
+          ...['all', ...kinds].map(kind => h('button', { key: kind, type: 'button', name: 'memoryKind', className: `${shownKind === kind ? 'bff-primary' : 'bff-ghost'} bff-sm`, 'aria-pressed': shownKind === kind, onClick: () => pickKind(kind) }, kindLabel(kind))))),
+      memory && (listed(pageTab).length ? h('div', { className: 'bff-split' },
+        h('div', { className: 'bff-pick-list', role: 'list', 'aria-label': t(`memoryPage.tab.${pageTab}`) },
+          shownKind !== 'all' && !shownItems.length ? h('p', { className: 'bff-muted bff-pick-empty' }, t('memoryPanel.kindEmpty')) : null,
+          ...shownItems.map(entry => pickRow({ key: entry.id, name: 'memoryItem', onClick: () => { setMemoryPick(entry.id); reveal(); } }, entry === item,
+            badge(kindLabel(kindOf(entry)), 'primary'), belongs(entry), h('span', { className: 'bff-pick-text' }, snippet(itemText(entry))),
+            h('span', { className: 'bff-pick-date' }, dayOf(entry.eventAt ?? entry.recordedAt)))),
+          memory.more === true && h('div', { className: 'bff-pick-more' }, button('memoryPanel.loadMore', () => run(() => loadMoreMemory('items')), { className: 'bff-secondary bff-sm', icon: 'down' }))),
+        pane(item, 'memoryPage.pickItem', item && itemDetail(item)))
+        : h(React.Fragment, null, h('div', { className: 'bff-empty' }, icon('memory'), h('p', null, t('memoryEmpty'))),
+          memory.more === true && h('div', { className: 'bff-pick-more' }, button('memoryPanel.loadMore', () => run(() => loadMoreMemory('items')), { className: 'bff-secondary bff-sm', icon: 'down' })))));
+    // Diaries: one row a Beijing day (private and open ones together), then the old-format diaries one by one.
+    const diaryRows = memory ? [...diaryDays.map(day => ({ key: `day:${day}`, day, diaries: memory.diaries.filter(diary => dated(diary) && diary.day === day) })),
+      ...memory.diaries.filter(diary => !dated(diary)).map(diary => ({ key: `id:${diary.id}`, legacy: diary }))] : [];
+    const diaryRow = diaryRows.find(row => row.key === diaryPick) || diaryRows[0] || null;
+    const legacyLabel = diary => t(diary.kind === 'private' ? 'memoryPrivateDiary' : diary.status === 'published' ? 'memoryPublishedDiary' : 'memoryPublicDraft');
+    const diaryDetail = row => row.legacy
+      ? h(React.Fragment, null,
+        h('div', { className: 'bff-actions' }, badge(legacyLabel(row.legacy), row.legacy.kind === 'private' ? '' : 'primary', icon('note')),
+          badge(t(row.legacy.kind === 'private' ? 'diaryPanel.legacy' : 'diaryPanel.legacyPublic'))),
+        h('p', { style: { whiteSpace: 'pre-wrap' } }, row.legacy.text),
+        h('div', { className: 'bff-actions' },
+          row.legacy.kind === 'public' && row.legacy.status === 'draft' && button('memoryPublishDraft', () => mutate('/diary/publish', { entityId: memory.entityId, id: row.legacy.id }), { className: 'bff-sm', icon: 'check' }),
+          preview(row.legacy.id)))
+      : h(React.Fragment, null, h('h3', null, `${t('diaryPanel.day')} ${row.day}`),
+        ...row.diaries.map(diary => h('div', { key: diary.id, className: 'bff-stack-sm' },
+          h('div', { className: 'bff-actions' }, badge(t(kindKey(diary)), diary.kind === 'open' ? 'ok' : '', icon('note')),
+            diary.kind === 'open' ? h(React.Fragment, null, h('span', { className: 'bff-small bff-muted' }, t('diaryPanel.for')), belongs(diary)) : null, diaryCard(diary)),
           h('p', { style: { whiteSpace: 'pre-wrap' } }, diary.text),
-          h('div', { className: 'bff-actions' },
-            diary.kind === 'public' && diary.status === 'draft' && button('memoryPublishDraft', () => mutate('/diary/publish', { entityId: memory.entityId, id: diary.id }), { className: 'bff-sm', icon: 'check' }),
-            preview(diary.id)))),
-        memory.more === true && h('div', { className: 'bff-actions' }, button('memoryPanel.loadMore', () => run(loadMoreMemory), { className: 'bff-secondary bff-sm', icon: 'down' })),
-        !memory.items.length && !memory.diaries.length && h('div', { className: 'bff-empty' }, icon('memory'), h('p', null, t('memoryEmpty')))),
+          h('div', { className: 'bff-actions' }, preview(diary.id)))));
+    const diaryView = h(React.Fragment, null,
+      h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryPage.diaryTitle')), readButton),
+        memory && memoryFilter ? alert('info', t('memoryPage.diaryFiltered')) : null),
+      memory && !memoryFilter && (diaryRows.length ? h('div', { className: 'bff-split' },
+        h('div', { className: 'bff-pick-list', role: 'list', 'aria-label': t('memoryPage.tab.diary') },
+          ...diaryRows.map(row => { const open = row.diaries ? row.diaries.filter(diary => diary.kind === 'open').length : 0, first = row.legacy ?? row.diaries.find(diary => diary.kind === 'private') ?? row.diaries[0];
+            return pickRow({ key: row.key, name: 'diaryItem', onClick: () => { setDiaryPick(row.key); reveal(); } }, row === diaryRow,
+              h('span', { className: 'bff-pick-date bff-pick-day' }, row.day ?? (row.legacy.day || dayOf(row.legacy.at))),
+              row.legacy ? badge(t('memoryPage.legacyShort'))
+                : h(React.Fragment, null, row.diaries.some(diary => diary.kind === 'private') ? badge(t('diaryPanel.private')) : null, open ? badge(`${t('diaryPanel.open')} ×${open}`, 'ok') : null),
+              h('span', { className: 'bff-pick-text' }, snippet(first?.text))); }),
+          memory.diariesMore === true && h('div', { className: 'bff-pick-more' }, button('memoryPage.loadMoreDiaries', () => run(() => loadMoreMemory('diaries')), { className: 'bff-secondary bff-sm', icon: 'down' }))),
+        pane(diaryRow, 'memoryPage.pickDiary', diaryRow && diaryDetail(diaryRow)))
+        : h('div', { className: 'bff-empty' }, icon('note'), h('p', null, t('memoryPage.noDiaries')))),
+      openDiaryCard);
+    return h(React.Fragment, null,
+      // One count per category, named like its tab and counted the way it lists (the world read's `counts.memory`;
+      // an older Authority sends none: a dash).
+      h('div', { className: 'bff-grid' }, ...MEMORY_TABS.map(key => h('dl', { key, className: 'bff-card bff-stat' },
+        h('dt', null, icon(MEMORY_TAB_ICONS[key]), t(`memoryPage.tab.${key}`)), h('dd', null, Number.isSafeInteger(data.counts.memory?.[key]) ? String(data.counts.memory[key]) : '—')))),
+      guide, tabs,
+      pageTab === 'diary' ? diaryView : pageTab === 'essays' ? essaysView : pageTab === 'selfDoc' ? selfDocView : memoryView,
       selfConfirmDialog(),
       forgetPreview && !selfConfirm && dialog(t('memoryForgetPreview'), [
         h('p', { key: 'count', className: 'bff-mono' }, `${t('memoryAffected')}: ${forgetPreview.expandedIds.length} · ${t('memorySources')}: ${forgetPreview.sourceObservationIds.length}${Array.isArray(forgetPreview.digestIds) && forgetPreview.digestIds.length ? ` · ${t('memoryPanel.digestsRemoved')}: ${forgetPreview.digestIds.length}` : ''}`),
@@ -1549,7 +1755,7 @@ export function WorldConsole({ t, standalone = false }) {
   function runtime() {
     return h(React.Fragment, null,
       standalone ? h('section', { className: 'bff-card' }, h('h2', null, t('runtime')), text('standaloneRuntimeHint')) : h(React.Fragment, null, ...[['runtime', 'runtimeHint'], ['strategy', 'strategyHint']].map(([title, hint]) => h('section', { key: title, className: 'bff-card' }, h('h2', null, t(title)), text(hint)))),
-      standalone && speechSettings(), modelSettings(), providerKeys(), thinkingCard(),
+      standalone && speechSettings(), modelSettings(), providerKeys(), thinkingCard(), stickersCard(),
       h('section', { className: 'bff-card' }, h('h2', null, t('setup')), text(standalone ? 'standaloneSetupHint' : 'setupHint')));
   }
   function skeleton() {
@@ -1561,7 +1767,7 @@ export function WorldConsole({ t, standalone = false }) {
   }
   // Command palette (cmd/ctrl-K): navigation plus the same actions the visible controls offer.
   const commands = !token || !data ? [] : [
-    ...NAV.map(item => ({ id: 'go-' + item.id, group: 'shell.pages', label: t(item.id), icon: item.icon, keys: ['G', item.key], disabled: busy, run: () => go(item.id) })),
+    ...NAV.map(item => ({ id: 'go-' + item.id, group: 'shell.pages', label: t(`page.${item.id}`), icon: item.icon, keys: ['G', item.key], disabled: busy, run: () => go(item.id) })),
     { id: 'refresh', group: 'shell.actions', label: t('refresh'), icon: 'refresh', disabled: busy, run: refreshAll },
     { id: 'theme', group: 'shell.actions', label: t(effectiveTheme === 'dark' ? 'shell.themeLight' : 'shell.themeDark'), icon: effectiveTheme === 'dark' ? 'sun' : 'moon', run: toggleTheme },
     { id: 'system', group: 'shell.actions', label: t('shell.themeSystem'), icon: 'monitor', run: () => setTheme('system') },
@@ -1641,11 +1847,13 @@ export function WorldConsole({ t, standalone = false }) {
         h('div', { className: 'bff-grow' }, h('div', { className: 'bff-brand-name' }, t('title')), h('div', { className: 'bff-brand-sub' }, t('shell.subtitle'))),
         h('button', { type: 'button', className: 'bff-icon-btn bff-mobile-only', 'aria-label': t('shell.closeMenu'), onClick: () => setDrawer(false) }, icon('x'))),
       data && h('button', { type: 'button', className: 'bff-search', onClick: () => setPalette({ query: '', index: 0 }) }, icon('search'), h('span', { className: 'bff-grow' }, t('shell.search')), kbd(MOD), kbd('K')),
-      data && h('div', { className: 'bff-side-section' }, t('shell.section')),
-      data && h('nav', { 'aria-label': t('title') }, ...NAV.map(item => h('button', { key: item.id, type: 'button', className: 'bff-nav', disabled: busy, 'aria-current': tab === item.id ? 'page' : undefined, onClick: () => go(item.id) },
-        icon(item.icon), t(item.id),
-        item.id === 'overview' && data.counts.pending > 0 ? h('span', { className: 'bff-nav-count' }, String(data.counts.pending)) : null,
-        h('span', { className: 'bff-nav-hint', 'aria-hidden': true }, kbd('G'), kbd(item.key))))),
+      // The pages by area: each area a labelled group of its page buttons (Tab reaches every one).
+      data && h('nav', { 'aria-label': t('title') }, ...AREAS.map(area => h('div', { key: area, className: 'bff-nav-group', role: 'group', 'aria-labelledby': `bff-area-${area}` },
+        h('div', { className: 'bff-side-section', id: `bff-area-${area}` }, t(`areas.${area}`)),
+        ...NAV.filter(item => item.area === area).map(item => h('button', { key: item.id, type: 'button', className: 'bff-nav', disabled: busy, 'aria-current': tab === item.id ? 'page' : undefined, onClick: () => go(item.id) },
+          icon(item.icon), t(`page.${item.id}`),
+          item.id === 'memory' && data.counts.pending > 0 ? h('span', { className: 'bff-nav-count' }, String(data.counts.pending)) : null,
+          h('span', { className: 'bff-nav-hint', 'aria-hidden': true }, kbd('G'), kbd(item.key))))))),
       h('div', { className: 'bff-side-foot' },
         data && h('div', { className: 'bff-side-card' },
           h('div', { className: 'bff-row' }, h('span', { className: 'bff-small bff-muted' }, t('shell.worldStatus')), worldBadge()),
@@ -1656,7 +1864,7 @@ export function WorldConsole({ t, standalone = false }) {
     h('div', { className: 'bff-main' },
       h('header', { className: 'bff-topbar' },
         h('button', { type: 'button', className: 'bff-icon-btn bff-mobile-only', 'aria-label': t('shell.menu'), 'aria-expanded': drawer, onClick: () => setDrawer(true) }, icon('menu')),
-        h('div', { className: 'bff-crumb' }, h('span', { className: 'bff-muted bff-hide-sm' }, t('title')), h('span', { className: 'bff-hide-sm' }, icon('chevron')), h('strong', null, t(current.id))),
+        h('div', { className: 'bff-crumb' }, h('span', { className: 'bff-muted bff-hide-sm' }, t(`areas.${current.area}`)), h('span', { className: 'bff-hide-sm' }, icon('chevron')), h('strong', null, t(`page.${current.id}`))),
         h('div', { className: 'bff-grow' }),
         data && h('span', { className: 'bff-hide-sm' }, worldBadge()),
         button('refresh', refreshAll, { className: 'bff-ghost bff-sm', icon: 'refresh' }),
@@ -1666,8 +1874,8 @@ export function WorldConsole({ t, standalone = false }) {
         !data ? (busy ? skeleton() : h('div', { className: 'bff-empty' }, icon('alert'), h('p', null, t('error'))))
           : tabLoading ? skeleton()
           : h('section', { className: 'bff-page', key: tab, 'aria-labelledby': 'bff-page-title' },
-            h('div', { className: 'bff-page-head' }, h('div', null, h('h1', { id: 'bff-page-title' }, t(current.id)), tab === 'overview' && h('p', null, t(standalone ? 'standaloneDescription' : 'description')))),
-            tab === 'overview' ? overview() : tab === 'persona' ? persona() : tab === 'channels' ? channels() : tab === 'people' ? peoplePage() : tab === 'memory' ? memories() : tab === 'quota' ? quotaPage() : runtime()))),
+            h('div', { className: 'bff-page-head' }, h('div', null, h('h1', { id: 'bff-page-title' }, t(`page.${current.id}`)), tab === 'overview' && h('p', null, t(standalone ? 'standaloneDescription' : 'description')))),
+            tab === 'overview' ? overview() : tab === 'quota' ? quotaPage() : tab === 'background' ? background() : tab === 'persona' ? persona() : tab === 'people' ? peoplePage() : tab === 'memory' ? memories() : tab === 'initiative' ? initiative() : tab === 'channels' ? channels() : runtime()))),
     palette && commandPalette(), busyLive, toasts);
 }
 export function flattenDictionary(dictionary, prefix = '') {

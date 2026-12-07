@@ -36,6 +36,9 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
     initiationNext: async () => ({ initiation: authority.initiations.shift() ?? null }),
     initiationAck: async value => { acks.push(value); return { status: 'recorded' }; },
     cleanupNext: async () => { throw new Error('not a party'); },
+    // Spend limits the bridge reported (POST /v1/limits/hit).
+    limits: [],
+    limitsHit: async value => { authority.limits.push(value); return { recorded: true }; },
   };
   const executor = {
     execute: async request => { requests.push(request); return executor.reply ? executor.reply(request) : '好'; },

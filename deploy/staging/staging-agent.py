@@ -213,7 +213,7 @@ def initialize(release):
         run([str(NODE), str(ops / script)])
     run([str(NODE), str(ROOT / 'src/companion' / release / 'deploy/qq/prepare.mjs')])
     # Staging-only values (old releases ignore the port fields; their units are Unix-only anyway).
-    # The memory worker ticks every 5 s here (production: 60 s) and retries 10 s after the spend tier refused it
+    # The memory worker ticks every 5 s here (production: 60 s) and retries 10 s after the daily spend cap refused it
     # (production: 30 min), so the consolidation scenarios do not wait minutes.
     # operatorPort: only a from-release from before driver step 7c reads it (its worker dialled the operator port).
     edit('memory-worker.json', lambda c: c.update(operatorPort=OPERATOR_PORT, tickMs=5000, consolidationDeferMs=10000))
@@ -443,7 +443,7 @@ def scenario_unit(name, text, root=ROOT):
     return text
 
 
-def reset_consolidation(database):
+def reset_consolidation(database, now=None):
     """Deterministic reruns of the consolidation scenarios, while Authority is stopped: every private
     conversation starts the replay with nothing waiting (its cursor at its newest observation) and with
     today's batches unused; no day's diaries count as written (the diary markers go, the private one and each
@@ -453,7 +453,10 @@ def reset_consolidation(database):
     diaries already written stay, and so does the open diary's list. A group conversation (a shared one bound to its
     own scope key `group:<stream>`) restarts the same way: a group gets two batches a day like anybody, and without
     this the second replay of a day finds a group's batches used up by the first and writes no group digest.
-    Returns the number of conversations."""
+    The private diary and the reflection are marked written up to the Beijing day before `now` (default: the
+    wall clock), not removed: before 06:00 Beijing Authority holds back a batch of the day's 24 for each of the two
+    that has not covered yesterday yet, so a replay at night would get 22 and one by day 24. Marked so, a replay
+    gets 24 at any hour; the running day can still be triggered. Returns the number of conversations."""
     if not Path(database).exists():
         return 0
     db = sqlite3.connect(str(database))
@@ -462,14 +465,16 @@ def reset_consolidation(database):
         if row is None:
             return 0
         state, count = json.loads(row[0]), 0
+        yesterday = time.strftime('%Y-%m-%d', time.gmtime((time.time() if now is None else now) + 8 * 3600 - 86400))
         for entity, own in state.items():
             own['calls'] = 0
             own.pop('deferredAt', None)
-            own.pop('diary', None)
+            own['diary'] = {'lastDay': yesterday}
             own.pop('openDiary', None)
-            # Her nightly reflection restarts too: its marker goes (the day can be triggered again), and so do her own
-            # items of earlier replays (below), which would otherwise fill the limits of a kind after a few replays.
-            own.pop('reflection', None)
+            # Her nightly reflection restarts too: its marker is set back to yesterday (the running day can be triggered
+            # again), and her own items of earlier replays go (below), which would otherwise fill the limits of a kind
+            # after a few replays.
+            own['reflection'] = {'lastDay': yesterday}
             streams = own.setdefault('streams', {})
             for capability, stream in db.execute("SELECT capability_id,stream_id FROM streams WHERE entity_id=? AND (audience='private' OR (audience='shared' AND person_id='group:'||stream_id))", (entity,)).fetchall():
                 entry = streams.setdefault(capability + '\0' + stream, {})
@@ -495,16 +500,17 @@ def reset_consolidation(database):
 
 def reset_initiations(database):
     """Deterministic reruns of the initiation scenarios, while Authority is stopped: no request of an earlier
-    replay is still open (one that was out when its replay died would hold the next ones back for minutes) and
-    the quiet hours are the default again. Her private wake-up starts over as well (its switch off, no wake-up of an
+    replay is still open (one that was out when its replay died would hold the next ones back for minutes), and
+    the quiet hours an older release kept there are gone too. Her private wake-up starts over as well (its switch off, no wake-up of an
     earlier replay counted against the day, no fuse still hit, every person's switch and reach-out record, her moods, notes and wake log gone,
-    and so are what she read on her own and its count of the day).
+    and so are what she read on her own and its count of the day, and the day the cap notice went to the owner).
+    An older release's owner decisions about spend limits (`ownerDecisions`, where it keeps that notice) go too.
     Returns whether there was anything to remove."""
     if not Path(database).exists():
         return False
     db = sqlite3.connect(str(database))
     try:
-        removed = db.execute("DELETE FROM metadata WHERE key IN ('initiations','initiative','initiative.log')").rowcount > 0
+        removed = db.execute("DELETE FROM metadata WHERE key IN ('initiations','initiative','initiative.log','ownerDecisions')").rowcount > 0
         db.commit()
         return removed
     finally:

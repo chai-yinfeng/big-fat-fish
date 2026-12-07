@@ -77,6 +77,8 @@ function requestsOf(run, ctx, userText) {
 const MOCK_IMAGE = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
 /** Today's usage rows by capability (operator GET /usage). */
 const usageRows = async run => Object.fromEntries((await run.operator('GET', '/usage')).rows.map(row => [row.id, row]));
+/** Two times of the Beijing day (`HH:MM`), 6 and 12 hours after `now`: her wake-up times while a replay runs. */
+export const awayTimes = now => [6, 12].map(hours => { const minute = Math.floor((now + (8 + hours) * 3600000) / 60000) % 1440; return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`; });
 const includes = (text, { contains, absent }) => (contains === undefined || text.includes(contains)) && (absent === undefined || !text.includes(absent));
 
 /** Step implementations. `run` is the Runner; `ctx` is per-scenario state. */
@@ -395,11 +397,12 @@ export const STEPS = {
     if (run.modelLog(ctx).some(entry => entry.userText.includes(userText))) fail(`the model received ${JSON.stringify(userText)}`);
   },
   /** `times` turns with one person, one at a time: `text` is said (`{n}` = the turn number) and the reply
-   * awaited. `pad`: that many filler characters are appended, to make runs of a known size. */
+   * awaited (without `reply` nothing is awaited: the day's cap stops replies). `pad`: that many filler characters
+   * are appended, to make runs of a known size. */
   async converse(run, ctx, { from, text, times, reply, pad = 0 }) {
     for (let n = 1; n <= times; n++) {
       await STEPS.say(run, ctx, { from, text: text.replaceAll('{n}', String(n)) + '。'.repeat(pad) });
-      await STEPS.expectReply(run, ctx, { to: from, contains: reply });
+      if (reply !== undefined) await STEPS.expectReply(run, ctx, { to: from, contains: reply });
     }
   },
   /** Injection trace (operator GET /memory/trace) against what the model was really sent, for the run whose
@@ -734,7 +737,7 @@ export const STEPS = {
     const page = await run.operator('GET', '/initiative'), found = [...page.moods, ...page.notes].find(item => item.text.includes(contains));
     if (found) fail(`her page still shows ${JSON.stringify(found.text.slice(0, 60))}`);
   },
-  /** The reflection asked for by `triggerReflection` is held back by the spend tier (operator GET
+  /** The reflection asked for by `triggerReflection` is held back by the daily spend cap (operator GET
    * /memory/consolidation): the gateway refused the call, the batch was given back (`paused: 'spend'`) and the day is
    * still to be reflected on. */
   async expectReflectionDeferred(run, _ctx, { timeoutMs = 60000 } = {}) {
@@ -843,7 +846,7 @@ export const STEPS = {
     if (!steadyMs) return;
     await run.sleep(steadyMs);
     if (holds(seen = await read())) return;
-    // A batch is counted when handed out and uncounted when the spend tier refuses it: look once more.
+    // A batch is counted when handed out and uncounted when the daily spend cap refuses it: look once more.
     await run.sleep(1000);
     if (!holds(seen = await read())) fail(`consolidation of ${person} became ${JSON.stringify(seen)}, expected it to stay ${wanted}`);
   },
@@ -978,30 +981,28 @@ export const STEPS = {
   },
   /** The world is paused (`resume` runs it again). */
   async pause(run) { await run.setPaused(true); },
-  /** The quiet hours of initiated runs through the operator route (POST /initiative/settings): "none" (so a replay
-   * does the same at any hour), "now" (two hours around the present, Beijing time) or "default" (23:30 to 08:00). */
-  async quietHours(run, _ctx, { window }) {
-    const minute = Math.floor((Date.now() + 8 * 3600000) / 60000) % 1440, clock = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
-    const quietHours = window === 'none' ? { from: '00:00', to: '00:00' } : window === 'now' ? { from: clock((minute + 1380) % 1440), to: clock((minute + 60) % 1440) } : window === 'default' ? { from: '23:30', to: '08:00' } : fail(`quietHours: unknown window ${JSON.stringify(window)}`);
-    const set = (await run.operator('POST', '/initiative/settings', { quietHours })).quietHours;
-    if (window !== 'default' && set.now !== (window === 'now')) fail(`the quiet hours ${set.from}-${set.to} ${set.now ? 'cover' : 'do not cover'} the present`);
-  },
-  /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch, and its times of day. */
-  async wake(run, _ctx, { enabled, times }) {
-    const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(times === undefined ? {} : { times }) } })).wake;
+  /** Her private wake-up through the operator route (POST /initiative/settings `wake`): the switch. Turned on, its two
+   * times of day are set by the runner 6 and 12 hours from now (Beijing), so no scheduled wake-up (each is shifted by up
+   * to half an hour) falls inside a replay: a scenario wakes her only with `wakeNow`. Times a scenario gives would be
+   * reached at some hour of the day, so none are accepted. */
+  async wake(run, _ctx, { enabled, ...rest }) {
+    if (Object.keys(rest).length) fail(`wake: only "enabled" is given; the runner sets the times (${Object.keys(rest).join(', ')})`);
+    const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(enabled ? { times: awayTimes(Date.now()) } : {}) } })).wake;
     if (set?.enabled !== enabled) fail(`the wake-up switch is ${set?.enabled}, expected ${enabled}`);
   },
   /** Reaching out through the same route (`reach`): the switch, one person's switch by name (`people`: { "MOCK-T":
    * true }, sent as that person's opaque label), how recent a chat keeps a person out (`recentMinutes`; 0 so that
-   * somebody who just spoke in the scenario still gets a card) and the high fuses. */
+   * somebody who just spoke in the scenario still gets a card) and the one high fuse (`fuses`: { "per_day": n }; the
+   * three other fuses of an earlier release are not settings any more). */
   async reach(run, _ctx, { enabled, people, recentMinutes, fuses }) {
+    if (fuses !== undefined && (typeof fuses !== 'object' || fuses === null || Object.keys(fuses).some(key => key !== 'per_day'))) fail(`reach: the only fuse is per_day (${JSON.stringify(fuses)})`);
     const labelled = people === undefined ? undefined : Object.fromEntries(await Promise.all(Object.entries(people).map(async ([name, on]) => [await run.personLabel(name), on])));
     const set = (await run.operator('POST', '/initiative/settings', { reach: { ...(enabled === undefined ? {} : { enabled }), ...(labelled ? { people: labelled } : {}), ...(recentMinutes === undefined ? {} : { recentMinutes }), ...(fuses ? { fuses } : {}) } })).reach;
     if (enabled !== undefined && set?.enabled !== enabled) fail(`the reach-out switch is ${set?.enabled}, expected ${enabled}`);
     for (const [label, on] of Object.entries(labelled ?? {})) if (set.people.find(item => item.person === label)?.enabled !== on) fail(`the switch of ${label} was not set to ${on}`);
   },
   /** The operator's "wake now" (POST /initiative/wake with an empty body: it names nothing). `expect`: what must stand
-   * in its way as things are ("off", "quiet_hours", "paused", "fuse", ...), or nothing (default). The wake-ups already
+   * in its way as things are ("off", "paused", "fuse", ...), or nothing (default). The wake-ups already
    * logged are remembered, so `expectWake` finds the one this step asked for. */
   async wakeNow(run, ctx, { expect = null } = {}) {
     ctx.wakes = new Set((await run.operator('GET', '/initiative')).log.filter(entry => entry.type === 'wake').map(entry => entry.id));
@@ -1101,23 +1102,13 @@ export const STEPS = {
     }, timeoutMs, 'the initiation never ended');
     if (ended.outcome !== outcome) fail(`the initiation ended as ${ended.outcome}, expected ${outcome}`);
   },
-  /** The operator's demonstration job (POST /jobs/demo: the body can only say how many seconds it waits; it is always
-   * registered in the owner's own conversation). `expect`: "queued", or the reason it must be refused with
-   * ("daily_limit", "busy"). The job is remembered for `expectJob`. */
-  async demoJob(run, ctx, { seconds = 2, expect = 'queued' } = {}) {
-    const value = await run.operator('POST', '/jobs/demo', { seconds });
-    const got = value.status === 'rejected' ? value.failureCode : value.status;
-    if (got !== expect) fail(`the demo job is ${got}, expected ${expect}`);
-    (ctx.jobs ??= []).push(value.id);
-  },
-  /** One job of this scenario on the operator's list (GET /jobs; `job`: its number in the order registered, default
-   * the last): waits until its state is `status` and telling the person stands as `notice` ("none", "pending",
-   * "carry", "issued", or how it was closed: "sent", "carried", ...). A finished job shows its result, a refused one
-   * its reason (`code`). The list never holds an account number. With `capability` it is instead the newest job of
-   * that capability on the list: one she registered herself (companion_activity), which the runner has no id of.
-   * The job must be the owner's; with `owner: false` it must be somebody else's (a friend shared a video). */
-  async expectJob(run, ctx, { job, capability, status, notice, code, owner = true, timeoutMs = 60000 }) {
-    const id = capability !== undefined ? null : ctx.jobs?.[job === undefined ? ctx.jobs.length - 1 : job - 1] ?? fail('expectJob: no such demo job in this scenario');
+  /** The newest job of `capability` on the operator's list (GET /jobs): one she registered herself
+   * (companion_activity), which the runner has no id of. Waits until its state is `status` and telling the person
+   * stands as `notice` ("none", "pending", "carry", "issued", or how it was closed: "sent", "carried", ...). A finished
+   * job shows its result, a refused one its reason (`code`). The list never holds an account number. The job must be
+   * the owner's; with `owner: false` it must be somebody else's (a friend shared a video). */
+  async expectJob(run, ctx, { capability, status, notice, code, owner = true, timeoutMs = 60000 }) {
+    if (capability === undefined) fail('expectJob: no capability named');
     let seen = null;
     const told = entry => entry.notice.state === 'closed' ? entry.notice.outcome : entry.notice.state;
     try {
@@ -1125,7 +1116,7 @@ export const STEPS = {
         const listing = await run.operator('GET', '/jobs');
         const leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => JSON.stringify(listing).includes(account.qq));
         if (leaked) fail(`the job list contains the account number ${leaked.qq}`);
-        seen = listing.jobs.find(entry => id === null ? entry.capability === capability : entry.id === id) ?? null;
+        seen = listing.jobs.find(entry => entry.capability === capability) ?? null;
         return seen && seen.status === status && (notice === undefined || told(seen) === notice);
       }, timeoutMs, 'timeout');
     } catch (error) { if (error.message !== 'timeout') throw error; fail(`the job is ${seen ? `${seen.status}, telling ${told(seen)}` : 'not listed'}, expected ${status}${notice === undefined ? '' : ', telling ' + notice}`); }
@@ -1196,8 +1187,14 @@ export const STEPS = {
       if (++cuts > trims) fail(`${what}: the history start moved ${cuts} times in ${chain.length} requests`);
     }
   },
-  /** Daily cap / tiers through the real operator route (POST /spend/settings). */
-  async spendSettings(run, _ctx, settings) { await run.operator('POST', '/spend/settings', settings); },
+  /** The daily cap through the real operator route (POST /spend/settings): a number, or "spent" (what is spent so
+   * far today, down to the fen and at least ¥0.01, so that the next paid call is refused); with `headroomYuan`,
+   * "spent" is that much more, up to the fen (the next calls run until one costs more than that). */
+  async spendSettings(run, _ctx, { dailyCapYuan, headroomYuan = 0 }) {
+    const spent = dailyCapYuan === 'spent' ? (await run.operator('GET', '/spend')).spentYuan : 0;
+    const cap = dailyCapYuan !== 'spent' ? dailyCapYuan : Math.max(0.01, headroomYuan ? Math.ceil((spent + headroomYuan) * 100) / 100 : Math.floor(spent * 100) / 100);
+    await run.operator('POST', '/spend/settings', { dailyCapYuan: cap });
+  },
   async expectSpend(run, _ctx, { tier, timeoutMs = 10000 }) {
     await run.poll(async () => (await run.operator('GET', '/spend')).tier === tier, timeoutMs, `spend tier never became ${tier}`);
   },
@@ -1265,16 +1262,11 @@ export const STEPS = {
     };
     try { await run.poll(agree, timeoutMs, 'timeout'); } catch (error) { if (error.message !== 'timeout') throw error; fail(`the usage ledger and the spend meter disagree: ${JSON.stringify(seen)}`); }
   },
-  /** A capability's daily limit through the real operator route (POST /usage/limits): a number, null (back to its
-   * default), or "used" (what is used so far today, so that the next call is refused). */
-  async usageLimit(run, _ctx, { capability, limit }) {
-    await run.operator('POST', '/usage/limits', { limits: { [capability]: limit === 'used' ? (await usageRows(run))[capability].used : limit } });
-  },
   /** One reply sent as several messages: the not-yet-matched messages delivered to `to`, in the order they
    * were sent, must be `minParts`..`maxParts` messages of at most `maxChars` characters each that together
-   * are `text`, apart from white space. */
+   * are `text`, apart from white space and full stops (。: a message drops the one it ends with, capabilities/qq/split.js). */
   async expectSplitReply(run, ctx, { to, text, minParts = 2, maxParts = 4, maxChars = 60, timeoutMs = 60000 }) {
-    const squeeze = value => value.replace(/\s+/g, ''), whole = squeeze(text);
+    const squeeze = value => value.replace(/\s+|。/g, ''), whole = squeeze(text);
     const pending = async () => (await run.sent()).filter(item => item.user_id === run.qq(to) && !ctx.matched.has(item.message_id));
     let parts = [];
     await run.poll(async () => { parts = await pending(); return parts.length > maxParts || squeeze(parts.map(item => item.text).join('')).length >= whole.length; }, timeoutMs, `${to} did not receive the whole reply`).catch(error => fail(`${error.message}: got ${parts.length} message(s) ${JSON.stringify(parts.map(item => item.text.slice(0, 20)))}`));

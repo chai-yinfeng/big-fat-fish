@@ -40,7 +40,8 @@ test('a long reply is split first, then each message gets its faces; a marker is
   const reply = '今天下班路上看到一只橘猫趴在便利店门口晒太阳，圆滚滚的特别像你上次发给我的那张照[微笑]片。我蹲下来看了它好一会儿[doge]，它居然一点都不怕人，还伸了个懒腰！后来店员出来说它叫大橘[捂脸]。';
   const pieces = splitReply(reply);
   assert.ok(pieces.length >= 2);
-  assert.equal(pieces.join(''), reply);
+  // A full stop ending a message is dropped (split.js); nothing else is.
+  assert.equal(pieces.join('').replaceAll('。', ''), reply.replaceAll('。', ''));
   for (const piece of pieces) assert.doesNotMatch(piece, /\[[^\]]*$|^[^[]*\]/, piece);
   // Every marker sits wholly inside one message, at the limit too.
   for (let at = 50; at <= 60; at++) {

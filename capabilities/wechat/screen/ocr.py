@@ -76,7 +76,7 @@ class RapidOcr(OcrEngine):
 
     The confidence of a box is the MINIMUM of its lines' scores, not an
     average: a message is only as trustworthy as its worst line, and the
-    bridge marks a text below 0.8 as "may be misread"; an average over a long
+    bridge marks a text below 0.9 as "may be misread"; an average over a long
     message would hide one garbled line. An empty box reads as ('', 1.0),
     like the test engine: there is confidently nothing there."""
 

@@ -8,7 +8,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { beijingDay, createSpendMeter, chatEstimate, parseUsage, usageCost, usageTap } from './spend.mjs';
 import { createUsageLedger } from './usage-ledger.mjs';
-import { CAPABILITIES, GATEWAY_DEFAULT_LIMITS, GATEWAY_PURPOSES } from '../capabilities/providers/index.js';
+import { CAPABILITIES, GATEWAY_PURPOSES } from '../capabilities/providers/index.js';
 import { createProviders } from './providers.mjs';
 import { PROVIDERS } from './providers/index.mjs';
 
@@ -28,14 +28,13 @@ const ERRORS = {
   CANCELLED: [503, 'Model request cancelled'],
   BUDGET_EXHAUSTED: [429, 'The daily capability budget is exhausted'],
   SPEND_RESTRICTED: [429, 'The daily spend cap has stopped this capability'],
-  PERSON_SPEND_LIMIT: [429, 'This person has used their share of the daily spend cap'],
 };
 /** Request header naming the person a chat or capability call is made for, by the opaque tag Authority gave the caller
- * (their share of the daily cap, spend.mjs). Absent or not a tag: nobody in particular. */
+ * (what their spend is counted under, spend.mjs). Absent or not a tag: nobody in particular. */
 export const PERSON_HEADER = 'x-companion-person';
 /** Request header by which the conversation executor marks the chat completions of an initiated run. */
 export const INITIATED_HEADER = 'x-companion-run';
-/** A picture's `purpose` -> the ledger row whose daily count it takes instead of vision's (its money stays `vision`'s). */
+/** A picture's `purpose` -> the ledger row it is counted in instead of vision's (its money stays `vision`'s). */
 const PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.vision });
 /** Output cap of one memory completion (/v1/memory/completions): thinking is on, so the cap holds the reasoning as
  * well as the answer. The answer's own length is checked by Authority (digest, facts, diary), not by this cap. */
@@ -160,11 +159,9 @@ function tokenUsage(value) {
 }
 
 /** Private control and inference transports; never returns or logs provider credentials. */
-export function createModelGateway({ settingsFile, inferenceSocket, controlSocket, inferenceTokenHash, operatorTokenHash, worldStatus, usageFile = path.join(path.dirname(settingsFile), 'capability-usage.json'), budgets = GATEWAY_DEFAULT_LIMITS, fetchImpl = fetch, upstream = 'https://api.deepseek.com/chat/completions', clock = Date.now, providers = PROVIDERS, capabilities = CAPABILITIES, proxyFetch, log = line => process.stderr.write(line + '\n') }) {
+export function createModelGateway({ settingsFile, inferenceSocket, controlSocket, inferenceTokenHash, operatorTokenHash, worldStatus, usageFile = path.join(path.dirname(settingsFile), 'capability-usage.json'), fetchImpl = fetch, upstream = 'https://api.deepseek.com/chat/completions', clock = Date.now, providers = PROVIDERS, capabilities = CAPABILITIES, proxyFetch, log = line => process.stderr.write(line + '\n') }) {
   const paths = [settingsFile, inferenceSocket, controlSocket, usageFile];
-  if (paths.some(value => typeof value !== 'string' || !path.isAbsolute(value)) || new Set(paths).size !== 4 || ![inferenceTokenHash, operatorTokenHash].every(value => /^[a-f0-9]{64}$/.test(value)) || inferenceTokenHash === operatorTokenHash || typeof worldStatus !== 'function' || typeof fetchImpl !== 'function' || new URL(upstream).protocol !== 'https:' || !object(budgets) || Object.keys(budgets).some(key => !Object.hasOwn(GATEWAY_DEFAULT_LIMITS, key))) throw new Error('Invalid gateway configuration');
-  const limits = { ...GATEWAY_DEFAULT_LIMITS, ...budgets };
-  if (Object.values(limits).some(value => !Number.isSafeInteger(value) || value < 0 || value > 1000)) throw new Error('Invalid capability budgets');
+  if (paths.some(value => typeof value !== 'string' || !path.isAbsolute(value)) || new Set(paths).size !== 4 || ![inferenceTokenHash, operatorTokenHash].every(value => /^[a-f0-9]{64}$/.test(value)) || inferenceTokenHash === operatorTokenHash || typeof worldStatus !== 'function' || typeof fetchImpl !== 'function' || new URL(upstream).protocol !== 'https:') throw new Error('Invalid gateway configuration');
   const inferenceHash = Buffer.from(inferenceTokenHash, 'hex'), operatorHash = Buffer.from(operatorTokenHash, 'hex');
   // Daily CNY spend (Beijing day), its settings and the price table live next to the settings file.
   const directory = path.dirname(settingsFile);
@@ -173,7 +170,8 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
   let started = false, closing = false;
   const active = new Map();
   let controlQueue = Promise.resolve(), usageQueue = Promise.resolve();
-  // Daily vision/web call counts use the Beijing day, like the spend meter (independent of the host TZ).
+  // Daily vision/web call counts (counted, never a limit) use the Beijing day, like the spend meter (independent of the
+  // host TZ). The file stays as it was, so an older release rolled back to still reads it.
   let usage = { schema: 1, day: beijingDay(clock()), webCalls: 0, visionCalls: 0, inputTokens: 0, outputTokens: 0, unreportedUsageResponses: 0 };
   async function updateUsage(change) {
     const operation = usageQueue.then(async () => {
@@ -190,22 +188,22 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     usageQueue = operation.catch(() => {}); await operation;
   }
   // Every exit by capability (model-gateway/usage-ledger.mjs). Vision and web keep their daily count in `usage` above.
-  const ledger = createUsageLedger({ directory, capabilities, defaults: limits, clock, external: day => usage.day === day ? { vision: usage.visionCalls, web: usage.webCalls } : {} });
+  const ledger = createUsageLedger({ directory, capabilities, clock, external: day => usage.day === day ? { vision: usage.visionCalls, web: usage.webCalls } : {} });
   // Provider adapters (model-gateway/providers/index.mjs): their keys, and submit / status / fetch for what they offer.
   const exits = createProviders({ directory, adapters: providers, capabilities, spend, ledger, world, fetchImpl, proxyFetch, clock, track(controller) { active.set(controller, 'provider'); return () => active.delete(controller); } });
-  const DENIED = { WORLD_PAUSED: 'paused', UNCONFIGURED: 'not_configured', SPEND_RESTRICTED: 'spend_tier', PERSON_SPEND_LIMIT: 'spend_tier' };
-  /** Runs one call of capability `id` and notes how it ended. `exhausted`: what BUDGET_EXHAUSTED means for this
-   * capability. `run(note)` sets `note.costMicros` once the spend meter has charged, and `note.units` for what the
-   * provider reported. The ledger only observes: it is written after the call and never fails or delays it. */
-  async function metered(id, exhausted, run) {
+  // `spend_tier` (the name older releases gave it, kept for their rows): the daily cap refused the call.
+  const DENIED = { WORLD_PAUSED: 'paused', UNCONFIGURED: 'not_configured', SPEND_RESTRICTED: 'spend_tier', BUDGET_EXHAUSTED: 'spend_tier' };
+  /** Runs one call of capability `id` and notes how it ended. `run(note)` sets `note.costMicros` once the spend meter
+   * has charged, and `note.units` for what the provider reported. The ledger only observes: it is written after the
+   * call and never fails or delays it. */
+  async function metered(id, run) {
     const from = clock(), note = {};
     const write = entry => { void ledger.record(id, entry).catch(() => {}); };
     const spent = () => ({ busyMs: Math.max(0, Math.round(clock() - from)), ...(note.costMicros ? { costMicros: note.costMicros } : {}), ...(note.units ? { units: note.units } : {}) });
     try { await run(note); write({ outcome: 'ok', ...spent() }); }
     catch (error) {
-      const reason = error.code === 'BUDGET_EXHAUSTED' ? exhausted : DENIED[error.code];
-      // A ledger slot refusal (`ledger.take`) has counted itself.
-      if (reason && !note.costMicros) { if (!error.counted) write({ outcome: 'denied', reason }); }
+      const reason = DENIED[error.code];
+      if (reason && !note.costMicros) write({ outcome: 'denied', reason });
       else if (!['INVALID_REQUEST', 'BODY_TOO_LARGE', 'NOT_FOUND'].includes(error.code)) {
         write({ outcome: 'failed', ...spent() });
         // One line per failed capability call, for diagnosis: the upstream HTTP status, our code and fixed enums only;
@@ -218,11 +216,12 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       throw error;
     }
   }
+  /** Counts one call of `kind` for the day (never refused for the count). */
   async function reserve(kind) {
     // A first look at a sticker, or a still of a video: a slot of its own ledger row, not one of vision's daily count.
     if (kind === 'sticker' || kind === 'video-frame') {
       if ((await world()).paused) throw failure('WORLD_PAUSED');
-      await ledger.take(kind).catch(error => { throw error.code === 'BUDGET_EXHAUSTED' ? Object.assign(failure('BUDGET_EXHAUSTED'), { counted: true }) : error; });
+      await ledger.take(kind);
       return;
     }
     await updateUsage(async previous => {
@@ -230,7 +229,6 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       // A file written by an older release carries a UTC day: at most one extra reset when the two days differ.
       const day = beijingDay(clock()), current = day === previous.day ? previous : { schema: 1, day, webCalls: 0, visionCalls: 0, inputTokens: 0, outputTokens: 0, unreportedUsageResponses: 0 };
       const counter = kind === 'vision' ? 'visionCalls' : 'webCalls';
-      if (current[counter] >= ledger.limit(kind)) throw failure('BUDGET_EXHAUSTED');
       return { ...current, [counter]: current[counter] + 1 };
     });
   }
@@ -328,18 +326,18 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
   async function control(req, res) {
     if (req.method === 'GET' && req.url === '/model') { send(res, 200, { ok: true, value: state() }); return; }
     if (req.method === 'GET' && req.url === '/spend') { send(res, 200, { ok: true, value: spend.status() }); return; }
+    // The day's spend by person tag (opaque; Authority matches them to people).
+    if (req.method === 'GET' && req.url === '/spend/people') { send(res, 200, { ok: true, value: spend.people() }); return; }
     if (req.method === 'GET' && req.url === '/usage') { send(res, 200, { ok: true, value: await ledger.status() }); return; }
     const history = req.method === 'GET' ? /^\/usage\/history(?:\?days=([1-9]\d?))?$/.exec(req.url) : null;
     if (history) { send(res, 200, { ok: true, value: await ledger.history(history[1] === undefined ? 7 : Number(history[1])) }); return; }
     // Who holds a key: DeepSeek (set with POST /model) and each provider adapter. Never a key or a part of one.
     if (req.method === 'GET' && req.url === '/providers') { send(res, 200, { ok: true, value: { providers: [{ id: 'deepseek', title: 'DeepSeek', configured: Boolean(settings.apiKey), operations: [], managed: 'model' }, ...exits.list().map(item => ({ ...item, managed: 'providers' }))] } }); return; }
-    if (req.method !== 'POST' || !['/model', '/model/test', '/cancel', '/spend/settings', '/usage/limits', '/providers/key', '/providers/clear'].includes(req.url)) throw failure('NOT_FOUND');
+    if (req.method !== 'POST' || !['/model', '/model/test', '/cancel', '/spend/settings', '/providers/key', '/providers/clear'].includes(req.url)) throw failure('NOT_FOUND');
     const body = await bodyOf(req, 16384);
     if (req.url === '/cancel') { closed(body, []); cancel(); send(res, 200, { ok: true, value: { cancelled: true } }); return; }
-    // Cap and tier changes apply to the next reservation; no restart or pause needed.
-    if (req.url === '/spend/settings') { closed(body, ['dailyCapYuan', 'reducedPercent', 'restrictedPercent', 'personPercent']); await spend.updateSettings(body); send(res, 200, { ok: true, value: spend.status() }); return; }
-    // A daily limit applies from the next call on, like the spend settings.
-    if (req.url === '/usage/limits') { closed(body, ['limits']); await ledger.setLimits(body.limits); send(res, 200, { ok: true, value: await ledger.status() }); return; }
+    // A cap change applies to the next reservation; no restart or pause needed.
+    if (req.url === '/spend/settings') { closed(body, ['dailyCapYuan']); await spend.updateSettings(body); send(res, 200, { ok: true, value: spend.status() }); return; }
     // An adapter's key applies to its next call; unlike the chat model it needs no pause.
     if (req.url === '/providers/key' || req.url === '/providers/clear') {
       const clear = req.url === '/providers/clear';
@@ -375,7 +373,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     controlQueue = pending.catch(() => {});
     await pending;
   }
-  /** `slot`: whose daily count the call takes (`sticker` for a first look at a sticker); the money is always `kind`'s. */
+  /** `slot`: which row's daily count the call is counted in (`sticker` for a first look at a sticker); the money is always `kind`'s. */
   async function capabilityCall(kind, endpoint, body, res, note, slot = kind) {
     const snapshot = settings;
     if (!snapshot.apiKey) throw failure('UNCONFIGURED');
@@ -383,12 +381,12 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     const disconnected = () => { if (!res.writableEnded) controller.abort(); };
     res.on('close', disconnected);
     const timer = setTimeout(() => controller.abort(), 90000);
-    // Per-call CNY price; refused from the restricted tier on. Provider errors are not charged.
+    // Per-call CNY price; refused once the daily cap is used up. Provider errors are not charged.
     let reservation, outcome = 'release';
     try {
-      // The spend tier (not the daily call count below) refused: a distinct code, so channels can stay silent.
+      // The daily cap refused: a distinct code, so channels can stay silent.
       reservation = await spend.reserve(kind, pricing => pricing.perCall[kind] * 1e6, res.req.headers[PERSON_HEADER]).catch(error => { throw error.code === 'BUDGET_EXHAUSTED' ? failure('SPEND_RESTRICTED') : error; });
-      // A failed or cancelled provider attempt still consumes its durable reservation.
+      // A failed or cancelled provider attempt is still counted.
       await reserve(slot);
       if (controller.signal.aborted) throw failure('CANCELLED');
       if ((await world()).paused) throw failure('WORLD_PAUSED');
@@ -419,7 +417,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     // inference token apart. None of the model's tools has a field that reaches it (the executor's tool layer).
     const body = await bodyOf(req, vision ? 3 * 1024 * 1024 : 16384);
     const slot = vision ? PURPOSES[object(body) ? body.purpose : undefined] ?? 'vision' : 'web';
-    await metered(slot, 'daily_limit', note => capabilityRequest(req, res, vision, note, body, slot));
+    await metered(slot, note => capabilityRequest(req, res, vision, note, body, slot));
   }
   async function capabilityRequest(req, res, vision, note, body, slot) {
     if ((await world()).paused) throw failure('WORLD_PAUSED');
@@ -477,12 +475,12 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     const maintenance = activity || req.url === '/v1/memory/completions';
     if (req.method !== 'POST' || (!maintenance && req.url !== '/v1/chat/completions')) throw failure('NOT_FOUND');
     // A run she starts herself (the executor marks its requests; the model cannot) is `proactive` work: its own usage
-    // row and spend category, refused from the reduced tier on.
+    // row and spend category.
     const proactive = !maintenance && req.headers[INITIATED_HEADER] === 'initiated';
-    // A turn in a group conversation (marked the same way) is `group` work: its own usage row and spend category,
-    // refused from the restricted tier on. Any other value of the header is ordinary chat.
+    // A turn in a group conversation (marked the same way) is `group` work: its own usage row and spend category.
+    // Any other value of the header is ordinary chat. All of them stop only at the daily cap.
     const group = !maintenance && req.headers[INITIATED_HEADER] === 'group';
-    await metered(activity ? 'video-note' : maintenance ? 'consolidation' : proactive ? 'proactive' : group ? 'group-chat' : 'chat', 'spend_tier', note => completion(req, res, maintenance, note, proactive ? 'proactive' : group ? 'group' : 'conversation', activity));
+    await metered(activity ? 'video-note' : maintenance ? 'consolidation' : proactive ? 'proactive' : group ? 'group-chat' : 'chat', note => completion(req, res, maintenance, note, proactive ? 'proactive' : group ? 'group' : 'conversation', activity));
   }
   /** A provider adapter's operation (model-gateway/providers.mjs): submit it, ask how it is doing, fetch a result file. */
   async function provider(req, res) {

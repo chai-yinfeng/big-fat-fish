@@ -13,7 +13,7 @@ import { prepareConversation } from '../authority/prepare-conversation.mjs';
 import { prepareMemory } from '../authority/prepare-memory.mjs';
 import { prepareContent } from '../authority/prepare-content.mjs';
 import { createFakeOneBot } from './fake-onebot.mjs';
-import { Runner, STEPS, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
+import { Runner, STEPS, awayTimes, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY } from './scenarios.mjs';
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
@@ -24,7 +24,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -179,13 +179,15 @@ test('expectSplitReply: 2 to 4 short messages, in order, that add up to the repl
   };
   assert.deepEqual([...(await check(['第一句话。', '第二句话！', '第三句话？'])).matched], [1, 2, 3]);
   await check(['第一句话。第二句话！', '第三句话？']);
+  // A message without the full stop it ended with (split.js) is still the reply.
+  await check(['第一句话', '第二句话！', '第三句话？']);
   // Messages matched by an earlier step are not part of this reply.
   await check(['更早的一条', '第一句话。', '第二句话！第三句话？'], {}, { matched: new Set([1]) });
   await assert.rejects(check([text]), /received the reply as 1 message\(s\), expected 2\.\.4/);
   await assert.rejects(check(['第一', '句话。', '第二句话！', '第三', '句话？']), /received the reply as 5 message\(s\), expected 2\.\.4/);
   await assert.rejects(check(['第一句话。', '第二句话！第三句话？'], { maxChars: 8 }), /a message to MOCK-A has 10 characters, more than 8/);
   await assert.rejects(check(['第二句话！', '第一句话。', '第三句话？']), /do not add up to the reply, in order/);
-  await assert.rejects(check(['第一句话。', '第二句话！', '第三句话。']), /do not add up to the reply, in order/);
+  await assert.rejects(check(['第一句话。', '第二句话！', '第三句话！']), /do not add up to the reply, in order/);
   await assert.rejects(check(['第一句话。', '第二句话！']), /MOCK-A did not receive the whole reply: got 2 message\(s\)/);
 });
 
@@ -747,7 +749,7 @@ async function stack(t) {
   return { runner, data, files, fake, base, restart };
 }
 
-test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and a limit can be set to what is used', async () => {
+test('usage steps: a row must change by exactly what was expected, the ledger must agree with the spend meter, and the cap can be set to what is spent', async () => {
   const row = (id, extra = {}) => ({ id, used: 0, calls: 0, ok: 0, failed: 0, denied: {}, costYuan: 0, spendCategory: null, ...extra });
   let usage = { day: '2026-11-12', rows: [row('chat', { spendCategory: 'conversation' }), row('vision', { used: 4, calls: 4, ok: 4, denied: { paused: 1 }, costYuan: 0.04, spendCategory: 'vision' }), row('speech-tts')] };
   let spend = { day: '2026-11-12', spentYuan: 0.04, byTier: { conversation: 0, maintenance: 0, vision: 0.04, web: 0 } };
@@ -774,9 +776,9 @@ test('usage steps: a row must change by exactly what was expected, the ledger mu
   await assert.rejects(STEPS.expectUsageMatchesSpend(run, ctx, { minPaidRows: 3, timeoutMs: 0 }), /disagree/);
   await assert.rejects(STEPS.expectUsageMatchesSpend({ ...run, poll: run.poll, operator: async (_method, route) => route === '/usage' ? usage : { ...spend, spentYuan: 0.05 } }, ctx, { timeoutMs: 0 }), /"total":\[42000,50000\]/);
   await assert.rejects(STEPS.expectUsageMatchesSpend({ ...run, poll: run.poll, operator: async (_method, route) => route === '/usage' ? usage : { ...spend, day: '2026-11-13' } }, ctx, { timeoutMs: 0 }), /"day":\["2026-11-12","2026-11-13"\]/);
-  // Limits go through the operator route; "used" is the row's count so far.
-  await STEPS.usageLimit(run, ctx, { capability: 'vision', limit: 'used' }); await STEPS.usageLimit(run, ctx, { capability: 'vision', limit: null }); await STEPS.usageLimit(run, ctx, { capability: 'web', limit: 3 });
-  assert.deepEqual(posted, [['/usage/limits', { limits: { vision: 4 } }], ['/usage/limits', { limits: { vision: null } }], ['/usage/limits', { limits: { web: 3 } }]]);
+  // The cap goes through the operator route; "spent" is the day's spend so far, down to the fen.
+  await STEPS.spendSettings(run, ctx, { dailyCapYuan: 'spent' }); await STEPS.spendSettings(run, ctx, { dailyCapYuan: 'spent', headroomYuan: 0.01 }); await STEPS.spendSettings(run, ctx, { dailyCapYuan: 5 });
+  assert.deepEqual(posted, [['/spend/settings', { dailyCapYuan: 0.04 }], ['/spend/settings', { dailyCapYuan: 0.06 }], ['/spend/settings', { dailyCapYuan: 5 }]]);
   // gatewayCall posts what the content service would, and holds the answer against the expectation.
   await STEPS.gatewayCall(run, ctx, { kind: 'search', text: 'MOCK-搜' });
   await STEPS.gatewayCall(run, ctx, { kind: 'vision', text: 'MOCK-看', expect: 'BUDGET_EXHAUSTED' });
@@ -797,10 +799,10 @@ test('usage steps: a row must change by exactly what was expected, the ledger mu
 test('initiation steps: a poke is an empty request about the owner, its outcome is read from the operator list, lost sends and model calls are counted', async t => {
   const dir = fs.realpathSync(fs.mkdtempSync('/tmp/fscn-init-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const log = path.join(dir, 'requests.jsonl'), posted = [], data = shipped(), owner = data.people['MOCK-OWNER'].qq;
-  let poked = { id: 'i-1', owner: true, status: 'waiting', outcome: null }, items = [], lost = [], messages = 4, quietNow = false;
+  let poked = { id: 'i-1', owner: true, status: 'waiting', outcome: null }, items = [], lost = [], messages = 4;
   const run = new Runner({ data, modelLog: log, sleep: async () => {},
     operator: async (method, route, body) => {
-      if (method === 'POST') { posted.push([route, body]); return route === '/initiative/settings' ? { quietHours: { ...body.quietHours, now: quietNow } } : poked; }
+      if (method === 'POST') { posted.push([route, body]); return poked; }
       return route === '/conversations' ? [{ streamId: `qq:${data.bot.qq}:private:${owner}`, messages }] : { items };
     },
     onebot: async (method, route, body) => { if (method === 'POST') { posted.push([route, body]); return {}; } return { sent: [], lost }; } });
@@ -822,7 +824,7 @@ test('initiation steps: a poke is an empty request about the owner, its outcome 
   poked = { id: 'i-2', owner: true, status: 'closed', outcome: 'dropped:paused' };
   await assert.rejects(STEPS.poke(run, ctx, {}), /the poke is dropped:paused, expected waiting/);
   await STEPS.poke(run, ctx, { expect: 'dropped:paused' });
-  await assert.rejects(STEPS.poke(run, ctx, { expect: 'dropped:quiet_hours' }), /the poke is dropped:paused, expected dropped:quiet_hours/);
+  await assert.rejects(STEPS.poke(run, ctx, { expect: 'dropped:person_spoke' }), /the poke is dropped:paused, expected dropped:person_spoke/);
   // Sends without a receipt: exactly as many to that person, none to anyone else.
   await STEPS.expectLostSends(run, ctx, { to: 'MOCK-OWNER', count: 0 });
   lost = [{ user_id: owner, text: 'MOCK' }];
@@ -839,16 +841,6 @@ test('initiation steps: a poke is an empty request about the owner, its outcome 
   messages = 5;
   await STEPS.expectMessages(run, ctx, { person: 'MOCK-OWNER', added: 1, timeoutMs: 0 });
   await assert.rejects(STEPS.expectMessages(run, ctx, { person: 'MOCK-OWNER', added: 0, timeoutMs: 0 }), /Authority holds 1 more line\(s\) of MOCK-OWNER, expected 0/);
-  // Quiet hours go through the operator route, and the answer must agree with what was asked for.
-  await STEPS.quietHours(run, ctx, { window: 'none' }); await STEPS.quietHours(run, ctx, { window: 'default' });
-  assert.deepEqual(posted.slice(-2), [['/initiative/settings', { quietHours: { from: '00:00', to: '00:00' } }], ['/initiative/settings', { quietHours: { from: '23:30', to: '08:00' } }]]);
-  await assert.rejects(STEPS.quietHours(run, ctx, { window: 'now' }), /do not cover the present/);
-  quietNow = true; await STEPS.quietHours(run, ctx, { window: 'now' });
-  const { from, to } = posted.at(-1)[1].quietHours, minutes = value => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
-  assert.equal((minutes(to) - minutes(from) + 1440) % 1440, 120);
-  await assert.rejects(STEPS.quietHours(run, ctx, { window: 'none' }), /cover the present/);
-  await assert.rejects(STEPS.quietHours(run, ctx, { window: 'never' }), /unknown window/);
-  await STEPS.quietHours(run, ctx, { window: 'default' }); // restoring the default only has to succeed, whatever the hour
 
   // Model calls and the prefix across an initiated run, from the logged requests.
   const system = 'MOCK system prompt', hub = text => `<<<记忆中枢附注开始>>>\n${text}\n<<<记忆中枢附注结束>>>\n`, EVENT = '[后台事件 · 这不是对方发来的话] 现在没有人给你发消息。', NOTE = '这一条不是对方发来的消息';
@@ -920,34 +912,30 @@ test('provider steps: a key is set or cleared through the operator and must be l
   await assert.rejects(STEPS.providerJob(new Runner({ data: shipped() }), {}, { operation: 'mock.sketch', prompt: 'x' }), /needs --inference-socket/);
 });
 
-test('job steps: the demo job is registered with nothing but its seconds, a job is read from the operator list, and completions are counted since a noted point', async () => {
-  const data = shipped(), owner = data.people['MOCK-OWNER'].qq, posted = [];
-  let answer = { id: 'job:a', capability: 'demo', status: 'queued', failureCode: null }, jobs = [], items = [];
-  const run = new Runner({ data, sleep: async () => {}, operator: async (method, route, body) => { if (method === 'POST') { posted.push([route, body]); return answer; } return route === '/jobs' ? { jobs } : { items }; } });
-  const ctx = {}, listed = (id, status, notice, extra = {}) => ({ id, capability: 'demo', status, failureCode: null, owner: true, person: 'p-0a1b2c', notice, result: status === 'done' ? 'MOCK-RESULT' : null, ...extra });
-  await assert.rejects(STEPS.expectJob(run, ctx, { status: 'done', timeoutMs: 0 }), /no such demo job/);
-  await STEPS.demoJob(run, ctx, {});
-  assert.deepEqual(posted, [['/jobs/demo', { seconds: 2 }]]);
-  answer = { id: 'job:b', capability: 'demo', status: 'rejected', failureCode: 'busy' };
-  await assert.rejects(STEPS.demoJob(run, ctx, {}), /the demo job is busy, expected queued/);
-  await STEPS.demoJob(run, ctx, { seconds: 4, expect: 'busy' });
-  // The job is found by its id; its state and how the telling stands must both match, a closed one by its outcome.
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', timeoutMs: 0 }), /the job is not listed, expected done/);
+test('job steps: a job is read from the operator list by its capability, and completions are counted since a noted point', async () => {
+  const data = shipped(), owner = data.people['MOCK-OWNER'].qq;
+  let jobs = [], items = [];
+  const run = new Runner({ data, sleep: async () => {}, operator: async (method, route) => route === '/jobs' ? { jobs } : { items } });
+  const ctx = {}, listed = (id, status, notice, extra = {}) => ({ id, capability: 'video', status, failureCode: null, owner: true, person: 'p-0a1b2c', notice, result: status === 'done' ? 'MOCK-RESULT' : null, ...extra });
+  await assert.rejects(STEPS.expectJob(run, ctx, { status: 'done', timeoutMs: 0 }), /no capability named/);
+  // The newest job of the capability; its state and how the telling stands must both match, a closed one by its outcome.
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', timeoutMs: 0 }), /the job is not listed, expected done/);
   jobs = [listed('job:a', 'done', { state: 'carry', outcome: 'deferred:budget' }), listed('job:b', 'rejected', { state: 'none', outcome: null }, { failureCode: 'busy' })];
-  await STEPS.expectJob(run, ctx, { job: 1, status: 'done', notice: 'carry' });
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', notice: 'sent', timeoutMs: 0 }), /the job is done, telling carry, expected done, telling sent/);
-  await STEPS.expectJob(run, ctx, { status: 'rejected', notice: 'none', code: 'busy' });
-  await assert.rejects(STEPS.expectJob(run, ctx, { status: 'rejected', code: 'daily_limit' }), /the job's reason is busy, expected daily_limit/);
+  await STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', notice: 'carry' });
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', notice: 'sent', timeoutMs: 0 }), /the job is done, telling carry, expected done, telling sent/);
+  jobs = [listed('job:b', 'rejected', { state: 'none', outcome: null }, { failureCode: 'busy' })];
+  await STEPS.expectJob(run, ctx, { capability: 'video', status: 'rejected', notice: 'none', code: 'busy' });
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'rejected', code: 'unavailable' }), /the job's reason is busy, expected unavailable/);
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'carried' }, { result: null })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', notice: 'carried' }), /shows no result/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', notice: 'carried' }), /shows no result/);
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'carried' }, { owner: false })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done' }), /not the owner's/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done' }), /not the owner's/);
   // Somebody else's job is expected only when the step says so.
-  await STEPS.expectJob(run, ctx, { job: 1, status: 'done', owner: false });
+  await STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', owner: false });
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'carried' })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done', owner: false }), /is the owner's/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done', owner: false }), /is the owner's/);
   jobs = [listed('job:a', 'done', { state: 'closed', outcome: 'sent' }, { person: owner })];
-  await assert.rejects(STEPS.expectJob(run, ctx, { job: 1, status: 'done' }), /the job list contains the account number/);
+  await assert.rejects(STEPS.expectJob(run, ctx, { capability: 'video', status: 'done' }), /the job list contains the account number/);
   // Completions: only the ones since the note, oldest first, each by how it ended; pokes are not counted.
   const item = (id, kind, status, outcome = null, extra = {}) => ({ id, kind, owner: true, status, outcome, ...extra });
   await assert.rejects(STEPS.expectCompletions(run, ctx, { outcomes: [] }), /no noted completions/);
@@ -1026,8 +1014,8 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await assert.rejects(expectWake(logged(), { did: { note: 'accepted' } }), /the wake-up log says note: undefined/);
   await assert.rejects(expectWake(logged(), { cards: 3 }), /she was given 2 card\(s\), expected 3/);
   await assert.rejects(expectWake(logged(), { mood: 'MOCK 别的' }), /does not show the mood/);
-  await assert.rejects(expectWake(logged(), { fuse: 'per_hour' }), /records the fuses \[\], expected fuse:per_hour/);
-  await expectWake(logged({ fuses: ['fuse:per_hour'] }), { fuse: 'per_hour' });
+  await assert.rejects(expectWake(logged(), { fuse: 'per_day' }), /records the fuses \[\], expected fuse:per_day/);
+  await expectWake(logged({ fuses: ['fuse:per_day'] }), { fuse: 'per_day' });
   await assert.rejects(expectWake(logged(), { reach: wanted.slice(0, 2) }), /names 3 person\(s\), expected 2/);
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], person: 'MOCK-U' }, wanted[1], wanted[2]] }), /reach 1 names p-0a1b2c, expected MOCK-U/);
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], check: 'rejected:switch' }, wanted[1], wanted[2]] }), /reach 1 was accepted, expected rejected:switch/);
@@ -1043,14 +1031,24 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await assert.rejects(expectWake(logged(), { pageAbsent: ['提到的事'] }), /the wake-up page contains "提到的事"/);
   await assert.rejects(STEPS.expectWake(paged, {}, {}), /no wakeNow in this scenario/);
   // expectFuse and the settings steps.
-  page = { fuse: { name: 'per_hour', at: 3 } };
-  await STEPS.expectFuse(paged, {}, { name: 'per_hour' });
+  page = { fuse: { name: 'per_day', at: 3 } };
+  await STEPS.expectFuse(paged, {}, { name: 'per_day' });
   await assert.rejects(STEPS.expectFuse(paged, {}, { none: true }), /expected none/);
-  await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'per_day' }), /expected per_day/);
+  await assert.rejects(STEPS.expectFuse(paged, {}, { name: 'wakes_per_day' }), /expected wakes_per_day/);
   const posted = [], setter = new Runner({ data: shipped(), sleep: async () => {}, operator: async (method, route, body) => { if (method === 'GET') return { people }; posted.push(body); return { wake: { enabled: true }, reach: { enabled: true, people: [{ person: 'p-0a1b2c', enabled: true }, { person: 'p-3d4e5f', enabled: true }] } }; } });
-  await STEPS.wake(setter, {}, { enabled: true, times: ['10:00'] });
-  await STEPS.reach(setter, {}, { enabled: true, recentMinutes: 0, people: { 'MOCK-T': true }, fuses: { per_hour: 1 } });
-  assert.deepEqual(posted, [{ wake: { enabled: true, times: ['10:00'] } }, { reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_hour: 1 } } }]);
+  // Turned on, her times are 6 and 12 hours away (Beijing), so no scheduled wake-up falls inside a replay.
+  const before = Date.now();
+  await STEPS.wake(setter, {}, { enabled: true });
+  await assert.rejects(STEPS.wake(setter, {}, { enabled: true, times: ['10:00'] }), /the runner sets the times \(times\)/);
+  assert.ok([awayTimes(before), awayTimes(Date.now())].some(times => JSON.stringify(times) === JSON.stringify(posted[0].wake.times)), JSON.stringify(posted[0]));
+  assert.deepEqual(awayTimes(Date.UTC(2026, 11, 6, 10, 50)), ['00:50', '06:50']);
+  posted.length = 0;
+  await STEPS.reach(setter, {}, { enabled: true, recentMinutes: 0, people: { 'MOCK-T': true }, fuses: { per_day: 1 } });
+  assert.deepEqual(posted, [{ reach: { enabled: true, people: { 'p-0a1b2c': true }, recentMinutes: 0, fuses: { per_day: 1 } } }]);
+  // The three fuses of an earlier release are refused before anything is sent.
+  posted.length = 0;
+  for (const fuses of [{ per_hour: 1 }, { per_day: 1, per_person_day: 1 }, null]) await assert.rejects(STEPS.reach(setter, {}, { fuses }), /the only fuse is per_day/);
+  assert.deepEqual(posted, []);
   await assert.rejects(STEPS.reach(setter, {}, { people: { 'MOCK-U': false } }), /the switch of p-3d4e5f was not set to false/);
   await assert.rejects(STEPS.wake(setter, {}, { enabled: false }), /the wake-up switch is true, expected false/);
 });
@@ -1070,25 +1068,39 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 
 });
 
-// (85 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
+// (82 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const { runner, data, files, fake, base, restart } = await stack(t);
-  // In segments, as staging replays: before each segment after the first, every service is stopped, the world reset as
-  // before a replay and every service started again (one segment uses up the day's maintenance batches).
+  // In segments, as staging replays: before each segment every service is stopped, the world reset as before a replay
+  // and every service started again (one segment uses up the day's maintenance batches). A fresh world has no
+  // consolidation state for the reset to mark until her memory worker first looks while the world runs: without it
+  // the first segment's daily batches would depend on the hour (staging-agent.py `reset_consolidation`). Authority holds
+  // its database exclusively, so this asks the operator route: until the state is written its `since` is derived from
+  // the time of each request, afterwards it stays put.
+  const consolidationState = async run => {
+    const first = (await run.operator('GET', '/memory/consolidation')).since;
+    await new Promise(resolve => setTimeout(resolve, 20));
+    return first === (await run.operator('GET', '/memory/consolidation')).since;
+  };
   const replay = async ({ fresh }) => {
     const results = [];
-    for (const [index, ids] of scenarioSegments(data).entries()) {
-      if (index || !fresh) await restart();
+    if (fresh) {
+      const warm = runner(data);
+      await warm.setPaused(false);
+      for (let n = 0; !(await consolidationState(warm)); n++) { if (n >= 120) throw new Error('the memory worker never wrote its consolidation state'); await new Promise(resolve => setTimeout(resolve, 500)); }
+    }
+    for (const ids of scenarioSegments(data)) {
+      await restart();
       results.push(...(await runner(data).run(ids)).results);
     }
     return { passed: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length, results };
   };
   const summary = await replay({ fresh: true });
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'J1', 'J2', 'J3', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'W1', 'W2', 'W3', 'W4', 'W5'];
   const ids = [...first, 'SR2', 'SR5', 'SR6'];
   assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6']]);
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '85/85 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '82/82 passed: ' + ids.map(id => id + ' PASS').join(', '));
   // Nothing was ever delivered to a QQ number outside the scenario file.
   const numbers = new Set(Object.values(data.people).map(person => person.qq));
   assert.ok(fake.sent.every(message => numbers.has(message.user_id)));
@@ -1293,6 +1305,6 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [82, 3]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [79, 3]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6']);
 });

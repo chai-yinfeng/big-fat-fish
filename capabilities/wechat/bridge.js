@@ -6,11 +6,12 @@ import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardO
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
 import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
 import { opaqueMember } from '../../authority/src/context.js';
-import { forgetRecords } from './dispatch-forget.js';
+import { forgetRecords, forgetPending } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
+import { TurnQueue, pendingFileOf } from '../channels/turns.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -34,7 +35,15 @@ export const EVENTS_WAIT_S = 25;
 export const IN_PROGRESS_ASKS = 3;
 const INITIATION_PREFIX = 'wechat:init:';
 const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
-const NOTICES = { fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。' };
+// Fixed notices to the owner (as on QQ); none has a slot to fill.
+const NOTICES = {
+  fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
+  budget_exhausted: '今天的额度用完了，我先不回消息了，明天恢复。谁用了多少可以在控制台的“按人花费”里看。',
+};
+/** A notice's text, or null when the code is unknown or anything else comes with it (an older Authority's `fields`). */
+export function noticeText(code, fields) {
+  return typeof code === 'string' && Object.hasOwn(NOTICES, code) && fields === undefined ? NOTICES[code] : null;
+}
 const MAX_INITIATED_MESSAGES = 4;
 /** Her own conversation on this channel (authority/src/wake.js `selfStream`): where a private wake-up runs. */
 const WAKE_STREAM = 'wechat:self';
@@ -43,7 +52,7 @@ const TARGET = /^wechat:private:(Z\d{2})$/;
 const MAX_FACTS = 20;
 const DECLINED = new RegExp(`[<＜]\\s*${DECLINE_MARK.slice(1, -1)}\\s*[>＞]`, 'u');
 const HOUR_MS = 3600000;
-/** Gateway answers that mean the day's spend tier stops group work: heartbeats rest for an hour after one. */
+/** Gateway answers that mean the day's cap is used up: group heartbeats rest for an hour after one. */
 const SPEND_CODES = ['BUDGET_EXHAUSTED', 'SPEND_RESTRICTED', 'CONTENT_SPEND_RESTRICTED'];
 const textPart = text => ({ kind: 'text', status: 'unsent', chars: text.length });
 const markerParts = reply => stickerMarkers(reply).map(({ marker }) => ({ kind: 'sticker', status: 'unsent', reason: 'none', ...(marker.length <= MAX_DELIVERY_MARKER_CHARS ? { marker } : {}) }));
@@ -68,19 +77,22 @@ export class WeChatBridge {
     // driver (by sendId: status, time, length; never the text); cursor: the last driver event taken.
     this.state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { cursor: null, records: {}, sends: {} };
     this.state.records ||= {}; this.state.sends ||= {}; if (this.state.cursor === undefined) this.state.cursor = null;
-    // A restart: what was queued did not run; what was being sent is unknown, and stays so (never sent again).
-    for (const item of Object.values(this.state.records)) { if (['queued', 'processing'].includes(item.status)) item.status = 'interrupted'; else if (item.status === 'sending') item.status = 'unknown'; }
     for (const send of Object.values(this.state.sends)) if (send.status === 'sending') send.status = 'unknown';
     this.connected = false; this.driverState = null; this.admitted = new Set();
-    this.streams = new Map(); this.active = 0; this.waiting = [];
-    this.bursts = new Map(); this.arrivals = 0;
+    // The serial queue per conversation, the slots and the bursts (capabilities/channels/turns.js, as on QQ).
+    this.turns = new TurnQueue(this, { concurrency: CONCURRENCY, streamQueueLimit: STREAM_QUEUE_LIMIT, limits: { media: Infinity, chars: BURST_MAX_CHARS }, measure: entry => ({ chars: entry.message.chars }), pendingFile: pendingFileOf(stateFile) });
+    // A restart: a message received in the last RECOVER_MS whose turn had not started sending is answered again (recover,
+    // with the first round of events); any other queued one did not run; what was being sent is unknown, and stays so
+    // (never sent again).
+    this.turns.restart(this.state.records);
+    this.arrivals = 0;
     // Channel facts (recall, gap, sent from the phone) by conversation, until its next turn. Memory only. Facts of the
     // whole channel (a gap with account '*') go to the next turn of every conversation: `wide` holds the latest few, and
     // `wideTaken` per conversation the arrival up to which it has had them.
     this.facts = new Map(); this.wide = []; this.wideTaken = new Map();
     // Groups, in memory only: the enabled ones (each with the lines kept until her next turn there), the groups seen
     // lately with their titles (for the operator's list; nothing of what was said), codes two titles share, the names
-    // she answers to, the sliding-window limits, and until when heartbeats rest after the spend tier stopped one.
+    // she answers to, the sliding-window limits, and until when heartbeats rest after the daily cap stopped one.
     this.groupSettings = group; this.groups = new Map(); this.seenGroups = new Map(); this.collided = new Set(); this.callNames = []; this.driverGroups = [];
     this.groupLimits = new Limiter(); this.groupActive = 0; this.groupWaiting = []; this.groupProbe = null; this.heartbeatsRestUntil = 0;
     const startedAt = clock();
@@ -114,6 +126,8 @@ export class WeChatBridge {
    * the cursor moves past it, and the cursor is written at once. The first round ever starts at the driver's newest
    * event: nothing from before the bridge existed is answered. -> the turns started (promises; tests wait on them). */
   async pollEvents(wait = EVENTS_WAIT_S) {
+    // What a restart found unanswered is taken up once, beside the first round (it does not hold the events back).
+    void this.recover();
     if (this.state.cursor === null) {
       const value = await this.driver.state();
       this.state.cursor = value.lastEventSeq; this.save();
@@ -150,13 +164,13 @@ export class WeChatBridge {
    * without a remark code and a stale event are dropped. A channel fact waits for the conversation's next turn. A
    * message of the person: the person is admitted (the owner is bound already), a record is written, and it joins its
    * conversation's burst. -> { done } (the turn that answers it) or null. */
-  async receive(raw) {
+  async receive(raw, recovered = null) {
     const cfg = this.settings, arrival = ++this.arrivals;
     if (!cfg?.ownerAccount) return null;
-    const event = eventFromDriver(raw, { now: this.clock() });
+    const event = eventFromDriver(raw, { now: recovered?.receivedAt ?? this.clock() });
     if (!event) { this.log('wechat event ignored: not a taken shape or account'); return null; }
     if (event.at < this.clock() - STALE_EVENT_MS) { this.log('wechat event ignored: stale'); return null; }
-    if (event.group) return this.receiveGroup(event, cfg, arrival);
+    if (event.group) return this.receiveGroup(event, cfg, arrival, raw, recovered);
     if (event.channelWide) { this.wide = [...this.wide, { arrival, at: this.clock(), line: event.fact }].slice(-MAX_FACTS); return null; }
     const { account } = event, streamId = streamOf(account), owner = account === cfg.ownerAccount;
     if (event.fact) { this.addFact(streamId, arrival, event.fact); return null; }
@@ -164,56 +178,39 @@ export class WeChatBridge {
       try { await this.authority.admitPerson({ uid: account, actorId: actorOf(account), streamId }); this.admitted.add(account); } catch { return null; }
     }
     const message = event.message, { observation } = message, requestId = wechatRequestId(observation);
-    if (this.state.records[requestId]) return null;
+    if (this.state.records[requestId] && !this.turns.resumes(requestId, this.state.records[requestId])) return null;
     const item = this.state.records[requestId] = { status: 'queued' }; this.save();
-    const world = (await this.authority.health()).world; item.worldRevision = world.revision;
-    if (world.paused || (this.streams.get(streamId)?.queued ?? 0) >= STREAM_QUEUE_LIMIT) { item.status = 'paused'; this.save(); return null; }
-    const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
-    if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
-    item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
-    return { done: this.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt: this.clock() }) };
+    // The event is kept until this message's turn has ended (a restart meanwhile answers it: recover).
+    const receivedAt = recovered?.receivedAt ?? this.clock();
+    this.turns.remember(requestId, raw, receivedAt);
+    let done = null;
+    try {
+      const world = (await this.authority.health()).world; item.worldRevision = world.revision;
+      if (world.paused || this.turns.full(streamId)) { item.status = 'paused'; this.save(); return null; }
+      const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
+      if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
+      item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
+      done = this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt }, { run: entries => this.process(entries) }).finally(() => this.turns.forget(requestId));
+      return { done };
+    } finally { if (!done) this.turns.forget(requestId); }
   }
-  /** As the QQ bridge's: the person's messages in quick succession make one turn (pacing.burst*). A group's burst
-   * (receiveGroup) gives its own size (`max`), its own turn (`run`) and what the turn passes before a slot (`gate`). */
-  gather(streamId, entry, { max = this.pacing.burstMaxMessages, run = entries => this.process(entries), gate } = {}) {
-    let burst = this.bursts.get(streamId);
-    const chars = entry.message.chars;
-    if (burst && (burst.entries.length >= max || burst.chars + chars > BURST_MAX_CHARS)) { this.bursts.delete(streamId); if (!burst.queued) this.flush(streamId, burst); burst = null; }
-    if (!burst) {
-      burst = { entries: [], chars: 0, firstAt: this.clock(), timer: null, queued: false, run, gate };
-      burst.done = new Promise((resolve, reject) => { burst.resolve = resolve; burst.reject = reject; });
-      this.bursts.set(streamId, burst);
-    }
-    burst.entries.push(entry); burst.chars += chars;
-    if (!burst.queued) {
-      if (burst.timer !== null) this.clearTimer(burst.timer);
-      const wait = Math.max(0, Math.min(this.pacing.burstQuietMs, burst.firstAt + this.pacing.burstMaxWaitMs - this.clock()));
-      burst.timer = this.setTimer(() => this.flush(streamId, burst), wait);
-    }
-    return burst.done;
+  /** After a restart: the messages it found unanswered go through `receive` again, once the enabled groups are read
+   * (turns.js `resume`). Once: -> the same promise, which resolves when their turns have ended. */
+  recover() {
+    if (this.recovering) return this.recovering;
+    if (!this.turns.recoverable.length || !this.settings?.ownerAccount) return Promise.resolve();
+    this.recovering = (async () => {
+      await this.refreshGroups();
+      await this.turns.resume(async entry => { const taken = await this.receive(entry.event, entry); await taken?.done; }, this.state.records);
+    })();
+    this.recovering.catch(() => {});
+    return this.recovering;
   }
-  flush(streamId, burst) {
-    if (burst.queued) return;
-    if (burst.timer !== null) { this.clearTimer(burst.timer); burst.timer = null; }
-    burst.queued = true;
-    this.enqueue(streamId, () => {
-      if (this.bursts.get(streamId) === burst) this.bursts.delete(streamId);
-      return burst.run(burst.entries.sort((a, b) => a.arrival - b.arrival));
-    }, burst.gate).then(burst.resolve, burst.reject);
-  }
-  /** `gate` (a group turn's): what the job passes before it takes a slot. */
-  enqueue(streamId, job, gate) {
-    let lane = this.streams.get(streamId);
-    if (!lane) { lane = { tail: Promise.resolve(), queued: 0 }; this.streams.set(streamId, lane); }
-    lane.queued++;
-    const task = lane.tail.then(() => gate ? gate(() => this.slot(job)) : this.slot(job));
-    lane.tail = task.catch(() => {}).finally(() => { lane.queued--; if (!lane.queued && this.streams.get(streamId) === lane) this.streams.delete(streamId); });
-    return task;
-  }
-  async slot(job) {
-    if (this.active >= CONCURRENCY) await new Promise(resolve => this.waiting.push(resolve)); else this.active++;
-    try { return await job(); } finally { const next = this.waiting.shift(); if (next) next(); else this.active--; }
-  }
+  // The shared queue's state (turns.js), as the bridge has always shown it.
+  get streams() { return this.turns.streams; }
+  get bursts() { return this.turns.bursts; }
+  get active() { return this.turns.active; }
+  get waiting() { return this.turns.waiting; }
   async current(cfg, observation, item) {
     const scope = await this.authority.context({ streamId: observation.streamId, query: '', budgetChars: 1 }), world = (await this.authority.health()).world;
     return scope.memoryEpoch === item.memoryEpoch && scope.entityId === item.entityId && !world.paused && world.revision === item.worldRevision && this.settings?.ownerAccount === cfg.ownerAccount;
@@ -279,6 +276,7 @@ export class WeChatBridge {
       else if (first) await this.sleep(first(piece));
       if (!await this.waitForLogin()) { this.log('wechat send: held too long while the driver was not logged in'); return item.receipts?.length ? 'partial' : 'held'; }
       if (!await this.current(cfg, stream, item)) return item.receipts?.length ? 'partial' : 'paused';
+      await this.turns.renew(stream.streamId);
       item.status = 'sending'; parts[index].status = 'unknown'; this.save();
       const sendId = sendIdOf(requestId, index), status = await this.sendOne({ account, text: piece, sendId });
       if (status === 'failed') { parts[index].status = 'unsent'; return item.receipts?.length ? 'partial' : 'failed'; }
@@ -322,6 +320,7 @@ export class WeChatBridge {
       const evidence = turn.map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: 'user' }));
       if (!await this.current(cfg, stream, item)) return end('paused');
       const requestId = last.requestId;
+      await this.turns.renew(streamId);
       const reply = await executeConversation(this.executor, { scope, requestId, input: { text, queryText, evidence } });
       const said = this.sayable(reply);
       if (DECLINED.test(said)) return end('declined');
@@ -334,7 +333,9 @@ export class WeChatBridge {
       end(await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report.parts, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) }));
     } catch (error) {
       const sending = item.status === 'sending';
-      end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : 'failed');
+      end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'failed');
+      // The daily cap stopped this turn: Authority is told and tells the owner (the person gets silence, as before).
+      if (!sending && !item.receipts?.length && error?.code === 'BUDGET_EXHAUSTED') await this.limitHit(streamId, 'budget_exhausted');
     } finally {
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
     }
@@ -345,6 +346,7 @@ export class WeChatBridge {
     if (!Array.isArray(job?.sourceEvents)) throw new Error('WECHAT_FORGET_PLAN');
     const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents);
     if (dispatchForgotten) this.save();
+    if (forgetPending(this.turns.pending, job.sourceEvents)) this.turns.savePending();
     this.facts.clear(); this.wide = [];
     // The group lines kept in memory go as well (one of them may be what was forgotten).
     for (const group of this.groups.values()) { group.buffer = new GroupBuffer(this.groupSettings); group.pending = 0; }
@@ -415,7 +417,7 @@ export class WeChatBridge {
    * Not an enabled group: dropped at once. A code two titles share: dropped. Otherwise it is a line of that group,
    * kept in memory only, unless it calls her (capabilities/qq/group.js `addressed`; there is no quote to her on this
    * screen): then, within the limits, it joins the group's burst and is answered by one group turn. */
-  async receiveGroup(event, cfg, arrival) {
+  async receiveGroup(event, cfg, arrival, raw, recovered = null) {
     const { title, code, streamId, speaker, actorId, mentionsSelf, memberCount } = event.group, known = this.seenGroups.get(code);
     if (known && known.title !== title) this.collided.add(code);
     if (this.collided.has(code)) { this.log('wechat group: two titles share one code; not taken'); return null; }
@@ -433,7 +435,7 @@ export class WeChatBridge {
       return null;
     }
     const { message } = event, { observation } = message, requestId = wechatRequestId(observation), settings = this.groupSettings;
-    if (this.state.records[requestId] || group.seen.has(observation.eventId)) return null;
+    if (this.state.records[requestId] && !this.turns.resumes(requestId, this.state.records[requestId]) || group.seen.has(observation.eventId)) return null;
     group.seen.add(observation.eventId); while (group.seen.size > 500) group.seen.delete(group.seen.values().next().value);
     // A mention is plain text here: `@` and a name that is none of hers mentions somebody else (`@所有人` included).
     const own = this.callNames.map(name => normal(name).toLowerCase()).filter(Boolean);
@@ -448,19 +450,22 @@ export class WeChatBridge {
     if (this.groupTurnsToday(streamId) >= settings.perGroupTurnsPerDay) return silent('perGroupTurnsPerDay');
     if (!this.bursts.has(streamId) && (this.streams.get(streamId)?.queued ?? 0) >= settings.queuedTurns) { this.state.records[requestId] = { status: 'dropped:busy' }; this.save(); return silent('queuedTurns'); }
     const item = this.state.records[requestId] = { status: 'queued' }; this.save();
+    // Kept until this call's turn has ended (as in a private conversation).
+    this.turns.remember(requestId, raw, recovered?.receivedAt ?? this.clock());
     try {
       const world = (await this.authority.health()).world; item.worldRevision = world.revision;
-      if (world.paused) { item.status = 'paused'; this.save(); return null; }
+      if (world.paused) { item.status = 'paused'; this.save(); this.turns.forget(requestId); return null; }
       const scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') throw new Error('WECHAT_GROUP_SCOPE');
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
     } catch (error) {
       // Authority no longer has this group enabled (403): she is silent, and the list is read again.
-      item.status = error?.status === 403 ? 'dropped:disabled' : 'failed'; this.save();
+      item.status = error?.status === 403 ? 'dropped:disabled' : 'failed'; this.save(); this.turns.forget(requestId);
       if (error?.status === 403) void this.refreshGroups();
       return null;
     }
-    return { done: this.gather(streamId, { cfg, message, requestId, item, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job) }) };
+    // A group is nobody's: its turn takes no person's lease.
+    return { done: this.turns.gather(streamId, { cfg, message, requestId, item, arrival, receivedAt: this.clock(), by, line }, { max: settings.burstMaxMessages, run: entries => this.processGroup(group, entries), gate: job => this.groupGate(job), lease: false }).finally(() => this.turns.forget(requestId)) };
   }
   /** Turns (or heartbeats) of one group counted for today (Beijing day), kept in the state file: a restart does not
    * reset them. */
@@ -484,7 +489,7 @@ export class WeChatBridge {
   /** One round of heartbeats (a timer, every HEARTBEAT_CHECK_MS): each enabled group where enough new lines nobody
    * called her with have come (heartbeatMinNew), whose last heartbeat is long enough ago and whose hourly and daily
    * heartbeats are not used up, and where no call of hers is waiting or running, gets one. Nothing while the owner's
-   * conversation is not configured, the driver is not logged in, the world is paused, or the spend tier stopped one
+   * conversation is not configured, the driver is not logged in, the world is paused, or the daily cap stopped one
    * lately. -> the heartbeats started (promises; tests wait on them). */
   async heartbeatTick() {
     const cfg = this.settings, started = [];
@@ -499,7 +504,7 @@ export class WeChatBridge {
         if (heartbeatHeld({ pending: group.pending, lastHeartbeatAt: group.lastHeartbeatAt, busy: !group.account || this.bursts.has(streamId) || this.streams.has(streamId) }, { hour: this.groupLimits.count(key, HOUR_MS, now), day }, settings, now)) continue;
         // Counted as it starts: one she lets pass counts as much as one she speaks in.
         group.pending = 0; group.lastHeartbeatAt = now; this.groupLimits.add(key, now); this.state.heartbeats.counts[streamId] = day + 1; this.save();
-        const done = this.enqueue(streamId, () => this.heartbeat(cfg, group, world), job => this.groupGate(job));
+        const done = this.turns.enqueue(streamId, () => this.heartbeat(cfg, group, world), job => this.groupGate(job));
         done.catch(() => {}); started.push(done);
       }
     } catch {} finally { this.beating = false; }
@@ -610,14 +615,14 @@ export class WeChatBridge {
     this.initiating = true;
     try {
       await this.reportInitiations();
-      const { initiation } = await this.authority.initiationNext({ busy: this.active > 0 || this.waiting.length > 0 || this.streams.size > 0 || this.bursts.size > 0 });
+      const { initiation } = await this.authority.initiationNext({ busy: this.turns.busy() });
       if (initiation) { await this.initiate(cfg, initiation); await this.reportInitiations(); }
     } catch {} finally { this.initiating = false; }
   }
   async reportInitiations() {
     for (const [key, item] of Object.entries(this.state.records)) {
       if (!key.startsWith(INITIATION_PREFIX) || item.reported || ['queued', 'processing', 'sending'].includes(item.status)) continue;
-      // A run a restart cut off before sending is `failed`; a person's spend share used up is `failed` there too.
+      // A run a restart cut off before sending is `failed`; so is `budget_person`, left in the state by an older release.
       const outcome = ['interrupted', 'budget_person'].includes(item.status) ? 'failed' : item.status;
       try { await this.authority.initiationAck({ id: key.slice(INITIATION_PREFIX.length), outcome }); }
       catch (error) { if (error?.status !== 409 && error?.status !== 400) continue; }
@@ -639,7 +644,8 @@ export class WeChatBridge {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing });
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
       const notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
-      if (notice ? !Object.hasOwn(NOTICES, initiation.notice) : !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
+      const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
+      if (notice ? noticed === null : !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
       if (target[1] !== cfg.ownerAccount && !reach) return end('dropped:target');
@@ -647,11 +653,28 @@ export class WeChatBridge {
       const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
       if (world.paused) return end('dropped:paused');
       if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
-      if (this.streams.get(streamId)?.queued || this.bursts.has(streamId)) return end('dropped:person_spoke');
+      // Not a notice: a fixed text Authority has already counted as told. It goes behind them (a burst still gathering
+      // is answered first) and is sent once.
+      if (!notice && (this.streams.get(streamId)?.queued || this.bursts.has(streamId))) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-      if (notice) return await this.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: NOTICES[initiation.notice] }));
-      await this.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }));
+      // A notice is a fixed text and is never dropped for a turn of the owner on another channel: it waits for the
+      // owner's turn lease like any turn (waiting holds no slot), at most one lease time, then is sent anyway.
+      if (notice) await this.bursts.get(streamId)?.done.catch(() => {});
+      if (notice) return await this.turns.enqueue(streamId, () => this.notify({ requestId, item, end, account: target[1], text: noticed }), undefined, { requestId });
+      // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
+      const lease = await this.turns.tryLease(streamId, requestId);
+      if (!lease) return end('dropped:person_spoke');
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
+  }
+  /** The daily cap stopped a turn in `streamId`: Authority is told (`kind`); it alone decides whether the owner hears
+   * of it. Once a Beijing day per kind and conversation from here; a failed report is made again. */
+  async limitHit(streamId, kind) {
+    const day = beijingDay(this.clock());
+    if (this.limitReports?.day !== day) this.limitReports = { day, keys: new Set() };
+    const key = kind + '\0' + streamId;
+    if (this.limitReports.keys.has(key)) return;
+    try { await this.authority.limitsHit({ streamId, kind }); this.limitReports.keys.add(key); } catch {}
   }
   /** A fixed notice to the owner: no model, not observed. Sent once, only while logged in; otherwise `failed`. */
   async notify({ requestId, item, end, account, text }) {
@@ -667,7 +690,7 @@ export class WeChatBridge {
     const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
     if (world.paused) return end('dropped:paused');
     if (scope.memoryEpoch !== memoryEpoch) return end('dropped:epoch');
-    await this.enqueue(streamId, async () => {
+    await this.turns.enqueue(streamId, async () => {
       item.status = 'processing'; this.save();
       try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true } }); end('done'); }
       catch (error) { end(error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed'); }
@@ -682,6 +705,7 @@ export class WeChatBridge {
     try {
       if (!await this.current(cfg, stream, item)) return end('dropped:stale');
       item.status = 'processing'; this.save();
+      await this.turns.renew(streamId);
       const reply = await executeConversation(this.executor, { scope, requestId, input: { text: given ?? INITIATION_EVENTS[kind], initiated: true, ...(light ? { light: true } : {}) } });
       const text = this.sayable(reply);
       if (DECLINED.test(text)) return end('declined');
@@ -696,7 +720,7 @@ export class WeChatBridge {
       end({ sent_unobserved: 'sent', partial_unknown: 'partial', paused: 'dropped:stale', held: 'dropped:offline' }[status] ?? status);
     } catch (error) {
       const sending = item.status === 'sending';
-      end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'PERSON_SPEND_LIMIT' ? 'budget_person' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
+      end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
     } finally {
       if (report) { await this.tellDelivery(scope, requestId, report); await this.undelivered(cfg, stream, item, requestId, report, meant); }
     }

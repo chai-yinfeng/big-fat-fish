@@ -364,6 +364,32 @@ test('a diary belongs to the persona card it was written under: it carries the c
   assert.deepEqual(listed.filter(diary => diary.id === 'MOCK-no-card').map(diary => [diary.cardId, diary.cardTitle]), [[DEFAULT_CARD_ID, '默认卡']]);
 });
 
+test('her notes of the day in the diary input are those of the card the diary is written under; one without a card id is the default card\'s', t => {
+  const { a, clock, say, write } = fixture(t);
+  let seq = 0;
+  const note = (text, kind = 'inner') => {
+    const line = say(A, `MOCK-问${++seq}`);
+    a.submit('qq', { proposalId: `MOCK-card-note-${seq}`, observationId: line, type: 'self.note', payload: { text, quote: `MOCK-问${seq}`, kind } });
+    a.processPending();
+    return a.store.db.prepare("SELECT id FROM memory_items WHERE json_extract(body,'$.proposalId')=?").get(`MOCK-card-note-${seq}`).id;
+  };
+  const untag = id => a.store.db.prepare("UPDATE memory_items SET body=json_remove(body,'$.cardId') WHERE id=?").run(id);
+  const { id: other } = a.createPersonaCard({ title: 'MOCK-乙卡' });
+  untag(note('MOCK-没有卡号的心里话第0天'));
+  note('MOCK-默认卡的心里话第0天', 'outer');
+  a.activatePersonaCard({ id: other, reason: REASON });
+  note('MOCK-乙卡的心里话第0天');
+  clock.now = at(1, 5);
+  assert.deepEqual(write('MOCK-乙卡的私密日记').task.notes.map(row => row.text), ['MOCK-乙卡的心里话第0天']);
+  clock.now = at(1, 12);
+  note('MOCK-乙卡的心里话第1天');
+  a.activatePersonaCard({ id: DEFAULT_CARD_ID, reason: REASON });
+  untag(note('MOCK-没有卡号的心里话第1天'));
+  note('MOCK-默认卡的心里话第1天', 'outer');
+  clock.now = at(2, 5);
+  assert.deepEqual(write('MOCK-默认卡的私密日记').task.notes.map(row => row.text), ['MOCK-没有卡号的心里话第1天', 'MOCK-默认卡的心里话第1天']);
+});
+
 test('no schema change: a database with diaries of this release has the shape it had, and the diary marker is one more key of the consolidation state', t => {
   const { a, clock, chat, write } = fixture(t);
   const shape = () => JSON.stringify([a.store.db.prepare('SELECT type,name,sql FROM sqlite_schema ORDER BY name').all(), a.store.db.prepare('PRAGMA user_version').get()]);
@@ -372,8 +398,6 @@ test('no schema change: a database with diaries of this release has the shape it
   assert.equal(shape(), before);
   assert.deepEqual(a.store.db.prepare('SELECT key FROM metadata ORDER BY key').all().map(row => row.key).filter(key => /diar/i.test(key)), []);
   assert.equal(a.consolidationState()[DEFAULT_ENTITY_ID].diary.lastDay, dayName(0));
-  // What a release before the two diaries reads: its listing spreads the body, and its batch cursor only takes the newest revision.
-  assert.equal(a.maintenanceBatch(DEFAULT_ENTITY_ID, { mode: 'private' }).world.paused, false);
 });
 
 test('routes: the diary calls need the maintenance credential; the operator trigger exists only when the private configuration allows it', async t => {

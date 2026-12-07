@@ -7,6 +7,7 @@ import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { SELF_PERSON } from '../src/identity.js';
 import { SELF_ITEMS, SELF_ITEM_KINDS, selfItemState } from '../src/self-items.js';
 import { refusedSelfText } from '../src/wake.js';
+import { DEFAULT_CARD_ID } from '../src/cards.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012';
@@ -100,7 +101,29 @@ test('in her own conversation a view that has not lapsed is retrieved; wonder, w
   assert.doesNotMatch(seen(), /ZIYOU/);
 });
 
-test('none of her own items can be made public; the operator listing marks them as hers with their state; the old maintenance batch holds none', t => {
+test('a view is read back in her own conversation under the persona card it was written under only, like every other read of her items', t => {
+  const { a, item, reads } = fixture(t);
+  const { id: other } = a.createPersonaCard({ title: 'MOCK-乙卡' });
+  const mine = item('view', 'MOCK-ZIYOU 默认卡的看法'), theirs = item('view', 'MOCK-ZIYOU 乙卡的看法', { cardId: other });
+  const seen = () => reads('qq', OWN, 'MOCK-ZIYOU 默认卡的看法 乙卡的看法', [mine, theirs]);
+  const live = cardId => a.liveSelfItems(DEFAULT_ENTITY_ID, cardId).map(entry => entry.text);
+  assert.match(seen(), /默认卡的看法/);
+  assert.doesNotMatch(seen(), /乙卡的看法/);
+  assert.equal(a.memoryRead('qq', { streamId: OWN, id: theirs }).item, null);
+  a.activatePersonaCard({ id: other, reason: 'MOCK' });
+  assert.match(seen(), /乙卡的看法/);
+  assert.doesNotMatch(seen(), /默认卡的看法/);
+  assert.equal(a.memoryRead('qq', { streamId: OWN, id: mine }).item, null);
+  // The reflection's material and her briefing take her items through liveSelfItems, of one card.
+  assert.deepEqual([live(DEFAULT_CARD_ID), live(other)], [['MOCK-ZIYOU 默认卡的看法'], ['MOCK-ZIYOU 乙卡的看法']]);
+  // One without a card id is the default card's.
+  a.store.db.prepare("UPDATE memory_items SET body=json_remove(body,'$.cardId') WHERE id=?").run(mine);
+  a.activatePersonaCard({ id: DEFAULT_CARD_ID, reason: 'MOCK' });
+  assert.match(seen(), /默认卡的看法/);
+  assert.doesNotMatch(seen(), /乙卡的看法/);
+});
+
+test('none of her own items can be made public; the operator listing marks them as hers with their state', t => {
   const { a, clock, item } = fixture(t);
   const made = Object.fromEntries(SELF_ITEM_KINDS.map(kind => [kind, item(kind, `MOCK-ZIYOU ${kind}`)]));
   for (const id of Object.values(made)) assert.throws(() => a.markMemoryPublic({ entityId: DEFAULT_ENTITY_ID, id }), { code: 'FORBIDDEN' });
@@ -111,7 +134,6 @@ test('none of her own items can be made public; the operator listing marks them 
     [['wonder', true, false, 'active', 'reflection', null], ['want', true, false, 'expired', 'reflection', null], ['view', true, false, 'active', 'reflection', null], ['selfdoc', true, false, 'active', 'reflection', null]]);
   assert.equal(listed[done].state, 'done');
   assert.ok(a.listMemory({ limit: 100 }).items.every(entry => entry.visibility === 'private'));
-  assert.deepEqual(a.maintenanceBatch(DEFAULT_ENTITY_ID, { limit: 16 }).items, []);
 });
 
 test('plain functions: the state of an item, and the filter of a text she keeps for herself', () => {

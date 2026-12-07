@@ -6,11 +6,13 @@ import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderContinuation, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
-import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, initialLibrary } from './cards.js';
+import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ReflectionDomain } from './reflection.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
+import { TurnLeases } from './turns.js';
+import { LIMIT_KINDS, spendByPerson, spendView } from './limits.js';
 export {
   DEFAULT_ENTITY_ID
 }
@@ -70,6 +72,8 @@ export class Authority extends ReflectionDomain {
     // Where each private conversation's replay window starts, as its executor last reported it
     // (`windowFromAt` of context()). In memory only: after a restart the nightly routine covers the gap.
     this.windows=new Map();
+    // One turn of a person at a time across channels (turns.js). In memory only: a restart forgets every lease.
+    this.turnLeases=new TurnLeases(()=>this.now());
   }
   now(){
     return integer(this.clock());
@@ -607,7 +611,7 @@ export class Authority extends ReflectionDomain {
     capability(this.store,capabilityId);
     closed(input,['eventId','streamId','actorId','role','text','at','origin','confidence'], ['eventId','streamId','actorId','role','text','at']);
     // `screen-ocr`: the text was read off a screen by OCR (a channel without platform text, e.g. WeChat); `confidence`
-    // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; nothing else reads it yet.
+    // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; review (policies.js) reads it.
     if (input.origin !== undefined) enumeration(input.origin, ['attachment','screen-ocr']);
     if (input.confidence !== undefined && (input.origin !== 'screen-ocr' || typeof input.confidence !== 'number' || !(input.confidence >= 0 && input.confidence <= 1))) fail('VALIDATION_ERROR','confidence is a number in 0..1, only with origin screen-ocr');
     for(const f of ['eventId','streamId','actorId'])identifier(input[f]);
@@ -719,7 +723,9 @@ export class Authority extends ReflectionDomain {
           collection,...effect
         })=>{
           const entry={
-            ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at
+            ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at,
+            // A note about herself (self.note) is subjective: it carries the persona card it was written under (cards.js).
+            ...(collection==='notes'&&SELF_NOTE_KINDS.includes(effect.kind)?{cardId:this.currentCardId(row.entity_id)}:{})
           };
            if(collection==='facts')for(const old of this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND json_extract(body,'$.key')=? AND status='active'").all(row.entity_id,entry.personId,entry.key)){
             this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(entry.id,old.id);
@@ -842,18 +848,65 @@ export class Authority extends ReflectionDomain {
   /** The world's conversation settings: `chatThinking`, whether everyday chat thinks (off unless the operator turned
    * it on). Read by every context() call. */
   /** `scope` with `spendTag` for the person of a private conversation other than the owner: what the model gateway
-   * counts their share of the day's spend cap under. A keyed hash of the person and the Beijing day, so the gateway can
-   * neither tell who it is nor link two days. None for the owner (exempt), her own conversation or a group. */
+   * counts their spend under (for the owner's view by person only; it never stops them). A keyed hash of the person and the Beijing day, so the gateway can
+   * neither tell who it is nor link two days. None for the owner, her own conversation or a group. */
   tagged(scope){
     if(scope.audience!=='private'||scope.personId===OWNER||scope.personId===SELF_PERSON)return scope;
+    return{...scope,spendTag:this.#spendTag(scope.personId,beijingDay(this.now()),true)};
+  }
+  /** A person's tag for a Beijing day. Without `create`, null while no key was ever made (then nobody has a tag). */
+  #spendTag(personId,day,create){
     const read=()=>this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(SPEND_TAG_KEY);
     let row=read();
+    if(!row&&!create)return null;
     if(!row){
       this.store.db.prepare('INSERT OR IGNORE INTO metadata(key,value) VALUES(?,?)').run(SPEND_TAG_KEY,JSON.stringify(randomBytes(32).toString('base64url')));
       row=read();
     }
-    const spendTag=createHmac('sha256',JSON.parse(row.value)).update(`${beijingDay(this.now())}\u0000${scope.personId}`).digest().subarray(0,16).toString('base64url');
-    return{...scope,spendTag};
+    return createHmac('sha256',JSON.parse(row.value)).update(`${day}\u0000${personId}`).digest().subarray(0,16).toString('base64url');
+  }
+  /** A conversation channel's credential, before a turn of `streamId` (a conversation of the caller's own channel)
+   * starts: the person of that conversation, as Authority's binding says, has one turn at a time on all channels
+   * (turns.js). A group conversation is nobody's and is always granted, without a lease. */
+  turnBegin(capabilityId,input){
+    closed(input,['streamId','requestId'],['streamId','requestId']);
+    identifier(input.streamId); identifier(input.requestId);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
+    return this.turnLeases.begin(capabilityId,contextScope(this.store,capabilityId,input.streamId),input.requestId);
+  }
+  /** The same channel's lease, still under way (renewed) or over (ended; idempotent). A lease of another channel, or
+   * one taken over or lapsed and taken, is neither. */
+  turnRenew(capabilityId,input){
+    closed(input,['leaseId'],['leaseId']); identifier(input.leaseId);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
+    return this.turnLeases.renew(capabilityId,input.leaseId);
+  }
+  turnEnd(capabilityId,input){
+    closed(input,['leaseId'],['leaseId']); identifier(input.leaseId);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Turns are taken by conversation channels',403);
+    return this.turnLeases.end(capabilityId,input.leaseId);
+  }
+  /** A conversation channel's credential: the day's cap (`kind`: `budget_exhausted`, the only one) stopped a turn in
+   * `streamId`, a conversation of the caller's own channel. The first report of a Beijing day queues one fixed notice
+   * to the owner (initiations.js queueOwnerNotice); any later one changes nothing. The answer says only that. */
+  limitsHit(capabilityId,input){
+    closed(input,['streamId','kind'],['streamId','kind']);
+    identifier(input.streamId);
+    enumeration(input.kind,LIMIT_KINDS);
+    if(!this.conversationChannel(capabilityId))fail('FORBIDDEN','Limits are reported by conversation channels',403);
+    contextScope(this.store,capabilityId,input.streamId);
+    return this.store.transaction(()=>({recorded:this.queueOwnerNotice(input.kind)}));
+  }
+  /** The people a spend tag may stand for: everyone bound on a channel, other than the owner and her. */
+  #taggable(){
+    return this.store.db.prepare('SELECT DISTINCT person_id AS personId FROM actors WHERE person_id<>? AND person_id<>? ORDER BY person_id').all(OWNER,SELF_PERSON).map(row=>row.personId);
+  }
+  /** Operator only: the gateway's day by tag (as the operator's own request fetched it) matched to people. Null for
+   * an answer that is not one. Amounts are not kept. */
+  spendByPerson(view){
+    this.store.check();
+    const checked=spendView(view);
+    return checked?spendByPerson(checked,this.#taggable(),(personId,day)=>this.#spendTag(personId,day,false),opaquePerson):null;
   }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY);
