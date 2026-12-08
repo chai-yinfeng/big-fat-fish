@@ -551,6 +551,8 @@ export function WorldConsole({ t, standalone = false }) {
       // How many lines of the person within the recent-chat gap make a private conversation lively (Authority zest.js).
       { id: 'zestMessages', value: Number.isInteger(data.conversation?.zestMessages) ? String(data.conversation.zestMessages) : null, input: { type: 'number', min: 1, max: 200, step: 1 },
         save: value => write('/conversation/settings', () => ({ zestMessages: number(value, 1, 200) }), load) },
+      // Her night (an Authority before it sends none): the two centres, the first may be the evening before.
+      { id: 'sleepWindow', value: typeof wake?.sleep?.sleepAt === 'string' ? `${wake.sleep.sleepAt}–${wake.sleep.wakeAt}` : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: sleepWindow(value) }), loadWake) },
       // Fixed in the code, no route to change them: shown read-only, marked so, with no input.
       { id: 'reachPerWake', fixed: Number.isInteger(reach?.perWake) ? String(reach.perWake) : null },
       { id: 'activityPerDay', fixed: Number.isInteger(wake?.wake?.activityPerDay) ? String(wake.wake.activityPerDay) : null },
@@ -1220,6 +1222,13 @@ export function WorldConsole({ t, standalone = false }) {
     if (wanted.length !== 2 || wanted.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) || wanted[0] >= wanted[1]) throw Object.assign(new Error('invalid_wake'), { code: 'invalid_wake' });
     return { from: wanted[0], to: wanted[1] };
   };
+  // Her night as typed (bed time first, then the time she wakes, e.g. 01:00-07:00 or 23:30-07:30; Authority checks
+  // that they are 2 to 12 hours apart).
+  const sleepWindow = typed => {
+    const wanted = typed.replace(/：/g, ':').split(/\s*(?:-|–|—|~|～|到|至|\s)\s*/).filter(Boolean);
+    if (wanted.length !== 2 || wanted.some(value => !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)) || wanted[0] === wanted[1]) throw Object.assign(new Error('invalid_wake'), { code: 'invalid_wake' });
+    return { sleepAt: wanted[0], wakeAt: wanted[1] };
+  };
   // Her initiative (design §3.0), the page of that name, from GET /initiative: waking (the switch, how many times a
   // day and the window they are drawn in, "wake now"), the wake log (when and why she woke, how many cards she was given, what she did, whom she named, what
   // the checks said and whether anything went out), and reaching out (the switch, the fuses, each person's switch).
@@ -1230,6 +1239,8 @@ export function WorldConsole({ t, standalone = false }) {
       button('refresh', () => run(() => loadWake()), { className: 'bff-ghost bff-sm', icon: 'refresh' }));
     if (!wake) return [h('section', { className: 'bff-card', key: 'wake' }, head('wake.title', 'clock'), text('wake.hint'), text('wake.unavailable'))];
     const { enabled, count, from, to, maxCount = 12 } = wake.wake, reach = wake.reach;
+    // Her night (an Authority before it sends none): its two centres, tonight's times, whether she is asleep.
+    const sleep = wake.sleep && typeof wake.sleep === 'object' ? wake.sleep : null, night = sleep?.night ?? null;
     const save = payload => run(async () => { await request('/initiative/settings', payload); await loadWake(); setNotice(t('saved')); });
     const tail = outcome => outcome.replace(/^[a-z]+:/, '');
     const ended = outcome => named(`wake.outcome.${outcome.replace(/:.*$/, '')}`, outcome) + (outcome.includes(':') ? `（${named(`wake.skip.${tail(outcome)}`, tail(outcome))}）` : '');
@@ -1256,6 +1267,7 @@ export function WorldConsole({ t, standalone = false }) {
         statusLine(`${t('wake.switch')}：${t(enabled ? 'wake.on' : 'wake.off')}`, enabled ? 'primary' : 'ok'),
         text('wake.hint'),
         h('p', { className: 'bff-small bff-muted' }, `${t('wake.today')} ${wake.wokeToday ?? 0} · ${t('wake.next')} ${enabled && Number.isFinite(wake.nextAt) ? time(wake.nextAt) : '—'} · ${t('wake.count')} ${count} · ${t('wake.window')} ${from}–${to}`),
+        sleep ? h('p', { className: 'bff-small' }, `${t('wake.sleep.centres')} ${sleep.sleepAt}–${sleep.wakeAt} · ${t('wake.sleep.tonight')} ${night ? `${time(night.sleepAt)}–${time(night.wakeAt)}` : '—'} · ${sleep.asleep ? `${t('wake.sleep.asleep')}（${t('wake.sleep.since')} ${time(night?.fellAt)}）` : t('wake.sleep.awake') + (night?.postponed && !night.endedAt ? t('wake.sleep.postponed') : '')}`) : null,
         h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', checked: enabled, disabled: busy, onChange: event => { const next = event.target.checked; void save({ wake: { enabled: next } }); } }), h('span', null, t('wake.switch'))),
         h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); void run(async () => {
           const counted = wakeCountDraft === '' ? {} : { count: Number(wakeCountDraft) };
@@ -1269,12 +1281,22 @@ export function WorldConsole({ t, standalone = false }) {
               const value = await request('/initiative/wake', {});
               await loadWake();
               setNotice(value?.blocked ? `${t('wake.blocked')}${named(`wake.skip.${value.blocked}`, value.blocked)}` : t('wake.asked'));
-            }), { className: 'bff-primary bff-sm', icon: 'sparkles' })))),
+            }), { className: 'bff-primary bff-sm', icon: 'sparkles' }),
+            // Ends tonight's night only; nothing else changes.
+            sleep ? button('wake.sleep.wakeHer', () => run(async () => {
+              const value = await request('/initiative/sleep/wake', {});
+              await loadWake();
+              setNotice(t(value?.ended ? 'wake.sleep.woken' : 'wake.sleep.notAsleep'));
+            }), { className: 'bff-sm', icon: 'sparkles' }) : null))),
       h('section', { className: 'bff-card', key: 'log' }, head('wake.log', 'note'),
         !wake.log.length ? text('wake.noLog') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
           h('thead', null, h('tr', null, ...['time', 'reason', 'cards', 'did', 'reach'].map(key => h('th', { key, scope: 'col' }, t(`wake.columns.${key}`))))),
           h('tbody', null, ...wake.log.slice(0, 40).map(entry => entry.type === 'skip'
             ? h('tr', { key: 'skip:' + entry.day }, h('td', { style: { whiteSpace: 'nowrap' } }, entry.day), h('td', { colSpan: 4 }, `${t('wake.skipped')}: ${Object.entries(entry.counts ?? {}).map(([reason, count]) => `${named(`wake.skip.${reason}`, reason)} ×${count}`).join('、')}`))
+            // One night of hers: when she fell asleep and woke (or that she did not sleep), how, and how many private
+            // conversations somebody wrote in meanwhile.
+            : entry.type === 'sleep' ? h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.fellAt ?? entry.sleepAt)), h('td', { colSpan: 4 },
+              `${t('wake.sleep.logged')}：${Number.isFinite(entry.fellAt) ? `${time(entry.fellAt)} → ${time(entry.endedAt)}` : t('wake.sleep.noSleep')}（${named(`wake.sleep.ended.${entry.ended}`, entry.ended)}）${entry.postponed ? t('wake.sleep.postponed') : ''} · ${t('wake.sleep.streams')} ${entry.streams ?? 0}`))
             : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
                 // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
                 h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),
