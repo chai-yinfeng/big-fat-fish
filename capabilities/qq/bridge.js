@@ -663,7 +663,7 @@ export class QQBridge {
     const item = this.state.records[requestId] = { status: 'queued' }; this.save();
     const end = status => { item.status = status; this.save(); };
     try {
-      if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing });
+      if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing, timeoutMs: initiation.timeoutMs });
       const target = typeof streamId === 'string' ? /^qq:([1-9]\d{0,19}):private:([1-9]\d{0,19})$/.exec(streamId) : null;
       const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
@@ -710,7 +710,9 @@ export class QQBridge {
   /** Her private wake-up, as Authority handed it out: one run in her own conversation with Authority's briefing as its
    * text. It is only run: whatever she replies, nothing is sent, nothing is observed and no delivery is reported.
    * What she writes down goes from the executor straight to Authority. Reported once as `done`, or why it did not run. */
-  async wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing }) {
+  async wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing, timeoutMs }) {
+    // Authority may give a longer run (her work time, at most ten minutes); anything else keeps the default.
+    const long = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000 ? { timeoutMs } : {};
     if (streamId !== WAKE_STREAM || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0 || typeof briefing !== 'string' || !briefing || briefing.length > 20000) return end('dropped:target');
     if (!(this.clock() < expiresAt)) return end('dropped:expired');
     const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
@@ -718,7 +720,7 @@ export class QQBridge {
     if (scope.memoryEpoch !== memoryEpoch) return end('dropped:epoch');
     await this.turns.enqueue(streamId, async () => {
       item.status = 'processing'; this.save();
-      try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true } }); end('done'); }
+      try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true }, ...long }); end('done'); }
       catch (error) { end(error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed'); }
     });
   }

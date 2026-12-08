@@ -25,7 +25,15 @@ export function prepareConversation(base = path.join(os.homedir(), '.local/share
     gateway: { socketPath: path.join(base, 'ipc/model/inference.sock'), tokenFile: gatewayToken },
   };
   fs.writeFileSync(path.join(base, 'operator/conversation.json'), JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
-  return { prepared: true, sessionsPreserved: true, worldNotReset: true };
+  // Her workspace (capabilities/conversation/workspace.js): a directory of its own on the data root, used by the
+  // executors only (the console sees the summary the executor reports to Authority, never the directory). Its files
+  // are kept as they are, and so is a lower cap the operator has set (maxBytes).
+  fs.mkdirSync(path.join(base, 'workspace'), { recursive: true, mode: 0o700 });
+  const workspaceFile = path.join(base, 'operator/workspace.json');
+  let kept = {};
+  try { const { maxBytes } = JSON.parse(fs.readFileSync(workspaceFile, 'utf8')); if (Number.isSafeInteger(maxBytes)) kept = { maxBytes }; } catch { /* none yet */ }
+  fs.writeFileSync(workspaceFile, JSON.stringify({ root: path.join(base, 'workspace'), ...kept }, null, 2) + '\n', { mode: 0o600 });
+  return { prepared: true, sessionsPreserved: true, workspacePreserved: true, worldNotReset: true };
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
   try { console.log(JSON.stringify(prepareConversation())); } catch { console.error('Conversation preparation failed; no world reset.'); process.exitCode = 1; }

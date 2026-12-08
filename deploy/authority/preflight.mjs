@@ -58,6 +58,15 @@ const CHECKS = [
   // executor's is required too.
   { label: 'wechat-bridge.json', required: false, check: async file => (await load('capabilities/wechat/config.js')).load(file, { strict: true }) },
   { label: 'conversation-wechat.json', required: base => fs.existsSync(path.join(base, 'operator/wechat-bridge.json')), check: conversationConfig },
+  // Her workspace (capabilities/conversation/workspace.js loadWorkspaceConfig, as both executors read it beside their
+  // own configuration). Absent: no work time has a workspace, which the runtime tolerates. Its root is the one
+  // prepare-conversation makes, <base>/workspace, so it never shares a directory with a credential, the Authority
+  // database or anybody's conversation data.
+  { label: 'workspace.json', required: false, check: async (file, report, base) => {
+    const config = (await load('capabilities/conversation/workspace.js')).loadWorkspaceConfig(file);
+    if (config.root !== path.join(base, 'workspace')) throw fail('WORKSPACE_ROOT');
+    return config;
+  } },
   // capabilities/memory/config.js load, as capabilities/memory/main.mjs reads it (strict: unknown keys refused). Keys
   // the worker no longer reads (purgeModule, stateFile, ...) are a warning.
   { label: 'memory-worker.json', required: true, check: async (file, report) => (await load('capabilities/memory/config.js')).load(file, { strict: true, legacy: keys => keys.forEach(key => report.warn('memory-worker.json', 'IGNORED_LEGACY_FIELD', key)) }) },
@@ -223,7 +232,7 @@ export async function preflight({ base = path.join(os.homedir(), '.local/share/c
     const file = path.join(base, 'operator', spec.file ?? spec.label);
     if (!fs.existsSync(file)) { if (typeof spec.required === 'function' ? spec.required(base) : spec.required) report.fail(spec.label, 'MISSING_CONFIG'); continue; }
     let config;
-    try { config = await spec.check(file, report); } catch (error) {
+    try { config = await spec.check(file, report, base); } catch (error) {
       // One line per unknown key (key names only, made safe for the line format by the config module).
       if (error?.code === 'CONFIG_UNKNOWN_KEY' && Array.isArray(error.fields)) { for (const field of error.fields.slice(0, 10)) report.fail(spec.label, 'CONFIG_UNKNOWN_KEY', field); continue; }
       report.fail(spec.label, typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'CONFIG_INVALID');

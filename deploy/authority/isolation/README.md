@@ -64,7 +64,12 @@ PrivateUsers), so the unit lists only options that take effect: `NoNewPrivileges
 and seccomp/prctl-based `RestrictAddressFamilies=AF_UNIX` (network limited to Unix
 sockets), `SystemCallArchitectures=native`, `LockPersonality`, `RestrictRealtime`,
 `RestrictSUIDSGID`, plus `UMask`. The model can reach only `companion_scope`,
-`companion_content` and `companion_activity`, which have no filesystem access. `companion-qq.service` requires the conversation service. Ports:
+`companion_content` and `companion_activity`, which have no filesystem access, and, in her work time,
+`companion_workspace`: text files under `<base>/workspace` only (`operator/workspace.json`, written by
+`prepare-conversation.mjs`), every path checked in-process by `capabilities/conversation/workspace.js` (no link
+followed, no special file, real path checked before and after each write); no command runs and no code is executed.
+Both executors (QQ and WeChat) read the same `workspace.json`; no other unit reads or writes the directory (the console
+sees only the sizes and names the executor reports to Authority). `companion-qq.service` requires the conversation service. Ports:
 3082 (`companion-world-public.socket`) and 4173 (`companion-room.service`) are the companion-owned TCP listeners, both
 on loopback.
 

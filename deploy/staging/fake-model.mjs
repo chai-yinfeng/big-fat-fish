@@ -4,7 +4,7 @@
 // as fetchImpl. No provider is ever called. Never part of a release or a production unit;
 // the production gateway has no configurable upstream.
 //   node fake-model.mjs --release <release dir> --config <model-gateway.json> --script <rules.json> --log <requests.jsonl>
-// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, usage?: { prompt_tokens, completion_tokens }, delayMs? }]
+// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], usage?: { prompt_tokens, completion_tokens }, delayMs? }]
 // `delayMs` (1..10000): every answer of that rule comes that much later (logged as `delayMs`; `at` is when it was asked),
 // so a scenario can tell two turns that overlapped from two that ran one after the other.
 // The first rule whose `match` occurs in the newest user message applies. `propose` makes the
@@ -20,6 +20,8 @@
 // that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
 // call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
 // `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text.
+// `workspace` does the same with companion_workspace (only when the request offers it, i.e. in her work time): one
+// call or a list of them, each after the result of the one before, then `reply`.
 // Each logged request also records `tools` (the names of the tools it offered), `notes` (the memory-hub note of every user message, oldest first),
 // `turns` (the number of user messages) and `hashes` (one per message, system first), so a scenario can
 // compare whole requests without the log holding every request in full.
@@ -154,6 +156,9 @@ export function planReply(body, rules = []) {
     const ref = typeof about === 'string' && about.startsWith('@') ? /^- \[(i\d+)\] /.exec(userText.split('\n').find(line => /^- \[i\d+\] /.test(line) && line.includes(about.slice(1))) ?? '')?.[1] ?? about : about;
     return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: about === undefined ? args : { ...args, activity: { ...args.activity, about: ref } } } };
   }
+  // Her work time: the same, one companion_workspace call after another (only when the request offers that tool).
+  const workCalls = rule.workspace === undefined ? [] : Array.isArray(rule.workspace) ? rule.workspace : [rule.workspace];
+  if (base.stream && answered < workCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_workspace')) return { ...base, kind: 'tool', call: { name: 'companion_workspace', arguments: workCalls[answered] } };
   if (base.stream && rule.propose && rule.activity && !rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1 && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && rule.propose && rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1) {
     return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: { action: 'propose', ref, type: rule.retry.type, payload: rule.retry.payload } } };

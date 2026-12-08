@@ -129,7 +129,7 @@ class ReuseTests(unittest.TestCase):
 class LifecycleOrderTests(unittest.TestCase):
     def test_rollback_round_trip_happens_after_the_upgrade_was_used_and_before_the_from_release_is_pruned(self):
         steps = re.findall(r"^    step\('([^']+)'", (HERE / 'staging-agent.py').read_text(), re.M)
-        order = ['upgrade (preflight, switch, health)', 'room-unprepared', 'wechat-unprepared', 'room-prepare', 'wechat-prepare', 'room-restart', 'room-upgraded', 'wechat-prepared', 'smoke-upgraded', 'scenarios-upgraded', 'ledger-before-rollback', 'migration-drill (copy)', 'groups-before-rollback', 'forget-pending-before-rollback', 'rollback (to from)', 'forget-pending-under-from',
+        order = ['upgrade (preflight, switch, health)', 'room-unprepared', 'wechat-unprepared', 'room-prepare', 'wechat-prepare', 'workspace-prepare', 'room-restart', 'room-upgraded', 'wechat-prepared', 'smoke-upgraded', 'scenarios-upgraded', 'ledger-before-rollback', 'migration-drill (copy)', 'groups-before-rollback', 'forget-pending-before-rollback', 'rollback (to from)', 'forget-pending-under-from',
                  'group-after-rollback', 'room-after-rollback', 'wechat-after-rollback', 'smoke-from', 'ledger-rows-of-from', 'roll-forward (rollback again)', 'forget-closes-after-roll-forward', 'room-after-roll-forward', 'wechat-after-roll-forward', 'Q3 ledger-survives-rollback', 'prune-from', 'restart-all', 'manager-restart (default.target)', 'smoke', 'room', 'scenarios', 'prod-untouched']
         self.assertEqual(steps[steps.index(order[0]):], order)
 
