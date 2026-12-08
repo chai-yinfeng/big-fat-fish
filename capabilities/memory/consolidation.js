@@ -1,3 +1,5 @@
+import { reportCeilings } from './ceilings.js';
+
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for one consolidation, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const CONSOLIDATION_MAX_TOKENS = 4096;
@@ -39,8 +41,8 @@ function groupMessages(task) {
   return [{ role: 'system', content: GROUP_CONSOLIDATION_PROMPT }, { role: 'user', content: user }];
 }
 /** The two messages of one consolidation request. `task` is Authority's batch: one conversation of one person, or
- * one group conversation. */
-export function consolidationMessages(task) {
+ * one group conversation. `hits` (optional) receives the ceilings reached (capabilities/memory/ceilings.js). */
+export function consolidationMessages(task, hits = []) {
   if (!Array.isArray(task?.observations) || !task.observations.length) throw failure('INVALID_MEMORY_BATCH');
   if (groupTask(task)) return groupMessages(task);
   const messages = task.observations.map(row => {
@@ -52,6 +54,7 @@ export function consolidationMessages(task) {
   // The persona only sets the tone of `feeling`: it gives way when the request would be too long.
   const over = CONSOLIDATION_PROMPT.length + input(persona).length - INPUT_CHARS;
   const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
+  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
   if (CONSOLIDATION_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
   return [{ role: 'system', content: CONSOLIDATION_PROMPT }, { role: 'user', content: user }];
 }
@@ -63,16 +66,24 @@ const realDay = value => {
 };
 const clip = (value, max) => value.length > max ? value.slice(0, max - 1) + '…' : value;
 /** The model's answer as the commit's `digest`, `facts` and `intents`. Authority checks every quote; this only shapes the JSON.
- * `group`: the answer to a group batch, of which only the summary is taken. */
-export function parseConsolidation(content, { group = false } = {}) {
+ * `group`: the answer to a group batch, of which only the summary is taken. `hits` (optional) receives the ceilings
+ * reached: what was cut, left out past the counts or dropped as out of shape. */
+export function parseConsolidation(content, { group = false, hits = [] } = {}) {
   const from = typeof content === 'string' ? content.indexOf('{') : -1, to = from < 0 ? -1 : content.lastIndexOf('}');
   let value; try { value = JSON.parse(content.slice(from, to + 1)); } catch { throw failure('INVALID_CONSOLIDATION_OUTPUT'); }
   if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.summary !== 'string' || !value.summary.trim()) throw failure('INVALID_CONSOLIDATION_OUTPUT');
+  const over = (name, text, max) => { if (text.length > max) hits.push({ name, numbers: { chars: text.length, max } }); };
+  over('consolidation.summary', value.summary.trim(), SUMMARY_CHARS);
   if (group) return { digest: { summary: clip(value.summary.trim(), SUMMARY_CHARS) }, facts: [], intents: [] };
   if (value.feeling !== undefined && value.feeling !== null && typeof value.feeling !== 'string' || value.facts !== undefined && value.facts !== null && !Array.isArray(value.facts) || value.intents !== undefined && value.intents !== null && !Array.isArray(value.intents)) throw failure('INVALID_CONSOLIDATION_OUTPUT');
   const facts = (value.facts ?? []).filter(fact => fact && ['key', 'value', 'quote', 'ref'].every(name => typeof fact[name] === 'string' && fact[name].trim()) && fact.key.length <= 128 && fact.value.length <= 1000 && fact.quote.length <= 2000 && /^o\d{1,3}$/.test(fact.ref));
   // An intent that is out of shape is left out, and so is a `due` that is not a real day.
   const intents = (value.intents ?? []).filter(intent => intent && ['text', 'quote', 'ref'].every(name => typeof intent[name] === 'string' && intent[name].trim()) && intent.text.length <= INTENT_CHARS && intent.quote.length <= 2000 && /^o\d{1,3}$/.test(intent.ref));
+  over('consolidation.feeling', (value.feeling ?? '').trim(), FEELING_CHARS);
+  const malformed = (value.facts ?? []).length - facts.length + (value.intents ?? []).length - intents.length;
+  if (malformed) hits.push({ name: 'consolidation.malformed', numbers: { facts: (value.facts ?? []).length - facts.length, intents: (value.intents ?? []).length - intents.length } });
+  if (facts.length > MAX_FACTS) hits.push({ name: 'consolidation.facts', numbers: { facts: facts.length, max: MAX_FACTS } });
+  if (intents.length > MAX_INTENTS) hits.push({ name: 'consolidation.intents', numbers: { intents: intents.length, max: MAX_INTENTS } });
   return {
     digest: { summary: clip(value.summary.trim(), SUMMARY_CHARS), feeling: clip((value.feeling ?? '').trim(), FEELING_CHARS) },
     facts: facts.slice(0, MAX_FACTS).map(({ key, value: stated, quote, ref }) => ({ key, value: stated, quote, ref })),
@@ -83,9 +94,9 @@ export function parseConsolidation(content, { group = false } = {}) {
 /** One batch per run: take what Authority hands out, ask the model once, hand the answer back.
  * Nothing is kept here: no prompt, no answer, no cursor. Authority owns the cursor and the budget. */
 export class MemoryConsolidation {
-  constructor({ authority, complete, clock = Date.now, deferMs = 1800000 }) {
+  constructor({ authority, complete, clock = Date.now, deferMs = 1800000, log }) {
     if (!Number.isInteger(deferMs) || deferMs < 1000 || deferMs > 86400000) throw failure('MEMORY_CONFIG');
-    Object.assign(this, { authority, complete, clock, deferMs });
+    Object.assign(this, { authority, complete, clock, deferMs, log });
     this.running = false; this.deferUntil = 0; this.status = 'idle';
   }
   async runOnce() {
@@ -96,10 +107,10 @@ export class MemoryConsolidation {
     try {
       const { task, reason } = await this.authority.consolidationNext();
       if (!task) return this.status = reason === 'paused' ? 'paused' : reason === 'budget' ? 'budget_deferred' : 'idle';
-      let answer;
+      let answer; const hits = [];
       try {
-        const result = await this.complete({ messages: consolidationMessages(task), maxTokens: CONSOLIDATION_MAX_TOKENS });
-        answer = { outcome: 'ok', ...parseConsolidation(result.content, { group: groupTask(task) }) };
+        const result = await this.complete({ messages: consolidationMessages(task, hits), maxTokens: CONSOLIDATION_MAX_TOKENS });
+        answer = { outcome: 'ok', ...parseConsolidation(result.content, { group: groupTask(task), hits }) };
       } catch (error) {
         // Cut at the output cap: not the model's fault and not an invalid answer. Nothing is committed, so the batch
         // stays where it is and is handed out again on the next tick (it already took one of the day's calls).
@@ -110,6 +121,7 @@ export class MemoryConsolidation {
         else return this.status = 'unavailable';
       }
       const committed = await this.authority.consolidationCommit({ taskId: task.taskId, ...answer });
+      await reportCeilings(this.authority, hits, this.log);
       return this.status = answer.outcome === 'deferred' ? 'budget_deferred' : committed?.status === 'committed' ? 'committed' : committed?.status === 'skipped' ? 'skipped' : 'invalid_output';
       // Errors may carry provider or dialogue text; the status is an enum only.
     } catch { return this.status = 'unavailable'; }

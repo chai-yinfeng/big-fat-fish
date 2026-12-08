@@ -111,11 +111,11 @@ export class ConsolidationDomain extends MemoryDomain {
     const batch = []; let chars = 0, shown = 0;
     for (const row of taken) {
       if (silent(row)) { batch.push({ id: row.id }); continue; }
-      const omitted = SENSITIVE.test(row.text), text = omitted ? OMITTED : row.text.length > CONSOLIDATION.observationChars ? row.text.slice(0, CONSOLIDATION.observationChars - CUT.length) + CUT : row.text;
+      const omitted = SENSITIVE.test(row.text), cut = !omitted && row.text.length > CONSOLIDATION.observationChars, text = omitted ? OMITTED : cut ? row.text.slice(0, CONSOLIDATION.observationChars - CUT.length) + CUT : row.text;
       const size = rowChars(text) + (stream.group ? GROUP_SPEAKER_CHARS : 0);
       if (shown && (chars + size > CONSOLIDATION.batchChars || shown >= CONSOLIDATION.batchObservations)) break;
       chars += size; shown++;
-      batch.push({ id: row.id, ref: 'o' + shown, role: row.role, at: row.at, text, omitted, actorId: row.actorId });
+      batch.push({ id: row.id, ref: 'o' + shown, role: row.role, at: row.at, text, omitted, actorId: row.actorId, ...(cut ? { cut } : {}) });
     }
     return { trigger, batch };
   }
@@ -189,6 +189,11 @@ export class ConsolidationDomain extends MemoryDomain {
         const knownIntents = []; let intentChars = 0;
         for (const { text: written } of intents) if (typeof written === 'string' && intentChars + written.length + 1 <= 300) { knownIntents.push(written); intentChars += written.length + 1; }
         const last = this.store.db.prepare("SELECT body FROM memory_items WHERE entity_id=? AND person_id=? AND kind='digest' AND status='active' AND json_extract(body,'$.streamId')=? ORDER BY revision DESC LIMIT 1").get(e.id, stream.personId, stream.streamId);
+        // What the ceilings cut or left out of this batch (ceilings.js): counts only.
+        const cutLines = shown.filter(row => row.cut).length, keysLeft = facts.filter(row => typeof row.key === 'string').length - knownKeys.length, intentsLeft = intents.filter(row => typeof row.text === 'string').length - knownIntents.length;
+        if (cutLines) this.ceilingHit('consolidation.input_line', { lines: cutLines, max: CONSOLIDATION.observationChars });
+        if (keysLeft) this.ceilingHit('consolidation.known_keys', { left: keysLeft, kept: knownKeys.length });
+        if (intentsLeft) this.ceilingHit('consolidation.known_intents', { left: intentsLeft, kept: knownIntents.length });
         task = {
           taskId, trigger: found.trigger,
           // A group digest has no feeling of hers, so its batch carries no persona.

@@ -14,6 +14,7 @@ import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 import { TurnLeases } from './turns.js';
 import { LIMIT_KINDS, spendByPerson, spendView } from './limits.js';
+import { CEILINGS, ceilingLine, ceilingsView, recordCeiling } from './ceilings.js';
 import { forgetInMerges, mergePeople, mergePreview, mergeRecords, undoMerge } from './person-merge.js';
 export {
   DEFAULT_ENTITY_ID
@@ -49,7 +50,7 @@ function channelId(capabilityId,value){
 export class Authority extends PortraitDomain {
   constructor(options){
     super();
-    closed(options,['file','clock','persona','initialPaused','migrations','contentService','random'],['file']);
+    closed(options,['file','clock','persona','initialPaused','migrations','contentService','random','log'],['file']);
     text(options.file,4096);
     if(options.initialPaused!==undefined&&typeof options.initialPaused!=='boolean')fail('VALIDATION_ERROR','initialPaused must be boolean');
     if(options.clock!==undefined&&typeof options.clock!=='function')fail('VALIDATION_ERROR','clock must be function');
@@ -57,6 +58,9 @@ export class Authority extends PortraitDomain {
     // The random source of her wake-up schedule and of the pick of a person (wake.js); tests give their own.
     if(options.random!==undefined&&typeof options.random!=='function')fail('VALIDATION_ERROR','random must be function');
     this.random=options.random??Math.random;
+    // Where a reached ceiling's one line goes (ceilings.js); tests give their own.
+    if(options.log!==undefined&&typeof options.log!=='function')fail('VALIDATION_ERROR','log must be function');
+    this.log=options.log??(line=>process.stderr.write(line+'\n'));
     jsonValue(options.persona??{});
     const persona=validated(()=>normalizePersona(options.persona??{})),
     at=this.now();
@@ -837,6 +841,10 @@ export class Authority extends PortraitDomain {
     // something of the portrait may be shown; otherwise, as before, their facts line by line.
     const entries=input.profile?this.profileEntries(scope,registered.policy):[],portrait=input.profile&&personal?this.portraitShown(e.id,scope.personId):null,
     profile=portrait?renderPortrait(portrait,entries.filter(entry=>entry.pinned)):renderProfile(entries);
+    // What did not fit is left to retrieval; the ceiling record counts it (ceilings.js).
+    if(continuation.skipped)this.ceilingHit('context.continuation',{skipped:continuation.skipped,budget:CONTINUATION_CHARS});
+    if(profile.cut)this.ceilingHit('context.portrait',{sentences:portrait.sentences.length});
+    if(profile.skipped)this.ceilingHit(portrait?'context.profile_pinned':'context.profile',{skipped:profile.skipped,entries:entries.length});
     // `selfDoc`: also return her self document (the current persona card's current version) for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
     const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.currentSelfDoc(e.id,this.currentCardId(e.id)):null);
@@ -955,6 +963,21 @@ export class Authority extends PortraitDomain {
     contextScope(this.store,capabilityId,input.streamId);
     return this.store.transaction(()=>({recorded:this.queueOwnerNotice(input.kind)}));
   }
+  /** A fixed ceiling was reached here (ceilings.js): one log line with its numbers, one count under its name. Never
+   * throws: the record is only for seeing. */
+  ceilingHit(name,numbers={}){
+    try{ if(!CEILINGS.authority.includes(name))return; this.log(ceilingLine(name,numbers)); recordCeiling(this.store,name,this.now()); }catch{}
+  }
+  /** A ceiling reached by a memory worker (`party` 'maintenance') or a channel's bridge or executor ('channel'): the
+   * name only, from that party's list; the reporting process wrote its own log line. */
+  ceilingReport(party,input){
+    closed(input,['name'],['name']);
+    enumeration(input.name,CEILINGS[party]??[]);
+    this.store.transaction(()=>recordCeiling(this.store,input.name,this.now()));
+    return{recorded:true};
+  }
+  /** Operator only: the ceiling record of the kept days. */
+  ceilingsView(){ return ceilingsView(this.store,this.now()); }
   /** The people a spend tag may stand for: everyone bound on a channel, other than the owner and her. */
   #taggable(){
     return this.store.db.prepare('SELECT DISTINCT person_id AS personId FROM actors WHERE person_id<>? AND person_id<>? ORDER BY person_id').all(OWNER,SELF_PERSON).map(row=>row.personId);

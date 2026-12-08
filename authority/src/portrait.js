@@ -113,10 +113,13 @@ export class PortraitDomain extends ReflectionDomain {
    * refs (a citation that is not in this input is left out of the ref list). */
   #material(e, personId, now) {
     const refs = {}, cutoff = this.worldStatus().worldNow - e.retention_days * DAY * 4;
-    const facts = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='facts' AND status='active' AND (pinned=1 OR created_world_at>=?) ORDER BY pinned DESC,importance DESC,revision DESC,id LIMIT ?").all(e.id, personId, cutoff, PORTRAIT.facts).map(row => this.store.memory(row));
+    const facts = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='facts' AND status='active' AND (pinned=1 OR created_world_at>=?) ORDER BY pinned DESC,importance DESC,revision DESC,id LIMIT ?").all(e.id, personId, cutoff, PORTRAIT.facts + 1).map(row => this.store.memory(row));
+    // One row past each LIMIT is read only to know whether the LIMIT left anything out (the ceiling record).
+    const moreFacts = facts.length > PORTRAIT.facts; facts.length = Math.min(facts.length, PORTRAIT.facts);
     const factRow = item => ({ key: String(item.key ?? ''), value: String(item.value ?? '') });
     const factRows = within(facts, PORTRAIT.factChars, factRow).map((item, index) => { const ref = 'f' + (index + 1); refs[ref] = item.id; return { ref, ...factRow(item) }; });
-    const digests = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='experiences' AND kind='digest' AND status='active' AND visibility='private' AND COALESCE(json_extract(body,'$.scope.kind'),'person')='person' AND (pinned=1 OR created_world_at>=?) ORDER BY json_extract(body,'$.toAt') DESC,revision DESC LIMIT ?").all(e.id, personId, cutoff, PORTRAIT.digests).map(row => this.store.memory(row));
+    const digests = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='experiences' AND kind='digest' AND status='active' AND visibility='private' AND COALESCE(json_extract(body,'$.scope.kind'),'person')='person' AND (pinned=1 OR created_world_at>=?) ORDER BY json_extract(body,'$.toAt') DESC,revision DESC LIMIT ?").all(e.id, personId, cutoff, PORTRAIT.digests + 1).map(row => this.store.memory(row));
+    const moreDigests = digests.length > PORTRAIT.digests; digests.length = Math.min(digests.length, PORTRAIT.digests);
     // Her feeling in a digest is hers (bound to a persona card): only the neutral summary is material.
     const digestRow = item => ({ ...beijingDated(item.toAt), summary: String(item.summary ?? '') });
     const digestRows = within(digests, PORTRAIT.digestChars, digestRow).reverse().map((item, index) => { const ref = 'd' + (index + 1); refs[ref] = item.id; return { ref, ...digestRow(item) }; });
@@ -124,7 +127,9 @@ export class PortraitDomain extends ReflectionDomain {
     const shown = this.portraitShown(e.id, personId), current = shown && this.currentPortrait(e.id, personId), byId = Object.fromEntries(Object.entries(refs).map(([ref, id]) => [id, ref]));
     const currentRows = !current ? [] : current.sentences.filter(sentence => shown.sentences.some(kept => kept.text === sentence.text)).map(sentence => ({ text: sentence.text, from: sentence.from.map(id => byId[id]).filter(Boolean) }));
     const actives = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_items WHERE entity_id=? AND person_id=? AND collection='portrait' AND status='active'").get(e.id, personId).n;
-    return { refs, facts: factRows, digests: digestRows, revision, current: currentRows, currentId: current?.id ?? null, actives };
+    // What the LIMITs and the budgets left out, for the ceiling record only.
+    const left = { facts: facts.length - factRows.length, digests: digests.length - digestRows.length, moreFacts: moreFacts ? 1 : 0, moreDigests: moreDigests ? 1 : 0 };
+    return { refs, facts: factRows, digests: digestRows, revision, current: currentRows, currentId: current?.id ?? null, actives, left };
   }
   /** Maintenance credential only. The portrait to write next (one person), or `task: null` with a reason. Only the
    * night that just ended counts: a person is done for it once their portrait is written, found to have nothing new
@@ -157,6 +162,7 @@ export class PortraitDomain extends ReflectionDomain {
           .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'portrait', JSON.stringify({ day, personId, refs: material.refs, currentId: material.currentId, revision: material.revision }));
         // Counted when handed out, like a diary.
         own.calls++; portrait.issued = taskId;
+        if (Object.values(material.left).some(Boolean)) this.ceilingHit('portrait.input', material.left);
         // Short refs and Beijing days only: no memory, person or conversation ID, no label, no account.
         return done({ entityId: e.id, task: { taskId, day, facts: material.facts, digests: material.digests, current: material.current } });
       }

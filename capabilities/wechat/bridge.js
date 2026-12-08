@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ACCOUNT, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT } from './source.js';
+import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT } from './source.js';
 import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
 import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
 import { opaqueMember } from '../../authority/src/context.js';
 import { forgetRecords, forgetPending } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
+import { reportCeiling } from '../../authority/src/ceilings.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
@@ -168,7 +169,13 @@ export class WeChatBridge {
     const cfg = this.settings, arrival = ++this.arrivals;
     if (!cfg?.ownerAccount) return null;
     const event = eventFromDriver(raw, { now: recovered?.receivedAt ?? this.clock() });
-    if (!event) { this.log('wechat event ignored: not a taken shape or account'); return null; }
+    if (!event) {
+      this.log('wechat event ignored: not a taken shape or account');
+      // A text the screen read that is longer than the bridge takes: dropped, and the ceiling record says so.
+      const read = raw?.kind === 'text' && typeof raw.text === 'string' ? raw.text.replace(/\r\n?/g, '\n').trim().length : 0;
+      if (read > MAX_TEXT_CHARS) reportCeiling(this.authority, this.log, 'wechat.ocr_text', { chars: read, max: MAX_TEXT_CHARS });
+      return null;
+    }
     if (event.at < this.clock() - STALE_EVENT_MS) { this.log('wechat event ignored: stale'); return null; }
     if (event.group) return this.receiveGroup(event, cfg, arrival, raw, recovered);
     if (event.channelWide) { this.wide = [...this.wide, { arrival, at: this.clock(), line: event.fact }].slice(-MAX_FACTS); return null; }
@@ -459,6 +466,7 @@ export class WeChatBridge {
     const by = addressed({ mentionsSelf, mentions, typedText: message.typedText }, { callNames: this.callNames });
     const cut = by ? 2000 : settings.contextLineChars, typed = flat(message.typedText);
     const said = [...typed].length > cut ? [...typed].slice(0, cut - 1).join('') + '…' : typed;
+    if ([...typed].length > cut) reportCeiling(this.authority, this.log, 'wechat.group_line', { chars: [...typed].length, max: cut });
     const line = { eventId: observation.eventId, actorId, name: cardOf(speaker), observation, text: message.typedText ? said + (message.low ? ' ' + GROUP_FACTS.lowConfidence : '') : message.line, at: observation.at, arrival };
     if (!by) { this.hear(group, line); return null; }
     const silent = name => { this.log(`wechat group limited: ${name}`); this.hear(group, line); return null; };

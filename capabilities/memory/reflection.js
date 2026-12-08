@@ -1,3 +1,5 @@
+import { reportCeilings } from './ceilings.js';
+
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for a reflection, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const REFLECTION_MAX_TOKENS = 4096;
@@ -16,7 +18,7 @@ add 是新记下的事，最多 4 条：wonder 是好奇（60 字以内），wan
 
 const ROWS = ['diaries', 'moods', 'essays', 'seen', 'items'];
 /** The two messages of one reflection request. `task` is what Authority handed out for one night. */
-export function reflectionMessages(task) {
+export function reflectionMessages(task, hits = []) {
   if (typeof task?.day !== 'string' || !ROWS.every(key => Array.isArray(task[key])) || !ROWS.some(key => task[key].length)) throw failure('INVALID_MEMORY_BATCH');
   if (!ROWS.flatMap(key => task[key]).every(row => row && typeof row.ref === 'string' && Object.values(row).every(value => ['string', 'number'].includes(typeof value)))) throw failure('INVALID_MEMORY_BATCH');
   const doc = { text: String(task.doc?.text ?? ''), locked: task.doc?.locked === true };
@@ -25,6 +27,7 @@ export function reflectionMessages(task) {
   // The persona gives way when the request would be too long.
   const over = REFLECTION_PROMPT.length + input(persona).length - INPUT_CHARS;
   const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
+  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
   if (REFLECTION_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
   return [{ role: 'system', content: REFLECTION_PROMPT }, { role: 'user', content: user }];
 }
@@ -41,9 +44,9 @@ export function parseReflection(content) {
 /** One reflection per run: take what Authority hands out, ask the model once, hand the answer back.
  * Nothing is kept here: no prompt, no answer, no marker. Authority decides when and owns the budget. */
 export class MemoryReflection {
-  constructor({ authority, complete, clock = Date.now, deferMs = 1800000 }) {
+  constructor({ authority, complete, clock = Date.now, deferMs = 1800000, log }) {
     if (!Number.isInteger(deferMs) || deferMs < 1000 || deferMs > 86400000) throw failure('MEMORY_CONFIG');
-    Object.assign(this, { authority, complete, clock, deferMs });
+    Object.assign(this, { authority, complete, clock, deferMs, log });
     this.running = false; this.deferUntil = 0; this.status = 'idle';
   }
   async runOnce() {
@@ -54,9 +57,9 @@ export class MemoryReflection {
     try {
       const { task, reason } = await this.authority.reflectionNext();
       if (!task) return this.status = reason === 'paused' ? 'paused' : reason === 'budget' ? 'budget_deferred' : 'idle';
-      let answer;
+      let answer; const hits = [];
       try {
-        const result = await this.complete({ messages: reflectionMessages(task), maxTokens: REFLECTION_MAX_TOKENS });
+        const result = await this.complete({ messages: reflectionMessages(task, hits), maxTokens: REFLECTION_MAX_TOKENS });
         answer = { outcome: 'ok', ...parseReflection(result.content) };
       } catch (error) {
         // Cut at the output cap: nothing is committed, the night stays where it is and is handed out again.
@@ -67,6 +70,7 @@ export class MemoryReflection {
         else return this.status = 'unavailable';
       }
       const committed = await this.authority.reflectionCommit({ taskId: task.taskId, ...answer });
+      await reportCeilings(this.authority, hits, this.log);
       return this.status = answer.outcome === 'deferred' ? 'budget_deferred' : committed?.status === 'committed' ? 'committed' : committed?.status === 'skipped' ? 'skipped' : 'invalid_output';
       // Errors may carry provider or reflection text; the status is an enum only.
     } catch { return this.status = 'unavailable'; }

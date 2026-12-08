@@ -646,6 +646,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (item.summary && !summary) { item.summary.state = 'failed'; delete item.summary.issuedAt; }
     Object.assign(item, { status: 'issued', issuedAt: now, personId: stream.personId, entityId: stream.entityId, memoryEpoch: this.streamEpoch(this.entity(stream.entityId), item.capabilityId, item.streamId), ...(carried ? { carried: true } : {}) });
     const lines = shown.map(row => clip(row.text, MORNING.chars)), queryText = lines.join('\n').trim().slice(-512);
+    const long = shown.filter(row => [...row.text].length > MORNING.chars).length;
+    if (long) this.ceilingHit('morning.line', { lines: long, max: MORNING.chars });
     return {
       id: item.id, kind: 'morning', streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: now + INITIATION.ttlMs, ...(carried ? { carried: true } : {}),
       text: renderMorning({ lines, earlier: earlier.length, covered: summary?.covered ?? earlier.length, summary: summary?.text ?? null, carried }),
@@ -665,12 +667,14 @@ export class InitiationDomain extends OpenDiaryDomain {
         && !(now - (entry.summary.issuedAt ?? -Infinity) < MORNING.summaryRetryMs) && this.#streamEntity(entry) === entityId);
       if (!item) return { task: null, reason: 'idle' };
       const { earlier } = this.#nightLines(item), lines = [];
-      let chars = 0;
+      let chars = 0, long = 0;
       for (const row of [...earlier].reverse()) {
         const text = clip(row.text, MORNING.summaryInputChars);
         if (lines.length >= MORNING.summaryLines || lines.length && chars + text.length > MORNING.summaryInputChars) break;
-        chars += text.length; lines.unshift({ id: row.id, text });
+        chars += text.length; lines.unshift({ id: row.id, text }); if (text !== row.text) long++;
       }
+      // (Lines left out here are told to her: the summary says how many it covers.)
+      if (long) this.ceilingHit('morning.summary_input', { lines: long, max: MORNING.summaryInputChars });
       if (!lines.length) delete item.summary;
       else Object.assign(item.summary, { issuedAt: now, sourceIds: lines.map(line => line.id), count: earlier.length, covered: lines.length });
       this.#save(state);
@@ -688,6 +692,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       const state = this.#state(), item = state.items.find(entry => entry.id === input.taskId && entry.kind === 'morning');
       if (!item || item.status !== 'waiting' || item.summary?.state !== 'pending' || !item.summary.issuedAt || this.#streamEntity(item) !== entityId) return { status: 'skipped' };
       const text = input.outcome === 'ok' && typeof input.summary === 'string' ? clip(input.summary.replace(/\s+/g, ' ').trim(), MORNING.summaryChars) : '';
+      if (text && [...input.summary.replace(/\s+/g, ' ').trim()].length > MORNING.summaryChars) this.ceilingHit('morning.summary', { chars: [...input.summary.replace(/\s+/g, ' ').trim()].length, max: MORNING.summaryChars });
       const kept = Boolean(text) && !UNSAFE_DIGEST.test(text);
       if (kept) Object.assign(item.summary, { state: 'done', text }); else item.summary.state = 'failed';
       delete item.summary.issuedAt;
@@ -789,7 +794,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    * reason. Nobody is a candidate while reaching out is switched off. */
   #cards(own, entityId, now) {
     const settings = this.#reachSettings(own), cards = [], excluded = {};
-    let chars = 0;
+    let chars = 0, digestsCut = 0;
     for (const personId of this.#people(entityId)) {
       const stats = this.#personStats(own, entityId, personId, now);
       const reason = this.#reachRefusal(own, entityId, personId, now) ?? (stats.lastAt !== null && now - stats.lastAt < settings.recentMs ? 'recent' : null);
@@ -800,8 +805,10 @@ export class InitiationDomain extends OpenDiaryDomain {
         // sensitive lexicon matches is left out, as it is from her diary's material.
         for (const memory of this.recentDigests(entityId, personId, REACH.digests)) {
           const summary = String(memory.summary ?? '');
-          if (!summary || left < 20 || SENSITIVE.test(summary)) continue;
+          if (!summary || SENSITIVE.test(summary)) continue;
+          if (left < 20) { digestsCut++; continue; }
           const shown = clip(summary, left);
+          if (shown !== summary) digestsCut++;
           left -= [...shown].length; digests.push({ day: beijingDay(memory.toAt), summary: shown }); ids.push(memory.id);
         }
         const intents = this.openIntents(entityId, personId);
@@ -813,7 +820,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       // `ids`: the digests and intents this card shows (memory IDs; kept with the wake-up for a later forget, never shown).
       chars += text.length; cards.push({ personId, label: opaquePerson(personId), text, ids });
     }
-    return { cards, excluded };
+    // `digestsCut`: digests a card cut or left out for its 200 characters (the ceiling record only).
+    return { cards, excluded, digestsCut };
   }
   /** Whether one more reach-out would hit the high fuse (reach-outs a Beijing day, to anybody): 'per_day', or null.
    * Counted from the lasting record of what went out (or may have) plus the requests still open. */
@@ -949,22 +957,26 @@ export class InitiationDomain extends OpenDiaryDomain {
     const entity = this.entity(entityId), cardId = this.currentCardId(entityId), midnight = beijingMidnight(now);
     // Her diary and her mood are subjective memory: only what was written under the persona card now current is read back.
     const diary = this.latestPrivateDiary(entityId, cardId), mood = (own.moods ?? []).findLast(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId) ?? null;
-    const { cards, excluded } = this.#cards(own, entityId, now);
+    const { cards, excluded, digestsCut } = this.#cards(own, entityId, now);
+    if (digestsCut) this.ceilingHit('wake.card_digests', { digests: digestsCut, max: REACH.digestChars });
     const reachedToday = Object.values(own.reach?.people ?? {}).filter(record => (record.ats ?? []).some(at => at >= midnight)).length;
     // Her own, of the same card: her newest notes; what she has been thinking about (live `wonder` and open `want`,
     // the most recently refreshed first, each under a short ref of this wake-up); her self document. These are in
     // no retrieval of her conversation (memory.js), so nothing is shown twice.
-    const essays = []; let essayChars = 0;
-    for (const note of (own.notes ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId).slice(-BRIEFING.essays).reverse()) {
+    const essays = [], newestNotes = (own.notes ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId).slice(-BRIEFING.essays).reverse(); let essayChars = 0, essaysCut = 0;
+    for (const note of newestNotes) {
       const text = clip(note.text, BRIEFING.essayChars - essayChars);
       if ([...text].length < 2) break;
-      essayChars += [...text].length; essays.push({ text, at: note.at });
+      essayChars += [...text].length; essays.push({ text, at: note.at }); if (text !== note.text) essaysCut++;
     }
-    const thoughts = []; let thoughtChars = 0;
-    for (const item of this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view').sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
+    essaysCut += newestNotes.length - essays.length;
+    if (essaysCut) this.ceilingHit('wake.essays', { essays: essaysCut, max: BRIEFING.essayChars });
+    const thoughts = [], thinking = this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view'); let thoughtChars = 0;
+    for (const item of thinking.sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
       if (thoughts.length >= BRIEFING.items || thoughtChars + [...item.text].length > BRIEFING.itemChars) break;
       thoughtChars += [...item.text].length; thoughts.push({ ref: 'i' + (thoughts.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
     }
+    if (thinking.length > thoughts.length) this.ceilingHit('wake.thoughts', { left: thinking.length - thoughts.length, kept: thoughts.length });
     const selfDoc = this.currentSelfDoc(entityId, cardId);
     // `candidates` (label -> person) stays here: it is what `reach` is held against, and it is never shown or logged.
     // `shownIds`: what this briefing showed her that can be forgotten (her diary, the digests and intents of the cards):
@@ -1028,11 +1040,12 @@ export class InitiationDomain extends OpenDiaryDomain {
     const entityId = bound.entityId, entity = this.entity(entityId), cardId = this.currentCardId(entityId);
     // Her own, of the card now current: what she has been thinking about (as in a wake-up, each under a short ref), her
     // self document, the pages she read on her own lately. Nothing of any person.
-    const items = []; let itemChars = 0;
-    for (const item of this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view').sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
+    const items = [], thinking = this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view'); let itemChars = 0;
+    for (const item of thinking.sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
       if (items.length >= BRIEFING.items || itemChars + [...item.text].length > BRIEFING.itemChars) break;
       itemChars += [...item.text].length; items.push({ ref: 'i' + (items.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
     }
+    if (thinking.length > items.length) this.ceilingHit('wake.thoughts', { left: thinking.length - items.length, kept: items.length });
     const selfDoc = this.currentSelfDoc(entityId, cardId);
     const reads = (own.activities ?? []).filter(item => item.status === 'done' && (item.cardId ?? DEFAULT_CARD_ID) === cardId && (item.title || item.excerpt)).slice(-WORK.reads).reverse();
     own.out = { id: randomUUID(), kind: 'work', capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason: 'work', wakeId: asked.wakeId,

@@ -6,6 +6,7 @@ import { sendCall } from './media.js';
 import { qqRequestId } from './worker-route.js';
 import { forgetRecords, forgetPending } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
+import { reportCeiling } from '../../authority/src/ceilings.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS, MAX_DELIVERY_DESCRIPTION_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { splitReply } from './split.js';
@@ -230,7 +231,10 @@ export class QQBridge {
     this.turns.remember(requestId, event, receivedAt);
     try {
       const world = (await this.authority.health()).world; item.worldRevision = world.revision;
-      if (world.paused || this.turns.full(observation.streamId)) { item.status = 'paused'; this.save(); return; }
+      if (world.paused || this.turns.full(observation.streamId)) {
+        if (!world.paused) reportCeiling(this.authority, this.log, 'qq.stream_queue', { queued: this.turns.queued(observation.streamId), max: this.turns.streamQueueLimit });
+        item.status = 'paused'; this.save(); return;
+      }
       if (!poke && !message.media.length && !message.replyTo && message.authoredText.trim() === DIARY_CODE_PHRASE) return await this.diaryCode(observation, item, uid);
       // Asleep: a message is kept by Authority for her morning turn and nothing else happens; a poke is ignored.
       if (poke ? await this.asleep() : await this.keptForMorning(observation, item)) { if (poke) { item.status = 'asleep'; this.save(); } return; }
@@ -479,6 +483,7 @@ export class QQBridge {
     // (none is fetched unless this message calls her), the quote line before it. Mentions are filled in by the turn.
     const marks = message.media.map(part => part.kind === 'audio' ? '[语音]' : '[图片]').join(''), typed = flat(message.authoredText), cut = by ? 2000 : settings.contextLineChars;
     const said = [...typed].length > cut ? [...typed].slice(0, cut - 1).join('') + '…' : typed;
+    if ([...typed].length > cut) reportCeiling(this.authority, this.log, 'qq.group_line', { chars: [...typed].length, max: cut });
     const line = { eventId: observation.eventId, actorId: observation.actorId, uid, name: message.senderName, text: [quoted?.line, [said, marks].filter(Boolean).join(' ') || AT_FACT].filter(Boolean).join(' '), at: observation.at, arrival };
     if (!by) { group.buffer.push(line, now); return; }
     const silent = name => { this.log(`qq group limited: ${name}`); group.buffer.push(line, now); };

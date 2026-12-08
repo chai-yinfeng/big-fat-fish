@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -367,10 +367,10 @@ export function WorldConsole({ t, standalone = false }) {
     // The spend bar, the consolidation batches and spend by person have their own routes; without any of them the
     // table still shows.
     const spend = await request('/spend', undefined, credential).catch(() => null), batches = await request('/memory/consolidation', undefined, credential).catch(() => null);
-    const byPerson = await request('/spend/people', undefined, credential).catch(() => null);
+    const byPerson = await request('/spend/people', undefined, credential).catch(() => null), ceilings = await request('/ceilings', undefined, credential).catch(() => null);
     if (!mounted.current || generation.current !== current) return;
     setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null,
-      people: validSpendPeople(byPerson) ? byPerson : null });
+      people: validSpendPeople(byPerson) ? byPerson : null, ceilings: validCeilings(ceilings) ? ceilings : null });
     setQuotaHistory(null);
   }
   // Who holds a key; a gateway that cannot answer leaves the card saying so, the rest of the page still shows.
@@ -687,7 +687,18 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', { style: nowrap }, h('div', { className: 'bff-row' }, status(row), row.failed > 0 ? badge(`${t('quotaPanel.failedToday')} ${row.failed}`, 'danger') : null)),
             h('td', { style: nowrap }, h('button', { type: 'button', className: 'bff-ghost bff-sm', disabled: busy, 'aria-expanded': quotaOpen === row.id, onClick: () => open(row.id) }, icon(quotaOpen === row.id ? 'up' : 'down'), t(quotaOpen === row.id ? 'quotaPanel.less' : 'quotaPanel.more')))),
           quotaOpen === row.id ? h('tr', { key: `${row.id}:detail` }, h('td', { colSpan: 8 }, detail(row))) : null].filter(Boolean)))))),
-      peopleSpendCard(quota.people));
+      peopleSpendCard(quota.people), ceilingsCard(quota.ceilings));
+  }
+  // Where a fixed limit cut, skipped or dropped something (GET /ceilings): the limit's name, how often today and in the
+  // kept days, and when last. Read-only; no text, person or file is ever in it.
+  function ceilingsCard(view) {
+    const named = name => { const key = `ceilings.names.${name.replace('.', '_')}`, label = t(key); return label === key ? name : label; };
+    return h('section', { className: 'bff-card' }, h('h2', null, t('ceilings.title')), text('ceilings.hint'),
+      !view ? text('ceilings.unavailable') : !view.rows.length ? text('ceilings.empty') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+        h('thead', null, h('tr', null, ...['name', 'today', 'days', 'last'].map(key => h('th', { key, scope: 'col' }, t(`ceilings.columns.${key}`).replace('{days}', String(view.keptDays)))))),
+        h('tbody', null, ...view.rows.map(row => h('tr', { key: row.name },
+          h('td', null, named(row.name), h('p', { className: 'bff-small bff-muted bff-mono' }, row.name)), h('td', { className: 'bff-mono' }, String(row.today)),
+          h('td', { className: 'bff-mono' }, String(row.days)), h('td', null, time(row.lastAt))))))));
   }
   // Today's spend by person (GET /spend/people): one row each, then what matches nobody now and the rest. Counted
   // only: nobody is stopped for their own spend. A gateway that cannot answer leaves one sentence.

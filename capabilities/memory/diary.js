@@ -1,3 +1,5 @@
+import { reportCeilings } from './ceilings.js';
+
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for the diary, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const DIARY_MAX_TOKENS = 4096;
@@ -26,7 +28,7 @@ export const OPEN_DIARY_PROMPT = `这是你写给这个人看的日记。用户�
 usedIds 是你实际写到的材料的编号（digests 里的 ref），至少一个。`;
 
 /** The two messages of one open diary request (`task.kind === 'open'`): one person's digests of one Beijing day. */
-export function openDiaryMessages(task) {
+export function openDiaryMessages(task, hits = []) {
   if (typeof task?.day !== 'string' || !Array.isArray(task.digests) || !task.digests.length) throw failure('INVALID_MEMORY_BATCH');
   if (!task.digests.every(row => row && typeof row.ref === 'string' && Object.values(row).every(value => typeof value === 'string'))) throw failure('INVALID_MEMORY_BATCH');
   const input = persona => JSON.stringify({ day: task.day, persona, digests: task.digests });
@@ -34,12 +36,13 @@ export function openDiaryMessages(task) {
   // The persona gives way when the request would be too long.
   const over = OPEN_DIARY_PROMPT.length + input(persona).length - INPUT_CHARS;
   const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
+  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
   if (OPEN_DIARY_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
   return [{ role: 'system', content: OPEN_DIARY_PROMPT }, { role: 'user', content: user }];
 }
 
 /** The two messages of one diary request. `task` is what Authority handed out for one Beijing day. */
-export function diaryMessages(task) {
+export function diaryMessages(task, hits = []) {
   const rows = [task?.digests, task?.notes, task?.previous];
   if (typeof task?.day !== 'string' || !rows.every(Array.isArray) || !(task.digests.length + task.notes.length)) throw failure('INVALID_MEMORY_BATCH');
   if (![...task.digests, ...task.notes].every(row => typeof row?.ref === 'string') || !rows.flat().every(row => row && Object.values(row).every(value => typeof value === 'string'))) throw failure('INVALID_MEMORY_BATCH');
@@ -48,6 +51,7 @@ export function diaryMessages(task) {
   // The persona gives way when the request would be too long.
   const over = DIARY_PROMPT.length + input(persona).length - INPUT_CHARS;
   const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
+  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
   if (DIARY_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
   return [{ role: 'system', content: DIARY_PROMPT }, { role: 'user', content: user }];
 }
@@ -67,9 +71,9 @@ export function parseDiaries(content, field = 'private') {
  * it), ask the model once, hand the answer back.
  * Nothing is kept here: no prompt, no answer, no marker. Authority decides when a day is written and owns the budget. */
 export class MemoryDiary {
-  constructor({ authority, complete, clock = Date.now, deferMs = 1800000 }) {
+  constructor({ authority, complete, clock = Date.now, deferMs = 1800000, log }) {
     if (!Number.isInteger(deferMs) || deferMs < 1000 || deferMs > 86400000) throw failure('MEMORY_CONFIG');
-    Object.assign(this, { authority, complete, clock, deferMs });
+    Object.assign(this, { authority, complete, clock, deferMs, log });
     this.running = false; this.deferUntil = 0; this.status = 'idle';
   }
   async runOnce() {
@@ -80,10 +84,10 @@ export class MemoryDiary {
     try {
       const { task, reason } = await this.authority.diaryNext();
       if (!task) return this.status = reason === 'paused' ? 'paused' : reason === 'budget' ? 'budget_deferred' : 'idle';
-      let answer;
+      let answer; const hits = [];
       try {
         const open = task.kind === 'open';
-        const result = await this.complete({ messages: open ? openDiaryMessages(task) : diaryMessages(task), maxTokens: DIARY_MAX_TOKENS });
+        const result = await this.complete({ messages: open ? openDiaryMessages(task, hits) : diaryMessages(task, hits), maxTokens: DIARY_MAX_TOKENS });
         answer = { outcome: 'ok', ...parseDiaries(result.content, open ? 'open' : 'private') };
       } catch (error) {
         // Cut at the output cap: not the model's fault and not an invalid answer. Nothing is committed, so the day
@@ -95,6 +99,7 @@ export class MemoryDiary {
         else return this.status = 'unavailable';
       }
       const committed = await this.authority.diaryCommit({ taskId: task.taskId, ...answer });
+      await reportCeilings(this.authority, hits, this.log);
       return this.status = answer.outcome === 'deferred' ? 'budget_deferred' : committed?.status === 'committed' ? 'committed' : committed?.status === 'skipped' ? 'skipped' : 'invalid_output';
       // Errors may carry provider or diary text; the status is an enum only.
     } catch { return this.status = 'unavailable'; }

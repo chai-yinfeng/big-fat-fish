@@ -81,7 +81,9 @@ export class DiaryDomain extends ConsolidationDomain {
       .all(e.id, DEFAULT_CARD_ID, cardId, day, DIARY.previousDiaries).map(row => ({ id: row.id, ...JSON.parse(row.body) }));
     const previous = []; let chars = 0;
     for (const diary of earlier) { if (chars + diary.text.length > DIARY.previousChars) break; chars += diary.text.length; previous.unshift(diary); }
-    return { refs, digests, notes, previous: previous.map(diary => ({ day: diary.day, text: diary.text })), readDiaryIds: previous.map(diary => diary.id) };
+    // What the budgets left out, for the ceiling record only (ceilings.js).
+    const left = { digests: found.length - digests.length, notes: written.length - notes.length, previous: earlier.length - previous.length };
+    return { refs, digests, notes, previous: previous.map(diary => ({ day: diary.day, text: diary.text })), readDiaryIds: previous.map(diary => diary.id), left };
   }
   /** What she has to write one person's open diary of one Beijing day from: the digests of that person's own
    * dialogue that ended that day (her feeling only when it was written under this card), and nothing else: no
@@ -94,7 +96,7 @@ export class DiaryDomain extends ConsolidationDomain {
       .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(`${memory.summary}\n${memory.feeling ?? ''}`));
     const digests = within(found.sort((a, b) => b.pinned - a.pinned || b.toAt - a.toAt), DIARY.digestChars, digestRow).sort((a, b) => a.toAt - b.toAt)
       .map((memory, index) => { const ref = 'd' + (index + 1); refs[ref] = memory.id; return { ref, ...digestRow(memory) }; });
-    return { refs, digests };
+    return { refs, digests, left: { digests: found.length - digests.length } };
   }
   /** Her newest private diary written under one persona card, `{ id, day, text }` or null. Internal, for her private
    * wake-up (her own conversation, which is nobody's): the second and last place a private diary is read back. The
@@ -149,6 +151,7 @@ export class DiaryDomain extends ConsolidationDomain {
             this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)')
               .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'diary.open', JSON.stringify({ day, cardId, personId, refs: mine.refs }));
             own.calls++; (own.openDiary ||= {}).issued = taskId;
+            if (mine.left.digests) this.ceilingHit('diary.input', mine.left);
             // Short refs and Beijing clock times only; whose diary it is stays in Authority.
             task = { kind: 'open', taskId, day, personaText: personaText(), digests: mine.digests };
             break days;
@@ -162,6 +165,7 @@ export class DiaryDomain extends ConsolidationDomain {
           .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'diary', JSON.stringify({ day, cardId, refs: material.refs, readDiaryIds: material.readDiaryIds }));
         // Counted when handed out, like a consolidation batch.
         own.calls++; diary.issued = taskId;
+        if (Object.values(material.left).some(Boolean)) this.ceilingHit('diary.input', material.left);
         task = {
           taskId, day,
           personaText: personaText(),

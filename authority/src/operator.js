@@ -130,6 +130,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       const match = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(req.headers.authorization || '');
       if (!match || !timingSafeEqual(createHash('sha256').update(match[1]).digest(), expected)) { respond(401, { ok: false, error: { code: 'AUTH_REQUIRED', message: 'Operator access is required' } }); return; }
       const url = new URL(req.url, 'http://operator.invalid');
+      // The ceiling record (ceilings.js): names, counts and times only.
+      if (req.method === 'GET' && req.url === '/ceilings') { respond(200, { ok: true, value: authority.ceilingsView() }); return; }
       if (req.method === 'GET' && url.pathname === '/memory/status') { respond(200, { ok: true, value: authority.memoryStatus() }); return; }
       if (req.method === 'GET' && url.pathname === '/entities') { respond(200, { ok: true, value: authority.listEntities() }); return; }
       if (req.method === 'GET' && url.pathname === '/memory') {

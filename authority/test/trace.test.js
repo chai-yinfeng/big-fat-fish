@@ -258,6 +258,8 @@ test('standing profile: nine facts that did not all fit in 600 characters fit in
   assert.deepEqual([...kept].sort(), [...ids].sort());
   for (let i = 0; i < 9; i++) assert.ok(context.profileText.includes(`MOCK-内容${i}`));
   assert.ok(context.profileText.length > 600 && context.profileText.length <= 1000);
+  // Everything fit: nothing in the ceiling record.
+  assert.deepEqual(a.ceilingsView().rows, []);
   // The same entries under the old bound: only the newest five, the four told first left out. The order is unchanged.
   const entries = kept.map(id => a.store.memory(a.store.db.prepare('SELECT * FROM memory_items WHERE id=?').get(id)));
   const old = renderProfile(entries, 600);
@@ -271,6 +273,8 @@ test('standing profile: nine facts that did not all fit in 600 characters fit in
   assert.equal(big.filter(id => inProfile.includes(id)).length, 1);
   assert.equal(big.filter(id => full.memoryIds.includes(id)).length, 1);
   assert.ok(full.profileText.length <= PROFILE_CHARS);
+  // The fact that did not fit is counted in the ceiling record (no text, no ID).
+  assert.deepEqual(a.ceilingsView().rows.map(row => [row.name, row.today]), [['context.profile', 1]]);
   // Still only this person's: nobody else's conversation carries any of it.
   const other = a.context('qq', { streamId: stream(B), query: 'MOCK-内容0 MOCK-事实0', profile: true });
   assert.deepEqual([other.profileText, other.memoryIds], ['', []]); assert.ok(!other.text.includes('MOCK-内容'));

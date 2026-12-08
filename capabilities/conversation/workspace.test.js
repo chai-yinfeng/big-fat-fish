@@ -192,3 +192,16 @@ test('a file that is not UTF-8 text is refused; outside content is marked for go
   assert.equal(ws.isOutside('web.md'), true);
   assert.equal(ws.isOutside('bin'), false);
 });
+
+test('ceiling: a state file over 1 MiB is read as empty and says so', t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-ws-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const hits = [], root = path.join(dir, 'workspace');
+  const ws = new Workspace({ root }, { onCeiling: (name, numbers) => hits.push([name, numbers]) });
+  ws.write('a.md', 'MOCK');
+  assert.deepEqual(hits, []);
+  fs.writeFileSync(path.join(root, 'state.json'), JSON.stringify({ v: 1, outside: { 'a.md': true }, pad: 'x'.repeat(1024 ** 2) }));
+  assert.equal(ws.isOutside('a.md'), false);
+  assert.equal(hits[0][0], 'workspace.state');
+  assert.equal(hits[0][1].max, 1024 ** 2);
+});

@@ -135,6 +135,18 @@ export class AuthorityClient {
     if (!text(value.streamId) || value.kind !== 'budget_exhausted') throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/limits/hit', value);
   }
+  /** A channel's credential (bridge or executor): a fixed ceiling it reached (authority/src/ceilings.js), by name only. */
+  async ceilingHit(value) {
+    closed(value, ['name'], ['name']);
+    if (!text(value.name, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/ceilings/hit', value);
+  }
+  /** The memory worker's credential: a fixed ceiling it reached, by name only. */
+  async maintenanceCeilingHit(value) {
+    closed(value, ['name'], ['name']);
+    if (!text(value.name, 64)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/maintenance/ceilings/hit', value);
+  }
   /** A conversation channel's credential, before a turn of one of its conversations: `{granted:true, leaseId, ttlMs}`
    * (leaseId null for a group conversation, which takes no lease) or `{granted:false, retryAfterMs}` while the same
    * person has a turn under way elsewhere. */

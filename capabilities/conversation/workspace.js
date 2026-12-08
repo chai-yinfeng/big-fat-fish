@@ -69,10 +69,11 @@ export function validWorkspaceConfig(config) {
 }
 
 const directory = stat => stat.isDirectory() && !stat.isSymbolicLink();
-/** Her workspace on disk. `hooks.beforeOpen` (tests only) runs between the checks of a write and the opening of its file. */
+/** Her workspace on disk. `hooks.beforeOpen` (tests only) runs between the checks of a write and the opening of its file.
+ * `onCeiling(name, numbers)`: a fixed ceiling was reached (authority/src/ceilings.js). */
 export class Workspace {
-  #root; #files; #maxBytes; #hooks;
-  constructor({ root, maxBytes = WORKSPACE.maxBytes }, { hooks = {} } = {}) {
+  #root; #files; #maxBytes; #hooks; #onCeiling;
+  constructor({ root, maxBytes = WORKSPACE.maxBytes }, { hooks = {}, onCeiling = () => {} } = {}) {
     ({ root, maxBytes } = validWorkspaceConfig({ root, maxBytes }));
     fs.mkdirSync(root, { recursive: true, mode: 0o700 });
     const stat = fs.lstatSync(root);
@@ -80,7 +81,7 @@ export class Workspace {
     this.#root = fs.realpathSync(root);
     const files = path.join(this.#root, FILES);
     try { fs.mkdirSync(files, { mode: 0o700 }); } catch (error) { if (error.code !== 'EEXIST') throw fail('WORKSPACE_UNSAFE'); }
-    this.#files = files; this.#maxBytes = maxBytes; this.#hooks = hooks;
+    this.#files = files; this.#maxBytes = maxBytes; this.#hooks = hooks; this.#onCeiling = onCeiling;
     this.#checkRoot();
   }
   get maxBytes() { return this.#maxBytes; }
@@ -312,7 +313,13 @@ export class Workspace {
     const file = path.join(this.#root, STATE);
     try {
       const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-      try { const stat = fs.fstatSync(fd); if (!stat.isFile() || stat.size > 1024 ** 2) return { v: 1, outside: {} }; const value = JSON.parse(fs.readFileSync(fd, 'utf8')); return value?.v === 1 && value.outside && typeof value.outside === 'object' ? value : { v: 1, outside: {} }; }
+      try {
+        const stat = fs.fstatSync(fd);
+        // Over 1 MiB it is read as empty (no file marked as outside content): the ceiling record says so.
+        if (stat.isFile() && stat.size > 1024 ** 2) try { this.#onCeiling('workspace.state', { bytes: stat.size, max: 1024 ** 2 }); } catch {}
+        if (!stat.isFile() || stat.size > 1024 ** 2) return { v: 1, outside: {} };
+        const value = JSON.parse(fs.readFileSync(fd, 'utf8')); return value?.v === 1 && value.outside && typeof value.outside === 'object' ? value : { v: 1, outside: {} };
+      }
       finally { fs.closeSync(fd); }
     } catch { return { v: 1, outside: {} }; }
   }

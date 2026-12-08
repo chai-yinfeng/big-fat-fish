@@ -191,8 +191,9 @@ export class ReflectionDomain extends InitiationDomain {
     const recent = (rows, days) => rows.filter(row => row.at >= now - days * DAY && safe(row)).map(row => ({ ...row, text: anonymous(row.text) }));
     // A mood or an essay she wrote after reading a page in that wake-up may carry outside content: tainted like it.
     const marked = rows => rows.map(row => row.taint === true ? { ...row, extra: { taint: true } } : row);
-    const moods = number('m', newest(marked(recent(own.moods, REFLECTION.recentDays)), REFLECTION.moods, REFLECTION.moodChars), 'mood', row => ({ time: stamp(row.at), text: row.text }));
-    const essays = number('e', newest(marked(recent(own.notes, REFLECTION.recentDays)), REFLECTION.essays, REFLECTION.essayChars), 'essay', row => ({ time: stamp(row.at), text: row.text }));
+    const moodRows = marked(recent(own.moods, REFLECTION.recentDays)), essayRows = marked(recent(own.notes, REFLECTION.recentDays));
+    const moods = number('m', newest(moodRows, REFLECTION.moods, REFLECTION.moodChars), 'mood', row => ({ time: stamp(row.at), text: row.text }));
+    const essays = number('e', newest(essayRows, REFLECTION.essays, REFLECTION.essayChars), 'essay', row => ({ time: stamp(row.at), text: row.text }));
     // What she read or watched herself: machine notes of outside content, so whatever comes of them alone is tainted.
     const learned = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id IS NULL AND collection='notes' AND kind='learning' AND status='active' ORDER BY revision DESC LIMIT ?").all(e.id, REFLECTION.learning)
       .map(row => this.store.memory(row)).map(item => ({ id: item.id, at: item.recordedAt ?? 0, text: String(item.text ?? ''), extra: { kind: 'learning', taint: true }, kind: 'learning', title: '' })).filter(safe);
@@ -206,7 +207,9 @@ export class ReflectionDomain extends InitiationDomain {
     });
     const doc = this.currentSelfDoc(e.id, cardId);
     const fresh = Object.values(refs).some(ref => ref.t !== 'item' && ref.at > since);
-    return { refs, diaries, moods, essays, seen, items, doc, fresh };
+    // What the counts and budgets left out, for the ceiling record only (ceilings.js).
+    const left = { diaries: written.length - diaries.length, moods: moodRows.length - moods.length, essays: essayRows.length - essays.length, seen: activities.length + learned.length - seen.length, items: live.length - items.length };
+    return { refs, diaries, moods, essays, seen, items, doc, fresh, left };
   }
   /** Maintenance credential only. The reflection to make next, or `task: null` with a reason. Only the night that
    * just ended is reflected on: an earlier one that was missed is not made up for. Before `DIARY.regardlessHour` it
@@ -244,6 +247,7 @@ export class ReflectionDomain extends InitiationDomain {
         .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'reflection', JSON.stringify({ day, cardId, refs: material.refs, docId, locked }));
       // Counted when handed out, like a diary.
       own.calls++; reflection.issued = taskId;
+      if (Object.values(material.left).some(Boolean)) this.ceilingHit('reflection.input', material.left);
       return done({ entityId: e.id, task: {
         taskId, day, persona: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, REFLECTION.personaChars),
         // Short refs and Beijing times only: no memory, person or conversation ID, no label, no account.

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { loadConsole, fakeReact } from './test-harness.mjs';
-import { operatorRequest, validUsage, validUsageHistory } from './operator-client.js';
+import { operatorRequest, validUsage, validUsageHistory, validCeilings } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const spend = { day: '2026-11-12', timezone: 'Asia/Shanghai', spentYuan: 1.2345, reservedYuan: 0, capYuan: 5, percent: 24.7, tier: 'normal', byTier: { conversation: 1.2, maintenance: 0.0195, vision: 0.01, web: 0.005 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file', tokens: { requests: 12, cacheHit: 30000, cacheMiss: 10000, output: 4321, reasoning: 3000 } };
@@ -131,5 +131,36 @@ test('quota page strings exist in both locales, for every row, unit, reason and 
     assert.deepEqual(Object.keys(panel.quotaPanel.units), ['inputTokens', 'outputTokens', 'chars', 'audioSeconds'], locale);
     assert.equal(typeof panel.quotaPanel.status.stopped, 'string', locale);
     for (const key of ['limit', 'limitDefault', 'limitSave', 'limitReset', 'limitHint']) assert.equal(panel.quotaPanel[key], undefined, `${locale} ${key}`);
+  }
+});
+
+test('ceiling record card: read-only GET, names with their code, today and the kept days; nothing else is sent', async () => {
+  const seen = [];
+  const fetchImpl = async (url, options) => { seen.push(`${options.method} ${url.slice(url.indexOf('3082') + 4)}`); return { ok: true, status: 200, json: async () => ({ ok: true, value: {} }) }; };
+  await operatorRequest({ location, token: 'operator-test', path: '/ceilings', fetchImpl });
+  assert.deepEqual(seen, ['GET /ceilings']);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/ceilings', payload: {}, fetchImpl }), /operator_get_required/);
+  const ceilings = { day: '2026-11-12', keptDays: 7, rows: [{ name: 'qq.inbound_text', today: 2, days: 5, lastAt: '2026-11-12T03:00:00.000Z' }] };
+  assert.equal(validCeilings(ceilings), true);
+  assert.equal(validCeilings({ ...ceilings, rows: [{ ...ceilings.rows[0], name: 'Some Text' }] }), false);
+  assert.equal(validCeilings({ ...ceilings, rows: [{ ...ceilings.rows[0], today: -1 }] }), false);
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'quota' };
+  states.quota = { usage, spend, consolidation, ceilings };
+  const { render, nodes, textOf } = await harness(states, () => null);
+  const tree = render(), card = nodes(tree).find(node => node.type === 'section' && textOf(node).includes('ceilings.title'));
+  assert.ok(card);
+  // (Here `t` returns the key: a name without words of its own shows its code.)
+  assert.match(textOf(card), /qq\.inbound_text/); assert.match(textOf(card), / 2 /);
+  assert.match(textOf(card), /ceilings\.columns\.today/);
+  // Nothing recorded, or not readable: one sentence.
+  states.quota = { usage, spend, consolidation, ceilings: { ...ceilings, rows: [] } };
+  assert.match(JSON.stringify(render()), /ceilings\.empty/);
+  states.quota = { usage, spend, consolidation, ceilings: null };
+  assert.match(JSON.stringify(render()), /ceilings\.unavailable/);
+  // Every name has its own words in both languages.
+  const { CEILING_NAMES } = await import('../authority/src/ceilings.js');
+  for (const file of ['zh', 'en']) {
+    const names = JSON.parse(await readFile(new URL(`./locale/${file}.json`, import.meta.url), 'utf8')).ceilings.names;
+    assert.deepEqual(Object.keys(names).sort(), CEILING_NAMES.map(name => name.replace('.', '_')).sort(), file);
   }
 });

@@ -25,6 +25,7 @@ const SCHEMAS = {
   '/v1/initiations/ack': ['id', 'outcome'],
   '/v1/initiations/carry': ['streamId', 'night'],
   '/v1/limits/hit': ['streamId', 'kind'],
+  '/v1/ceilings/hit': ['name'],
   '/v1/turns/begin': ['streamId', 'requestId'],
   '/v1/turns/renew': ['leaseId'],
   '/v1/turns/end': ['leaseId'],
@@ -40,6 +41,7 @@ const SCHEMAS = {
   '/v1/maintenance/night/commit': ['taskId', 'outcome', 'summary'],
   '/v1/maintenance/portrait/next': [],
   '/v1/maintenance/portrait/commit': ['taskId', 'outcome', 'sentences'],
+  '/v1/maintenance/ceilings/hit': ['name'],
   '/v1/diary/code': ['streamId'],
   '/v1/cleanup/next': ['party'],
   '/v1/cleanup/ack': ['id', 'memoryEpoch', 'party', 'report'],
@@ -233,6 +235,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/night/commit') value = authority.nightCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/portrait/next') value = authority.portraitNext(grant.entityId, body);
         else if (route === '/v1/maintenance/portrait/commit') value = authority.portraitCommit(grant.entityId, body);
+        // A ceiling the worker reached (ceilings.js): its name only.
+        else if (route === '/v1/maintenance/ceilings/hit') value = authority.ceilingReport('maintenance', body);
         else value = authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();
@@ -268,6 +272,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/initiations/ack') { value = authority.initiationAck(grant.capabilityId, body); await reportJobs(); }
         // A spend limit stopped a turn in a conversation of this channel: one entry and one notice for the owner a day.
         else if (route === '/v1/limits/hit') value = authority.limitsHit(grant.capabilityId, body);
+        // A ceiling the bridge or executor reached (ceilings.js): its name only.
+        else if (route === '/v1/ceilings/hit') value = authority.ceilingReport('channel', body);
         // One turn of a person at a time across channels: a lease in Authority's memory (turns.js).
         else if (route === '/v1/turns/begin') value = authority.turnBegin(grant.capabilityId, body);
         else if (route === '/v1/turns/renew') value = authority.turnRenew(grant.capabilityId, body);

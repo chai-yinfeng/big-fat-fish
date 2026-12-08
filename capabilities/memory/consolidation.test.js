@@ -145,3 +145,30 @@ test('a group batch: its own fixed instruction, each line with its speaker as ca
   assert.deepEqual([calls[0].messages[0].content === GROUP_CONSOLIDATION_PROMPT, calls[0].maxTokens], [true, CONSOLIDATION_MAX_TOKENS]);
   assert.deepEqual(commits, [{ taskId: 'task-g', outcome: 'ok', digest: { summary: 'MOCK-群摘要：MOCK-小明〔m-3fa2c1〕问周末爬山。' }, facts: [], intents: [] }]);
 });
+
+test('ceilings: what the request or the answer cut or left out is logged with its numbers and reported by name only', async () => {
+  const hits = [];
+  const rows = Array.from({ length: 3 }, (_, i) => ({ ref: 'o' + (i + 1), role: 'user', time: '2026-11-10 21:03', text: '字'.repeat(1500) }));
+  consolidationMessages(task({ observations: rows, personaText: '设'.repeat(3000) }), hits);
+  assert.deepEqual(hits.map(hit => hit.name), ['memory.persona']);
+  hits.length = 0;
+  const fact = n => ({ key: 'MOCK-k' + n, value: 'MOCK-v', quote: 'MOCK-q', ref: 'o1' });
+  parseConsolidation(JSON.stringify({ summary: '摘'.repeat(400), feeling: '感'.repeat(200), facts: [...[1, 2, 3, 4, 5, 6].map(fact), { key: 'MOCK' }],
+    intents: [1, 2, 3].map(n => ({ text: 'MOCK-i' + n, quote: 'MOCK-q', ref: 'o1' })) }), { hits });
+  assert.deepEqual(hits, [
+    { name: 'consolidation.summary', numbers: { chars: 400, max: 300 } }, { name: 'consolidation.feeling', numbers: { chars: 200, max: 120 } },
+    { name: 'consolidation.malformed', numbers: { facts: 1, intents: 0 } }, { name: 'consolidation.facts', numbers: { facts: 6, max: 4 } },
+    { name: 'consolidation.intents', numbers: { intents: 3, max: 2 } },
+  ]);
+  // Nothing reached: nothing recorded.
+  hits.length = 0; parseConsolidation(JSON.stringify({ summary: 'MOCK', feeling: '', facts: [], intents: [] }), { hits }); assert.deepEqual(hits, []);
+  // The worker: one log line each, the name to Authority; a report that fails changes nothing.
+  const reported = [], lines = [], commits = [];
+  const authority = { consolidationNext: async () => ({ task: task() }), consolidationCommit: async input => { commits.push(input); return { status: 'committed' }; },
+    maintenanceCeilingHit: async value => { reported.push(value); throw new Error('down'); } };
+  const worker = new MemoryConsolidation({ authority, log: line => lines.push(line), complete: async () => ({ content: JSON.stringify({ summary: '摘'.repeat(301), feeling: '', facts: [], intents: [] }) }) });
+  assert.equal(await worker.runOnce(), 'committed');
+  assert.deepEqual(reported, [{ name: 'consolidation.summary' }]);
+  assert.deepEqual(lines, ['ceiling reached: consolidation.summary chars=301 max=300']);
+  assert.equal(commits.length, 1);
+});
