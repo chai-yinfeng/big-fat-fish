@@ -6,6 +6,8 @@ import { CHANNELS, CHANNEL_PROMPT_CHARS, channelPrompt } from '../channels/index
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { AuthorityClient } from '../../authority/src/client.js';
+import { renderPortrait, PROFILE_CHARS } from '../../authority/src/context.js';
+import { PORTRAIT } from '../../authority/src/portrait.js';
 import { ContentClient } from '../media/client.js';
 import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
@@ -326,6 +328,25 @@ test('standing profile: it follows the persona in the system message, the same b
     await assert.rejects(f.executor.execute(request('第四句')), { code: 'CONTEXT_UNAVAILABLE' });
   }
   assert.equal(f.gateway.state.bodies.length, 5);
+});
+
+test('a portrait as the standing profile: Authority\'s largest one is carried whole after the persona, the same bytes on every run of the day, never stored; the base prompt describes it unchanged', async t => {
+  const f = await setup(t);
+  // The largest profile Authority renders with a portrait: a full portrait and pinned facts up to PROFILE_CHARS.
+  const pinned = Array.from({ length: 20 }, (_, index) => ({ id: 'f' + index, attribution: 'reported', personId: 'person:qq:999900000011', key: '称呼' + index, value: 'MOCK-阿星', evidence: { at: 0 } }));
+  const { text: profile } = renderPortrait({ id: 'p1', sentences: Array.from({ length: PORTRAIT.sentences }, () => ({ text: 'MOCK画'.repeat(PORTRAIT.chars / PORTRAIT.sentences / 5) })) }, pinned);
+  assert.ok(profile.length <= PROFILE_CHARS && profile.length > PROFILE_CHARS - 80);
+  f.authority.state.text = '[人格]\n大肥鱼'; f.authority.state.profile = profile;
+  const original = f.authority.state.requests.push.bind(f.authority.state.requests);
+  f.authority.state.requests.push = entry => { if (entry.route === '/v1/context') { f.authority.state.revision += 3; f.authority.state.worldNow += 999; } return original(entry); };
+  f.gateway.state.script.push(reply('一号'), reply('二号'));
+  await f.executor.execute(request('早上好'));
+  await f.executor.execute(request('中午好'));
+  const [one, two] = f.gateway.state.bodies.map(body => body.messages[0].content);
+  assert.ok(one.endsWith('\n\n[人格]\n大肥鱼\n\n' + profile));
+  assert.equal(two, one);
+  assert.match(one, /以“\[常驻档案”开头的资料/);
+  assert.doesNotMatch(fs.readFileSync(path.join(f.sessionsDir, conversationSessionId(scope.streamId, 0) + '.jsonl'), 'utf8'), /MOCK画/);
 });
 
 test('her self document: asked for in a person\'s conversation, between the persona and the profile, the same bytes on every run, not stored; its own budget', async t => {

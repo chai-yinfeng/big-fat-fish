@@ -10,7 +10,7 @@ import { createAuthorityServer } from '../src/server.js';
 import { createOperatorServer } from '../src/operator.js';
 import { AuthorityClient } from '../src/client.js';
 import { CONSOLIDATION } from '../src/consolidation.js';
-import { opaquePerson } from '../src/context.js';
+import { opaquePerson, renderPortrait, PORTRAIT_HEADER, PINNED_HEADER, PROFILE_CHARS } from '../src/context.js';
 import { PORTRAIT, PORTRAIT_KEY } from '../src/portrait.js';
 
 // Visibly fake accounts: 12 digits starting with 9999. A and C on QQ; B on the test-only MOCK channel.
@@ -279,4 +279,46 @@ test('routes: the maintenance credential alone hands out and commits; the operat
   for (const route of ['/people/portrait', '/v1/people/portrait']) assert.notEqual((await call('api.sock', tokens.qq, route, {})).status, 200);
   assert.equal((await call('op.sock', tokens.operator, '/memory/portrait/trigger', {})).status, 404);
   assert.equal((await call('op2.sock', tokens.operator, '/memory/portrait/trigger', {})).value.day, dayName(1));
+});
+
+test('in context: the person\'s own private conversation carries the portrait with the pinned facts after it inside PROFILE_CHARS, the same bytes all day; nobody else\'s conversation', t => {
+  const { a, clock, fact, write, ref } = fixture(t);
+  const name = fact(A, '称呼', 'MOCK-阿星');
+  fact(A, '职业', 'MOCK-护士');
+  a.setMemoryRetention({ entityId: DEFAULT_ENTITY_ID, id: name, pinned: true });
+  fact(C, '职业', 'MOCK-厨师');
+  const profile = (uid, query = '') => a.context('qq', { streamId: stream(uid), query, profile: true });
+  // No portrait yet: the facts line by line, as before.
+  const before = profile(A_UID).profileText;
+  assert.ok(before.startsWith('[常驻档案：眼前这位的归属陈述') && before.includes('MOCK-护士'));
+  clock.now = at(1, 5);
+  write(task => [{ text: 'MOCK-是一名护士，常上夜班。', from: [ref(task, '护士')] }]);
+  const first = profile(A_UID);
+  assert.equal(first.profileText, [PORTRAIT_HEADER, JSON.stringify('MOCK-是一名护士，常上夜班。'), PINNED_HEADER, first.profileText.split('\n').at(-1)].join('\n'));
+  assert.match(first.profileText.split('\n').at(-1), /MOCK-阿星/);
+  assert.ok(first.profileText.length <= PROFILE_CHARS && !first.profileText.includes('MOCK-护士"'), 'an unpinned fact is not listed under the portrait');
+  // A fact recorded during the day does not change the system text: it is in the note's retrieval until the night.
+  fact(A, '爱好', 'MOCK-爬山');
+  const later = profile(A_UID, '爬山');
+  assert.equal(later.profileText, first.profileText);
+  assert.match(later.memoryText, /MOCK-爬山/);
+  // Nobody else's conversation carries it; C (no portrait) keeps the fact list; asked without a profile, none.
+  assert.ok(!profile(C_UID).profileText.includes('护士') && profile(C_UID).profileText.includes('MOCK-厨师'));
+  assert.equal(a.context('qq', { streamId: stream(A_UID), profile: false }).profileText, '');
+  // Its source superseded: the only sentence is not shown and the profile is the fact list again, at once.
+  fact(A, '职业', 'MOCK-医生');
+  assert.ok(profile(A_UID).profileText.startsWith('[常驻档案：眼前这位的归属陈述') && profile(A_UID).profileText.includes('MOCK-医生'));
+});
+
+test('the profile with a portrait never exceeds PROFILE_CHARS, however the portrait is quoted and however many pinned facts there are', () => {
+  const sentences = Array.from({ length: PORTRAIT.sentences }, () => ({ text: '"\\'.repeat(PORTRAIT.sentenceChars / 2) }));
+  const pinned = Array.from({ length: 64 }, (_, index) => ({ id: 'f' + index, attribution: 'reported', personId: A, key: '称呼' + index, value: '长'.repeat(200), evidence: { at: 0 } }));
+  const worst = renderPortrait({ id: 'p1', sentences }, pinned);
+  assert.ok(worst.text.length <= PROFILE_CHARS && worst.text.startsWith(PORTRAIT_HEADER) && worst.ids[0] === 'p1');
+  // A full portrait of plain text leaves room for some pinned facts.
+  const plain = renderPortrait({ id: 'p1', sentences: Array.from({ length: 5 }, () => ({ text: '字'.repeat(PORTRAIT.chars / 5) })) }, pinned.map(entry => ({ ...entry, value: 'MOCK-短' })));
+  assert.ok(plain.text.length <= PROFILE_CHARS && plain.ids.length > 1 && plain.text.includes(PINNED_HEADER));
+  assert.ok(PORTRAIT_HEADER.length + 2 + PORTRAIT.chars < PROFILE_CHARS - PINNED_HEADER.length, 'the portrait\'s share leaves room for the pinned header');
+  // Without pinned facts there is no pinned header.
+  assert.ok(!renderPortrait({ id: 'p1', sentences: [{ text: 'MOCK' }] }).text.includes(PINNED_HEADER));
 });
