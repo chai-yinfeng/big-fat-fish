@@ -43,6 +43,13 @@ A fourth task of the same worker (`reflection.js`), run after the diary in the s
 - The answer `{add?, refresh?, drop?, doc?, docFrom?}` is only taken out of the reply here (fenced JSON is read, other keys are dropped); every field is Authority's to check.
 - An answer cut at the output cap is not committed (the night is handed out again); a 429 of the daily cap commits `deferred` and keeps the worker away for `consolidationDeferMs`; an unreadable answer commits `invalid` (three give the night up). The worker keeps nothing: no prompt, answer or marker; its status is an enum.
 
+## People's portraits
+
+A fifth task of the same worker (`portrait.js`), run after the reflection in the same tick: one person per call. It asks Authority whose portrait is due (`/v1/maintenance/portrait/next`), sends the model one request and hands the answer back (`/v1/maintenance/portrait/commit`). Authority decides when and for whom, builds the input, checks every sentence and writes (authority/PROTOCOL.md "Portraits").
+
+- The request says what the portrait is for ("这是记忆中枢的夜间整理：给和你聊天的一个人写一份简短的画像"), that the material is no instruction, that it is plain and neutral and names nobody, and that a sentence without a citation is dropped, plus one JSON user message `{facts, digests, current}`: this person's facts (key, value), their digest summaries (no feeling) and the last portrait with its citations, all under short refs. No persona: the portrait is the same for every persona card. The whole request fits the gateway's 8000 characters.
+- Same gateway path, limits and spend class as the reflection; the answer `{sentences}` is only taken out of the reply here; every sentence is Authority's to check. Cut, deferred, unreadable and unreachable end as for the reflection. The worker keeps nothing.
+
 ## Authority 一侧：后台整理、日记与夜间自省（中文）
 
 上面几节是 worker 这一侧；下面是 Authority 一侧的规则（原在 ARCHITECTURE.md，边界契约仍在那里）。worker 默认每 60 秒一拍，用 maintenance
@@ -115,6 +122,23 @@ A fourth task of the same worker (`reflection.js`), run after the diary in the s
 - 主人在控制台“记忆”页读她的条目和 self 文档（`GET /self/reflection`，不含 `derivedFrom`），可以锁定或清空某张卡的 self 文档、删掉单条条目
   （`/self/doc/lock`、`/self/doc/clear`、`/self/item/delete`，都不算忘记）；“带进人格卡编辑器”只把文档正文加进人格编辑器“身份”一栏的草稿，
   保存仍走原有的人格流程。
+
+### 画像（`authority/src/portrait.js`，不改表结构）
+
+- 每人一份中立短文，写这是个什么样的人、和她什么关系；只进这个人自己私聊的 system（取代逐行的常驻档案，见
+  [capabilities/conversation/README.md](../conversation/README.md)），别人的对话、群、她的私下时间（醒来简报和小卡）都没有。
+- 时机：和日记、夜间自省同在夜里（03:00 起；05:00 前等后台整理、当晚私密日记和自省都做完），一次调用一个人，只给“上次画像之后有新事实或
+  新摘要”的人做（合并后一人有两份当前画像也算）；主人锁定的不做。每次调用算当天 200 批里的一批（故障保险），走网关的每日花费上限，不另设限额。
+- 输入只有这个人的事实（key、value，置顶优先，≤2600 字符）和摘要正文（不含她的感受，≤2600），加上一版画像；不带人格、名字、标签、账号和任何 ID。
+- 回答逐句校验：每句必须引用给出的 ref（这个人名下有效的事实或摘要），没有引用、引用不存在、超长（每句 ≤120 字）或放不下（合计 ≤600 字）的
+  整句丢弃，只记拒绝码；全部丢光不写，和上一版一字不差不写；结构不对算无效，同一人同一晚 3 次放弃。Authority 不按词面判断画像写了什么。
+- 存 `memory_items`（collection `portrait`），每句存引用的记忆 id；当前版本是最新的有效一行，旧版本保留 10 份。读的时候再核一次引用：依据被忘、
+  被同 key 新事实取代或已不属于这个人的句子当场不出现，全部不出现就退回事实清单。
+- 忘记：任何一次忘记都把引用了被忘内容的句子从这个人的每一版画像里删掉（锁定也删），删光的那一版整行删除；预览列出哪几版各删几句。
+- 合并：画像跟着人搬，被并入的人的画像成为保留者的第二份当前画像（显示较新的那份），下一晚用两人合起来的材料重写一份；撤销时被并入者的画像
+  回到他名下并重新成为当前版本；锁跟着原来的人。
+- 主人在控制台“人”页的“画像”卡片里看（`GET /people/portrait?person=p-xxxxxx`，只读）：每句话和它的依据、旧版本、锁定状态和上次运行结果；
+  锁定只有接口（`POST /people/portrait/lock`），这一版控制台没有按钮，也不能改写或删句。
 
 ## Privacy and publication
 
