@@ -34,6 +34,8 @@ const SCHEMAS = {
   '/v1/maintenance/diary/commit': ['taskId', 'outcome', 'private', 'open', 'usedIds'],
   '/v1/maintenance/reflection/next': [],
   '/v1/maintenance/reflection/commit': ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'],
+  '/v1/maintenance/portrait/next': [],
+  '/v1/maintenance/portrait/commit': ['taskId', 'outcome', 'sentences'],
   '/v1/diary/code': ['streamId'],
   '/v1/cleanup/next': ['party'],
   '/v1/cleanup/ack': ['id', 'memoryEpoch', 'party', 'report'],
@@ -222,6 +224,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/commit') value = authority.reflectionCommit(grant.entityId, body);
+        else if (route === '/v1/maintenance/portrait/next') value = authority.portraitNext(grant.entityId, body);
+        else if (route === '/v1/maintenance/portrait/commit') value = authority.portraitCommit(grant.entityId, body);
         else value = authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();

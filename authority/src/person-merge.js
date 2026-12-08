@@ -1,7 +1,9 @@
 // Merging two people (operator only, console): person B is the same human as person A, so B is folded into A.
 // A stays; B's accounts with their private conversations are attached to A (engine.js attachAccount, done for every
 // account at once) and everything Authority keeps by person moves with them:
-//   - memory_items.person_id and the body's `personId` (facts, experiences and digests, notes and intents, appraisals);
+//   - memory_items.person_id and the body's `personId` (facts, experiences and digests, notes and intents, appraisals,
+//     and the portrait versions, portrait.js: A then holds both current versions, the newer one is shown, and the next
+//     night writes one portrait from both people's material; the lock of a portrait stays with its person);
 //   - relationships (entity + person): the two rows become A's one row, the scores added and held to 100;
 //   - the open diaries (diaries kind 'open', body `personId`);
 //   - metadata: `initiative.reach.people` (her switch to reach out and the record of her reach-outs), `openDiary`
@@ -25,7 +27,9 @@
 //   - a fact superseded across the two (one of A's by one that goes back to B, or the other way) is active again if
 //     its person has no other active fact of that key;
 //   - restores the two relationship rows and adds what was appraised after the merge to whose it now is;
-//   - restores the metadata entries as they were before the merge (her reach-outs to A since then are not kept apart).
+//   - restores the metadata entries as they were before the merge (her reach-outs to A since then are not kept apart);
+//   - B's portrait is current again: when every version that went back to B was replaced on A's side since (a night
+//     wrote A's portrait from both), the newest one written for B is made current again.
 // Before a merge the whole database is copied with VACUUM INTO into `merge-backups/` beside it (0600, the newest
 // MERGE.backups kept): a last resort only. Undo never uses it (it would lose everything since).
 //
@@ -350,6 +354,10 @@ export function undoMerge(authority, input) {
       for (const [entityId, saved] of Object.entries(undo.consolidation)) restore(((consolidation[entityId] ||= {}).openDiary ||= {}).people ||= {}, saved);
       write(store, 'consolidation', consolidation);
     }
+    // B's portrait, if a portrait of A written since the merge replaced it (portrait.js; `portraitOf` is whose it was).
+    const portraits = db.prepare("SELECT id,status,json_extract(body,'$.portraitOf') AS portraitOf FROM memory_items WHERE person_id=? AND collection='portrait' ORDER BY json_extract(body,'$.at'),rowid").all(from);
+    const mineBack = portraits.filter(row => row.portraitOf === from && moved.has(row.id));
+    if (mineBack.length && !portraits.some(row => row.status === 'active')) db.prepare("UPDATE memory_items SET status='active',superseded_by=NULL WHERE id=?").run(mineBack.at(-1).id);
     record.undoneAt = authority.now(); record.returned = returned.length;
     delete record.undo;
     write(store, MERGES_KEY, all);

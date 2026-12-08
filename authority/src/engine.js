@@ -9,7 +9,7 @@ import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ZEST, ZEST_KEY, ZEST_KINDS, renderZest } from './zest.js';
-import { ReflectionDomain } from './reflection.js';
+import { PortraitDomain } from './portrait.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 import { TurnLeases } from './turns.js';
@@ -46,7 +46,7 @@ function channelId(capabilityId,value){
   if(typeof value!=='string'||value.length>128||!value.startsWith(capabilityId+':')||!/^[A-Za-z0-9:._-]+$/.test(value))fail('VALIDATION_ERROR','Invalid channel identifier');
   return value;
 }
-export class Authority extends ReflectionDomain {
+export class Authority extends PortraitDomain {
   constructor(options){
     super();
     closed(options,['file','clock','persona','initialPaused','migrations','contentService','random'],['file']);
