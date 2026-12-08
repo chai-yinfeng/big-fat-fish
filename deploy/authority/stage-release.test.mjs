@@ -66,7 +66,9 @@ test('every relative import in a built release resolves inside the release', t =
   git('init', '-q');
   fs.appendFileSync(path.join(source, '.git/info/exclude'), '/console/dist/\n/capabilities/conversation/node_modules\n');
   git('add', '-A');
-  git('-c', 'user.name=test', '-c', 'user.email=test@invalid', '-c', 'commit.gpgsign=false', 'commit', '-q', '--no-verify', '-m', 'release test');
+  // No automatic maintenance after the commit: git runs it detached, and it was still writing into .git while the
+  // cleanup removed the directory (ENOTEMPTY).
+  git('-c', 'user.name=test', '-c', 'user.email=test@invalid', '-c', 'commit.gpgsign=false', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', 'commit', '-q', '--no-verify', '-m', 'release test');
   execFileSync(process.execPath, [path.join(source, 'deploy/authority/build-release.mjs'), output], { cwd: source, stdio: ['ignore', 'ignore', 'pipe'] });
   // Static import/export ... from, side-effect imports and literal dynamic import().
   const pattern = /\b(?:import|export)\s[^'"`;]*?\bfrom\s*(['"])(\.{1,2}\/[^'"]+)\1|\bimport\s*(['"])(\.{1,2}\/[^'"]+)\3|\bimport\(\s*(['"])(\.{1,2}\/[^'"]+)\5\s*\)/g;
