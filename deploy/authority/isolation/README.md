@@ -65,7 +65,8 @@ and seccomp/prctl-based `RestrictAddressFamilies=AF_UNIX` (network limited to Un
 sockets), `SystemCallArchitectures=native`, `LockPersonality`, `RestrictRealtime`,
 `RestrictSUIDSGID`, plus `UMask`. The model can reach only `companion_scope`,
 `companion_content` and `companion_activity`, which have no filesystem access, and, in her work time,
-`companion_workspace`: text files under `<base>/workspace` only (`operator/workspace.json`, written by
+`companion_workspace`: list, read, create, edit and delete (one regular file at a time: never a folder, nothing
+recursive) text files under `<base>/workspace` only (`operator/workspace.json`, written by
 `prepare-conversation.mjs`), every path checked in-process by `capabilities/conversation/workspace.js` (no link
 followed, no special file, real path checked before and after each write); no command runs and no code is executed.
 Both executors (QQ and WeChat) read the same `workspace.json`; no other unit reads or writes the directory (the console

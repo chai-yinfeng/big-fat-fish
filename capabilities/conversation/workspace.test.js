@@ -191,6 +191,11 @@ test('a file that is not UTF-8 text is refused; outside content is marked for go
   assert.equal(ws.read('web.md').outside, true);
   assert.equal(ws.isOutside('web.md'), true);
   assert.equal(ws.isOutside('bin'), false);
+  // Deleted, the file takes its mark with it: a new file of that name is her own again.
+  ws.remove('web.md');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(files, '..', 'state.json'), 'utf8')).outside['web.md'], undefined);
+  ws.write('web.md', '新写的');
+  assert.equal(ws.isOutside('web.md'), false);
 });
 
 test('ceiling: a state file over 1 MiB is read as empty and says so', t => {

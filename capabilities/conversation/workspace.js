@@ -283,7 +283,7 @@ export class Workspace {
   }
   /** `{ path }`: deletes one regular file (never a directory, nothing recursive, never through a link): the same path
    * checks as a read, and the real path of its directory checked again just before it goes. -> what the workspace
-   * holds now. A file marked as holding outside content keeps its mark (a new file of that name is marked too). */
+   * holds now. A file marked as holding outside content loses its mark with it. */
   remove(value) {
     const parts = segments(value);
     this.#checkRoot();
@@ -295,6 +295,7 @@ export class Workspace {
     if (!stat.isFile()) throw refused('special');
     if (this.#exact(parts.slice(0, -1)) !== parent) throw refused('link');
     try { fs.unlinkSync(file); } catch (error) { throw refused(error.code === 'ENOENT' ? 'not_found' : 'changed'); }
+    this.#unmarkOutside(parts.join('/'));
     const usage = this.usage();
     return { path: parts.join('/'), deleted: true, usage: { bytes: usage.bytes, maxBytes: this.#maxBytes } };
   }
@@ -327,8 +328,17 @@ export class Workspace {
     const state = this.#state();
     if (state.outside[rel]) return;
     state.outside[rel] = true;
+    this.#saveOutside(state.outside);
+  }
+  #unmarkOutside(rel) {
+    const state = this.#state();
+    if (!state.outside[rel]) return;
+    delete state.outside[rel];
+    this.#saveOutside(state.outside);
+  }
+  #saveOutside(outside) {
     // Only paths that are still files are kept, so the record stays bounded by the files themselves.
-    const kept = Object.fromEntries(Object.keys(state.outside).filter(key => { try { return fs.lstatSync(path.join(this.#files, ...key.split('/'))).isFile(); } catch { return false; } }).slice(-WORKSPACE.maxFiles).map(key => [key, true]));
+    const kept = Object.fromEntries(Object.keys(outside).filter(key => { try { return fs.lstatSync(path.join(this.#files, ...key.split('/'))).isFile(); } catch { return false; } }).slice(-WORKSPACE.maxFiles).map(key => [key, true]));
     const file = path.join(this.#root, STATE), temp = path.join(this.#root, TEMP + randomBytes(8).toString('hex'));
     const fd = fs.openSync(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
     try { fs.writeSync(fd, JSON.stringify({ v: 1, outside: kept })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
