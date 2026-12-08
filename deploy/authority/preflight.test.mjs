@@ -36,7 +36,26 @@ test('a freshly initialized world passes, including speech and memory configs', 
   const result = await preflight({ base: w.base, release: w.release });
   assert.deepEqual(codes(result.failures), []);
   assert.deepEqual(codes(result.warnings), []);
-  assert.deepEqual(result.checked.sort(), ['authority.json', 'content.json', 'conversation.json', 'execution-storage.json', 'memory-worker.json', 'model-gateway.json', 'qq-bridge.json', 'speech-models.json', 'speech.json']);
+  assert.deepEqual(result.checked.sort(), ['authority.json', 'content.json', 'conversation.json', 'execution-storage.json', 'memory-worker.json', 'model-gateway.json', 'qq-bridge.json', 'speech-models.json', 'speech.json', 'workspace.json']);
+});
+
+test('her workspace: optional, private, at <base>/workspace, its cap no higher than 1 GiB; a rerun of the prepare keeps a lower cap', async t => {
+  const w = world(t), file = path.join(w.base, 'operator/workspace.json');
+  assert.equal(fs.statSync(path.join(w.base, 'workspace')).mode & 0o777, 0o700);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { root: path.join(w.base, 'workspace') });
+  w.edit('workspace.json', c => { c.maxBytes = 2 ** 28; });
+  execFileSync(process.execPath, [path.join(here, 'prepare-conversation.mjs')], { env: { ...process.env, HOME: w.home }, stdio: 'ignore' });
+  assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), { root: path.join(w.base, 'workspace'), maxBytes: 2 ** 28 });
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), []);
+  for (const [change, code] of [[c => { c.maxBytes = 2 ** 31; }, 'WORKSPACE_CONFIG'], [c => { c.extra = 1; }, 'WORKSPACE_CONFIG'], [c => { c.root = path.join(w.base, 'operator'); }, 'WORKSPACE_ROOT'], [c => { c.root = path.join(w.base, 'conversation-data'); }, 'WORKSPACE_ROOT']]) {
+    w.edit('workspace.json', c => { c.root = path.join(w.base, 'workspace'); c.maxBytes = 2 ** 28; delete c.extra; change(c); });
+    assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), ['workspace.json ' + code]);
+  }
+  w.edit('workspace.json', c => { c.root = path.join(w.base, 'workspace'); c.maxBytes = 2 ** 28; });
+  fs.chmodSync(file, 0o644);
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), ['workspace.json WORKSPACE_CONFIG']);
+  fs.rmSync(file);
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), []);
 });
 
 test('WeChat is checked only once ops/prepare-wechat.mjs has run: both of its files then, strictly', async t => {
@@ -134,13 +153,13 @@ test('CLI prints only codes, labels and key names, and exits 1 on any failure', 
   const run = () => spawnSync(process.execPath, [path.join(here, 'preflight.mjs'), '--base', w.base, '--release', w.release], { encoding: 'utf8' });
   let out = run();
   assert.equal(out.status, 0);
-  assert.match(out.stdout, /^PREFLIGHT OK checked=9 failures=0 warnings=0\n$/);
+  assert.match(out.stdout, /^PREFLIGHT OK checked=10 failures=0 warnings=0\n$/);
   w.edit('speech.json', c => { c.schemaVersion = 1; });
   w.edit('memory-worker.json', c => { c.purgeModule = path.join(w.releases, OLD, 'ops/purge-execution.mjs'); });
   fs.rmSync(path.join(w.base, 'qq-runtime/private/onebot.token'));
   out = run();
   assert.equal(out.status, 1);
-  assert.equal(out.stdout, 'PREFLIGHT FAIL qq-bridge.json MISSING_PATH onebotTokenFile\nPREFLIGHT FAIL speech.json SPEECH_CONFIG_SCHEMA\nPREFLIGHT WARN memory-worker.json IGNORED_LEGACY_FIELD purgeModule\nPREFLIGHT REFUSED checked=8 failures=2 warnings=1\n');
+  assert.equal(out.stdout, 'PREFLIGHT FAIL qq-bridge.json MISSING_PATH onebotTokenFile\nPREFLIGHT FAIL speech.json SPEECH_CONFIG_SCHEMA\nPREFLIGHT WARN memory-worker.json IGNORED_LEGACY_FIELD purgeModule\nPREFLIGHT REFUSED checked=9 failures=2 warnings=1\n');
   const token = fs.readFileSync(path.join(w.base, 'operator/console.token'), 'utf8').trim();
   assert.ok(!out.stdout.includes(token) && !out.stdout.includes(w.home) && out.stderr === '');
   assert.equal(spawnSync(process.execPath, [path.join(here, 'preflight.mjs'), '--base', 'relative'], { encoding: 'utf8' }).stdout, 'PREFLIGHT ERROR PREFLIGHT_ARGUMENTS\n');
@@ -166,7 +185,7 @@ test('the database is read without a lock while the Authority runs; nothing pend
   assert.deepEqual([codes(result.failures), codes(result.warnings)], [[], []]);
   assert.ok(result.checked.includes('authority-db'));
   const out = spawnSync(process.execPath, [path.join(here, 'preflight.mjs'), '--base', w.base, '--release', w.release], { encoding: 'utf8' });
-  assert.deepEqual([out.status, out.stdout, out.stderr], [0, 'PREFLIGHT OK checked=10 failures=0 warnings=0\n', '']);
+  assert.deepEqual([out.status, out.stdout, out.stderr], [0, 'PREFLIGHT OK checked=11 failures=0 warnings=0\n', '']);
   assert.ok(before.equals(fs.readFileSync(file)));
   assert.deepEqual(fs.readdirSync(path.dirname(file)), entries);
   authority.registerCapability({ id: 'read', policy: 'learning.v1' });  // the writer was not disturbed

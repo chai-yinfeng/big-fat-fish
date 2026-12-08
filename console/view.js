@@ -125,6 +125,7 @@ function icon(name, className = 'bff-ic') {
 }
 const kbd = label => h('span', { className: 'bff-kbd' }, label);
 const badge = (label, tone = '', extra = null) => h('span', { className: `bff-badge ${tone}` }, extra, label);
+const bytes = value => value < 1024 ? `${value} B` : value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KB` : value < 1024 ** 3 ? `${(value / 1024 ** 2).toFixed(1)} MB` : `${(value / 1024 ** 3).toFixed(2)} GB`;
 const MOD = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform || '') ? '⌘' : 'Ctrl';
 function readTheme() { try { const value = localStorage.getItem(THEME_KEY); return value === 'light' || value === 'dark' ? value : 'system'; } catch { return 'system'; } }
 function systemDark() { try { return matchMedia('(prefers-color-scheme: dark)').matches; } catch { return true; } }
@@ -1281,7 +1282,9 @@ export function WorldConsole({ t, standalone = false }) {
     const did = entry => entry.outcome !== 'done' ? ended(entry.outcome)
       : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : [])
         // What she did on her own (counts): searches, reads, and how many were not allowed.
-        .concat(['search', 'read', 'activityRefused'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`)).join('、') || '—';
+        .concat(['search', 'read', 'activityRefused', 'wrote'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`))
+        // She asked for her work time (accepted, or why not).
+        .concat(typeof entry.did?.work === 'string' ? [`${t('wake.did.work')}${entry.did.work === 'accepted' ? '' : `（${named(`wake.workRefused.${tail(entry.did.work)}`, tail(entry.did.work))}）`}`] : []).join('、') || '—';
     const input = entry => Number.isInteger(entry.counts?.cards) ? `${entry.counts.cards}${Object.keys(entry.counts.excluded ?? {}).length ? `（${t('wake.leftOut')} ${Object.entries(entry.counts.excluded).map(([reason, count]) => `${named(`wake.excluded.${reason}`, reason)} ×${count}`).join('、')}）` : ''}` : '—';
     // One person she named: the label, what the checks said (and why not), her reason as it was kept, what became of the request.
     const reached = (item, index) => {
@@ -1333,7 +1336,8 @@ export function WorldConsole({ t, standalone = false }) {
               `${t('wake.sleep.logged')}：${Number.isFinite(entry.fellAt) ? `${time(entry.fellAt)} → ${time(entry.endedAt)}` : t('wake.sleep.noSleep')}（${named(`wake.sleep.ended.${entry.ended}`, entry.ended)}）${entry.postponed ? t('wake.sleep.postponed') : ''} · ${t('wake.sleep.streams')} ${entry.streams ?? 0}`))
             : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
                 // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
-                h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),
+                // (Her work time names nobody: there is no card in it.)
+                h('td', null, entry.type === 'work' ? '—' : !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),
       h('section', { className: 'bff-card', key: 'inbox' }, head('wake.inbox.title', 'note'),
         text('wake.inbox.hint'),
         !inbox ? text('wake.unavailable') : !inbox.length ? text('wake.inbox.empty') : h('div', { className: 'bff-table' }, h('table', null,
@@ -1344,6 +1348,18 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', null, named(`wake.inbox.status.${item.status}`, item.status)),
             h('td', null, named(`wake.inbox.rule.${item.rule}`, item.rule)),
             h('td', { style: { whiteSpace: 'nowrap' } }, day(item.createdAt))))))))),
+      // Her workspace (an Authority before it sends no `workspace` key: no card): what the executor last reported, sizes,
+      // names and times only; no file's text is ever here. Read-only.
+      'workspace' in wake ? h('section', { className: 'bff-card', key: 'workspace' }, head('wake.workspace.title', 'note'),
+        text('wake.workspace.hint'),
+        wake.workPending ? statusLine(t('wake.workspace.pending'), 'primary') : null,
+        !wake.workspace ? text('wake.workspace.none') : h(React.Fragment, null,
+          h('p', { className: 'bff-small bff-muted' }, `${t('wake.workspace.used')} ${bytes(wake.workspace.bytes)} / ${bytes(wake.workspace.maxBytes)} · ${t('wake.workspace.files')} ${wake.workspace.files} · ${t('wake.workspace.at')} ${time(wake.workspace.at)}`),
+          !wake.workspace.list.length ? text('wake.workspace.empty') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+            h('thead', null, h('tr', null, ...['path', 'bytes', 'at'].map(key => h('th', { key, scope: 'col' }, t(`wake.workspace.columns.${key}`))))),
+            h('tbody', null, ...wake.workspace.list.map(file => h('tr', { key: file.path },
+              h('td', { className: 'bff-mono' }, file.path, file.outside ? h(React.Fragment, null, ' ', badge(t('wake.workspace.outside'), 'warn')) : null),
+              h('td', null, bytes(file.bytes)), h('td', { style: { whiteSpace: 'nowrap' } }, time(file.at))))))))) : null,
       h('section', { className: 'bff-card', key: 'reach' }, head('wake.reachTitle', 'people'),
         statusLine(`${t('wake.reachSwitch')}：${t(reach.enabled ? 'wake.on' : 'wake.off')}`, reach.enabled ? 'primary' : 'ok'),
         wake.fuse ? statusLine(`${t('wake.fuse')}${named(`wake.skip.fuse:${wake.fuse.name}`, wake.fuse.name)}`, 'danger') : null,

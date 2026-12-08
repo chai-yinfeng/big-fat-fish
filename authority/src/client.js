@@ -112,9 +112,11 @@ export class AuthorityClient {
    * `companion_self`): a mood, a note, and whom she wants to reach out to (`reach`: at most two `{label,reason}`). Each
    * text and each reach entry comes back `accepted` or `rejected:<reason>`. */
   async selfRecord(value) {
-    closed(value, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'], ['streamId']);
-    if (!text(value.streamId) || ['mood', 'note'].some(key => value[key] !== undefined && typeof value[key] !== 'string')) throw fail('INVALID_REQUEST');
-    if (['activity', 'activityResult'].some(key => value[key] !== undefined && (value[key] === null || typeof value[key] !== 'object' || Array.isArray(value[key])))) throw fail('INVALID_REQUEST');
+    // `work`: she asks for time in her workspace (a wake-up only). `workspace`: what her workspace holds, reported by the
+    // executor from inside her work time (sizes, names and times; never a file's text).
+    closed(value, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace'], ['streamId']);
+    if (!text(value.streamId) || ['mood', 'note'].some(key => value[key] !== undefined && typeof value[key] !== 'string') || value.work !== undefined && value.work !== true) throw fail('INVALID_REQUEST');
+    if (['activity', 'activityResult', 'workspace'].some(key => value[key] !== undefined && (value[key] === null || typeof value[key] !== 'object' || Array.isArray(value[key])))) throw fail('INVALID_REQUEST');
     if (value.reach !== undefined && (!Array.isArray(value.reach) || value.reach.length > 2 || value.reach.some(item => item === null || typeof item !== 'object' || typeof item.label !== 'string' || typeof item.reason !== 'string'))) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/self', value);
   }

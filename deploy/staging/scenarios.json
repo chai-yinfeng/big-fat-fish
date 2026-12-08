@@ -2312,6 +2312,37 @@
       ]
     },
     {
+      "id": "WK1",
+      "title": "her work time: in a wake-up she asks for time in her own workspace; right after it she gets it in her own conversation with only the workspace tool and nobody's card; she writes, lists and reads back a file; the operator's page shows its name and size, never its text, and no other conversation is ever given what she wrote",
+      "model": [
+        { "match": "私下时间", "self": { "work": true }, "reply": "<休息>" },
+        { "match": "[工作区时间", "workspace": [{ "action": "write", "path": "笔记/MOCK-WK1-{run}.md", "text": "MOCK-WK1-{run} 写在文件里的话", "mode": "create" }, { "action": "list" }, { "action": "read", "path": "笔记/MOCK-WK1-{run}.md" }], "reply": "<休息>" },
+        { "match": "MOCK-WK1-{run} 我在学吉他", "reply": "MOCK-REPLY-WK1 真好" },
+        { "match": "MOCK-WK1-{run} 还在吗", "reply": "MOCK-REPLY-WK1 在呢" }
+      ],
+      "steps": [
+        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-OWNER": false } } },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-WK1-{run} 主人在 QQ 上说句话" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
+        { "say": { "from": "MOCK-T", "text": "MOCK-WK1-{run} 我在学吉他" } },
+        { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-WK1 真好" } },
+        { "wake": { "enabled": true } },
+        { "wakeNow": {} },
+        { "expectWake": { "outcome": "done", "did": { "work": "accepted" }, "cards": 1 } },
+        { "expectWork": { "outcome": "done", "wrote": 1, "files": ["笔记/MOCK-WK1-{run}.md"], "pageAbsent": ["写在文件里的话"] } },
+        { "expectToolResult": { "userText": "私下时间", "contains": "在自己工作区里的时间" } },
+        { "expectWorkRequest": { "noCards": ["MOCK-T", "MOCK-OWNER"], "absent": ["我在学吉他", "主人在 QQ 上说句话"], "read": "MOCK-WK1-{run} 写在文件里的话", "onlyHere": ["写在文件里的话"] } },
+        { "say": { "from": "MOCK-T", "text": "MOCK-WK1-{run} 还在吗" } },
+        { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-WK1 在呢" } },
+        { "expectWorkRequest": { "onlyHere": ["写在文件里的话"] } },
+        { "expectSilence": { "to": "*", "afterMs": 3000 } }
+      ],
+      "finally": [
+        { "wake": { "enabled": false } },
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-T": false, "MOCK-OWNER": true } } }
+      ]
+    },
+    {
       "id": "W1",
       "title": "her private wake-up: asked for by the operator and run in her own conversation; while reaching out is switched off she is given nobody's card, a person she names is refused, and what she writes stays on the operator's page",
       "model": [

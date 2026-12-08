@@ -56,6 +56,7 @@ import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
+import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
 import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
@@ -916,9 +917,11 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (!settings.enabled) {
       // Off: nothing is scheduled; only a wake-up the operator asked for is counted.
       if (manual) this.#skip(log, 'off', now);
-      delete own.manualAt; delete own.nextAt; delete own.slotAt; delete own.plan; delete own.holdUntil;
+      delete own.manualAt; delete own.nextAt; delete own.slotAt; delete own.plan; delete own.holdUntil; delete own.workNext;
       return done(null);
     }
+    // Her work time (work.js), asked for in the wake-up that just ended: before anything that came due meanwhile.
+    if (own.workNext) { const work = this.#workNext(own, log, capabilityId, { busy, world, now }); if (work) return done(work); }
     // The day's times are drawn once and kept with the schedule (`plan`), so a restart does not draw them again.
     const schedule = () => { const next = nextWake(now, settings, own.plan, own.slotAt, random); own.nextAt = next.at; own.slotAt = next.at; own.plan = next.plan; };
     // A schedule without its plan is one of a release before this one (fixed times of day): it is replaced from now on.
@@ -980,6 +983,14 @@ export class InitiationDomain extends OpenDiaryDomain {
    * saves it). The log keeps the label, the result of the checks and, for an accepted one, her reason as it was kept. */
   #wakeEnd(own, log, outcome, now, state, world, { unreported = false } = {}) {
     const out = own.out; delete own.out;
+    // Her work time (work.js): one log entry of its own; nobody is reached out to from it.
+    if (out.kind === 'work') {
+      log.push({ id: out.id, type: 'work', at: out.issuedAt, endedAt: now, reason: 'work', outcome, wakeId: out.wakeId, counts: out.counts, did: out.did, ...(unreported ? { unreported: true } : {}), shownIds: out.shownIds });
+      if (outcome === 'deferred:budget') own.deferredDay = beijingDay(now);
+      return;
+    }
+    // A wake-up that ran and in which she asked for her work time: it is handed out next (`#workNext`).
+    if (out.work === 'accepted' && outcome === 'done') own.workNext = { wakeId: out.id, at: now };
     const reach = (out.reach ?? []).map(({ personId, ...shown }) => shown);
     const entry = { id: out.id, type: 'wake', at: out.issuedAt, endedAt: now, reason: out.reason, outcome, counts: out.counts, did: { ...out.did, rested: outcome === 'done' && !Object.keys(out.did).length }, reach, fuses: [], ...(unreported ? { unreported: true } : {}),
       // A wake-up handed out by a release before this one has none.
@@ -1004,6 +1015,36 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (outcome === 'deferred:budget') own.deferredDay = beijingDay(now);
     log.push(entry);
   }
+  /** Her work time (work.js) asked for in the wake-up that just ended, handed out now on this channel, or null (held
+   * while the bridge is busy; dropped, and counted, once something stops it or an hour after she asked). */
+  #workNext(own, log, capabilityId, { busy, world, now }) {
+    const asked = own.workNext, streamId = selfStream(capabilityId);
+    const bound = this.store.db.prepare('SELECT person_id AS personId,audience,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId);
+    const blocked = this.#wakeBlocked(own, world, now) ?? (now > asked.at + WAKE.lateMs ? 'missed' : !bound || bound.personId !== SELF_PERSON || bound.audience !== 'private' ? 'target' : busy ? 'busy' : null);
+    if (blocked === 'busy') return null;
+    delete own.workNext;
+    if (blocked) { this.#skip(log, `work_${blocked}`, now); return null; }
+    const entityId = bound.entityId, entity = this.entity(entityId), cardId = this.currentCardId(entityId);
+    // Her own, of the card now current: what she has been thinking about (as in a wake-up, each under a short ref), her
+    // self document, the pages she read on her own lately. Nothing of any person.
+    const items = []; let itemChars = 0;
+    for (const item of this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view').sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
+      if (items.length >= BRIEFING.items || itemChars + [...item.text].length > BRIEFING.itemChars) break;
+      itemChars += [...item.text].length; items.push({ ref: 'i' + (items.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
+    }
+    const selfDoc = this.currentSelfDoc(entityId, cardId);
+    const reads = (own.activities ?? []).filter(item => item.status === 'done' && (item.cardId ?? DEFAULT_CARD_ID) === cardId && (item.title || item.excerpt)).slice(-WORK.reads).reverse();
+    own.out = { id: randomUUID(), kind: 'work', capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason: 'work', wakeId: asked.wakeId,
+      counts: { items: items.length, reads: reads.length }, candidates: {}, did: {},
+      shownIds: [...new Set([...items.map(item => item.id), ...(selfDoc ? [selfDoc.id] : [])])], itemRefs: Object.fromEntries(items.map(item => [item.ref, item.id])) };
+    return { id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, timeoutMs: WORK.timeoutMs,
+      briefing: renderWorkBriefing({ now, workspace: own.workspace ?? null, items: items.map(({ id, ...shown }) => shown), reads: reads.map(read => ({ host: read.host, title: read.title, excerpt: read.excerpt, at: read.at })), doc: selfDoc?.text ?? null }) };
+  }
+  /** Is her work time out on this channel's conversation `streamId` now? (engine.js context: `work`.) */
+  workOut(capabilityId, streamId) {
+    const out = this.#initiative().out;
+    return out?.kind === 'work' && out.capabilityId === capabilityId && out.streamId === streamId;
+  }
   /** The bridge's report about a wake-up, or null when `input.id` is not one. Reported once, like any request. */
   #wakeAck(capabilityId, input, now, state) {
     const own = this.#initiative(), log = this.#wakeLog(), wakeOutcome = WAKE_OUTCOMES.includes(input.outcome) || DROPPED.test(input.outcome);
@@ -1014,7 +1055,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
       return { status: 'recorded' };
     }
-    const entry = log.find(item => item.type === 'wake' && item.id === input.id);
+    const entry = log.find(item => (item.type === 'wake' || item.type === 'work') && item.id === input.id);
     if (!entry) return null;
     if (entry.outcome === input.outcome) return { status: 'recorded', replayed: true };
     if (!entry.unreported || !wakeOutcome) fail('CONFLICT', 'Initiation was already reported', 409);
@@ -1052,7 +1093,9 @@ export class InitiationDomain extends OpenDiaryDomain {
    * after a read: a mood or a note written in it is marked (`afterRead`), so the reflection treats it as outside
    * content, and a `reach` is refused. */
   selfRecord(capabilityId, input) {
-    closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'], ['streamId']); identifier(input.streamId);
+    closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace'], ['streamId']); identifier(input.streamId);
+    if (input.work !== undefined && input.work !== true) fail('VALIDATION_ERROR', 'work is true');
+    if (input.workspace !== undefined && (input.workspace === null || typeof input.workspace !== 'object' || Array.isArray(input.workspace))) fail('VALIDATION_ERROR', 'workspace is a report');
     if (input.activity !== undefined) {
       closed(input.activity, ['action', 'query', 'url', 'about'], ['action']); enumeration(input.activity.action, ['search', 'read']);
       const { action, query, url, about } = input.activity;
@@ -1073,7 +1116,23 @@ export class InitiationDomain extends OpenDiaryDomain {
       const own = this.#initiative(), out = own.out, now = this.now();
       if (!out || out.capabilityId !== capabilityId || out.streamId !== input.streamId) fail('CONFLICT', 'No wake-up is out for this conversation', 409);
       if (this.worldStatus().paused) fail('CONFLICT', 'World is paused', 409);
+      // In her work time only what she does on the web and the executor's report of her workspace; the report and the
+      // asking for work time nowhere else.
+      if (out.kind === 'work' ? ['mood', 'note', 'reach', 'work'].some(key => input[key] !== undefined) : input.workspace !== undefined) fail('CONFLICT', out.kind === 'work' ? 'Not in a wake-up' : 'Not in a work time', 409);
       const cardId = this.currentCardId(out.entityId), result = {};
+      if (input.work) {
+        // Asked again in the same wake-up: the same answer, counted once.
+        const today = beijingDay(now), day = own.activityDay?.day === today ? own.activityDay : { day: today, count: 0 };
+        const refused = out.work === 'accepted' ? null : workRefusal({ today, deferredDay: own.deferredDay, fuseDay: own.fuse?.day, done: day.count, perDay: ACTIVITY.perDay });
+        if (!refused && out.work !== 'accepted') { day.count++; own.activityDay = day; }
+        result.work = out.did.work = refused ? `rejected:${refused}` : 'accepted';
+        if (!refused) out.work = 'accepted';
+      }
+      if (input.workspace !== undefined) {
+        const kept = keptSummary(input.workspace, now);
+        result.workspace = kept ? 'recorded' : 'rejected:invalid';
+        if (kept) { own.workspace = kept; out.did.wrote = (out.did.wrote ?? 0) + 1; }
+      }
       // A page read in this wake-up was put before her: whatever she writes from now on in it may carry outside
       // content. A report of a read in the same call counts as before what is written in it.
       if (input.activityResult !== undefined) out.afterRead = true;
@@ -1165,7 +1224,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   forgetInitiative(ids) {
     const own = this.#initiative(), log = this.#wakeLog();
     const hit = list => Array.isArray(list) && list.some(id => ids.has(id));
-    const affected = new Set([...log.filter(entry => entry.type === 'wake' && hit(entry.shownIds)).map(entry => entry.id), ...(own.out && hit(own.out.shownIds) ? [own.out.id] : [])]);
+    const affected = new Set([...log.filter(entry => (entry.type === 'wake' || entry.type === 'work') && hit(entry.shownIds)).map(entry => entry.id), ...(own.out && hit(own.out.shownIds) ? [own.out.id] : [])]);
     const removed = key => (own[key] ?? []).filter(item => affected.has(item.wakeId) || hit(item.shownIds)).map(recordId);
     const activityIds = (own.activities ?? []).filter(item => affected.has(item.wakeId) || ids.has(item.about)).map(item => item.id);
     return { wakeIds: [...affected], moodIds: removed('moods'), noteIds: removed('notes'), ...(activityIds.length ? { activityIds } : {}), ...this.#blankReasons(own, log, this.#state(), affected, false) };
@@ -1283,10 +1342,13 @@ export class InitiationDomain extends OpenDiaryDomain {
       // current one, and whether she is asleep now.
       sleep: { ...this.#sleepClock(own), ...this.#sleepView(own, now) },
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
-      nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt } : null,
+      nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt, ...(own.out.kind === 'work' ? { kind: 'work' } : {}) } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),
       // Each person's inbox (`jobs`: the content service's untold list, when the operator route could ask for it).
       inbox: this.#inbox(this.#state(), jobs, this.worldStatus(), now), rules: INBOX_RULES,
+      // Her workspace as the executor last reported it (work.js; sizes, names and times only), and whether a work time
+      // she asked for waits to be handed out.
+      workspace: own.workspace ?? null, workPending: !!own.workNext,
       log: [...log].sort((a, b) => b.at - a.at),
     };
   }

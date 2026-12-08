@@ -33,7 +33,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   const [body, second] = f.gateway.state.bodies;
   // The one tool, with nothing in it that could name anyone.
   assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self']);
-  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity']);
+  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity', 'work']);
   assert.equal(JSON.stringify(body.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
@@ -51,8 +51,10 @@ test('wake-up: her own system text and session, the briefing where a message wou
   // Thinking on; every provider request of the run carries the gateway's mark for proactive work.
   assert.deepEqual([body.thinking, body.reasoning_effort], [{ type: 'enabled' }, 'high']);
   assert.deepEqual(f.gateway.state.marks, ['initiated', 'initiated']);
-  // Authority was asked for her own conversation's context, without a query and without a profile.
-  const [{ windowFromAt, ...asked }] = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body);
+  // Authority was asked first whether this is her work time (a bare context of her own conversation), then for her own
+  // conversation's context, without a query and without a profile.
+  const [probe, { windowFromAt, ...asked }] = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body);
+  assert.deepEqual(probe, { streamId: OWN.streamId, query: '', budgetChars: 1 });
   assert.deepEqual(asked, { streamId: OWN.streamId, query: '', budgetChars: 4000, exclude: [], profile: false, selfDoc: false, zest: false });
   assert.ok(Number.isSafeInteger(windowFromAt));
   // What she wrote down went to Authority under the bound conversation, and she was told how it went.

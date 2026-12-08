@@ -221,13 +221,20 @@ export function validWake(value) {
   const people = list => Array.isArray(list) && list.every(item => typeof item?.person === 'string' && /^p-[0-9a-f]{6}$/.test(item.person) && typeof item.enabled === 'boolean');
   return typeof value?.wake?.enabled === 'boolean' && Number.isInteger(value.wake.count) && [value.wake.from, value.wake.to].every(item => typeof item === 'string' && /^\d\d:\d\d$/.test(item))
     && typeof value.reach?.enabled === 'boolean' && people(value.reach.people) && (value.fuse == null || typeof value.fuse.name === 'string') && words(value.moods) && words(value.notes)
-    && Array.isArray(value.log) && value.log.every(entry => ['wake', 'skip', 'sleep'].includes(entry?.type) && Number.isFinite(entry.at))
+    && Array.isArray(value.log) && value.log.every(entry => ['wake', 'skip', 'sleep', 'work'].includes(entry?.type) && Number.isFinite(entry.at))
     // Her night (an Authority before it sends none): its two centres, whether she is asleep, tonight's times or null.
     && (value.sleep === undefined || [value.sleep?.sleepAt, value.sleep?.wakeAt].every(item => typeof item === 'string' && /^\d\d:\d\d$/.test(item)) && typeof value.sleep.asleep === 'boolean'
       && (value.sleep.night === null || Number.isFinite(value.sleep.night?.sleepAt) && Number.isFinite(value.sleep.night.wakeAt)))
     // Each person's inbox (an Authority before it sends none).
     && (value.inbox === undefined || Array.isArray(value.inbox) && value.inbox.every(entry => typeof entry?.person === 'string' && /^p-[0-9a-f]{6}$/.test(entry.person) && Array.isArray(entry.items)
-      && entry.items.every(item => typeof item?.id === 'string' && typeof item.kind === 'string' && typeof item.status === 'string' && typeof item.rule === 'string')));
+      && entry.items.every(item => typeof item?.id === 'string' && typeof item.kind === 'string' && typeof item.status === 'string' && typeof item.rule === 'string')))
+    // Her workspace as the executor last reported it (an Authority before it sends none): sizes, names and times only.
+    && (value.workspace == null || validWorkspace(value.workspace));
+}
+const count = value => Number.isSafeInteger(value) && value >= 0;
+function validWorkspace(value) {
+  return count(value.bytes) && count(value.files) && count(value.maxBytes) && Number.isFinite(value.at) && Array.isArray(value.list)
+    && value.list.every(entry => typeof entry?.path === 'string' && count(entry.bytes) && Number.isFinite(entry.at) && (entry.outside === undefined || entry.outside === true));
 }
 /** GET /self/reflection: what she keeps for herself, persona card by persona card: her items, her self document and
  * the versions it replaced, the owner's lock; how the last nightly reflection went; and what she read on her own. */

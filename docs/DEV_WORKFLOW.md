@@ -272,7 +272,7 @@ staging 以 home-agent 上无 sudo 的 `agent` 账号（`ssh home-agent-dev`，�
 room 凭据在 Authority socket 上 `GET /v1/room` 200、其余路由和写入 403，别的凭据读 `/v1/room` 403，operator socket 不认它，
 只监听 127.0.0.1:14173）→ 微信（`wechat-unprepared`：两个微信单元 active 且空转、没有配置、operator `GET /wechat` 被拒；`wechat-prepare`：
 to 包的 `ops/prepare-wechat.mjs` 跑两次，文件 0600、`authority.json` 里只有一个 wechat 凭据和沙箱内的控制 socket 路径，再把回放用的短等待写进
-`wechat-bridge.json`；to 包的 `ops/isolation/launch.py` 没有挂 `ipc/wechat-control` 时跳过准备，WX 场景随之跳过；`wechat-prepared`：重启后 `GET /wechat` 有应答）→ 冒烟与场景回放（让新版本先用过这个数据根）→
+`wechat-bridge.json`；to 包的 `ops/isolation/launch.py` 没有挂 `ipc/wechat-control` 时跳过准备，WX 场景随之跳过；`wechat-prepared`：重启后 `GET /wechat` 有应答） → 工作区（`workspace-prepare`：to 包的 `ops/prepare-conversation.mjs` 跑两次，`workspace` 目录 0700、`workspace.json` 0600 指向它；WK1 场景用它）→ 冒烟与场景回放（让新版本先用过这个数据根）→
 记下额度账本当天各行（`ledger-before-rollback`；回退后再记下旧包声明了哪些行 `ledger-rows-of-from`，旧包不认识的行不参与 Q3 比较并在结果里点名）→ 迁移演练（见「数据库迁移」）→ `companion-deploy rollback` 回到 from 包并冒烟（旧版本在新版本用过的
 数据根上健康启动、能读能写；`room-after-rollback`：from 包没有房间时，房间单元已删除、14173 无监听、room 凭据的两个文件仍在而旧 Authority 照常健康；`wechat-after-rollback`：from 包没有微信时两个微信单元已删除、微信配置仍在、旧 Authority 健康）→ 再 rollback 一次回到 to 包（`room-after-roll-forward`：房间用原来的凭据恢复；`wechat-after-roll-forward`）→ `Q3 ledger-survives-rollback`（账本当天的数字一项不少；跨了北京时间零点则要求那一天成为历史里的一行）→ 删除 from 包 → 重启全部单元 →
 manager 重启代理（确认均已 enable，停掉全部单元但不 disable，daemon-reload 后确认
@@ -648,6 +648,10 @@ ssh -t home-agent 'sudo companion-deploy start'      # 健康检查失败已自�
 ```sh
 # 已在 home-agent 验证：
 sudo -u companion -H bash -c 'cd ~ && N=~/.local/opt/companion/bin/node R=~/src/companion/current/ops && $N $R/bootstrap.mjs && $N $R/prepare-memory.mjs && $N $R/prepare-content.mjs'
+# 她的工作区（已有世界重跑 prepare-conversation：建 <数据根>/workspace 0700、写 operator/workspace.json 0600，
+# 保留 caller token、会话、已有文件和运维调低的 maxBytes；之后须 sudo companion-deploy start 重启两个执行器才读到。
+# 不跑则工作区时间照常给，但工具回“你的工作区现在用不了”）：
+sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/prepare-conversation.mjs'
 # 房间凭据（未在 home-agent 上运行过；staging 每次都跑）。已有世界补这一步后须 sudo companion-deploy start 重启：
 sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/prepare-room.mjs'
 # NapCat prepare：只写配置/token（含 qq-runtime/private/onebot.token），不启动容器；首次 start 前必须运行

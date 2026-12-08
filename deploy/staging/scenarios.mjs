@@ -1198,6 +1198,50 @@ export const STEPS = {
       }
     }
   },
+  /** Her work time that the wake-up `wakeNow` asked for (she asked with companion_self `work`), as the operator's page
+   * shows it (GET /initiative): waits until its log entry (`type: 'work'`, `wakeId` that wake-up's) is there and nothing
+   * is out, then checks how it ended (`outcome`), how many times the executor reported a write (`wrote`), and that her
+   * workspace as reported lists each of `files` (paths). The page never holds an account number, nor any of
+   * `pageAbsent` (what she wrote into a file: the page has sizes, names and times only). */
+  async expectWork(run, ctx, { outcome = 'done', wrote, files = [], pageAbsent = [], timeoutMs = 120000 }) {
+    if (!ctx.wakes) fail('expectWork: no wakeNow in this scenario');
+    const asked = value => value.log.find(entry => entry.type === 'wake' && !ctx.wakes.has(entry.id));
+    const work = value => value.log.find(entry => entry.type === 'work' && entry.wakeId === asked(value)?.id);
+    const page = await run.poll(async () => { const value = await run.operator('GET', '/initiative'); return work(value) && !value.out ? value : null; }, timeoutMs, 'her work time was never handed out, or did not end');
+    const text = JSON.stringify(page), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => text.includes(account.qq));
+    if (leaked) fail(`the initiative page contains the account number ${leaked.qq}`);
+    const shown = list(pageAbsent).find(value => text.includes(value));
+    if (shown) fail(`the initiative page contains ${JSON.stringify(shown)}`);
+    const entry = work(page);
+    if (entry.outcome !== outcome) fail(`her work time ended as ${entry.outcome}, expected ${outcome}`);
+    if (wrote !== undefined && entry.did?.wrote !== wrote) fail(`the work log says wrote: ${JSON.stringify(entry.did?.wrote)}, expected ${wrote}`);
+    if (Array.isArray(entry.reach) && entry.reach.length) fail('her work time names somebody');
+    for (const file of list(files)) if (!page.workspace?.list?.some(item => item.path === file)) fail(`her workspace as reported does not list ${JSON.stringify(file)}`);
+  },
+  /** The model requests of her work time in this scenario (the typed text starts with the work-time marker): each
+   * offers the one tool companion_workspace and holds nothing that identifies a person (no account number, person ID
+   * or conversation ID, no label of `noCards`) and none of the `absent` texts (what people said). Some answer to a tool
+   * result holds `read` (what a file of hers gave back). Every other chat request of the scenario offers no
+   * companion_workspace and holds none of the `onlyHere` texts (what she wrote into her files). */
+  async expectWorkRequest(run, ctx, { absent = [], noCards = [], read, onlyHere = [] }) {
+    const log = run.modelLog(ctx).filter(entry => entry.stream), OPEN = '[工作区时间 · 这不是任何人发来的话]';
+    const whole = entry => [entry.system, entry.context, entry.userText, entry.rest].join('\n'), works = log.filter(entry => entry.userText.startsWith(OPEN));
+    if (!works.length) fail('the model received no work-time request');
+    const labels = []; for (const name of list(noCards)) labels.push(await run.personLabel(name));
+    for (const entry of works) {
+      if (entry.tools.join(',') !== 'companion_workspace') fail(`a work-time request offers the tools ${JSON.stringify(entry.tools)}`);
+      const text = whole(entry), account = [run.data.bot, ...Object.values(run.data.people)].find(item => text.includes(item.qq));
+      if (account) fail(`a work-time request contains the account number ${account.qq}`);
+      const found = /private:|person:/.exec(text) ?? [...list(absent), ...labels].find(value => text.includes(value));
+      if (found) fail(`a work-time request contains ${JSON.stringify(typeof found === 'string' ? found : found[0])}`);
+    }
+    if (read !== undefined && !works.some(entry => entry.afterTool && entry.toolResult?.includes(read))) fail(`no tool result of her work time holds ${JSON.stringify(read)}`);
+    for (const entry of log.filter(item => !item.userText.startsWith(OPEN))) {
+      if (entry.tools.includes('companion_workspace')) fail(`the request for ${JSON.stringify(entry.userText.slice(0, 40))} offers companion_workspace`);
+      const found = list(onlyHere).find(value => whole(entry).includes(value) || entry.toolResult?.includes(value));
+      if (found) fail(`the request for ${JSON.stringify(entry.userText.slice(0, 40))} contains ${JSON.stringify(found)}, which belongs to her work time`);
+    }
+  },
   /** Whether a high fuse stands for today on the operator's page (GET /initiative `fuse`): `name`, or `none: true`. */
   async expectFuse(run, _ctx, { name, none }) {
     const fuse = (await run.operator('GET', '/initiative')).fuse;

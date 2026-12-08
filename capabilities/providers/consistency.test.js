@@ -124,12 +124,14 @@ test('frozen tools: companion_scope and companion_content offer the written-out 
 // tool of its own, offered in her own conversation only: it is not among the three tools of a conversation with a
 // person (whose definitions and pinned hashes it leaves alone), no capability declaration offers anything through it,
 // and the frozen list above does not apply to it. Changing what it takes is changing this list.
-const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read'], fields: ['action', 'query', 'url', 'about'], query: 64, url: 2048 } });
+const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read'], fields: ['action', 'query', 'url', 'about'], query: 64, url: 2048 }, work: 'boolean' });
 
 test('companion_self: the private wake-up\'s own tool, apart from the three tools of a conversation and from every declaration', () => {
   const { name, parameters } = SELF_TOOL_SCHEMA;
   assert.equal(name, SELF_TOOL.name);
-  assert.deepEqual([parameters.additionalProperties, parameters.required, Object.keys(parameters.properties)], [false, undefined, ['mood', 'note', 'reach', 'activity']]);
+  assert.deepEqual([parameters.additionalProperties, parameters.required, Object.keys(parameters.properties)], [false, undefined, ['mood', 'note', 'reach', 'activity', 'work']]);
+  // Asking for time in her workspace is a yes and nothing else: no path, no person, no text.
+  assert.equal(parameters.properties.work.type, SELF_TOOL.work);
   assert.deepEqual([parameters.properties.mood.maxLength, parameters.properties.note.maxLength], [SELF_TOOL.fields.mood, SELF_TOOL.fields.note]);
   // A person is named by the opaque label of a card and a reason, at most two of them, and by nothing else.
   const { reach } = parameters.properties;

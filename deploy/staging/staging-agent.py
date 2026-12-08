@@ -462,6 +462,21 @@ def wechat_prepare(release):
     return 'prepare-wechat twice: files 0600, one WeChat credential, control socket path; replay pacing set'
 
 
+def workspace_prepare(release):
+    """Her workspace, prepared by the release's own ops/prepare-conversation.mjs (the owner's step for an existing
+    world): a private directory on the data root and operator/workspace.json beside the executors' configuration; the
+    second run keeps the caller token and the directory. The executors read it on the restart that follows."""
+    for _ in range(2):
+        out = json.loads(run([str(NODE), str(ROOT / 'src/companion' / release / 'ops/prepare-conversation.mjs')]))
+        if out.get('prepared') is not True or out.get('workspacePreserved') is not True:
+            raise RuntimeError('unexpected prepare-conversation result')
+    if (BASE / 'workspace').stat().st_mode & 0o777 != 0o700 or (BASE / 'operator/workspace.json').stat().st_mode & 0o777 != 0o600:
+        raise RuntimeError('workspace directory is not 0700 or workspace.json is not 0600')
+    if json.loads((BASE / 'operator/workspace.json').read_text()) != {'root': str(BASE / 'workspace')}:
+        raise RuntimeError('workspace.json does not name <base>/workspace')
+    return 'prepare-conversation twice: workspace 0700, workspace.json 0600 naming it'
+
+
 def wechat_check(release):
     """After a restart of a prepared WeChat: the operator reaches the bridge (no driver runs here, so not connected)."""
     if not wechat_ready(ROOT / 'src/companion' / release):
@@ -1381,6 +1396,7 @@ def lifecycle(from_tarball, to_tarball):
     step('wechat-unprepared', wechat_unprepared)
     step('room-prepare', lambda: room_prepare(to_name))
     step('wechat-prepare', lambda: wechat_prepare(to_name))
+    step('workspace-prepare', lambda: workspace_prepare(to_name))
     step('room-restart', restart)
     step('room-upgraded', room_check)
     step('wechat-prepared', lambda: wechat_check(to_name))

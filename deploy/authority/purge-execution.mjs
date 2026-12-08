@@ -10,6 +10,9 @@ const from = file => import((released ? '../' : '../../') + file);
 // none of their layouts; it checks the plan and the root, keeps the writers stopped, and runs them in this order.
 const sessions = (await from('capabilities/conversation/sessions.js')).forget;
 const owners = [
+  // Her own conversation's retired sessions go with the work-time session beside each (sessions.js workSessionId).
+  // Her workspace (<base>/workspace, operator/workspace.json) is hers, not anybody's conversation, and is not touched:
+  // a work time is told nothing of any person (authority/src/work.js), so a forgotten message never reached it.
   ['companion-conversation', sessions],
   ['companion-qq', (await from('capabilities/qq/dispatch-forget.js')).forget],
   ['companion-content', (await from('capabilities/media/forget.js')).forget],

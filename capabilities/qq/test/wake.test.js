@@ -53,6 +53,12 @@ test('a wake-up is only run: her own conversation, the briefing as its text, not
   assert.doesNotMatch(JSON.stringify(f.record('wake-1')), /200|201|private/);
 });
 
+test('a run time Authority gives (her work time, at most ten minutes) is passed on; none or anything else keeps the default', async t => {
+  const f = await fixture(t);
+  for (const [index, timeoutMs] of [600000, undefined, 600001, 0, '600000'].entries()) { f.offers.push(offer('timed-' + index, { timeoutMs })); await f.bridge.pollInitiations(); }
+  assert.deepEqual(f.runs.map(run => run.timeoutMs), [600000, 120000, 120000, 120000, 120000]);
+});
+
 test('a wake-up names her own conversation and nothing else; one that cannot run is dropped unrun with the reason', async t => {
   const f = await fixture(t);
   const dropped = async (id, extra, before = () => {}) => { before(); f.offers.push(offer(id, extra)); await f.bridge.pollInitiations(); return f.acks.at(-1); };
