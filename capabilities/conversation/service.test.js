@@ -1085,10 +1085,11 @@ test('a run too long for its window by its own tool results: the oldest are fold
   const stored = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').at(-1)).messages.filter(m => m.role === 'toolResult');
   assert.deepEqual(stored.map(m => m.content[0].text === sent[0].content), [true, false]);
   assert.ok(logs.some(line => line.startsWith('ceiling reached: conversation.tool_results folded=1')));
-  assert.ok(f.authority.state.requests.some(r => r.route === '/v1/ceilings/hit'));
   // The next run replays the folded result the same way (a prefix of what was sent).
   f.gateway.state.script.push(reply('好'));
   assert.equal(await f.executor.execute(request('谢谢')), '好');
   const again = toolMessages(f.gateway.state.bodies.at(-1));
   assert.ok(again.every(m => m.content.length < 5000 || m.content === sent[1].content));
+  // The hit is reported fire-and-forget; by now it has reached the authority.
+  assert.ok(f.authority.state.requests.some(r => r.route === '/v1/ceilings/hit'));
 });
