@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitActiveWindow, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER } from './window.js';
+import { fitActiveWindow, fitActiveWindowFolding, withFolded, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, FOLDED_NOTE } from './window.js';
 
 const system = { role: 'system', content: 'prompt', timestamp: 0 };
 const run = (n, size = 400) => [
@@ -124,4 +124,27 @@ test('persona change: the first run under a new revision keeps two earlier runs;
   // With one or two earlier runs there is nothing to cut.
   const short = [system, ...at(1, 7), ...at(2, 7), ...at(3, 8)];
   assert.equal(fitActiveWindow(short, 32000), short);
+});
+
+test('folding: the current run\'s tool results, oldest first, until it fits; never the person\'s message; still too large is the old error', () => {
+  const big = (n, size) => [
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'big' + n, name: 'companion_scope', arguments: {} }], stopReason: 'toolUse' },
+    { role: 'toolResult', toolCallId: 'big' + n, toolName: 'companion_scope', content: [{ type: 'text', text: 'r'.repeat(size) }], details: { outside: true } },
+  ];
+  const current = [{ role: 'user', content: [{ type: 'text', text: 'MOCK-问' }] }, ...big(1, 3000), ...big(2, 3000), ...big(3, 1000)];
+  const folded = new Set();
+  // Within the window: nothing folded.
+  assert.equal(fitActiveWindowFolding([system, ...run(1), ...current], folded, 32000).length, 2 + run(1).length + current.length - 1);
+  assert.equal(folded.size, 0);
+  const sent = fitActiveWindowFolding([system, ...run(1), ...current], folded, 6000);
+  assert.deepEqual([...folded], ['big1']);
+  const results = sent.filter(m => m.role === 'toolResult' && m.toolCallId.startsWith('big'));
+  assert.deepEqual(JSON.parse(results[0].content[0].text), { truncated: true, folded: true, tool: 'companion_scope', note: FOLDED_NOTE });
+  assert.deepEqual(results[0].details, { outside: true });
+  assert.equal(results[1].content[0].text.length, 3000);
+  assert.equal(sent.find(m => m.role === 'user' && m.content[0].text === 'MOCK-问').content[0].text, 'MOCK-问');
+  // Folded once, folded on every later request of the run; the stored copy is the same.
+  assert.deepEqual(withFolded(current, folded)[2], results[0]);
+  // A person's message alone over the window: folding nothing helps.
+  assert.throws(() => fitActiveWindowFolding([system, { role: 'user', content: [{ type: 'text', text: 'x'.repeat(7000) }] }, ...big(4, 10)], new Set(), 6000), { code: 'ACTIVE_CONTEXT_LIMIT' });
 });

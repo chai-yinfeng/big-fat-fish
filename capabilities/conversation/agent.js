@@ -1,6 +1,7 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { conversationSessionId, retiredSessions, workSessionId } from './sessions.js';
-import { fitActiveWindow, activeDialogue, ACTIVE_CONTEXT_CHARS } from './window.js';
+import { fitActiveWindowFolding, activeDialogue, withFolded, ACTIVE_CONTEXT_CHARS } from './window.js';
+import { reportCeiling } from '../../authority/src/ceilings.js';
 import { createCompanionTools, createSelfTools, createWorkTools, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { DECLINE_MARK, REST_MARK, GROUP_CALLED, validDelivery } from './executor.js';
 import { replayDelivered } from './delivery.js';
@@ -223,7 +224,9 @@ export function createConversationExecutor({ authority, content, store, model, s
     const query = (input.queryText ?? (initiated || wake ? '' : input.text)).trim().slice(0, 512);
     if (!query && !initiated && !wake) throw fail('REAL_USER_INPUT_REQUIRED');
     const evidence = input.evidence || [], carried = !initiated && typeof input.event === 'string';
+    // `folded`: tool results of this run folded to make it fit its window (window.js); stored folded as they were sent.
     let entityId, failure, gatewayFailure, requests = 0;
+    const folded = new Set();
     async function current(budgetChars, query, extra = {}) {
       let context;
       try { context = await authority.context({ streamId: scope.streamId, query, budgetChars, ...extra }); }
@@ -298,7 +301,14 @@ export function createConversationExecutor({ authority, content, store, model, s
       streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },
       transformContext: async messages => {
-        try { return fitActiveWindow(messages, windowChars); } catch (error) { failure = error.code; throw error; }
+        const before = folded.size;
+        try { return fitActiveWindowFolding(messages, folded, windowChars); }
+        catch (error) {
+          failure = error.code;
+          if (error.code === 'ACTIVE_CONTEXT_LIMIT') reportCeiling(authority, log, 'conversation.window', { chars: messages.reduce((total, message) => total + JSON.stringify(message).length, 0), max: windowChars, folded: folded.size });
+          throw error;
+        }
+        finally { if (folded.size > before) reportCeiling(authority, log, 'conversation.tool_results', { folded: folded.size - before, max: windowChars }); }
       },
       prepareRequest: async ({ context }) => {
         try {
@@ -337,7 +347,7 @@ export function createConversationExecutor({ authority, content, store, model, s
     // A heartbeat she lets pass is not kept: nothing was said, and the group's lines it showed were never recorded
     // (the channel shows them again in a later run). Matched as the channels match it (anywhere in the reply).
     if (heartbeat && DECLINED.test(text)) return text;
-    store.append(sessionId, persisted.validBytes, { requestId, at: Date.now(), messages: added.filter(message => message.role !== 'system').map(withoutThinking) });
+    store.append(sessionId, persisted.validBytes, { requestId, at: Date.now(), messages: withFolded(added.filter(message => message.role !== 'system'), folded).map(withoutThinking) });
     return text;
   }
   return {

@@ -357,11 +357,19 @@ export class WeChatBridge {
     } catch (error) {
       const sending = item.status === 'sending';
       end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'failed');
+      this.failedBecause(turn.map(entry => entry.item), error, 'wechat turn');
       // The daily cap stopped this turn: Authority is told and tells the owner (the person gets silence, as before).
       if (!sending && !item.receipts?.length && error?.code === 'BUDGET_EXHAUSTED') await this.limitHit(streamId, 'budget_exhausted');
     } finally {
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
     }
+  }
+  /** A turn that ended without her reply: why (an error code, never any text), in the log and with each message's record. */
+  failedBecause(items, error, what) {
+    const code = [error?.code, error?.message].find(value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)) ?? 'ERROR';
+    for (const item of new Set(items)) if (!['sent', 'sent_unobserved'].includes(item.status)) item.reason = code;
+    this.save();
+    this.log(`${what} ended: ${items[0]?.status ?? 'failed'} - ${code}`);
   }
   /** Forgetting inside the running bridge (only once the channel declares `forget`; see its manifest): the record of
    * each forgotten message becomes a tombstone, and the channel facts kept in memory go. */
@@ -626,6 +634,7 @@ export class WeChatBridge {
       if (heartbeat && !Object.hasOwn(this.state.records, requestId)) return;
       const sending = item.status === 'sending', restricted = SPEND_CODES.includes(error?.code) && !sending && !item.receipts?.length;
       end(restricted ? 'budget_restricted' : sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : 'failed');
+      this.failedBecause([item, ...turn.map(entry => entry.item)], error, 'wechat group turn');
       // She never had these calls: they stay as lines of the group for a later turn (already recorded, not recorded again).
       if (!report && !heartbeat) for (const row of rows.filter(row => row.entry)) group.buffer.push(row.line, this.clock());
     } finally {

@@ -425,3 +425,14 @@ test('a message past the limits is still answered: the start of the text as the 
   assert.ok(logs.includes('qq inbound unreadable: INVALID_ONEBOT_MESSAGE'));
   assert.ok(!logs.some(line => line.includes('字字') || line.includes('a\0b')));
 });
+
+test('a turn that fails says why: the error code in the log and with the message\'s record, never any text', async t => {
+  const f = await fixture(t); await f.bridge.connection(true);
+  const logs = []; f.bridge.log = line => logs.push(line);
+  f.executor.execute = async () => { throw Object.assign(new Error('ACTIVE_CONTEXT_LIMIT'), { code: 'ACTIVE_CONTEXT_LIMIT' }); };
+  await f.bridge.receive(f.event(41, '在吗'));
+  const record = Object.values(f.bridge.state.records).find(item => item.status === 'failed');
+  assert.equal(record.reason, 'ACTIVE_CONTEXT_LIMIT');
+  assert.ok(logs.includes('qq turn ended: failed - ACTIVE_CONTEXT_LIMIT'));
+  assert.ok(!logs.some(line => line.includes('在吗')));
+});

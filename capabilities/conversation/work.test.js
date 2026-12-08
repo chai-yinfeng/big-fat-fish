@@ -167,3 +167,14 @@ test('forgetting: the running executor and the offline purge remove the work-tim
   assert.deepEqual(offlineForget(plan, { base, storage: { sessionsRoot: 'conversation-data/sessions' }, inside }), { sessionsRemoved: 2 });
   assert.deepEqual(fs.readdirSync(sessions), []);
 });
+
+test('list: no larger than any tool\'s output; what is left out is counted in `more` and the answer says it was cut', async t => {
+  const f = await setup(t);
+  for (let n = 0; n < 120; n++) f.ws.write(`${'长'.repeat(50)}-${String(n).padStart(3, '0')}.md`, 'MOCK');
+  f.gateway.state.script.push(call({ action: 'list' }), reply(REST_MARK));
+  await f.executor.execute(workRequest());
+  const listed = toolText(f.gateway.state.bodies[1]);
+  assert.equal(listed.truncated, true);
+  assert.ok(JSON.stringify(listed).length <= 6000);
+  assert.equal(listed.entries.length + listed.more, 120);
+});

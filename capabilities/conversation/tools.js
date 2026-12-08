@@ -511,7 +511,12 @@ export function createWorkTools({ authority, content, scope, guard, workspace, t
     }
     if (!workspace) return { refused: WORKSPACE_REFUSALS.unavailable };
     try {
-      if (args.action === 'list') return { ...workspace.list(args.path), usage: workspace.usage() };
+      if (args.action === 'list') {
+        // The same bound as every tool's output: the oldest entries past it are left out and counted in `more`.
+        const value = { ...workspace.list(args.path), usage: workspace.usage() };
+        while (JSON.stringify(value).length > TOOL_OUTPUT_CHARS && value.entries.length) { value.entries = value.entries.slice(0, -1); value.more += 1; value.truncated = true; }
+        return value;
+      }
       if (args.action === 'read') {
         const value = workspace.read(args.path, args.from ?? 0);
         if (value.outside) outside = true;

@@ -15,7 +15,7 @@ import { createConversationExecutor, neutralizeNoteMarkers, beijingTime, renderN
 import { DECLINE_MARK, reportDelivery, validDelivery } from './executor.js';
 import { createConversationServer } from './server.js';
 import { createConversationClient } from './client.js';
-import { WINDOW_MARKER } from './window.js';
+import { WINDOW_MARKER, FOLDED_NOTE } from './window.js';
 import { tempRoot, tokenFile, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const scope = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
@@ -1065,4 +1065,30 @@ test('length line in the note: in a run with the person\'s words, not in a run s
   assert.equal(new Set(bodies.map(body => body.messages[0].content)).size, 1);
   // The note is stored with the run, so each request still extends the one before.
   for (let n = 1; n < bodies.length; n++) assert.equal(JSON.stringify(bodies[n].messages.slice(1, bodies[n - 1].messages.length)), JSON.stringify(bodies[n - 1].messages.slice(1)), `request ${n + 1} extends request ${n}`);
+});
+
+test('a run too long for its window by its own tool results: the oldest are folded, as sent so stored, and replayed the same', async t => {
+  const logs = [];
+  const f = await setup(t, { limit: 9000, log: line => logs.push(line) });
+  f.authority.state.search = () => ({ items: [{ id: 'm1', excerpt: '茶'.repeat(5000) }], text: '' });
+  f.gateway.state.script.push(toolCall('companion_scope', { action: 'search', query: '茶' }, 'r', 'a'), toolCall('companion_scope', { action: 'search', query: '茶' }, 'r', 'b'), reply('查到了'));
+  assert.equal(await f.executor.execute(request('帮我查查')), '查到了');
+  // The third request carries the first result folded (which tool, cut, may be asked again); the second as it was.
+  const sent = toolMessages(f.gateway.state.bodies[2]);
+  assert.equal(sent.length, 2);
+  assert.deepEqual(JSON.parse(sent[0].content), { truncated: true, folded: true, tool: 'companion_scope', note: FOLDED_NOTE });
+  assert.ok(sent[1].content.length > 5000);
+  // The person's message is untouched.
+  assert.equal(said(lastUser(f.gateway.state.bodies[2])), '帮我查查');
+  // Stored as sent.
+  const file = path.join(f.sessionsDir, conversationSessionId(scope.streamId, 0) + '.jsonl');
+  const stored = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').at(-1)).messages.filter(m => m.role === 'toolResult');
+  assert.deepEqual(stored.map(m => m.content[0].text === sent[0].content), [true, false]);
+  assert.ok(logs.some(line => line.startsWith('ceiling reached: conversation.tool_results folded=1')));
+  assert.ok(f.authority.state.requests.some(r => r.route === '/v1/ceilings/hit'));
+  // The next run replays the folded result the same way (a prefix of what was sent).
+  f.gateway.state.script.push(reply('好'));
+  assert.equal(await f.executor.execute(request('谢谢')), '好');
+  const again = toolMessages(f.gateway.state.bodies.at(-1));
+  assert.ok(again.every(m => m.content.length < 5000 || m.content === sent[1].content));
 });

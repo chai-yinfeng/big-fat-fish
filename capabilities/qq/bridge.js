@@ -464,6 +464,13 @@ export class QQBridge {
       return { self: false, line: groupQuoteLine(member ?? null, member ? quotedText(quoted.message) : '') };
     } catch { return { self: false, line: groupQuoteLine(null, '') }; }
   }
+  /** A turn that ended without her reply: why (an error code, never any text), in the log and with each message's record. */
+  failedBecause(items, error, what) {
+    const code = [error?.code, error?.message].find(value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)) ?? 'ERROR';
+    for (const item of items) if (!['sent', 'sent_unobserved'].includes(item.status)) item.reason = code;
+    this.save();
+    this.log(`${what} ended: ${items[0]?.status ?? 'failed'} - ${code}`);
+  }
   /** A message that could not be read at all is not taken: one line without its content, and the ceiling record. */
   unreadable(error) {
     reportCeiling(this.authority, this.log, 'qq.inbound_unreadable', {});
@@ -659,6 +666,7 @@ export class QQBridge {
       // The daily cap used up stops group turns: silence, and no notice to the owner from here.
       const restricted = ['BUDGET_EXHAUSTED', 'CONTENT_SPEND_RESTRICTED'].includes(error?.code) && !sending && !item.receipts?.length;
       end(restricted ? 'budget_restricted' : sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : 'failed');
+      this.failedBecause(turn.map(entry => entry.item), error, 'qq group turn');
       // She never had these calls: they stay as lines of the group for a later turn (already recorded, not recorded again).
       if (!report) for (const row of called.length ? called : turn.map(entry => ({ line: entry.line }))) group.buffer.push(row.line, this.clock());
     } finally {
@@ -1030,6 +1038,7 @@ export class QQBridge {
       // The daily cap stopped vision/web: silence, like chat itself, not an apology per image.
       const restricted = error?.code === 'CONTENT_SPEND_RESTRICTED' && !sending && !item.receipts?.length;
       end(restricted ? 'budget_restricted' : sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : 'failed');
+      this.failedBecause(turn.map(entry => entry.item), error, 'qq turn');
       // A failed perception must not be replaced by a hallucinated description.
       if (!restricted && !sending && !prepared && turn.some(entry => entry.message.media.length) && await this.current(cfg, observation, item).catch(() => false)) {
         const text = '这条附件暂时没有处理完成，我没有识别其内容。可以重试或改用文字。';

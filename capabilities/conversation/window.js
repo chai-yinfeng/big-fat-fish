@@ -71,3 +71,34 @@ export function activeDialogue(messages, limit = ACTIVE_CONTEXT_CHARS, low = low
   const { runs, start } = cut(messages, limit, low);
   return runs.slice(start).flat();
 }
+
+/** What stands in a tool result of the current run that was folded to make the run fit: which tool it was, that it was
+ * cut (`truncated`), and that it can be asked for again. */
+export const FOLDED_NOTE = '这条工具结果太长，这一回合放不下，已经收起；需要的话可以再调用一次。';
+/** A folded copy of a tool result message (`details` kept: it says whether the result was outside content). */
+export function foldToolResult(message) {
+  return { ...message, content: [{ type: 'text', text: JSON.stringify({ truncated: true, folded: true, tool: message.toolName, note: FOLDED_NOTE }) }] };
+}
+/** `messages` with the tool results whose call IDs are in `folded` folded. */
+export const withFolded = (messages, folded) => messages.map(message => message?.role === 'toolResult' && folded.has(message.toolCallId) ? foldToolResult(message) : message);
+
+/**
+ * `fitActiveWindow`, and when the current run alone does not fit: its tool results, oldest first, folded one at a time
+ * (foldToolResult) until it fits. `folded` (a Set of tool call IDs) is kept by the caller for the whole run: a result
+ * folded once stays folded on every later request of the run, and the caller stores the run with the same results
+ * folded, so what is stored is what the model was sent. The person's message and what she said are never touched.
+ * Still too large with every tool result of the run folded: ACTIVE_CONTEXT_LIMIT, as before.
+ */
+export function fitActiveWindowFolding(messages, folded, limit = ACTIVE_CONTEXT_CHARS, low = lowFor(limit)) {
+  let lastUser = -1;
+  messages.forEach((message, index) => { if (message.role === 'user') lastUser = index; });
+  const current = messages.slice(lastUser + 1).filter(message => message.role === 'toolResult' && typeof message.toolCallId === 'string');
+  for (;;) {
+    try { return fitActiveWindow(withFolded(messages, folded), limit, low); }
+    catch (error) {
+      const next = current.find(message => !folded.has(message.toolCallId));
+      if (error?.code !== 'ACTIVE_CONTEXT_LIMIT' || !next) throw error;
+      folded.add(next.toolCallId);
+    }
+  }
+}
