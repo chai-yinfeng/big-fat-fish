@@ -102,7 +102,7 @@ test('initiative strings exist in both locales for every result and reason Autho
     for (const key of ['title', 'hint', 'poke', 'queued', 'already', 'refused', 'unavailable', 'empty']) assert.equal(typeof initiative[key], 'string', `${locale} ${key}`);
     assert.deepEqual(Object.keys(initiative.columns), ['time', 'result', 'reason'], locale);
     assert.deepEqual(Object.keys(initiative.result), ['waiting', 'issued', 'sent', 'partial', 'unknown', 'failed', 'declined', 'dropped', 'deferred'], locale);
-    assert.deepEqual(Object.keys(initiative.reason), ['paused', 'expired', 'target', 'epoch', 'quiet_hours', 'person_spoke', 'stale', 'unsupported', 'budget', 'fuse_messages'], locale);
+    assert.deepEqual(Object.keys(initiative.reason), ['paused', 'expired', 'target', 'epoch', 'quiet_hours', 'person_spoke', 'stale', 'unsupported', 'budget', 'fuse_messages', 'followup_off'], locale);
     assert.equal(typeof quotaPanel.rows.proactive, 'string');
   }
 });

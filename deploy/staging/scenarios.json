@@ -1604,6 +1604,50 @@
       ]
     },
     {
+      "id": "Z1",
+      "title": "followup-in-a-lively-chat: with the switch on, MOCK-F's private chat lively (two of their lines within a minute; they last wrote in M12, long before) gets one line of hers 20-60 s after her reply, with the follow-up note in the context and nothing in the system prompt; more lines in the same lively stretch start nothing; in MOCK-G's lively chat, MOCK-G writing first drops the waiting one (dropped:person_spoke, the chance not used) and her reply to that registers the next, which goes out (the cool-down before a second chance in one chat needs a real minute of quiet: authority/test/followup.test.js)",
+      "model": [
+        { "match": "对方还没有接着说", "reply": "MOCK-FOLLOW-Z1-{run} 还想问一句" },
+        { "match": "MOCK-Z1-{run}", "reply": "MOCK-REPLY-Z1-{run} 好" }
+      ],
+      "steps": [
+        { "followup": { "enabled": true } },
+        { "zestMessages": { "value": 2 } },
+        { "reach": { "recentMinutes": 1 } },
+        { "say": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 第一句" } },
+        { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "say": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 第二句" } },
+        { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "expectReply": { "to": "MOCK-F", "contains": "MOCK-FOLLOW-Z1-{run} 还想问一句", "timeoutMs": 150000 } },
+        { "expectFollowups": { "outcomes": ["sent"] } },
+        { "expectPrompt": { "userText": "对方还没有接着说", "contains": "你刚回完对方。你们聊得正起劲", "in": "context" } },
+        { "expectPrompt": { "userText": "对方还没有接着说", "absent": "你们聊得正起劲", "in": "system" } },
+        { "expectPrompt": { "userText": "MOCK-Z1-{run} 第二句", "absent": "你们聊得正起劲" } },
+        { "say": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 第三句" } },
+        { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "say": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 第四句" } },
+        { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "expectSilence": { "to": "MOCK-F", "afterMs": 70000 } },
+        { "expectSentCount": { "to": "MOCK-F", "contains": "MOCK-FOLLOW-Z1-{run}", "count": 1 } },
+        { "say": { "from": "MOCK-G", "text": "MOCK-Z1-{run} 第五句" } },
+        { "expectReply": { "to": "MOCK-G", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "say": { "from": "MOCK-G", "text": "MOCK-Z1-{run} 第六句" } },
+        { "expectReply": { "to": "MOCK-G", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "expectSilence": { "to": "MOCK-G", "afterMs": 3000 } },
+        { "say": { "from": "MOCK-G", "text": "MOCK-Z1-{run} 第七句" } },
+        { "expectReply": { "to": "MOCK-G", "contains": "MOCK-REPLY-Z1-{run} 好" } },
+        { "expectReply": { "to": "MOCK-G", "contains": "MOCK-FOLLOW-Z1-{run} 还想问一句", "timeoutMs": 150000 } },
+        { "expectFollowups": { "outcomes": ["sent", "dropped:person_spoke", "sent"] } },
+        { "expectSentCount": { "to": "MOCK-G", "contains": "MOCK-FOLLOW-Z1-{run}", "count": 1 } },
+        { "expectSilence": { "to": ["MOCK-F", "MOCK-OWNER"], "afterMs": 3000 } }
+      ],
+      "finally": [
+        { "followup": { "enabled": false } },
+        { "reach": { "recentMinutes": 30 } },
+        { "zestMessages": { "value": 10 } }
+      ]
+    },
+    {
       "id": "V1",
       "title": "share-a-video-then-told: the owner sends a link of a listed site; she starts watching it through companion_activity and answers at once; the background job asks the (fake) video source for the metadata and files a machine-made note (staging has no speech model, so nothing is downloaded and the note says its text is the title and description only); she then starts one turn about it in the owner's conversation, with the note in an event block marked as untrusted external content; the same link again is answered from the cache: no second job, no second slot of the day, no second telling; status and page answer for this conversation's own watching",
       "model": [

@@ -233,6 +233,7 @@ export function renderCard(card, now) {
     `[${card.label}] ${softFacts(card.stats, now)}`,
     ...(today ? [`  今天你们聊过：对方说了 ${card.stats.todayUser ?? 0} 句，你说了 ${card.stats.todaySelf ?? 0} 句。`] : []),
     ...(waiting ? [`  你发的最后一条${waiting.reach ? '（你主动找的那条）' : ''}对方还没回，是 ${ago(now - waiting.since)}前发的。`] : []),
+    ...(card.stats.followupsToday > 0 ? [`  今天你们聊得起劲时，你回完又接着说过 ${card.stats.followupsToday} 次。`] : []),
     card.intents.length ? `  你留给这个人的打算：\n${card.intents.map(intent => '  ' + intentLine(intent)).join('\n')}` : '  你没有给这个人留下打算。',
     ...(card.digests.length ? [`  最近的经历摘要（机器整理，不是原话）：\n${card.digests.map(digest => `  - （${digest.day}）${JSON.stringify(digest.summary)}`).join('\n')}`] : []),
   ].join('\n');

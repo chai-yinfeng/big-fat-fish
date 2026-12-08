@@ -383,7 +383,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // a private conversation lively (zestMessages). Applies from the next run on.
         value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages']));
       } else if (req.url === '/initiative/settings') {
-        value = authority.initiationSettings(object(body, ['wake', 'reach']));
+        value = authority.initiationSettings(object(body, ['wake', 'reach', 'followup']));
       } else if (req.url === '/initiative/wake') {
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));

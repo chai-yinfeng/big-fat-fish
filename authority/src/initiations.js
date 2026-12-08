@@ -28,6 +28,15 @@
 // that person and the finished jobs of the same conversation (at most INITIATION.mergeJobs), or several finished jobs of
 // one conversation. Authority still never carries a job's result: it hands out the job references, and the bridge reads
 // each result in that conversation's own scope. A bridge that does not say so is handed exactly what it was before.
+// - `followup` (`source: 'zest'`): her own next line while a private conversation is lively (zest.js), when the operator
+//   turned it on (`own.followup.enabled`, off by default). After a line of hers was delivered in a person's lively private
+//   conversation (engine.js `observe` calls `followupAfterReply`), one request is registered for that conversation; it
+//   may go out after a random FOLLOWUP.minDelayMs..maxDelayMs and is void after FOLLOWUP.ttlMs. Once per lively stretch:
+//   the chance is used when the request is handed out (`own.followup.streams`); a new one needs both sides quiet for
+//   `recentMinutes` and the lively threshold reached again after that. The person speaking first closes it
+//   (`dropped:person_spoke`) and the chance is not used. Not while she is asleep, the world is paused, the fuse was hit
+//   today or the spend cap stopped her; it counts against the one fuse (`per_day`) and is spent as proactive. The
+//   bridge runs it like her reach-out (target and epoch checks, the person's turn lease, split messages, receipts).
 // A third kind is handed out through the same `next` and reported through the same `ack`, and reaches nobody:
 // - `wake`: her private wake-up (wake.js). It runs in her own conversation, sends nothing, and is kept apart from the
 //   requests above (metadata keys 'initiative' and 'initiative.log').
@@ -74,6 +83,10 @@ export const INITIATION = Object.freeze({
   /** Finished jobs one merged turn may carry besides her reach-out (the rest go in a later turn or ride on a message). */
   mergeJobs: 3,
 });
+/** Her own next line while a chat is lively (`kind: 'followup'`): how long after her line it may go out (a random time
+ * in between), how long it is good for, and how many of the conversation's newest lines are looked at for the quiet
+ * gap that renews the chance. */
+export const FOLLOWUP = Object.freeze({ minDelayMs: 20000, maxDelayMs: 60000, ttlMs: 5 * MINUTE, scanRows: 2000 });
 /** The scheduler's rules, by name: why something in a person's inbox has not been handed out (the operator's inbox
  * view), and, for a waiting request it closes, its outcome `dropped:<name>`. Hard rules first (each closes the
  * request), then the ones that only hold it until the bridge's next ask. */
@@ -82,11 +95,14 @@ export const INBOX_RULES = Object.freeze([
   // person's newest private one (for a job: no longer the one it was registered in), a forget moved its memory epoch,
   // the message that asked for a job was forgotten, reaching out switched off, the person's switch off, the one fuse
   // hit today, the spend cap refused her today, a boundary of that person, the person has spoken since.
-  'paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke',
+  // Of her next line while a chat is lively: the operator's switch for it off.
+  'paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke', 'followup_off',
   // Holding: a request is out on that channel; another request of that channel is ahead; waiting for the bridge's next
   // ask (about once a minute); a finished job past INITIATION.completionMs (or held back once) only rides on the
   // person's next message; handed out, waiting for the bridge's report.
   'channel_busy', 'queued', 'next_poll', 'carry_only', 'out',
+  // Holding, of her next line while a chat is lively: the random wait after her line is not over yet.
+  'followup_wait',
   // Holding, of her night: she is asleep; her morning turn waits for the summary of the earlier messages of the night
   // (at most MORNING.summaryWaitMs); her morning turn waits while the world is paused (it is not dropped by a pause:
   // the messages were kept before it).
@@ -136,6 +152,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       else if (item.status === 'waiting') { const refusal = item.kind === 'morning' ? this.#morningRefusal(item, now) : this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
       else continue;
       if (item.status === 'closed' && item.source === 'reach') this.#reachEnded(state, item, now, world);
+      if (item.status === 'closed' && item.source === 'zest') this.#followupEnded(item, now);
     }
   }
   /** The private conversation a person is to be reached in: the one, on any conversation channel where an account
@@ -153,6 +170,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     // Paused now, or paused and resumed since it was registered: nothing is made up for afterwards.
     if (world.paused || world.revision !== item.worldRevision) return 'dropped:paused';
     if (now >= item.expiresAt) return 'dropped:expired';
+    if (item.kind === 'followup') return this.#followupRefusal(item, now);
     // Only a proactive request or a notice ever waits here; a completion is created handed out, under its own rule below.
     const reach = item.kind === 'proactive' && item.source === 'reach';
     if (item.kind !== 'proactive' && item.kind !== 'notice') return 'dropped:target';
@@ -283,12 +301,16 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (state.items.some(item => item.status === 'issued' && item.capabilityId === capabilityId)) reason = 'busy';
       else {
         // Asleep, only a fixed notice to the owner goes out; a morning request waits for its summary and through a pause.
-        const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId && (entry.kind === 'notice' || !asleep) && (entry.kind !== 'morning' || !this.#morningHold(entry, world, now)));
+        // Her next line while a chat is lively waits out its random time first.
+        const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId && (entry.kind === 'notice' || !asleep) && (entry.kind !== 'morning' || !this.#morningHold(entry, world, now))
+          && (entry.kind !== 'followup' || now >= entry.notBefore));
         if (item?.kind === 'morning') initiation = this.#morningOut(state, item, now);
         else if (item) {
           item.status = 'issued'; item.issuedAt = now;
           initiation = { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt };
           if (item.kind === 'notice') initiation.notice = item.notice;
+          // Handed out, the chance of this lively stretch is used (whatever becomes of the turn).
+          if (item.kind === 'followup') this.#followupUsed(item, now);
           // A request from a wake-up carries its event block, built now from this one person's material: her reason
           // as it was kept, her unsettled intents about them, the soft facts about them. Those of the intents whose
           // day has come (or that have none) are remembered: they are settled once the turn is delivered. `light`:
@@ -374,6 +396,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       // The gateway's spend cap refused the run (it stops this kind of work first): recorded, nothing is retried.
       if (input.outcome === 'deferred:budget') state.deferredAt = now;
       if (item.source === 'reach') this.#reachEnded(state, item, now, this.worldStatus());
+      if (item.source === 'zest') this.#followupEnded(item, now);
       this.#save(state);
       return { status: 'recorded' };
     });
@@ -391,7 +414,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const asleep = this.#asleepStored(this.#initiative(), now);
     for (const [index, item] of open.entries()) {
       const morning = item.kind === 'morning', refused = morning ? this.#morningRefusal(item, now) : this.#refusal(item, world, now);
-      const rule = item.status === 'issued' ? 'out' : refused?.slice('dropped:'.length) ?? (morning ? this.#morningHold(item, world, now) : asleep && item.kind !== 'notice' ? 'asleep' : null) ?? holding(item.capabilityId, index);
+      const rule = item.status === 'issued' ? 'out' : refused?.slice('dropped:'.length) ?? (morning ? this.#morningHold(item, world, now) : asleep && item.kind !== 'notice' ? 'asleep' : null)
+        ?? (item.kind === 'followup' && now < item.notBefore ? 'followup_wait' : null) ?? holding(item.capabilityId, index);
       // A morning request names a conversation: its person is whoever that conversation is bound to now (a merge moves it).
       const personId = morning ? this.#streamPerson(item.capabilityId, item.streamId) ?? item.personId : item.personId;
       add(personId, { id: item.id, kind: item.kind, source: item.source, status: item.status, rule, createdAt: item.createdAt, expiresAt: item.expiresAt ?? null, ...(item.mergedInto ? { mergedInto: item.mergedInto } : {}) });
@@ -444,10 +468,12 @@ export class InitiationDomain extends OpenDiaryDomain {
    *   is asleep already).
    * - `reach:{enabled?,people?,recentMinutes?,fuses?}`: whether a wake-up may lead to a turn she starts (off until
    *   turned on); `people` `{<opaque label>: boolean}`, one person's switch (off for everyone but the owner until
-   *   turned on); how recent a chat keeps a person out (0..1440 minutes); the high fuse of wake.js, `{per_day}` (1..1000). */
+   *   turned on); how recent a chat keeps a person out (0..1440 minutes); the high fuse of wake.js, `{per_day}` (1..1000).
+   * - `followup:{enabled}`: her own next line while a private chat is lively (off until turned on). */
   initiationSettings(input) {
-    closed(input, ['wake', 'reach'], []);
-    if (input.wake === undefined && input.reach === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
+    closed(input, ['wake', 'reach', 'followup'], []);
+    if (input.wake === undefined && input.reach === undefined && input.followup === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
+    if (input.followup !== undefined) { closed(input.followup, ['enabled'], ['enabled']); if (typeof input.followup.enabled !== 'boolean') fail('VALIDATION_ERROR', 'enabled must be boolean'); }
     const minuteOf = value => { const match = typeof value === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value) : null; if (!match) fail('VALIDATION_ERROR', 'Times are HH:MM'); return Number(match[1]) * 60 + Number(match[2]); };
     let plan = null, night = null;
     if (input.wake !== undefined) {
@@ -499,10 +525,12 @@ export class InitiationDomain extends OpenDiaryDomain {
           }
         }
       }
-      if (input.wake || reach) this.#saveInitiative(own);
+      if (input.followup) (own.followup ||= {}).enabled = input.followup.enabled;
+      if (input.wake || reach || input.followup) this.#saveInitiative(own);
       const wake = this.#wakeSettings(own);
       return {
         ...(input.wake ? { wake: { enabled: wake.enabled, count: wake.count, from: clock(wake.from), to: clock(wake.to) } } : {}), ...(night ? { sleep: this.#sleepClock(own) } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
+        ...(input.followup ? { followup: { enabled: own.followup.enabled } } : {}),
       };
     });
   }
@@ -782,8 +810,10 @@ export class InitiationDomain extends OpenDiaryDomain {
       COALESCE(SUM(json_extract(o.body,'$.role')='assistant' AND json_extract(o.body,'$.at')>=?),0) AS todaySelf
       FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id WHERE s.person_id=? AND s.audience='private' AND s.entity_id=? AND o.forgotten=0`).get(now - REACH.chatterMs, beijingMidnight(now), beijingMidnight(now), personId, entityId);
     const record = own.reach?.people?.[personId] ?? {}, reachedAt = Number.isSafeInteger(record.lastAt) ? record.lastAt : null;
+    // Her next lines while a chat with them was lively, today (Beijing day).
+    const followupsToday = (own.followup?.people?.[personId] ?? []).filter(at => at >= beijingMidnight(now)).length;
     return {
-      firstAt: row.firstAt, lastAt: row.lastAt, lastUserAt: row.lastUserAt, lastSelfAt: row.lastSelfAt, lines14: row.lines14, todayUser: row.todayUser, todaySelf: row.todaySelf, reachedAt,
+      firstAt: row.firstAt, lastAt: row.lastAt, lastUserAt: row.lastUserAt, lastSelfAt: row.lastSelfAt, lines14: row.lines14, todayUser: row.todayUser, todaySelf: row.todaySelf, reachedAt, followupsToday,
       unanswered: reachedAt === null || (row.lastUserAt ?? 0) > reachedAt ? 0 : record.unanswered ?? 0,
       reached7: (record.ats ?? []).filter(at => at >= now - REACH.reachedMs).length,
     };
@@ -828,12 +858,13 @@ export class InitiationDomain extends OpenDiaryDomain {
     // `digestsCut`: digests a shown card cut or left out for its 200 characters (the ceiling record only).
     return { cards, excluded, digestsCut };
   }
-  /** Whether one more reach-out would hit the high fuse (reach-outs a Beijing day, to anybody): 'per_day', or null.
-   * Counted from the lasting record of what went out (or may have) plus the requests still open. */
+  /** Whether one more reach-out would hit the high fuse (reach-outs a Beijing day, to anybody, her next lines while a
+   * chat is lively included): 'per_day', or null. Counted from the lasting record of what went out (or may have) plus
+   * the requests still open. */
   #fuse(own, items, now) {
     const day = beijingMidnight(now);
-    const sent = [...Object.values(own.reach?.people ?? {}).flatMap(record => record.ats ?? []),
-      ...items.filter(item => item.source === 'reach' && item.status !== 'closed').map(item => item.createdAt)];
+    const sent = [...Object.values(own.reach?.people ?? {}).flatMap(record => record.ats ?? []), ...Object.values(own.followup?.people ?? {}).flat(),
+      ...items.filter(item => (item.source === 'reach' || item.source === 'zest') && item.status !== 'closed').map(item => item.createdAt)];
     return sent.filter(at => at >= day).length >= this.#reachSettings(own).fuses.per_day ? 'per_day' : null;
   }
   /** A high fuse was hit: a fault, not a limit. It is counted in the day's log, and the first one of a Beijing day
@@ -867,6 +898,97 @@ export class InitiationDomain extends OpenDiaryDomain {
     this.#ownerNotice(state.items, notice, 'limit', now, this.worldStatus());
     this.#save(state);
     return true;
+  }
+  // ---- Her next line while a chat is lively (`kind: 'followup'`, `source: 'zest'`). ----
+  /** Inside observe's transaction (engine.js), after a line of hers was kept that was not there before: when the switch
+   * is on and this is a person's private conversation that is lively now with its chance not used, one request for her
+   * next line, to go out after a random wait. Nothing while she is asleep, the world is paused, the fuse was hit today
+   * or the spend cap stopped her; when one more would hit the fuse, the fuse trips (as for a reach-out) instead. */
+  followupAfterReply(capabilityId, streamId) {
+    let own = this.#initiative();
+    if (own.followup?.enabled !== true) return;
+    const stream = this.store.db.prepare("SELECT s.person_id AS personId,s.entity_id AS entityId,s.audience FROM streams s JOIN capabilities c ON c.id=s.capability_id AND c.policy='conversation.v1' WHERE s.capability_id=? AND s.stream_id=?").get(capabilityId, streamId);
+    if (!stream || stream.audience !== 'private' || stream.personId === SELF_PERSON || !this.store.db.prepare('SELECT 1 FROM actors WHERE capability_id=? AND person_id=? LIMIT 1').get(capabilityId, stream.personId)) return;
+    const now = this.now(), world = this.worldStatus(), today = beijingDay(now);
+    if (world.paused || this.#asleepStored(own, now) || own.fuse?.day === today || own.deferredDay === today) return;
+    const state = this.#state();
+    // One still waiting that can no longer go out (the person spoke first, ...) is closed now, so this line of hers
+    // may register the next; one still waiting otherwise, or handed out, keeps its place.
+    const open = state.items.find(item => item.source === 'zest' && item.status !== 'closed' && item.capabilityId === capabilityId && item.streamId === streamId);
+    if (open) {
+      const refusal = open.status === 'waiting' ? this.#refusal(open, world, now) : null;
+      if (!refusal) return;
+      this.#close(open, refusal, now); this.#followupEnded(open, now); own = this.#initiative();
+    }
+    if (!this.#followupChance(own, capabilityId, streamId, now)) { if (open) this.#save(state); return; }
+    if (this.#fuse(own, state.items, now)) {
+      const log = this.#wakeLog();
+      this.#tripFuse(own, log, state.items, 'per_day', now, world);
+      this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
+      return;
+    }
+    const wait = FOLLOWUP.minDelayMs + Math.floor((this.random ?? Math.random)() * (FOLLOWUP.maxDelayMs - FOLLOWUP.minDelayMs + 1));
+    state.items.push({
+      id: randomUUID(), kind: 'followup', source: 'zest', capabilityId, streamId, personId: stream.personId, entityId: stream.entityId,
+      memoryEpoch: this.streamEpoch(this.entity(stream.entityId), capabilityId, streamId), worldRevision: world.revision, afterRow: this.#lastRow(),
+      createdAt: now, notBefore: now + wait, expiresAt: now + FOLLOWUP.ttlMs, status: 'waiting',
+    });
+    this.#save(state);
+  }
+  /** Lively now (zest.js: within `recentMinutes` she wrote and the person wrote at least `zestMessages` lines), with the
+   * chance of this stretch not used: never used here, or, since it was, both sides were quiet for `recentMinutes` and
+   * the threshold was reached again after that quiet (so neither her next line nor the answer to it starts the next). */
+  #followupChance(own, capabilityId, streamId, now) {
+    const recentMs = this.recentChatMs(), { zestMessages } = this.conversationSettings();
+    if (!(recentMs > 0)) return false;
+    let since = now - recentMs;
+    const usedAt = own.followup?.streams?.[`${capabilityId}\u0000${streamId}`]?.usedAt;
+    if (Number.isSafeInteger(usedAt)) {
+      const ats = this.store.db.prepare("SELECT json_extract(body,'$.at') AS at FROM observations WHERE capability_id=? AND stream_id=? AND forgotten=0 AND json_extract(body,'$.at')>? ORDER BY json_extract(body,'$.at') DESC LIMIT ?")
+        .all(capabilityId, streamId, usedAt, FOLLOWUP.scanRows).map(row => row.at);
+      // The newest quiet gap since it was used (the time it was handed out counts as a line).
+      let quietEnd = null;
+      for (const [index, at] of ats.entries()) {
+        const before = index + 1 < ats.length ? ats[index + 1] : ats.length < FOLLOWUP.scanRows ? usedAt : null;
+        if (before !== null && at - before >= recentMs) { quietEnd = at; break; }
+      }
+      if (quietEnd === null) return false;
+      since = Math.max(since, quietEnd);
+    }
+    const counts = this.store.db.prepare(`SELECT COALESCE(SUM(json_extract(body,'$.role')='user'),0) AS user,COALESCE(SUM(json_extract(body,'$.role')='assistant'),0) AS her
+      FROM observations WHERE capability_id=? AND stream_id=? AND forgotten=0 AND json_extract(body,'$.at')>=?`).get(capabilityId, streamId, since);
+    return counts.her >= 1 && counts.user >= zestMessages;
+  }
+  /** Why her next line may not go out now (`dropped:<reason>`), or null (pause and expiry are checked before). */
+  #followupRefusal(item, now) {
+    const own = this.#initiative(), today = beijingDay(now);
+    if (own.followup?.enabled !== true) return 'dropped:followup_off';
+    const stream = this.store.db.prepare('SELECT person_id AS personId,entity_id AS entityId,audience FROM streams WHERE capability_id=? AND stream_id=?').get(item.capabilityId, item.streamId);
+    if (!stream || stream.audience !== 'private' || stream.personId !== item.personId || stream.entityId !== item.entityId || !this.store.db.prepare('SELECT 1 FROM actors WHERE capability_id=? AND person_id=? LIMIT 1').get(item.capabilityId, item.personId)) return 'dropped:target';
+    if (this.streamEpoch(this.entity(item.entityId), item.capabilityId, item.streamId) !== item.memoryEpoch) return 'dropped:epoch';
+    if (own.fuse?.day === today) return 'dropped:fuse';
+    if (own.deferredDay === today) return 'dropped:budget';
+    if (this.store.db.prepare("SELECT 1 FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND json_extract(body,'$.role')='user' LIMIT 1").get(item.capabilityId, item.streamId, item.afterRow)) return 'dropped:person_spoke';
+    return null;
+  }
+  /** Handed out: the chance of this lively stretch is used. */
+  #followupUsed(item, now) {
+    const own = this.#initiative();
+    ((own.followup ||= {}).streams ||= {})[`${item.capabilityId}\u0000${item.streamId}`] = { usedAt: now };
+    this.#saveInitiative(own);
+  }
+  /** Her next line was closed: one that went out (or may have) is counted for that person today (the fuse and her
+   * cards read it); the spend cap stops everything she starts for the rest of the day, as for a reach-out. */
+  #followupEnded(item, now) {
+    const own = this.#initiative(), stored = JSON.stringify(own), midnight = beijingMidnight(now);
+    if (['sent', 'partial', 'unknown'].includes(item.outcome) && !item.counted) {
+      const people = (own.followup ||= {}).people ||= {};
+      for (const [personId, ats] of Object.entries(people)) { people[personId] = ats.filter(at => at >= midnight); if (!people[personId].length) delete people[personId]; }
+      people[item.personId] = [...(people[item.personId] ?? []), now];
+      item.counted = true;
+    }
+    if (item.outcome === 'deferred:budget') own.deferredDay = beijingDay(now);
+    if (JSON.stringify(own) !== stored) this.#saveInitiative(own);
   }
   /** A request from a wake-up was closed: what that means for the lasting record. One that went out (or may have:
    * `unknown`) counts as a reach-out to that person; one that was delivered settles the intents it showed her that
@@ -1404,6 +1526,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       // current one, and whether she is asleep now.
       sleep: { ...this.#sleepClock(own), ...this.#sleepView(own, now) },
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
+      // Her next line while a chat is lively: the switch, and how many went out (or may have) today.
+      followup: { enabled: own.followup?.enabled === true, today: Object.values(own.followup?.people ?? {}).flat().filter(at => at >= beijingMidnight(now)).length },
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt, ...(own.out.kind === 'work' ? { kind: 'work' } : {}) } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),
       // Each person's inbox (`jobs`: the content service's untold list, when the operator route could ask for it).

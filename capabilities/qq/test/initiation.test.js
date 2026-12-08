@@ -285,6 +285,36 @@ test('a request from her wake-up goes to the owner or a friend with Authority\'s
   assert.deepEqual([f.runs.length, f.sends.length, f.acks.slice(2).map(ack => ack.outcome)], [2, 1, bad.map(() => 'dropped:target')]);
 });
 
+test('her own next line while the chat is lively goes to the owner or a friend like her reach-out: a fixed line as its text, marked for the executor; dropped when the person spoke first; never to a stranger or a group', async t => {
+  const f = await fixture(t);
+  f.offers.push(offer('followup-1', { kind: 'followup', streamId: FRIEND_STREAM }));
+  await f.bridge.pollInitiations();
+  assert.deepEqual(f.runs.map(run => [run.scope, run.input]), [[{ streamId: FRIEND_STREAM, memoryEpoch: 0 }, { text: '对方还没有接着说。', initiated: true, light: true, followup: true }]]);
+  assert.deepEqual([f.sends.map(send => send.user_id), f.observations.map(o => [o.streamId, o.role]), f.acks], [['201'], [[FRIEND_STREAM, 'assistant']], [{ id: 'followup-1', outcome: 'sent' }]]);
+  // She may say nothing.
+  f.reply = DECLINE_MARK; f.offers.push(offer('followup-2', { kind: 'followup' }));
+  await f.bridge.pollInitiations();
+  assert.deepEqual([f.acks.at(-1), f.sends.length], [{ id: 'followup-2', outcome: 'declined' }, 1]);
+  // The person's message is ahead in the queue: dropped unrun.
+  let release; f.reply = request => request.requestId.startsWith('qq:init:') ? 'MOCK-不该' : new Promise(resolve => { release = () => resolve('MOCK-REPLY'); });
+  const answering = f.bridge.receive(f.message(200, 61));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  f.offers.push(offer('followup-3', { kind: 'followup' }));
+  await f.bridge.pollInitiations();
+  assert.deepEqual(f.acks.at(-1), { id: 'followup-3', outcome: 'dropped:person_spoke' });
+  release(); await answering;
+  // Not a friend, a group, another bot, or with jobs: never run.
+  const runs = f.runs.length;
+  for (const [index, extra] of [{ streamId: 'qq:100:private:202' }, { streamId: 'qq:100:group:300' }, { streamId: 'qq:101:private:201' }, { streamId: FRIEND_STREAM, jobRefs: ['job:00000000-0000-4000-8000-000000000000'] }].entries()) { f.offers.push(offer('followup-bad-' + index, { kind: 'followup', ...extra })); await f.bridge.pollInitiations(); }
+  assert.deepEqual([f.runs.length, f.acks.slice(-4).map(ack => ack.outcome)], [runs, ['dropped:target', 'dropped:target', 'dropped:target', 'dropped:target']]);
+  // More than four messages: none goes out, as for her reach-out.
+  f.reply = Array.from({ length: 9 }, (_, index) => `MOCK 第 ${index + 1} 句话写得稍微长一点好让它单独成为一条消息。`).join('\n');
+  const sends = f.sends.length;
+  f.offers.push(offer('followup-long', { kind: 'followup', streamId: FRIEND_STREAM }));
+  await f.bridge.pollInitiations();
+  assert.ok(f.sends.length - sends <= 4);
+});
+
 test('a fuse notice is a fixed line to the owner: no model, not observed as her words, sent once; anybody else or an unknown notice is refused', async t => {
   const f = await fixture(t);
   f.offers.push({ id: 'notice-1', kind: 'notice', streamId: OWNER_STREAM, memoryEpoch: 0, expiresAt: Date.now() + 300000, notice: 'fuse', text: 'MOCK 不该被发出去的字' });

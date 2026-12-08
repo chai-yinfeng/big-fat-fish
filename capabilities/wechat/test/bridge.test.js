@@ -307,6 +307,21 @@ test('runs she starts herself: to the owner, to a person Authority named, a noti
   assert.deepEqual(f.requests.at(-1).input, { text: '醒来了', wake: true, workspaceClear: true });
 });
 
+test('her own next line while the chat is lively goes to the person Authority named like her reach-out, with a fixed line as its text, marked for the executor; dropped when the person spoke first', async t => {
+  const f = await fixture(t);
+  const later = f.now + 600000;
+  f.executor.reply = request => request.input.initiated ? '对了还想问' : '好';
+  f.authority.initiations.push({ id: 'f1', kind: 'followup', streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: later });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.requests.at(-1).input, { text: '对方还没有接着说。', initiated: true, light: true, followup: true });
+  assert.deepEqual([f.driver.sent.at(-1).account, f.driver.sent.at(-1).text, f.acks.at(-1)], ['Z05', '对了还想问', { id: 'f1', outcome: 'sent' }]);
+  // A malformed target: dropped, nothing run.
+  const runs = f.requests.length;
+  f.authority.initiations.push({ id: 'f2', kind: 'followup', streamId: 'qq:1:private:2', memoryEpoch: 0, expiresAt: later });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual([f.requests.length, f.acks.at(-1)], [runs, { id: 'f2', outcome: 'dropped:target' }]);
+});
+
 test('forgetting turns the record of a forgotten message into a tombstone; the bridge, a declared party, forgets a cleanup job it is handed and confirms it', async t => {
   const f = await fixture(t);
   const event = f.say('Z01', '在吗'); await f.exchange();

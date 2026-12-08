@@ -1383,15 +1383,37 @@ export const STEPS = {
       if (++cuts > trims) fail(`${what}: the history start moved ${cuts} times in ${chain.length} requests`);
     }
   },
-  /** The daily cap through the real operator route (POST /spend/settings): a number, or "spent" (what is spent so
-   * far today, down to the fen and at least ¥0.01, so that the next paid call is refused); with `headroomYuan`,
-   * "spent" is that much more, up to the fen (the next calls run until one costs more than that). */
   /** How many lines of the person make a private chat lively (operator POST /conversation/settings `zestMessages`);
    * the answer must carry the value set. */
   async zestMessages(run, _ctx, { value }) {
     const set = await run.operator('POST', '/conversation/settings', { zestMessages: value });
     if (set?.zestMessages !== value) fail(`the lively-chat threshold is ${JSON.stringify(set?.zestMessages)}, expected ${value}`);
   },
+  /** Her own next line while a private chat is lively (operator POST /initiative/settings `followup`); the answer must
+   * carry the switch as set. The requests of that kind already on the list are remembered, so `expectFollowups` looks
+   * at this scenario's only. */
+  async followup(run, ctx, { enabled }) {
+    const set = await run.operator('POST', '/initiative/settings', { followup: { enabled } });
+    if (set?.followup?.enabled !== enabled) fail(`the lively-chat follow-up switch is ${JSON.stringify(set?.followup?.enabled)}, expected ${enabled}`);
+    ctx.followups ??= new Set((await run.operator('GET', '/initiative/log')).items.filter(item => item.source === 'zest').map(item => item.id));
+  },
+  /** The requests for her next line in a lively chat made since `followup` (operator GET /initiative/log), oldest first:
+   * waits until there are as many as `outcomes` and all are closed, then each must have ended as listed. The list
+   * never holds an account number. */
+  async expectFollowups(run, ctx, { outcomes, timeoutMs = 150000 }) {
+    if (!ctx.followups) fail('expectFollowups: no followup step in this scenario');
+    const ended = await run.poll(async () => {
+      const log = await run.operator('GET', '/initiative/log');
+      const leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => JSON.stringify(log).includes(account.qq));
+      if (leaked) fail(`the initiation list contains the account number ${leaked.qq}`);
+      const items = log.items.filter(item => item.source === 'zest' && !ctx.followups.has(item.id)).reverse();
+      return items.length >= outcomes.length && items.every(item => item.status === 'closed') ? items : null;
+    }, timeoutMs, `the follow-ups never came to ${outcomes.length}, all ended`);
+    if (JSON.stringify(ended.map(item => item.outcome)) !== JSON.stringify(outcomes)) fail(`the follow-ups ended as ${JSON.stringify(ended.map(item => item.outcome))}, expected ${JSON.stringify(outcomes)}`);
+  },
+  /** The daily cap through the real operator route (POST /spend/settings): a number, or "spent" (what is spent so
+   * far today, down to the fen and at least ¥0.01, so that the next paid call is refused); with `headroomYuan`,
+   * "spent" is that much more, up to the fen (the next calls run until one costs more than that). */
   async spendSettings(run, _ctx, { dailyCapYuan, headroomYuan = 0 }) {
     const spent = dailyCapYuan === 'spent' ? (await run.operator('GET', '/spend')).spentYuan : 0;
     const cap = dailyCapYuan !== 'spent' ? dailyCapYuan : Math.max(0.01, headroomYuan ? Math.ceil((spent + headroomYuan) * 100) / 100 : Math.floor(spent * 100) / 100);

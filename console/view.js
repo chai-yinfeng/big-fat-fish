@@ -556,6 +556,8 @@ export function WorldConsole({ t, standalone = false }) {
       // How many lines of the person within the recent-chat gap make a private conversation lively (Authority zest.js).
       { id: 'zestMessages', value: Number.isInteger(data.conversation?.zestMessages) ? String(data.conversation.zestMessages) : null, input: { type: 'number', min: 1, max: 200, step: 1 },
         save: value => write('/conversation/settings', () => ({ zestMessages: number(value, 1, 200) }), load) },
+      // Her own next line while a private chat is lively (an Authority before it sends none: unknown).
+      { id: 'followup', toggle: typeof wake?.followup?.enabled === 'boolean' ? wake.followup.enabled : null, save: next => write('/initiative/settings', { followup: { enabled: next } }, loadWake) },
       // Her night (an Authority before it sends none): the two centres, the first may be the evening before.
       { id: 'sleepWindow', value: typeof wake?.sleep?.sleepAt === 'string' ? `${wake.sleep.sleepAt}–${wake.sleep.wakeAt}` : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: sleepWindow(value) }), loadWake) },
       // Fixed in the code, no route to change them: shown read-only, marked so, with no input.

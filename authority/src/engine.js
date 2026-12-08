@@ -654,6 +654,8 @@ export class Authority extends PortraitDomain {
       if(night&&this.store.db.prepare('SELECT audience FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId,input.streamId)?.audience!=='private')fail('VALIDATION_ERROR','Only a private message is kept for the morning');
       if(night&&!this.asleepNow())return{asleep:false};
       const kept=this.#observeRow(capabilityId,input,encoded);
+      // A line of hers, new: in a lively private conversation it may lead to her own next line (initiations.js).
+      if(!night&&input.role==='assistant'&&!kept.duplicate)this.followupAfterReply(capabilityId,input.streamId);
       return night?{...kept,asleep:true}:kept;
     });
   }
