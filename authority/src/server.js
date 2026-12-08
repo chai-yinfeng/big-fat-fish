@@ -26,7 +26,7 @@ const SCHEMAS = {
   '/v1/turns/begin': ['streamId', 'requestId'],
   '/v1/turns/renew': ['leaseId'],
   '/v1/turns/end': ['leaseId'],
-  '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult'],
+  '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace'],
   '/v1/maintenance/diary': ['taskId', 'kind', 'text', 'sourceIds'],
   '/v1/maintenance/consolidation/next': [],
   '/v1/maintenance/consolidation/commit': ['taskId', 'outcome', 'digest', 'facts', 'intents'],

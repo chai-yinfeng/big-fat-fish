@@ -841,6 +841,8 @@ export class Authority extends ReflectionDomain {
       capabilityId,
       // Her own conversation (wake.js): the executor runs her private wake-up there and nothing else, and never anywhere else.
       ...(scope.personId===SELF_PERSON?{own:true}:{}),
+      // Her work time is out there now (work.js): the executor runs it with her workspace, in a session of its own.
+      ...(scope.personId===SELF_PERSON&&this.workOut(capabilityId,input.streamId)?{work:true}:{}),
       // An enabled group conversation: the executor runs a group turn there and nothing else, and never anywhere else.
       ...(group?{group:true}:{}),
       memoryEpoch:this.streamEpoch(e,capabilityId,input.streamId),

@@ -10,6 +10,7 @@ import { SessionStore } from './sessions.js';
 import { createGatewayStream } from './model.js';
 import { createConversationExecutor } from './agent.js';
 import { createConversationServer } from './server.js';
+import { Workspace, loadWorkspaceConfig } from './workspace.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 const absolute = value => typeof value === 'string' && path.isAbsolute(value) && !value.includes('\0');
@@ -47,9 +48,14 @@ export async function main(args = process.argv.slice(2)) {
   if (args.length !== (optional ? 3 : 2) || args[0] !== '--config') throw fail('CONVERSATION_CONFIG');
   if (optional && absolute(args[1]) && !fs.existsSync(args[1])) return idle('Conversation executor not configured yet (no configuration file); idle until restarted.');
   const config = loadConfig(args[1]);
+  // Her workspace (workspace.js), when the operator has prepared it: operator/workspace.json beside this executor's own
+  // file, read by every executor of the deployment (one work time is out at a time, on one channel). Without it her work
+  // time still runs, and every file action is refused.
+  const workspaceConfig = loadWorkspaceConfig(path.join(path.dirname(args[1]), 'workspace.json'));
+  const workspace = workspaceConfig ? new Workspace(workspaceConfig) : null;
   const authority = new AuthorityClient(config.authority);
   const { model, streamFn } = createGatewayStream(config.gateway);
-  const executor = createConversationExecutor({ authority, content: new ContentClient(config.authority), store: new SessionStore(config.sessionsDir), model, streamFn });
+  const executor = createConversationExecutor({ authority, content: new ContentClient(config.authority), store: new SessionStore(config.sessionsDir), model, streamFn, workspace });
   // Forgetting while this service stays up: its part of a cleanup job is the session files of the retired epochs. It
   // asks with the credential it already holds (its channel's), before every run and on a timer; `startedAt` in the
   // confirmation says which process forgot.
