@@ -26,6 +26,7 @@ async function fixture(t, { group = GROUP, media = false, enabled = [G], names =
     health: async () => ({ world }),
     context: async input => { calls.push(['context', input.streamId]); const gid = /:group:(\d+)$/.exec(input.streamId)?.[1]; if (gid && !state.enabled.has(gid)) throw Object.assign(new Error('AUTHORITY_REJECTED'), { status: 403 }); return { entityId: 'entity:big-fat-fish', memoryEpoch: 0, world }; },
     groups: async () => ({ groups: [...state.enabled].map(gid => ({ streamId: `qq:${SELF}:group:${gid}` })), callNames: state.names }),
+    sleepState: async () => ({ asleep: state.asleep === true }),
     syncGroupMembers: async input => { reports.push(input); return { labels: Object.fromEntries(input.members.map(member => [member.actorId, label(member.actorId.split(':').at(-1))])), changed: 0 }; },
   };
   const onebot = { call: async (action, args) => {
@@ -269,6 +270,16 @@ test('the daily cap, a pause and a group switched off are silence: no reply, no 
   assert.deepEqual([f.requests.length, f.records().at(-1).status, f.bridge.groups.size], [before, 'dropped:disabled', 0]);
   await f.say(301, [at(SELF), text('还是没人理')]); await f.advance(PACING.burstQuietMs);
   assert.deepEqual([f.requests.length, f.sends.filter(send => send.action === 'send_private_msg').length], [before, 0]);
+});
+
+test('asleep, a call in a group is silence: nothing runs or is recorded, and the call stays a line for her next turn there', async t => {
+  const f = await fixture(t);
+  f.state.asleep = true;
+  await f.say(301, [at(SELF), text('睡了吗')]); await f.advance(PACING.burstQuietMs);
+  assert.deepEqual([f.requests.length, f.records().length, f.sends.length, f.logs.at(-1)], [0, 0, 0, 'qq group limited: asleep']);
+  f.state.asleep = false;
+  await f.call(302, [at(SELF), text('早')]);
+  assert.ok(f.requests[0].input.text.includes(`[MOCK-小明〔${label(301)}〕] 睡了吗`));
 });
 
 test('voice: only a call by mention that asks for it, within the hourly limit; her name with the same request is text', async t => {

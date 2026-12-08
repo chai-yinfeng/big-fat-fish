@@ -11,7 +11,7 @@ import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
-import { TurnQueue, pendingFileOf } from '../channels/turns.js';
+import { TurnQueue, pendingFileOf, morningInput } from '../channels/turns.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -187,12 +187,28 @@ export class WeChatBridge {
     try {
       const world = (await this.authority.health()).world; item.worldRevision = world.revision;
       if (world.paused || this.turns.full(streamId)) { item.status = 'paused'; this.save(); return null; }
+      // Asleep: Authority keeps the message for her morning turn and nothing else happens (as on QQ).
+      if (await this.keptForMorning(observation, item)) return null;
       const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
       done = this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt }, { run: entries => this.process(entries) }).finally(() => this.turns.forget(requestId));
       return { done };
     } finally { if (!done) this.turns.forget(requestId); }
+  }
+  /** Is she asleep now (authority/src/initiations.js "Her night")? An Authority without it, or not answering: awake. */
+  async asleep() {
+    if (typeof this.authority.sleepState !== 'function') return false;
+    try { return (await this.authority.sleepState())?.asleep === true; } catch { return false; }
+  }
+  /** A person's private message while she may be asleep (as on QQ): kept by Authority for her morning turn (the record
+   * says `night`, or `forgotten`; no turn, no lease, no model), or she is awake and nothing is kept. */
+  async keptForMorning(observation, item) {
+    if (typeof this.authority.asleepObserve !== 'function') return false;
+    let kept; try { kept = await this.authority.asleepObserve(observation); } catch { return false; }
+    if (kept?.asleep !== true) return false;
+    item.status = kept.forgotten ? 'forgotten' : 'night'; this.save();
+    return true;
   }
   /** After a restart: the messages it found unanswered go through `receive` again, once the enabled groups are read
    * (turns.js `resume`). Once: -> the same promise, which resolves when their turns have ended. */
@@ -446,6 +462,8 @@ export class WeChatBridge {
     const line = { eventId: observation.eventId, actorId, name: cardOf(speaker), observation, text: message.typedText ? said + (message.low ? ' ' + GROUP_FACTS.lowConfidence : '') : message.line, at: observation.at, arrival };
     if (!by) { this.hear(group, line); return null; }
     const silent = name => { this.log(`wechat group limited: ${name}`); this.hear(group, line); return null; };
+    // Asleep: silent, before any limit counts the call.
+    if (await this.asleep()) return silent('asleep');
     if (!this.groupLimits.allow(`sender\0${streamId}\0${actorId}`, settings.perSenderTurns, settings.perSenderWindowMs, this.clock())) return silent('perSenderTurns');
     if (this.groupTurnsToday(streamId) >= settings.perGroupTurnsPerDay) return silent('perGroupTurnsPerDay');
     if (!this.bursts.has(streamId) && (this.streams.get(streamId)?.queued ?? 0) >= settings.queuedTurns) { this.state.records[requestId] = { status: 'dropped:busy' }; this.save(); return silent('queuedTurns'); }
@@ -497,7 +515,7 @@ export class WeChatBridge {
     this.beating = true;
     try {
       const world = (await this.authority.health()).world;
-      if (world.paused) return started;
+      if (world.paused || await this.asleep()) return started;
       const now = this.clock(), settings = this.groupSettings;
       for (const group of this.groups.values()) {
         const { streamId } = group, key = `heartbeat\0${streamId}`, day = this.countToday('heartbeats', streamId);
@@ -643,6 +661,7 @@ export class WeChatBridge {
     try {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing });
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
+      if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
       const notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
       if (notice ? noticed === null : !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
@@ -666,6 +685,19 @@ export class WeChatBridge {
       if (!lease) return end('dropped:person_spoke');
       await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
+  }
+  /** Her morning turn in one private conversation (as on QQ): the person's messages of her night, already observed,
+   * as the turn's text, each one evidence; she may answer or say nothing. Any remark-coded account. It waits behind a
+   * turn of the person and for the person's turn lease, and is never dropped for them. */
+  async morning({ cfg, initiation, requestId, item, end, target }) {
+    const { streamId, memoryEpoch, expiresAt } = initiation, morning = morningInput(initiation);
+    if (!morning || !target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
+    if (!(this.clock() < expiresAt)) return end('dropped:expired');
+    const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
+    if (world.paused) return end('dropped:paused');
+    if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
+    Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
+    await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind: 'morning', requestId, item, streamId, account: target[1], morning }), undefined, { requestId });
   }
   /** The daily cap stopped a turn in `streamId`: Authority is told (`kind`); it alone decides whether the owner hears
    * of it. Once a Beijing day per kind and conversation from here; a failed report is made again. */
@@ -697,7 +729,7 @@ export class WeChatBridge {
     });
   }
   /** The initiated run: a turn with no message of the person, its reply sent like any reply. */
-  async initiated({ cfg, kind, requestId, item, streamId, account, event: given, light = false }) {
+  async initiated({ cfg, kind, requestId, item, streamId, account, event: given, light = false, morning = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { item.status = status; this.save(); };
     let report = null;
@@ -706,7 +738,8 @@ export class WeChatBridge {
       if (!await this.current(cfg, stream, item)) return end('dropped:stale');
       item.status = 'processing'; this.save();
       await this.turns.renew(streamId);
-      const reply = await executeConversation(this.executor, { scope, requestId, input: { text: given ?? INITIATION_EVENTS[kind], initiated: true, ...(light ? { light: true } : {}) } });
+      const input = morning ? { ...morning, morning: true } : { text: given ?? INITIATION_EVENTS[kind], initiated: true, ...(light ? { light: true } : {}) };
+      const reply = await executeConversation(this.executor, { scope, requestId, input });
       const text = this.sayable(reply);
       if (DECLINED.test(text)) return end('declined');
       const pieces = splitReply(text).filter(piece => piece.trim());

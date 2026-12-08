@@ -17,6 +17,15 @@ export const RECOVER_MS = 10 * 60000;
 /** Where a bridge keeps the messages it has not answered yet: beside its state file (dispatch.json ->
  * dispatch.pending.json). */
 export const pendingFileOf = stateFile => stateFile.replace(/\.json$/, '') + '.pending.json';
+/** Her morning turn as Authority hands it out (authority/src/initiations.js, kind `morning`, also riding on a turn of
+ * the person: `carried`): the executor input it makes (`{text, queryText?, evidence}`, without the `morning` flag), or
+ * null when it is not one. Every evidence ref is a message of the person. */
+export function morningInput(initiation) {
+  const { text, queryText, evidence } = initiation ?? {};
+  if (initiation?.kind !== 'morning' || typeof text !== 'string' || !text || text.length > 12000 || queryText !== undefined && (typeof queryText !== 'string' || !queryText.trim() || queryText.length > 512)) return null;
+  if (!Array.isArray(evidence) || !evidence.length || evidence.length > 8 || evidence.some(item => typeof item?.ref !== 'string' || !item.ref || item.ref.length > 256 || typeof item.eventId !== 'string' || !item.eventId || item.eventId.length > 256 || item.role !== 'user')) return null;
+  return { text, ...(queryText === undefined ? {} : { queryText }), evidence: evidence.map(({ ref, eventId, role }) => ({ ref, eventId, role })) };
+}
 
 export class TurnQueue {
   /** host: the bridge. concurrency: turns at once. streamQueueLimit: turns queued per conversation (`full`).

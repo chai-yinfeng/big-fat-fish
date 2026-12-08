@@ -137,9 +137,9 @@ test('carried: a result that waits rides on the person\'s own next message, in t
   f.carry[stream(201)] = { id: 'carry-1', kind: 'completion', streamId: stream(201), memoryEpoch: 0, expiresAt: Date.now() + 300000, jobRef: JOB, carried: true };
   // Another friend writes first: Authority is asked about that conversation only, and nothing rides on it.
   await f.bridge.receive(f.message(202, 30, 'MOCK 我是另一个人'));
-  assert.deepEqual([f.carries, Object.keys(f.runs[0].input).includes('event'), f.reads.length], [[{ streamId: stream(202) }], false, 0]);
+  assert.deepEqual([f.carries, Object.keys(f.runs[0].input).includes('event'), f.reads.length], [[{ streamId: stream(202), night: true }], false, 0]);
   await f.bridge.receive(f.message(201, 31, 'MOCK 在吗'));
-  assert.deepEqual(f.carries.at(-1), { streamId: stream(201) });
+  assert.deepEqual(f.carries.at(-1), { streamId: stream(201), night: true });
   assert.deepEqual(f.reads, [{ scope: { streamId: stream(201), memoryEpoch: 0 }, action: 'jobResult', fields: { ref: JOB } }]);
   // An ordinary turn: the person's words, their message as evidence, and the event as its own field. Not an initiated run.
   const run = f.runs[1];
