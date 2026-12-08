@@ -121,7 +121,7 @@ test('companion_workspace: arguments out of shape are refused as a call; a refus
   let guarded = 0;
   const [tool] = createWorkTools({ authority: { selfRecord: async () => ({}) }, scope: OWN, guard: async () => { guarded++; }, workspace: ws, log: () => {} });
   const run = async args => JSON.parse((await tool.execute('c', args)).content[0].text);
-  for (const args of [null, {}, { action: 'delete', path: 'a' }, { action: 'read' }, { action: 'write', path: 'a.md' }, { action: 'list', streamId: 'x' }, { action: 'edit', path: 'a', old: 'x' }, { action: 'web_read' }])
+  for (const args of [null, {}, { action: 'remove', path: 'a' }, { action: 'delete' }, { action: 'delete', path: 'a', text: 'x' }, { action: 'read' }, { action: 'write', path: 'a.md' }, { action: 'list', streamId: 'x' }, { action: 'edit', path: 'a', old: 'x' }, { action: 'web_read' }])
     await assert.rejects(tool.execute('c', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
   assert.deepEqual(await run({ action: 'read', path: '/etc/passwd' }), { refused: WORKSPACE_REFUSALS.absolute });
   assert.deepEqual(await run({ action: 'write', path: 'a.md', text: 'x'.repeat(WORKSPACE.writeChars + 1) }), { refused: WORKSPACE_REFUSALS.text_too_long });
@@ -129,6 +129,19 @@ test('companion_workspace: arguments out of shape are refused as a call; a refus
   assert.equal((await run({ action: 'write', path: 'a.md', text: 'x' })).written, true);
   assert.deepEqual(await run({ action: 'write', path: 'a.md', text: 'x' }), { refused: WORKSPACE_REFUSALS.exists });
   assert.equal(guarded, 3);
+  // delete: one file; a second time it is not there; never a folder or a link.
+  const deleted = await run({ action: 'delete', path: 'a.md' });
+  assert.deepEqual([deleted.deleted, deleted.path, fs.existsSync(path.join(root, 'w', 'files', 'a.md'))], [true, 'a.md', false]);
+  assert.deepEqual(await run({ action: 'delete', path: 'a.md' }), { refused: WORKSPACE_REFUSALS.not_found });
+  await run({ action: 'write', path: '笔记/b.md', text: 'x' });
+  assert.deepEqual(await run({ action: 'delete', path: '笔记' }), { refused: WORKSPACE_REFUSALS.is_dir });
+  assert.deepEqual(await run({ action: 'delete', path: '../w/files/笔记/b.md' }), { refused: WORKSPACE_REFUSALS.dots });
+  fs.symlinkSync(path.join(root, 'w', 'files', '笔记', 'b.md'), path.join(root, 'w', 'files', 'link.md'));
+  assert.deepEqual(await run({ action: 'delete', path: 'link.md' }), { refused: WORKSPACE_REFUSALS.link });
+  fs.symlinkSync(path.join(root, 'w', 'files', '笔记'), path.join(root, 'w', 'files', 'dirlink'));
+  assert.deepEqual(await run({ action: 'delete', path: 'dirlink/b.md' }), { refused: WORKSPACE_REFUSALS.link });
+  assert.equal(fs.existsSync(path.join(root, 'w', 'files', '笔记', 'b.md')), true);
+  assert.equal(guarded, 10);
   const [none] = createWorkTools({ authority: {}, scope: OWN, guard: async () => {}, workspace: null });
   assert.deepEqual(JSON.parse((await none.execute('c', { action: 'list' })).content[0].text), { refused: WORKSPACE_REFUSALS.unavailable });
 });

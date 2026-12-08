@@ -1,5 +1,5 @@
 // Her own workspace (notes/plans/step5 workspace, first version): one directory of hers on the data root, outside
-// Authority's data, where in a work turn (agent.js, Authority's `work`) she may list, read, create and edit text files
+// Authority's data, where in a work turn (agent.js, Authority's `work`) she may list, read, create, edit and delete text files
 // and nothing else: no command runs, no code is executed, nothing leaves it. The executor does every file operation
 // itself, in this process, and only through this module.
 // Layout under the configured root: `files/` is hers (every path she gives is relative to it), `state.json` is this
@@ -279,6 +279,23 @@ export class Workspace {
     const rel = parts.join('/');
     if (outside) this.#markOutside(rel);
     return { path: rel, chars: [...text].length, bytes, ...(outside || this.#state().outside[rel] ? { outside: true } : {}), usage: { bytes: usage.bytes - (old === null ? 0 : Buffer.byteLength(old)) + bytes, maxBytes: this.#maxBytes } };
+  }
+  /** `{ path }`: deletes one regular file (never a directory, nothing recursive, never through a link): the same path
+   * checks as a read, and the real path of its directory checked again just before it goes. -> what the workspace
+   * holds now. A file marked as holding outside content keeps its mark (a new file of that name is marked too). */
+  remove(value) {
+    const parts = segments(value);
+    this.#checkRoot();
+    const parent = this.#walk(parts.slice(0, -1)), file = path.join(parent, parts.at(-1));
+    let stat;
+    try { stat = fs.lstatSync(file); } catch (error) { throw refused(error.code === 'ENOENT' ? 'not_found' : 'changed'); }
+    if (stat.isSymbolicLink()) throw refused('link');
+    if (stat.isDirectory()) throw refused('is_dir');
+    if (!stat.isFile()) throw refused('special');
+    if (this.#exact(parts.slice(0, -1)) !== parent) throw refused('link');
+    try { fs.unlinkSync(file); } catch (error) { throw refused(error.code === 'ENOENT' ? 'not_found' : 'changed'); }
+    const usage = this.usage();
+    return { path: parts.join('/'), deleted: true, usage: { bytes: usage.bytes, maxBytes: this.#maxBytes } };
   }
   /** How many of the directories leading to a target are not there yet. */
   #missingDirs(parts) {
