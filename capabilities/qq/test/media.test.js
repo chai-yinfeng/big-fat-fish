@@ -404,3 +404,24 @@ test('collecting: a sticker a friend sent goes back to that friend only; to the 
   await f.bridge.receive(from(99990302, 205, [{ type: 'text', data: { text: '还在吗' } }]));
   assert.deepEqual(stickers(f.sent), [99990301, 99990301, 99990302]);
 });
+
+test('a message past the limits is still answered: the start of the text as the person wrote it, a channel line for the rest, one voice clip; the ceiling record counts each', async t => {
+  const f = fixture(t); await f.bridge.connection(true);
+  const reported = [], logs = [];
+  f.bridge.authority.ceilingHit = async value => { reported.push(value.name); return { recorded: true }; };
+  f.bridge.log = line => logs.push(line);
+  await f.bridge.receive(f.event(31, '字'.repeat(16010)));
+  assert.equal(f.observed[0].text, '字'.repeat(16000));
+  assert.match(f.executions[0].input.text, /\n\[这条消息原文更长（16010 字），这里只有前面 16000 字，后面的你没有看到\]/);
+  await f.bridge.receive(f.event(32, [{ type: 'record', data: { file: 'trusted-a' } }, { type: 'record', data: { file: 'trusted-b' } }]));
+  assert.equal(f.executions.length, 2);
+  assert.match(f.executions[1].input.text, /\[这条消息还有 1 条语音没有处理：一条消息只处理第一条语音，你没有听到其余的\]/);
+  // Nothing readable: not taken, a line without content, the record counts it.
+  await f.bridge.receive(f.event(33, 'a\0b'));
+  assert.equal(f.executions.length, 2);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(reported, ['qq.inbound_text', 'qq.inbound_voice', 'qq.inbound_unreadable']);
+  assert.ok(logs.includes('ceiling reached: qq.inbound_text chars=16010 max=16000'));
+  assert.ok(logs.includes('qq inbound unreadable: INVALID_ONEBOT_MESSAGE'));
+  assert.ok(!logs.some(line => line.includes('字字') || line.includes('a\0b')));
+});

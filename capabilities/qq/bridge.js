@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { messageFromOneBot, imageProbeLines, replyProbeLines, atProbeLines, senderProbeLine, cardName, quotedText, quoteLine, pokeFromOneBot, pokeProbeLine } from './source.js';
+import { messageFromOneBot, inboundNotes, MAX_SEGMENTS, MAX_TEXT_CHARS, imageProbeLines, replyProbeLines, atProbeLines, senderProbeLine, cardName, quotedText, quoteLine, pokeFromOneBot, pokeProbeLine } from './source.js';
 import { GROUP, GroupBuffer, Limiter, addressed, flat, withMentions, speaker, groupLine, groupHead, groupQuoteLine } from './group.js';
 import { sendCall } from './media.js';
 import { qqRequestId } from './worker-route.js';
@@ -213,8 +213,9 @@ export class QQBridge {
     // Others: bot friends only. A temporary session opened from a group (`sub_type: 'group'`) is still not taken:
     // it would admit somebody who is not a friend.
     if (!owner && (!poke && event.sub_type !== undefined && event.sub_type !== 'friend' || !identifier(uid) || !await this.isFriend(uid))) return;
-    let message; try { message = poke ? pokeFromOneBot(event, cfg) : messageFromOneBot(event, cfg); } catch { return; }
+    let message; try { message = poke ? pokeFromOneBot(event, cfg) : messageFromOneBot(event, cfg); } catch (error) { return this.unreadable(error); }
     if (!message || !recovered && message.observation.at < this.connectedAt - 1000) return;
+    if (!recovered) this.inboundCeilings(message);
     // One poke per conversation in pacing.pokeCooldownMs; the rest are ignored.
     if (poke && this.clock() - (this.lastPoke.get(message.observation.streamId) ?? -Infinity) < this.pacing.pokeCooldownMs) return;
     if (!owner && !this.admitted.has(uid)) {
@@ -463,6 +464,18 @@ export class QQBridge {
       return { self: false, line: groupQuoteLine(member ?? null, member ? quotedText(quoted.message) : '') };
     } catch { return { self: false, line: groupQuoteLine(null, '') }; }
   }
+  /** A message that could not be read at all is not taken: one line without its content, and the ceiling record. */
+  unreadable(error) {
+    reportCeiling(this.authority, this.log, 'qq.inbound_unreadable', {});
+    this.log(`qq inbound unreadable: ${typeof error?.message === 'string' && /^[A-Z_]{1,64}$/.test(error.message) ? error.message : 'unknown'}`);
+  }
+  /** What a message left out (source.js `inboundCut`): counted in the ceiling record, with its numbers in the log. */
+  inboundCeilings(message) {
+    const cut = message.inboundCut ?? {};
+    if (cut.text) reportCeiling(this.authority, this.log, 'qq.inbound_text', { chars: cut.text, max: MAX_TEXT_CHARS });
+    if (cut.segments) reportCeiling(this.authority, this.log, 'qq.inbound_segments', { segments: cut.segments, max: MAX_SEGMENTS });
+    if (cut.voices) reportCeiling(this.authority, this.log, 'qq.inbound_voice', { voices: cut.voices + 1, max: 1 });
+  }
   /** A message in a group. Not an enabled group: dropped at once (nothing kept, nothing asked, nothing logged).
    * Otherwise it is a line of that group, kept in memory only, unless it calls her (group.js `addressed`): then, within
    * the limits, it joins the group's burst and is answered by one group turn (processGroup). Over a limit she is
@@ -470,11 +483,12 @@ export class QQBridge {
   async receiveGroup(event, cfg, arrival, recovered = null) {
     const streamId = `qq:${this.selfId}:group:${typeof event.group_id === 'number' || typeof event.group_id === 'string' ? event.group_id : ''}`, group = this.groups.get(streamId);
     if (!group || event.anonymous) return;
-    let message; try { message = messageFromOneBot(event, cfg); } catch { return; }
+    let message; try { message = messageFromOneBot(event, cfg); } catch (error) { return this.unreadable(error); }
     if (!message || message.observation.streamId !== streamId || !recovered && message.observation.at < this.connectedAt - 1000) return;
     const uid = String(event.user_id), { observation } = message, requestId = qqRequestId(observation), now = this.clock(), settings = this.groupSettings;
     if (!identifier(uid) || this.state.records[requestId] && !this.turns.resumes(requestId, this.state.records[requestId]) || group.seen.has(observation.eventId)) return;
     group.seen.add(observation.eventId); while (group.seen.size > 500) group.seen.delete(group.seen.values().next().value);
+    if (!recovered) this.inboundCeilings(message);
     for (const line of [...atProbeLines(event), ...replyProbeLines(event)]) this.log(line);
     if (!this.senderProbed) { this.senderProbed = true; this.log(senderProbeLine(event)); }
     const quoted = message.replyTo ? await this.groupQuoteOf(group, message.replyTo) : null;
@@ -594,6 +608,7 @@ export class QQBridge {
         let extra = part.executionText.startsWith(base) ? part.executionText.slice(base.length) : '';
         if (extra.endsWith(policy)) extra = extra.slice(0, -policy.length);
         if (extra.trim()) extras.push(`[${speaker(who(line.uid))} 那条消息的附件]${extra}`);
+        extras.push(...inboundNotes(entry.message, `${speaker(who(line.uid))} 那条消息`));
         mediaRefs.push(...part.mediaRefs);
         if (part.voiceRequested && entry.by === 'at') voiceRequested = true;
       }
@@ -935,6 +950,8 @@ export class QQBridge {
       for (const { message } of turn) {
         if (message.poke) { each.push({ executionText: POKE_FACT, queryText: '', mediaRefs: [], voiceRequested: false }); continue; }
         const part = this.media ? await this.media.prepare(message, scope) : { executionText: message.observation.text, queryText: message.observation.text.slice(0, 512), mediaRefs: [], voiceRequested: false };
+        // What was left out of the message (too long, too many parts, more than one voice clip): she is told.
+        for (const note of inboundNotes(message)) part.executionText += '\n' + note;
         if (message.quote) part.executionText = message.quote + '\n' + part.executionText;
         each.push(part);
       }

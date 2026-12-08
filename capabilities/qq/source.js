@@ -14,6 +14,18 @@ function id(value, signed = false) {
 }
 /** Most pictures and voice clips taken from one message. */
 export const MAX_MEDIA = 4;
+/** Most segments read from one message and most characters of its text: past them the rest is left out, the message is
+ * still taken, and she is told (`inboundNotes`). Only the first voice clip of a message is taken. */
+export const MAX_SEGMENTS = 32, MAX_TEXT_CHARS = 16000;
+/** The channel lines for what was left out of one message (`inboundCut`), each a bracketed line of the channel (never
+ * the person's words): `who` names the sender in a group ("这条消息" otherwise). */
+export function inboundNotes(message, who = '这条消息') {
+  const cut = message?.inboundCut ?? {}, lines = [];
+  if (cut.text) lines.push(`[${who}原文更长（${cut.text} 字），这里只有前面 ${MAX_TEXT_CHARS} 字，后面的你没有看到]`);
+  if (cut.segments) lines.push(`[${who}有 ${cut.segments} 段，只读了前 ${MAX_SEGMENTS} 段，后面的你没有看到]`);
+  if (cut.voices) lines.push(`[${who}还有 ${cut.voices} 条语音没有处理：一条消息只处理第一条语音，你没有听到其余的]`);
+  return lines;
+}
 const mediaFile = value => typeof value === 'string' && value.length > 0 && value.length <= 2048 && !value.includes('\0');
 /** Is an image segment a sticker, and what is a mall sticker called: the two internal fields everything after the
  * bridge relies on (with the picture's hash). Both come from NapCat-only fields, known only second-hand: `emoji_id`
@@ -171,17 +183,18 @@ export function messageFromOneBot(event, { expectedSelfId }) {
   const group = event.message_type === 'group' ? id(event.group_id) : null, messageId = id(event.message_id, true);
   if (!Number.isSafeInteger(event.time) || event.time < 0 || event.time > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) throw new Error('INVALID_ONEBOT_TIME');
   // Pictures and voice beyond MAX_MEDIA are not fetched; `skippedMedia` counts them, so the model is told.
-  const media = []; let authoredText, skippedMedia = 0, audio = 0, replyTo = null;
+  const media = [], cut = {}; let authoredText, skippedMedia = 0, audio = 0, replyTo = null;
   // A group message: who it mentions (`at` segments: this bot, everyone, other members) and what the person typed
   // themselves (text segments only: no card title, no face name). A private message has neither.
   const mentions = []; let mentionsSelf = false, typed = '';
   if (typeof event.message === 'string') authoredText = event.message; // CQ-looking text remains literal text.
-  else if (Array.isArray(event.message) && event.message.length <= 32) {
+  else if (Array.isArray(event.message)) {
+    if (event.message.length > MAX_SEGMENTS) cut.segments = event.message.length;
     // Text segments joined by line breaks; a small face is its name (`[微笑]`) where it stands, not an attachment.
     // A share card is the line `[分享] <title> <link>` (cardText), at most CARD.perMessage of them.
     // A quote (`reply` segment) is only its message id here (the first one); the bridge looks up what it says.
     const pieces = []; let cards = 0;
-    for (const [segmentIndex, segment] of event.message.entries()) {
+    for (const [segmentIndex, segment] of event.message.slice(0, MAX_SEGMENTS).entries()) {
       const data = segment?.data;
       if (segment?.type === 'text' && typeof data?.text === 'string') { const said = group ? data.text.replace(MENTION_MARKS, '') : data.text; typed += said + '\n'; pieces.push({ text: said, line: true }); }
       // A mention: of her (not part of the text), of everyone (not a call to her), or of another member (a marked place
@@ -193,7 +206,7 @@ export function messageFromOneBot(event, { expectedSelfId }) {
         else if (target) { if (!mentions.includes(target) && mentions.length < 16) mentions.push(target); pieces.push({ text: `${MENTION_OPEN}${target}${MENTION_CLOSE} ` }); }
       }
       else if (segment?.type === 'face' && /^\d{1,10}$/.test(String(data?.id))) pieces.push({ text: faceText(String(data.id)) });
-      else if (segment?.type === 'record' && mediaFile(data?.file)) { audio++; if (media.length < MAX_MEDIA) media.push({ kind: 'audio', file: data.file, segmentIndex }); else skippedMedia++; }
+      else if (segment?.type === 'record' && mediaFile(data?.file)) { audio++; if (audio > 1) cut.voices = audio - 1; else if (media.length < MAX_MEDIA) media.push({ kind: 'audio', file: data.file, segmentIndex }); else skippedMedia++; }
       else if (segment?.type === 'image' && mediaFile(data?.file)) { if (media.length < MAX_MEDIA) media.push({ kind: 'image', file: data.file, segmentIndex, ...stickerOf(data) }); else skippedMedia++; }
       else if (segment?.type === 'reply') replyTo ??= replyId(data);
       else if ((segment?.type === 'json' || segment?.type === 'xml') && cards < CARD.perMessage) { const shared = cardText(segment.type, data); if (shared) { cards++; pieces.push({ text: shared, line: true }); } }
@@ -202,10 +215,12 @@ export function messageFromOneBot(event, { expectedSelfId }) {
   } else throw new Error('INVALID_ONEBOT_MESSAGE');
   // A group message that only mentions her says nothing else: it is still a message (AT_ONLY stands for it).
   const atOnly = group !== null && mentionsSelf && !authoredText.trim() && !media.length;
-  if (typeof authoredText !== 'string' || authoredText.length > 16000 || authoredText.includes('\0') || !authoredText && !media.length && !atOnly || audio > 1) throw new Error('INVALID_ONEBOT_MESSAGE');
+  if (typeof authoredText !== 'string' || authoredText.includes('\0') || !authoredText && !media.length && !atOnly) throw new Error('INVALID_ONEBOT_MESSAGE');
+  // Longer than MAX_TEXT_CHARS: the start is taken (still the person's own words), the rest left out and told.
+  if (authoredText.length > MAX_TEXT_CHARS) { cut.text = authoredText.length; authoredText = authoredText.slice(0, MAX_TEXT_CHARS).replace(/[\uD800-\uDBFF]$/, ''); }
   const placeholder = media.length === 1 ? { audio: '[QQ语音消息]', image: '[QQ图片消息]' }[media[0].kind] : '[QQ附件消息]';
   const anonymous = event.anonymous != null;
   const inGroup = group === null ? {} : { groupId: group, messageId, senderName: cardName(event.sender?.card) || cardName(event.sender?.nickname), mentionsSelf, mentions, typedText: typed, anonymous };
-  return { authoredText, media, skippedMedia, ...(replyTo ? { replyTo } : {}), ...inGroup, observation: { eventId: `onebot:v11:message:${messageId}`, streamId: group ? `qq:${self}:group:${group}` : `qq:${self}:private:${sender}`, actorId: anonymous ? `qq:${self}:anonymous` : `qq:${self}:user:${sender}`, role: anonymous ? 'external' : 'user', text: atOnly ? AT_ONLY : authoredText || placeholder, at: event.time * 1000, ...(!authoredText.trim() ? { origin: 'attachment' } : {}) } };
+  return { authoredText, media, skippedMedia, ...(Object.keys(cut).length ? { inboundCut: cut } : {}), ...(replyTo ? { replyTo } : {}), ...inGroup, observation: { eventId: `onebot:v11:message:${messageId}`, streamId: group ? `qq:${self}:group:${group}` : `qq:${self}:private:${sender}`, actorId: anonymous ? `qq:${self}:anonymous` : `qq:${self}:user:${sender}`, role: anonymous ? 'external' : 'user', text: atOnly ? AT_ONLY : authoredText || placeholder, at: event.time * 1000, ...(!authoredText.trim() ? { origin: 'attachment' } : {}) } };
 }
 export function observationFromOneBot(event, config) { return messageFromOneBot(event, config)?.observation || null; }
