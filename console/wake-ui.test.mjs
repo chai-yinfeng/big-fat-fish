@@ -60,7 +60,7 @@ test('the initiative page: waking (switch, count and window), its log with whom 
   const h = await harness(states, () => null);
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
   const tree = h.render(), titles = h.nodes(tree).filter(node => node.type === 'h2').map(node => h.textOf(node));
-  assert.deepEqual(titles, ['wake.title', 'wake.log', 'wake.reachTitle', 'initiative.title']);
+  assert.deepEqual(titles, ['wake.title', 'wake.log', 'wake.inbox.title', 'wake.reachTitle', 'initiative.title']);
   const read = key => card(h, h.render(key => zh[key] || key), zh[key]);
   const section = read('wake.title'), shown = squeezed(h.textOf(section));
   for (const part of ['定时醒来：已开启', '今天已醒 2', '每天醒来次数 6', '醒来时间窗 09:00–23:00']) assert.ok(shown.includes(part), part);
@@ -83,6 +83,22 @@ test('the initiative page: waking (switch, count and window), its log with whom 
     ['有打算到期（旧版本）', '—', '—', '旧版本记录（当时只演算、不发送）'],
     ['没醒成或保险命中: 安静时段 ×2、保险：全局每小时次数（旧版本） ×1'],
   ]);
+  // Each person's inbox: an Authority before it sends none (unavailable); empty; then what waits and the rule it waits on.
+  assert.ok(squeezed(h.textOf(read('wake.inbox.title'))).includes(zh['wake.unavailable']));
+  states.wake = view({ inbox: [] });
+  assert.ok(squeezed(h.textOf(read('wake.inbox.title'))).includes('现在谁的收件箱都是空的。'));
+  states.wake = view({ inbox: [
+    { person: 'p-0a1b2c', owner: true, items: [{ id: 'i-9', kind: 'proactive', source: 'reach', status: 'issued', rule: 'out', createdAt: AT, expiresAt: AT + 900000 }, { id: 'i-10', kind: 'completion', source: 'job', status: 'issued', rule: 'out', createdAt: AT, expiresAt: AT + 300000, mergedInto: 'i-9' }] },
+    { person: 'p-3d4e5f', owner: false, items: [{ id: 'job:x', kind: 'completion', source: 'job', status: 'ready', rule: 'carry_only', createdAt: AT, expiresAt: AT + 7200000 }, { id: 'i-11', kind: 'proactive', source: 'reach', status: 'waiting', rule: 'channel_busy', createdAt: AT, expiresAt: AT + 900000 }] },
+  ] });
+  assert.deepEqual(cells(h.nodes(read('wake.inbox.title')).find(node => node.type === 'table')).map(row => row.slice(0, 4)), [
+    ['p-0a1b2c （主人）', '她醒来时点名想找', '正在进行', '已交给桥，等结果'],
+    ['p-0a1b2c （主人）', '后台任务做完了 （并在同一回合里）', '正在进行', '已交给桥，等结果'],
+    ['p-3d4e5f', '后台任务做完了', '做完了、还没告诉', '超过 2 小时，只随对方下一句话带上'],
+    ['p-3d4e5f', '她醒来时点名想找', '等着交给桥', '这个渠道正在进行别的主动回合'],
+  ]);
+  assert.equal(validWake(states.wake), true);
+  assert.equal(validWake(view({ inbox: [{ person: 'person:owner', items: [] }] })), false);
   // Nothing of a person beyond opaque labels: no account-like number, no conversation ID.
   assert.doesNotMatch(squeezed(h.textOf(h.render())), /\d{7,}|private:|person:/);
   // A fuse hit today is said at the top; one an earlier release hit earlier today keeps its name, marked as such.
@@ -156,6 +172,10 @@ test('wake strings exist in both locales for every reason, outcome, check and re
       skip: ['off', 'paused', 'quiet_hours', 'budget', 'busy', 'missed', 'fuse', 'fuse:wakes_per_day', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour', 'fuse:messages_per_turn', 'target', 'expired', 'epoch', 'unsupported', 'person_spoke', 'reach_off', 'switch', 'boundary', 'fuse_messages'],
       person: ['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'] }))
       for (const key of names) assert.equal(typeof wake[group][key], 'string', `${locale} ${group}.${key}`);
+    // Every rule of the scheduler (authority/src/initiations.js INBOX_RULES), kind and status the inbox can show.
+    for (const [group, names] of Object.entries({ rule: ['paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke', 'channel_busy', 'queued', 'next_poll', 'carry_only', 'out'],
+      kind: ['reach', 'poke', 'notice', 'job'], status: ['waiting', 'issued', 'ready'], columns: ['person', 'kind', 'status', 'rule', 'since'] }))
+      for (const key of names) assert.equal(typeof wake.inbox[group][key], 'string', `${locale} inbox.${group}.${key}`);
   }
   assert.match(DICTIONARIES.zh.wake.hint, /看不到任何人的小卡，也不会给任何人发消息/);
 });

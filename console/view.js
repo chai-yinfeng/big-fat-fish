@@ -1247,6 +1247,8 @@ export function WorldConsole({ t, standalone = false }) {
         item.reason ? ` · ${t('wake.reasonGiven')}“${item.reason}”` : '');
     };
     const day = at => Number.isFinite(at) ? time(at) : '—';
+    // Each person's inbox (an Authority before it sends none): what waits to be said to whom, and the rule it waits on.
+    const inbox = Array.isArray(wake.inbox) ? wake.inbox : null;
     // The fuses in force (an older Authority does not list them: no line rather than made-up numbers).
     const fuses = FUSES.filter(name => Number.isInteger(reach.fuses?.[name]));
     return [
@@ -1276,6 +1278,16 @@ export function WorldConsole({ t, standalone = false }) {
             : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
                 // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
                 h('td', null, !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),
+      h('section', { className: 'bff-card', key: 'inbox' }, head('wake.inbox.title', 'note'),
+        text('wake.inbox.hint'),
+        !inbox ? text('wake.unavailable') : !inbox.length ? text('wake.inbox.empty') : h('div', { className: 'bff-table' }, h('table', null,
+          h('thead', null, h('tr', null, ...['person', 'kind', 'status', 'rule', 'since'].map(key => h('th', { key, scope: 'col' }, t(`wake.inbox.columns.${key}`))))),
+          h('tbody', null, ...inbox.flatMap(entry => entry.items.map(item => h('tr', { key: item.id },
+            h('td', { className: 'bff-mono' }, entry.person, entry.owner ? ` ${t('wake.owner')}` : ''),
+            h('td', null, named(`wake.inbox.kind.${item.kind === 'notice' ? 'notice' : item.source}`, item.kind), item.mergedInto ? ` ${t('wake.inbox.merged')}` : ''),
+            h('td', null, named(`wake.inbox.status.${item.status}`, item.status)),
+            h('td', null, named(`wake.inbox.rule.${item.rule}`, item.rule)),
+            h('td', { style: { whiteSpace: 'nowrap' } }, day(item.createdAt))))))))),
       h('section', { className: 'bff-card', key: 'reach' }, head('wake.reachTitle', 'people'),
         statusLine(`${t('wake.reachSwitch')}：${t(reach.enabled ? 'wake.on' : 'wake.off')}`, reach.enabled ? 'primary' : 'ok'),
         wake.fuse ? statusLine(`${t('wake.fuse')}${named(`wake.skip.fuse:${wake.fuse.name}`, wake.fuse.name)}`, 'danger') : null,

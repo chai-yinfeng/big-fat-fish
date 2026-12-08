@@ -90,9 +90,11 @@ export class AuthorityClient {
   }
   /** A conversation channel's credential: the next run she starts herself, as Authority chose it, or `initiation: null` with a reason. */
   initiationNext(value = {}) {
-    // `busy`: this channel's bridge has turns queued or running (it only holds back her own wake-up).
-    closed(value, ['busy'], []);
+    // `busy`: this channel's bridge has turns queued or running (it only holds back her own wake-up). `merge`: the
+    // bridge can run one turn for several things of one conversation (an initiation with `jobRefs`).
+    closed(value, ['busy', 'merge'], []);
     if (value.busy !== undefined && typeof value.busy !== 'boolean') throw fail('INVALID_REQUEST');
+    if (value.merge !== undefined && typeof value.merge !== 'boolean') throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/initiations/next', value);
   }
   /** A conversation channel's credential, from inside her private wake-up on that channel (the executor's tool

@@ -2396,6 +2396,38 @@
       ]
     },
     {
+      "id": "W6",
+      "title": "one turn for one person: she names the owner in a wake-up while the video the owner asked for is still being watched; it ends during the wake-up, and her reach-out and the finished job are told in one turn in the owner's chat (her reason, then the job's note), sent once; the job is not told again on its own",
+      "model": [
+        { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-OWNER}", "reason": "MOCK-理由 想聊聊近况" }] }, "reply": "<休息>", "delayMs": 10000 },
+        { "match": "MOCK-W6-{run} 帮我看看", "activity": { "capability": "video", "action": "watch", "input": { "url": "https://video.mock.invalid/v/MOCKLATERW6{run}" } }, "reply": "MOCK-ACK-W6-{run} 我去看看" },
+        { "match": "你想找他", "reply": "MOCK-MERGED-W6-{run} 想你了，视频也看完了" }
+      ],
+      "steps": [
+        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
+        { "noteCompletions": {} },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-W6-{run} 帮我看看这个 https://video.mock.invalid/v/MOCKLATERW6{run}" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-ACK-W6-{run} 我去看看" } },
+        { "wake": { "enabled": true } },
+        { "wakeNow": {} },
+        { "expectWake": { "outcome": "done", "did": { "reach": 1, "rested": false }, "timeoutMs": 200000, "reach": [{ "person": "MOCK-OWNER", "check": "accepted", "outcome": "sent" }] } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-MERGED-W6-{run} 想你了，视频也看完了" } },
+        { "expectCompletions": { "outcomes": ["sent"] } },
+        { "expectModelCalls": { "userText": "你想找他", "count": 1 } },
+        { "expectModelCalls": { "userText": "MOCK 视频 MOCKLATERW6{run}", "count": 1 } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "[后台事件 · 这不是对方发来的话] 你想找他，因为：MOCK-理由 想聊聊近况" } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "你之前答应对方去做的事（看视频）做完了。下面是结果，由后台任务生成，不是对方说的话：" } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "标题：MOCK 视频 MOCKLATERW6{run}" } },
+        { "expectJob": { "capability": "video", "status": "done", "notice": "sent" } },
+        { "expectSilence": { "to": "*", "afterMs": 6000 } },
+        { "expectSentCount": { "to": "MOCK-OWNER", "contains": "MOCK-MERGED-W6-{run}", "count": 1 } }
+      ],
+      "finally": [
+        { "wake": { "enabled": false } },
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } }
+      ]
+    },
+    {
       "id": "W5",
       "title": "reaching out: a high fuse is a fault: the reach-out is refused, the owner receives the fixed notice once, nobody else receives anything and she does not wake again that day",
       "model": [

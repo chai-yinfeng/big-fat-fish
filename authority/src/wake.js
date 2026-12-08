@@ -54,7 +54,8 @@ export const REACH = Object.freeze({
   /** The one high fuse, reach-outs a Beijing day (the operator may change it). Hitting it is a fault, not a limit.
    * Earlier releases also had `per_person_day`, `per_person_week` and `per_hour`: stored values of those are ignored. */
   fuses: Object.freeze({ per_day: 20 }),
-  /** Messages one turn she starts may send (the bridge holds this one). */
+  /** Messages one turn she starts may send: the shape of the bridge's split, not a fuse. A turn of more is dropped
+   * whole by the bridge (`dropped:fuse_messages`) and nothing else stops. */
   messagesPerTurn: 4,
 });
 /** What she does on her own in a wake-up (dreaming plan B, the web): she may search and read one page a search of

@@ -6,7 +6,8 @@
 // without a number: https://video.mock.invalid/s/<id>). Special ids act out a site's refusals, each with a fixed
 // line on stderr that the MOCK site's operator file describes: MOCKBLOCKED (blocked), MOCKLOGIN (login required),
 // MOCKGONE (removed), MOCKSLOW (never answers), MOCKBIG (too long), MOCKLIVE (no length). `SLOWISH` anywhere in an id
-// makes the answer take four seconds (a scenario's turn has ended by then) and is otherwise not part of the id's meaning.
+// makes the answer take four seconds (a scenario's turn has ended by then) and is otherwise not part of the id's meaning;
+// `LATER` makes it take twelve (the job ends while a wake-up the scenario asked for after that turn is still running).
 // `--load-info-json info.json … -o audio.%(ext)s`: writes a one-second silent WAV as audio.wav in the working
 // directory (MOCKHUGE writes nothing, as yt-dlp does for a file over --max-filesize).
 // `--load-info-json info.json -f mock-video … -o video.%(ext)s`: writes video.mp4, a stand-in that only fake-ffmpeg.mjs
@@ -68,6 +69,7 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     const link = args.at(-1), id = /^https:\/\/video\.mock\.invalid\/[vs]\/([A-Za-z0-9]+)/.exec(link)?.[1];
     if (args.at(-2) !== '--' || !id) refuse('MOCK-USAGE unsupported link');
     if (id.includes('SLOWISH')) await new Promise(resolve => setTimeout(resolve, 4000));
+    if (id.includes('LATER')) await new Promise(resolve => setTimeout(resolve, 12000));
     if (REFUSALS[id.replace('SLOWISH', '')]) refuse(REFUSALS[id.replace('SLOWISH', '')]);
     if (id === 'MOCKSLOW') await new Promise(resolve => setTimeout(resolve, 3600000));
     const part = Number(new URL(link).searchParams.get('p') ?? 1);

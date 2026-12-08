@@ -19,7 +19,7 @@ const SCHEMAS = {
   '/v1/people/admit': ['uid', 'actorId', 'streamId'],
   '/v1/groups': [],
   '/v1/groups/members': ['streamId', 'members', 'complete'],
-  '/v1/initiations/next': ['busy'],
+  '/v1/initiations/next': ['busy', 'merge'],
   '/v1/initiations/ack': ['id', 'outcome'],
   '/v1/initiations/carry': ['streamId'],
   '/v1/limits/hit': ['streamId', 'kind'],

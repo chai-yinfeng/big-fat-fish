@@ -38,7 +38,7 @@ UI tests evaluate the shared view through `test-harness.mjs` with an injected fa
 Only display and navigation; every card reads and writes the same operator routes as before.
 
 - 系统状态: 概览 (world, 连接 = model/QQ login/WeChat state from what the page already reads, today's 花费 with the single cap, the room card, the folded 参数 panel), 花费 (spend per capability, 按人花费), 后台 (background jobs, 后台整理 status).
-- 核心: 人格, 人, 记忆 (six categories, below), 主动行为 (醒来: switch, 每天醒来次数, 醒来时间窗, wake log; 主动找人: switch, 每天找人次数, each person's switch, and the "try it on me" list).
+- 核心: 人格, 人, 记忆 (six categories, below), 主动行为 (醒来: switch, 每天醒来次数, 醒来时间窗, wake log; 收件箱: read-only, one box per person; 主动找人: switch, 每天找人次数, each person's switch, and the "try it on me" list).
 - 能力与渠道: 能力 (runtime, models, provider keys, chat thinking, stickers), 渠道 (one card "渠道与绑定" with the channels and the conversation bindings, the QQ settings, groups).
 
 ## Parameter panel (overview)
@@ -83,6 +83,10 @@ On the memory page's Diary tab (read only on the explicit "read" click, like the
 ## Provider keys
 
 A card under the model form on the settings page: one row per provider the gateway really has (`GET /providers`): DeepSeek, then each provider adapter; no placeholder rows. A row shows configured / not configured. DeepSeek's key is entered in the model form above (paused world); an adapter's row has an uncontrolled password field (emptied before the request is sent, never state) and a clear button that takes a second click (`POST /providers/key`, `POST /providers/clear`). No saved key or fragment is ever rendered. A release has no adapter, so the card shows DeepSeek alone.
+
+## Inbox (收件箱)
+
+A card of the 主动行为 page, between the wake log and 主动找人, from the `inbox` of `GET /initiative` (no route of its own; an Authority without it shows "unavailable"). One row per item: the person's opaque label (the owner marked), what it is (她醒来时点名想找, 后台任务做完了, 对我试一次, 给主人的固定提醒; an item merged into another one's turn says so), its status (等着交给桥, 正在进行, 做完了、还没告诉) and the scheduler rule it waits on, in words (`INBOX_RULES` of `authority/src/initiations.js`: the ones that will drop it, such as 对方先说话了, and the ones that only hold it, such as 等桥下一次来取). Read-only: reading it changes nothing, and it holds no reason, no text and no account.
 
 ## She speaks first (try once)
 
