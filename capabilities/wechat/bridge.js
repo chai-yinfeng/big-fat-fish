@@ -676,7 +676,7 @@ export class WeChatBridge {
     const item = this.state.records[requestId] = { status: 'queued' }; this.save();
     const end = status => { item.status = status; this.save(); };
     try {
-      if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing, timeoutMs: initiation.timeoutMs });
+      if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing, timeoutMs: initiation.timeoutMs, workspaceClear: initiation.workspaceClear === true });
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
       if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
       const notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
@@ -733,7 +733,7 @@ export class WeChatBridge {
     end(status);
   }
   /** Her private wake-up (as on QQ): one run in her own conversation; nothing is sent or observed. */
-  async wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing, timeoutMs }) {
+  async wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing, timeoutMs, workspaceClear = false }) {
     // Authority may give a longer run (her work time, at most ten minutes); anything else keeps the default.
     const long = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000 ? { timeoutMs } : {};
     if (streamId !== WAKE_STREAM || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0 || typeof briefing !== 'string' || !briefing || briefing.length > 20000) return end('dropped:target');
@@ -743,7 +743,7 @@ export class WeChatBridge {
     if (scope.memoryEpoch !== memoryEpoch) return end('dropped:epoch');
     await this.turns.enqueue(streamId, async () => {
       item.status = 'processing'; this.save();
-      try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true }, ...long }); end('done'); }
+      try { await executeConversation(this.executor, { scope: { streamId, memoryEpoch }, requestId, input: { text: briefing, wake: true, ...(workspaceClear ? { workspaceClear: true } : {}) }, ...long }); end('done'); }
       catch (error) { end(error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed'); }
     });
   }

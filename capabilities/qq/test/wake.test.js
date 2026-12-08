@@ -59,6 +59,12 @@ test('a run time Authority gives (her work time, at most ten minutes) is passed 
   assert.deepEqual(f.runs.map(run => run.timeoutMs), [600000, 120000, 120000, 120000, 120000]);
 });
 
+test('Authority\'s workspaceClear is passed on to the executor as it is; anything but true is not', async t => {
+  const f = await fixture(t);
+  for (const [index, workspaceClear] of [true, undefined, 'true', 1].entries()) { f.offers.push(offer('clear-' + index, { workspaceClear })); await f.bridge.pollInitiations(); }
+  assert.deepEqual(f.runs.map(run => run.input), [{ text: BRIEFING, wake: true, workspaceClear: true }, ...Array(3).fill({ text: BRIEFING, wake: true })]);
+});
+
 test('a wake-up names her own conversation and nothing else; one that cannot run is dropped unrun with the reason', async t => {
   const f = await fixture(t);
   const dropped = async (id, extra, before = () => {}) => { before(); f.offers.push(offer(id, extra)); await f.bridge.pollInitiations(); return f.acks.at(-1); };

@@ -48,7 +48,7 @@
 // turns, each in its own conversation, one after the other under the person's turn lease. If the person writes again
 // before it went out, it rides on that turn instead (`initiationCarry` with `night`), never both.
 import { randomUUID } from 'node:crypto';
-import { capability, closed, enumeration, fail, identifier } from './identity.js';
+import { AuthorityError, capability, closed, enumeration, fail, identifier } from './identity.js';
 import { OpenDiaryDomain } from './open-diary.js';
 import { opaquePerson } from './context.js';
 import { roomProjection } from './room.js';
@@ -992,7 +992,9 @@ export class InitiationDomain extends OpenDiaryDomain {
       // The short refs of "what she has been thinking about" in this briefing -> the item each stands for (never shown).
       itemRefs: Object.fromEntries(thoughts.map(item => [item.ref, item.id])) };
     own.lastWakeAt = now;
-    return done({ id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs,
+    // The operator asked to clear her workspace: this run carries it (the executor empties it before the run).
+    if (own.workspaceClear) own.out.workspaceClear = true;
+    return done({ id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, ...(own.workspaceClear ? { workspaceClear: true } : {}),
       briefing: renderBriefing({ now, reason, diary: diary && { day: diary.day, text: diary.text }, mood: mood && { text: mood.text, at: mood.at }, cards: cards.map(card => card.text), reachedToday,
         essays, items: thoughts.map(({ id, ...shown }) => shown), doc: selfDoc?.text ?? null, doneToday: own.activityDay?.day === beijingDay(now) ? own.activityDay.count : 0 }) });
   }
@@ -1056,8 +1058,11 @@ export class InitiationDomain extends OpenDiaryDomain {
     own.out = { id: randomUUID(), kind: 'work', capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason: 'work', wakeId: asked.wakeId,
       counts: { items: items.length, reads: reads.length }, candidates: {}, did: {},
       shownIds: [...new Set([...items.map(item => item.id), ...(selfDoc ? [selfDoc.id] : [])])], itemRefs: Object.fromEntries(items.map(item => [item.ref, item.id])) };
-    return { id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, timeoutMs: WORK.timeoutMs,
-      briefing: renderWorkBriefing({ now, workspace: own.workspace ?? null, items: items.map(({ id, ...shown }) => shown), reads: reads.map(read => ({ host: read.host, title: read.title, excerpt: read.excerpt, at: read.at })), doc: selfDoc?.text ?? null }) };
+    // A clear the operator asked for rides on this run too; what she is told then does not name the old files.
+    const clear = !!own.workspaceClear;
+    if (clear) own.out.workspaceClear = true;
+    return { id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, timeoutMs: WORK.timeoutMs, ...(clear ? { workspaceClear: true } : {}),
+      briefing: renderWorkBriefing({ now, workspace: clear ? null : own.workspace ?? null, items: items.map(({ id, ...shown }) => shown), reads: reads.map(read => ({ host: read.host, title: read.title, excerpt: read.excerpt, at: read.at })), doc: selfDoc?.text ?? null }) };
   }
   /** Is her work time out on this channel's conversation `streamId` now? (engine.js context: `work`.) */
   workOut(capabilityId, streamId) {
@@ -1112,9 +1117,14 @@ export class InitiationDomain extends OpenDiaryDomain {
    * after a read: a mood or a note written in it is marked (`afterRead`), so the reflection treats it as outside
    * content, and a `reach` is refused. */
   selfRecord(capabilityId, input) {
-    closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace'], ['streamId']); identifier(input.streamId);
+    closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared'], ['streamId']); identifier(input.streamId);
     if (input.work !== undefined && input.work !== true) fail('VALIDATION_ERROR', 'work is true');
     if (input.workspace !== undefined && (input.workspace === null || typeof input.workspace !== 'object' || Array.isArray(input.workspace))) fail('VALIDATION_ERROR', 'workspace is a report');
+    if (input.workspaceCleared !== undefined) {
+      const cleared = input.workspaceCleared, count = value => Number.isSafeInteger(value) && value >= 0;
+      closed(cleared, ['files', 'dirs', 'failed'], ['files', 'dirs']);
+      if (!count(cleared.files) || !count(cleared.dirs) || cleared.failed !== undefined && (typeof cleared.failed !== 'string' || !/^[A-Z_]{1,64}$/.test(cleared.failed))) fail('VALIDATION_ERROR', 'workspaceCleared is {files,dirs,failed?}');
+    }
     if (input.activity !== undefined) {
       closed(input.activity, ['action', 'query', 'url', 'about'], ['action']); enumeration(input.activity.action, ['search', 'read']);
       const { action, query, url, about } = input.activity;
@@ -1137,8 +1147,23 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (this.worldStatus().paused) fail('CONFLICT', 'World is paused', 409);
       // In her work time only what she does on the web and the executor's report of her workspace; the report and the
       // asking for work time nowhere else.
-      if (out.kind === 'work' ? ['mood', 'note', 'reach', 'work'].some(key => input[key] !== undefined) : input.workspace !== undefined) fail('CONFLICT', out.kind === 'work' ? 'Not in a wake-up' : 'Not in a work time', 409);
+      // A clear the operator asked for (workspaceClearRequest) is reported from the run that carried it, a wake-up or a
+      // work time, with the report of what is left.
+      if (out.kind === 'work' ? ['mood', 'note', 'reach', 'work'].some(key => input[key] !== undefined) : input.workspace !== undefined && input.workspaceCleared === undefined) fail('CONFLICT', out.kind === 'work' ? 'Not in a wake-up' : 'Not in a work time', 409);
       const cardId = this.currentCardId(out.entityId), result = {};
+      if (input.workspaceCleared !== undefined) {
+        const { files, dirs, failed } = input.workspaceCleared;
+        if (!out.workspaceClear || !own.workspaceClear) result.workspaceCleared = 'rejected:not_asked';
+        else {
+          // Reported once per run. Done: the request is gone and what was removed is kept (counts only). Failed: the
+          // request stays for the next run, with why it failed this time.
+          delete out.workspaceClear;
+          if (failed) own.workspaceClear.failed = { code: failed, files, dirs, at: now };
+          else { delete own.workspaceClear; own.workspaceCleared = { files, dirs, at: now }; }
+          this.store.audit({ type: failed ? 'workspace.clear-failed' : 'workspace.cleared', files, dirs, ...(failed ? { code: failed } : {}), at: now });
+          result.workspaceCleared = 'recorded';
+        }
+      }
       if (input.work) {
         // Asked again in the same wake-up: the same answer, counted once.
         const today = beijingDay(now), day = own.activityDay?.day === today ? own.activityDay : { day: today, count: 0 };
@@ -1150,7 +1175,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (input.workspace !== undefined) {
         const kept = keptSummary(input.workspace, now);
         result.workspace = kept ? 'recorded' : 'rejected:invalid';
-        if (kept) { own.workspace = kept; out.did.wrote = (out.did.wrote ?? 0) + 1; }
+        if (kept) { own.workspace = kept; if (input.workspaceCleared === undefined) out.did.wrote = (out.did.wrote ?? 0) + 1; }
       }
       // A page read in this wake-up was put before her: whatever she writes from now on in it may carry outside
       // content. A report of a read in the same call counts as before what is written in it.
@@ -1333,6 +1358,24 @@ export class InitiationDomain extends OpenDiaryDomain {
       return { scheduledAt: now, blocked: !this.#wakeSettings(own).enabled ? 'off' : this.#wakeBlocked(own, this.worldStatus(), now, this.#asleepStored(own, now)) };
     });
   }
+  /** Operator only: clear her workspace (work.js). Only asked for here (`workspaceClear.requestedAt`; asked again, the
+   * same request): the next wake-up or work time handed out carries `workspaceClear`, the executor empties the
+   * workspace before that run and reports what it removed (selfRecord `workspaceCleared`), and only then is the request
+   * gone. Refused (`workspace_unavailable`) while no executor has ever reported a workspace: Authority cannot see the
+   * executor's operator/workspace.json, and that report is its only sign that one is there. */
+  workspaceClearRequest(input = {}) {
+    closed(input, [], []);
+    return this.store.transaction(() => {
+      const own = this.#initiative(), now = this.now();
+      if (!own.workspace) throw Object.assign(new AuthorityError('CONFLICT', 'No workspace has been reported', 409), { reason: 'workspace_unavailable' });
+      if (!own.workspaceClear) {
+        own.workspaceClear = { requestedAt: now };
+        this.#saveInitiative(own);
+        this.store.audit({ type: 'workspace.clear-requested', at: now });
+      }
+      return { requestedAt: own.workspaceClear.requestedAt };
+    });
+  }
   /** What the operator sees of the two switches and of each person (opaque labels, times and counts; no text). */
   #reachView(own, now) {
     const settings = this.#reachSettings(own), entityId = this.#recentStream(OWNER)?.entityId, open = entityId ? this.openIntentCounts({ entityId }) : {};
@@ -1368,6 +1411,9 @@ export class InitiationDomain extends OpenDiaryDomain {
       // Her workspace as the executor last reported it (work.js; sizes, names and times only), and whether a work time
       // she asked for waits to be handed out.
       workspace: own.workspace ?? null, workPending: !!own.workNext,
+      // The operator's clear (workspaceClearRequest): asked for and not done yet (with why the last try failed), and
+      // the last one done (counts and time).
+      workspaceClear: own.workspaceClear ?? null, workspaceCleared: own.workspaceCleared ?? null,
       log: [...log].sort((a, b) => b.at - a.at),
     };
   }

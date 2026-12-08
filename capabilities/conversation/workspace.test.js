@@ -210,3 +210,26 @@ test('ceiling: a state file over 1 MiB is read as empty and says so', t => {
   assert.equal(hits[0][0], 'workspace.state');
   assert.equal(hits[0][1].max, 1024 ** 2);
 });
+
+test('clear: every file and folder of hers goes, links removed as links and never followed, the root stays, outside marks reset; usable again after', t => {
+  const { ws, files, outside, root } = fixture(t);
+  ws.write('笔记/星光/一.md', 'MOCK 一', 'create', { outside: true });
+  ws.write('笔记/二.md', 'MOCK 二');
+  ws.write('三.md', 'MOCK 三');
+  fs.writeFileSync(path.join(files, '.hidden'), 'x');
+  fs.symlinkSync(outside, path.join(files, 'door'));
+  fs.symlinkSync(path.join(outside, 'secret.txt'), path.join(files, '笔记', 'secret.txt'));
+  assert.deepEqual(ws.clear(), { files: 6, dirs: 2 });
+  assert.deepEqual(listing(files), []);
+  assert.deepEqual(listing(outside), ['secret.txt']);
+  assert.equal(fs.readFileSync(path.join(outside, 'secret.txt'), 'utf8'), 'MOCK-SECRET');
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'state.json'), 'utf8')), { v: 1, outside: {} });
+  // Cleared again: nothing to remove. A new file of an old name is not outside content.
+  assert.deepEqual(ws.clear(), { files: 0, dirs: 0 });
+  ws.write('笔记/星光/一.md', 'MOCK 新');
+  assert.equal(ws.isOutside('笔记/星光/一.md'), false);
+  // The root of her files swapped for a link: refused, nothing outside touched.
+  fs.renameSync(files, files + '.real'); fs.symlinkSync(outside, files);
+  assert.throws(() => ws.clear(), { code: 'WORKSPACE_UNAVAILABLE' });
+  assert.deepEqual(listing(outside), ['secret.txt']);
+});

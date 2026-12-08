@@ -728,7 +728,7 @@ ssh -t home-agent 'sudo companion-deploy start'      # 健康检查失败已自�
 sudo -u companion -H bash -c 'cd ~ && N=~/.local/opt/companion/bin/node R=~/src/companion/current/ops && $N $R/bootstrap.mjs && $N $R/prepare-memory.mjs && $N $R/prepare-content.mjs'
 # 她的工作区（已有世界重跑 prepare-conversation：建 <数据根>/workspace 0700、写 operator/workspace.json 0600，
 # 保留 caller token、会话、已有文件和运维调低的 maxBytes；之后须 sudo companion-deploy start 重启两个执行器才读到。
-# 不跑则工作区时间照常给，但工具回“你的工作区现在用不了”）：
+# 不跑则工作区时间照常给，但工具回“你的工作区现在用不了”。忘记不删除工作区里的文件；要删用控制台的清空（下次醒来时执行））：
 sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/prepare-conversation.mjs'
 # 房间凭据（未在 home-agent 上运行过；staging 每次都跑）。已有世界补这一步后须 sudo companion-deploy start 重启：
 sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/prepare-room.mjs'

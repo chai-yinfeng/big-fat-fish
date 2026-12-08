@@ -299,6 +299,24 @@ export class Workspace {
     const usage = this.usage();
     return { path: parts.join('/'), deleted: true, usage: { bytes: usage.bytes, maxBytes: this.#maxBytes } };
   }
+  /** The operator's clear (Authority `workspaceClear`, run by the executor before the run that carries it): everything
+   * under her files' root goes, the root itself stays; a link is removed as a link and never followed; the record of
+   * outside content starts empty. -> `{ files, dirs }` removed (`files`: everything that is not a directory). A failure
+   * part way throws WORKSPACE_CLEAR_FAILED with what was removed until then. */
+  clear() {
+    this.#checkRoot();
+    let files = 0, dirs = 0;
+    const empty = dir => {
+      for (const name of fs.readdirSync(dir)) {
+        const full = path.join(dir, name), stat = fs.lstatSync(full);
+        if (stat.isDirectory()) { empty(full); fs.rmdirSync(full); dirs++; }
+        else { fs.unlinkSync(full); files++; }
+      }
+    };
+    try { empty(this.#files); this.#saveOutside({}); }
+    catch { throw Object.assign(fail('WORKSPACE_CLEAR_FAILED'), { files, dirs }); }
+    return { files, dirs };
+  }
   /** How many of the directories leading to a target are not there yet. */
   #missingDirs(parts) {
     let current = this.#files;

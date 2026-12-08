@@ -178,3 +178,25 @@ test('list: no larger than any tool\'s output; what is left out is counted in `m
   assert.ok(JSON.stringify(listed).length <= 6000);
   assert.equal(listed.entries.length + listed.more, 120);
 });
+
+test('the operator\'s clear (input.workspaceClear, only with wake): emptied before the run, reported with counts and the summary; a failure is reported and the run still goes on', async t => {
+  const f = await setup(t);
+  f.ws.write('笔记/星光.md', 'MOCK');
+  f.ws.write('a.md', 'MOCK');
+  // Out of shape: only with `wake`, only true.
+  await assert.rejects(f.executor.execute({ ...workRequest(), input: { text: 'x', workspaceClear: true } }), { code: 'INVALID_EXECUTION_REQUEST' });
+  await assert.rejects(f.executor.execute({ ...workRequest(), input: { text: 'x', wake: true, workspaceClear: false } }), { code: 'INVALID_EXECUTION_REQUEST' });
+  f.gateway.state.script.push(call({ action: 'list' }), reply(REST_MARK));
+  const request = workRequest();
+  assert.equal(await f.executor.execute({ ...request, input: { ...request.input, workspaceClear: true } }), REST_MARK);
+  // Gone before she looked.
+  assert.deepEqual(toolText(f.gateway.state.bodies[1]).entries, []);
+  assert.deepEqual(fs.readdirSync(f.files), []);
+  const [report] = f.authority.state.requests.filter(r => r.route === '/v1/self').map(r => r.body);
+  assert.deepEqual(report, { streamId: OWN.streamId, workspaceCleared: { files: 2, dirs: 1 }, workspace: { bytes: 0, files: 0, maxBytes: WORKSPACE.maxBytes, list: [] } });
+  // Without a workspace: the failure is reported, nothing else, and the run is not stopped.
+  const bare = await setup(t, { workspace: false });
+  bare.gateway.state.script.push(reply(REST_MARK));
+  assert.equal(await bare.executor.execute({ ...request, input: { ...request.input, workspaceClear: true } }), REST_MARK);
+  assert.deepEqual(bare.authority.state.requests.filter(r => r.route === '/v1/self').map(r => r.body), [{ streamId: OWN.streamId, workspaceCleared: { files: 0, dirs: 0, failed: 'WORKSPACE_UNAVAILABLE' } }]);
+});

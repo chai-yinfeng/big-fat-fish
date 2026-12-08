@@ -290,6 +290,10 @@ test('runs she starts herself: to the owner, to a person Authority named, a noti
   f.authority.initiations.push({ id: 'w2', kind: 'wake', streamId: 'wechat:self', memoryEpoch: 0, expiresAt: later, briefing: '工作时间', timeoutMs: 600000 });
   await f.bridge.pollInitiations(); await f.settle();
   assert.deepEqual([f.requests.at(-1).input.text, f.requests.at(-1).timeoutMs], ['工作时间', 600000]);
+  // Authority's clear of her workspace is passed on as it is.
+  f.authority.initiations.push({ id: 'w3', kind: 'wake', streamId: 'wechat:self', memoryEpoch: 0, expiresAt: later, briefing: '醒来了', workspaceClear: true });
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.requests.at(-1).input, { text: '醒来了', wake: true, workspaceClear: true });
 });
 
 test('forgetting turns the record of a forgotten message into a tombstone; the bridge, a declared party, forgets a cleanup job it is handed and confirms it', async t => {

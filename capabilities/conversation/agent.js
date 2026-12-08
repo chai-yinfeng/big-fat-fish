@@ -2,7 +2,7 @@ import { Agent } from '@earendil-works/pi-agent-core';
 import { conversationSessionId, retiredSessions, workSessionId } from './sessions.js';
 import { fitActiveWindowFolding, activeDialogue, withFolded, ACTIVE_CONTEXT_CHARS } from './window.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
-import { createCompanionTools, createSelfTools, createWorkTools, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
+import { createCompanionTools, createSelfTools, createWorkTools, summaryOf, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { DECLINE_MARK, REST_MARK, GROUP_CALLED, validDelivery } from './executor.js';
 import { replayDelivered } from './delivery.js';
 import { GAP, guardOutput } from './output-guard.js';
@@ -142,7 +142,7 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   if (!object(scope) || Object.keys(scope).some(key => !['streamId', 'memoryEpoch'].includes(key)) || typeof scope.streamId !== 'string' || !scope.streamId || scope.streamId.length > 256 || !Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0) return false;
   if (typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,200}$/.test(requestId) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_EXECUTION_TIMEOUT_MS) return false;
-  if (!object(input) || Object.keys(input).some(key => !['text', 'queryText', 'mediaRefs', 'evidence', 'initiated', 'light', 'poke', 'event', 'wake', 'group', 'heartbeat', 'morning'].includes(key)) || input.morning !== undefined && (input.morning !== true || input.initiated !== undefined || input.wake !== undefined || input.group !== undefined || input.event !== undefined) || input.heartbeat !== undefined && (input.heartbeat !== true || input.group !== true) || input.group !== undefined && (input.group !== true || input.wake !== undefined || input.initiated !== undefined || input.event !== undefined) || input.wake !== undefined && (input.wake !== true || Object.keys(input).some(key => !['text', 'wake'].includes(key))) || input.initiated !== undefined && input.initiated !== true || input.light !== undefined && (input.light !== true || input.initiated !== true) || input.poke !== undefined && (input.poke !== true || input.light !== true) || input.event !== undefined && (typeof input.event !== 'string' || !input.event || input.event.length > 4000 || input.initiated === true) || typeof input.text !== 'string' || !input.text || input.text.length > 24000) return false;
+  if (!object(input) || Object.keys(input).some(key => !['text', 'queryText', 'mediaRefs', 'evidence', 'initiated', 'light', 'poke', 'event', 'wake', 'group', 'heartbeat', 'morning', 'workspaceClear'].includes(key)) || input.morning !== undefined && (input.morning !== true || input.initiated !== undefined || input.wake !== undefined || input.group !== undefined || input.event !== undefined) || input.heartbeat !== undefined && (input.heartbeat !== true || input.group !== true) || input.group !== undefined && (input.group !== true || input.wake !== undefined || input.initiated !== undefined || input.event !== undefined) || input.wake !== undefined && (input.wake !== true || Object.keys(input).some(key => !['text', 'wake', 'workspaceClear'].includes(key))) || input.workspaceClear !== undefined && (input.workspaceClear !== true || input.wake !== true) || input.initiated !== undefined && input.initiated !== true || input.light !== undefined && (input.light !== true || input.initiated !== true) || input.poke !== undefined && (input.poke !== true || input.light !== true) || input.event !== undefined && (typeof input.event !== 'string' || !input.event || input.event.length > 4000 || input.initiated === true) || typeof input.text !== 'string' || !input.text || input.text.length > 24000) return false;
   if (input.queryText !== undefined && (typeof input.queryText !== 'string' || !input.queryText || input.queryText.length > 512)) return false;
   if (input.mediaRefs !== undefined && (!Array.isArray(input.mediaRefs) || input.mediaRefs.length > 12 || input.mediaRefs.some(ref => !object(ref) || typeof ref.id !== 'string' || !ref.id || ref.id.length > 200 || typeof ref.kind !== 'string' || !ref.kind || ref.kind.length > 64))) return false;
   if (input.evidence !== undefined && (!Array.isArray(input.evidence) || input.evidence.length > 16 || input.evidence.some(item => !object(item) || Object.keys(item).some(key => !['ref', 'eventId', 'role'].includes(key)) || typeof item.ref !== 'string' || !item.ref || item.ref.length > 256 || typeof item.eventId !== 'string' || !item.eventId || item.eventId.length > 256 || !['user', 'assistant', 'external'].includes(item.role)))) return false;
@@ -190,6 +190,10 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
  * Her morning turn (`input.morning`, set only by the channel; never with `initiated`, `wake`, `group` or `event`) is an
  * ordinary run in a private conversation whose text starts with the person's messages of her night: the note says so
  * (MORNING_NOTE) and that she may say nothing; a reply of bracketed asides only is nothing, as in a run she starts.
+ * `input.workspaceClear` (only with `wake`, set only by the channel as Authority handed it out): the operator asked to
+ * clear her workspace. It is emptied (workspace.js `clear`) before the run, and what was removed, or why it failed, is
+ * reported to Authority with the workspace's summary (`companion_self` route, `workspaceCleared`). A failure or an
+ * unreported clear does not stop the run; Authority keeps the request for the next one.
  */
 export function createConversationExecutor({ authority, content, store, model, streamFn, workspace = null, limit = ACTIVE_CONTEXT_CHARS, workLimit = WORK_CONTEXT_CHARS, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
   const tails = new Map();
@@ -200,6 +204,17 @@ export function createConversationExecutor({ authority, content, store, model, s
     tails.set(sessionId, tail);
     void tail.then(() => { if (tails.get(sessionId) === tail) tails.delete(sessionId); });
     return run;
+  }
+  /** The operator's clear of her workspace, before the run that carries it; reported, never thrown. */
+  async function clearWorkspace(streamId) {
+    let cleared;
+    try { if (!workspace) throw fail('WORKSPACE_UNAVAILABLE'); cleared = workspace.clear(); }
+    catch (error) { cleared = { files: Number.isSafeInteger(error?.files) ? error.files : 0, dirs: Number.isSafeInteger(error?.dirs) ? error.dirs : 0, failed: typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'WORKSPACE_CLEAR_FAILED' }; }
+    try { log(cleared.failed ? `conversation workspace clear failed - ${cleared.failed} files=${cleared.files} dirs=${cleared.dirs}` : `conversation workspace cleared: files=${cleared.files} dirs=${cleared.dirs}`); } catch {}
+    let summary = null;
+    try { if (workspace) summary = summaryOf(workspace); } catch {}
+    try { await authority.selfRecord({ streamId, workspaceCleared: cleared, ...(summary ? { workspace: summary } : {}) }); }
+    catch (error) { try { log(`conversation workspace clear not reported - ${typeof error?.code === 'string' ? error.code : 'ERROR'}`); } catch {} }
   }
   async function run({ scope, requestId, input, signal }) {
     signal.throwIfAborted();
@@ -212,6 +227,7 @@ export function createConversationExecutor({ authority, content, store, model, s
       try { probe = await authority.context({ streamId: scope.streamId, query: '', budgetChars: 1 }); }
       catch (error) { throw fail(error.status === 403 ? 'AUTHORITY_BINDING_REQUIRED' : 'CONTEXT_UNAVAILABLE'); }
       work = probe?.work === true;
+      if (input.workspaceClear === true) await clearWorkspace(scope.streamId);
     }
     const sessionId = work ? workSessionId(conversationSessionId(scope.streamId, scope.memoryEpoch)) : conversationSessionId(scope.streamId, scope.memoryEpoch);
     const windowChars = work ? workLimit : limit;

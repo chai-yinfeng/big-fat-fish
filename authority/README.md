@@ -221,11 +221,17 @@ dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用
 - 简报（`renderWorkBriefing`）：时间、工作区概况（最近动过的 10 个文件名）、她当前人格卡的自有条目（不含看法）和自我认识、最近自己读过的
   5 篇网页（标成外部内容）。没有小卡、日记、心情、随笔，没有任何人的东西。
 - 工作区时间在外面时（`out` 是它）不交出醒来：这期间到点的醒来留到它结束后再交，那时重新出卡，不用旧卡。`context` 对这段会话回 `work: true`，
-  执行器据此换工具和会话；在工作区时间里 `mood`/`note`/`reach`/`work` 一律 409，`workspace` 报告只在工作区时间里收。
+  执行器据此换工具和会话；在工作区时间里 `mood`/`note`/`reach`/`work` 一律 409，`workspace` 报告只在工作区时间里收（清空的回报除外，见下）。
 - 记录：日志多一种条目 `type: 'work'`（起因 `work`、`wakeId` 是要它的那次醒来、查/读/写的次数、给她看过的条目 id），控制台“醒来记录”里一行；
   执行器的最新报告存在 `initiative.workspace`，`GET /initiative` 原样给出（加 `workPending`），控制台“她的工作区”卡只读显示。不改表结构。
 - 忘记：工作区时间的会话随 `<渠道>:self` 一起退役；她自己的条目被忘记时，看过它的工作区时间的日志条目和那段时间里读网页的记录跟醒来一样
   处理。工作区里的文件不删（见 ARCHITECTURE“主动行为”）。
+- 清空（运维）：忘记不删除工作区里的文件；要删用控制台的清空（下次醒来时执行）。`POST /workspace/clear`（空 body）只在 `initiative.workspaceClear` 记下请求时间，再点不叠加；还没有任何执行器报过工作区
+  （`initiative.workspace` 为空）时回 409 `reason: workspace_unavailable`（Authority 看不到执行器的 `operator/workspace.json`，报告是它唯一的
+  依据）。下一次交出的醒来或工作区时间带 `workspaceClear: true`（工作区时间的简报此时不提旧文件），桥原样交给执行器，执行器在这次 run 之前清空
+  （`workspace.js` `clear`），经 `/v1/self` 回报 `workspaceCleared: {files, dirs, failed?}`（附清空后的概况）。成功：请求清掉，记
+  `initiative.workspaceCleared`（数量和时间）和 audit `workspace.cleared`（只有数量）；失败：请求留着，记下失败码，下次再带，audit
+  `workspace.clear-failed`；没回报：请求留着。她睡着或世界暂停时没有醒来交出，请求就一直等着。不改表结构。
 
 ### 记录、忘记与回退
 

@@ -155,6 +155,46 @@ test('her workspace: a read-only card of sizes, names and times (never a file\'s
   assert.equal(h.nodes(h.render()).some(node => node.type === 'h2' && h.textOf(node) === 'wake.workspace.title'), false);
 });
 
+test('clearing her workspace: a button with a confirmation posts an empty body and reads the page again; asked, failed and done are said; off while nothing was reported', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
+  const workspace = { bytes: 10, files: 1, maxBytes: 1024 ** 3, at: AT, list: [{ path: 'a.md', bytes: 10, at: AT }] };
+  states.wake = view({ workspace, workPending: false, workspaceClear: null, workspaceCleared: null });
+  assert.equal(validWake(states.wake), true);
+  for (const bad of [{ workspaceClear: { requestedAt: 'x' } }, { workspaceClear: { requestedAt: AT, failed: { code: 3, at: AT } } }, { workspaceCleared: { files: -1, dirs: 0, at: AT } }, { workspaceCleared: { files: 1, dirs: 0 } }])
+    assert.equal(validWake(view({ workspace, ...bad })), false, JSON.stringify(bad));
+  const h = await harness(states, (url, options) => options.method === 'POST' ? { requestedAt: AT } : null);
+  const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
+  const read = () => card(h, h.render(key => zh[key] || key), zh['wake.workspace.title']);
+  const clearButton = () => h.nodes(read()).find(node => node.type === 'button' && h.textOf(node).includes('清空工作区'));
+  assert.equal(clearButton().props.disabled, false);
+  // Pressed: only a confirmation, nothing sent yet; cancelled, nothing sent.
+  clearButton().props.onClick();
+  assert.equal(states.workspaceConfirm, true);
+  const dialogButtons = () => h.nodes(h.render(key => zh[key] || key)).filter(node => node.type === 'button' && ['取消', '清空'].includes(squeezed(h.textOf(node))));
+  assert.ok(squeezed(h.textOf(h.render(key => zh[key] || key))).includes('她工作区里的全部文件和文件夹都会被删除，不能恢复'));
+  dialogButtons().find(node => squeezed(h.textOf(node)) === '取消').props.onClick();
+  assert.equal(states.workspaceConfirm, false);
+  assert.deepEqual(h.calls.splice(0), []);
+  // Confirmed: POST /workspace/clear {} and the page again.
+  clearButton().props.onClick();
+  dialogButtons().find(node => squeezed(h.textOf(node)) === '清空').props.onClick(); await settled();
+  assert.deepEqual(h.calls.splice(0), [{ url: '/workspace/clear', method: 'POST', payload: {} }, { url: '/initiative', method: 'GET', payload: undefined }]);
+  assert.equal(states.workspaceConfirm, false);
+  // Asked: said, and the button is off; a failed try is said with its code; done: the counts and the time.
+  states.wake = view({ workspace, workspaceClear: { requestedAt: AT }, workspaceCleared: null });
+  assert.ok(squeezed(h.textOf(read())).includes('已请求清空，她下次醒来时执行。'));
+  assert.equal(clearButton().props.disabled, true);
+  states.wake = view({ workspace, workspaceClear: { requestedAt: AT, failed: { code: 'WORKSPACE_UNAVAILABLE', files: 0, dirs: 0, at: AT } }, workspaceCleared: null });
+  assert.ok(squeezed(h.textOf(read())).includes('上次清空没成功，下次醒来时再试：WORKSPACE_UNAVAILABLE'));
+  states.wake = view({ workspace: { ...workspace, files: 0, bytes: 0, list: [] }, workspaceClear: null, workspaceCleared: { files: 3, dirs: 2, at: AT } });
+  assert.match(squeezed(h.textOf(read())), /已清空（3 个文件、2 个文件夹，.+）。/);
+  assert.equal(clearButton().props.disabled, false);
+  // Nothing reported yet: the button is off (Authority would refuse).
+  states.wake = view({ workspace: null, workspaceClear: null, workspaceCleared: null });
+  assert.equal(clearButton().props.disabled, true);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/workspace/clear', fetchImpl: async () => ({}) }), /operator_post_required/);
+});
+
 test('the switches, a person\'s switch, the count, the window and "wake now" send what they say and read the page again; a blocked wake-up says why', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.wake = view({ wake: { enabled: false, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, people } });

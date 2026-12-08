@@ -236,6 +236,8 @@ export function WorldConsole({ t, standalone = false }) {
   // the owner is about to remove.
   const [selfView, setSelfView] = useState(null);
   const [selfConfirm, setSelfConfirm] = useState(null);
+  // Clearing her workspace awaits confirmation.
+  const [workspaceConfirm, setWorkspaceConfirm] = useState(false);
   // The card bundle in the persona inbox (GET /persona/inbox): null when the inbox is off,
   // else what the route said plus, for a pending bundle, its plan against the library and the library's stamp.
   const [cardInbox, setCardInbox] = useState(null);
@@ -475,7 +477,7 @@ export function WorldConsole({ t, standalone = false }) {
   const toggleTheme = () => setTheme(effectiveTheme === 'dark' ? 'light' : 'dark');
   function go(key) {
     if (key !== 'memory') { setMemory(null); setForgetPreview(null); setMemoryFilter(''); setMemorySources({}); setOpenDiary(null); setOpenDiaryCode(null); setIntentConfirm(null); setSelfView(null); setMemoryPick(null); setDiaryPick(null); }
-    setSelfConfirm(null);
+    setSelfConfirm(null); setWorkspaceConfirm(false);
     if (key !== 'quota') { setQuotaOpen(null); setQuotaHistory(null); }
     if (key !== 'background') setConsolidation(null);
     if (key !== 'overview') setParamDraft({});
@@ -1361,16 +1363,28 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', { style: { whiteSpace: 'nowrap' } }, day(item.createdAt))))))))),
       // Her workspace (an Authority before it sends no `workspace` key: no card): what the executor last reported, sizes,
       // names and times only; no file's text is ever here. Read-only.
+      // Clearing it (POST /workspace/clear) is asked for here and done by the executor at her next wake-up or work time;
+      // the button is off while no workspace has been reported (Authority refuses then).
       'workspace' in wake ? h('section', { className: 'bff-card', key: 'workspace' }, head('wake.workspace.title', 'note'),
         text('wake.workspace.hint'),
         wake.workPending ? statusLine(t('wake.workspace.pending'), 'primary') : null,
+        wake.workspaceClear ? statusLine(t('wake.workspace.clearAsked'), 'primary') : null,
+        wake.workspaceClear?.failed ? statusLine(`${t('wake.workspace.clearFailed')}${wake.workspaceClear.failed.code}`, 'danger') : null,
+        wake.workspaceCleared && !wake.workspaceClear ? h('p', { className: 'bff-small bff-muted' }, t('wake.workspace.cleared').replace('{files}', String(wake.workspaceCleared.files)).replace('{dirs}', String(wake.workspaceCleared.dirs)).replace('{at}', time(wake.workspaceCleared.at))) : null,
         !wake.workspace ? text('wake.workspace.none') : h(React.Fragment, null,
           h('p', { className: 'bff-small bff-muted' }, `${t('wake.workspace.used')} ${bytes(wake.workspace.bytes)} / ${bytes(wake.workspace.maxBytes)} · ${t('wake.workspace.files')} ${wake.workspace.files} · ${t('wake.workspace.at')} ${time(wake.workspace.at)}`),
           !wake.workspace.list.length ? text('wake.workspace.empty') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
             h('thead', null, h('tr', null, ...['path', 'bytes', 'at'].map(key => h('th', { key, scope: 'col' }, t(`wake.workspace.columns.${key}`))))),
             h('tbody', null, ...wake.workspace.list.map(file => h('tr', { key: file.path },
               h('td', { className: 'bff-mono' }, file.path, file.outside ? h(React.Fragment, null, ' ', badge(t('wake.workspace.outside'), 'warn')) : null),
-              h('td', null, bytes(file.bytes)), h('td', { style: { whiteSpace: 'nowrap' } }, time(file.at))))))))) : null,
+              h('td', null, bytes(file.bytes)), h('td', { style: { whiteSpace: 'nowrap' } }, time(file.at)))))))),
+        'workspaceClear' in wake ? h('div', { className: 'bff-actions' }, button('wake.workspace.clear', () => setWorkspaceConfirm(true), { className: 'bff-danger bff-sm', icon: 'trash', disabled: busy || !wake.workspace || !!wake.workspaceClear })) : null) : null,
+      workspaceConfirm ? h(React.Fragment, { key: 'workspaceConfirm' }, dialog(t('wake.workspace.clearConfirm'), [h('p', { key: 'warning', className: 'bff-muted' }, t('wake.workspace.clearWarning'))], [
+        button('cardsPanel.cancel', () => setWorkspaceConfirm(false), { className: 'bff-ghost', autoFocus: true, key: 'cancel' }),
+        button('wake.workspace.clearConfirmButton', () => run(async () => {
+          await request('/workspace/clear', {});
+          setWorkspaceConfirm(false); await loadWake(); setNotice(t('wake.workspace.clearAsked'));
+        }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setWorkspaceConfirm(false))) : null,
       h('section', { className: 'bff-card', key: 'reach' }, head('wake.reachTitle', 'people'),
         statusLine(`${t('wake.reachSwitch')}：${t(reach.enabled ? 'wake.on' : 'wake.off')}`, reach.enabled ? 'primary' : 'ok'),
         wake.fuse ? statusLine(`${t('wake.fuse')}${named(`wake.skip.fuse:${wake.fuse.name}`, wake.fuse.name)}`, 'danger') : null,
@@ -2001,6 +2015,7 @@ export function WorldConsole({ t, standalone = false }) {
     if (key === 'Escape') {
       if (palette) setPalette(null);
       else if (selfConfirm && !busy) setSelfConfirm(null);
+      else if (workspaceConfirm && !busy) setWorkspaceConfirm(false);
       else if (forgetPreview && !busy) setForgetPreview(null);
       else if (confirmRemove !== false && !busy) setConfirmRemove(false);
       else if (cardConfirm && !busy) setCardConfirm(null);
@@ -2009,7 +2024,7 @@ export function WorldConsole({ t, standalone = false }) {
       return;
     }
     const target = event.target || {};
-    if (palette || forgetPreview || selfConfirm || confirmRemove !== false || cardConfirm || intentConfirm || event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
+    if (palette || forgetPreview || selfConfirm || workspaceConfirm || confirmRemove !== false || cardConfirm || intentConfirm || event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
     if (key.toLowerCase() === 'g') { gPressedAt.current = Date.now(); return; }
     if (Date.now() - gPressedAt.current < 1200) {
       gPressedAt.current = 0;
