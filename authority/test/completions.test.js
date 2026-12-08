@@ -173,7 +173,7 @@ test('carried: a result she could not start a turn about rides on the registrant
   for (const body of [{}, { streamId: 7 }, { streamId: stream(A), jobRef: own.id }]) assert.throws(() => a.initiationCarry('qq', body, [own]), { code: 'VALIDATION_ERROR' });
 });
 
-test('when she may not start a turn about a finished job it becomes carry-only: a pause, two hours; at night she starts one like by day', t => {
+test('when she may not start a turn about a finished job it becomes carry-only: a pause, two hours; asleep at night it waits for her, and once she is woken she starts one', t => {
   const { a, clock, job, next, carry, notices, say } = fixture(t);
   // Paused: nothing is handed out by either road, and nothing is made up for after the world resumes.
   const paused = job(A);
@@ -191,7 +191,7 @@ test('when she may not start a turn about a finished job it becomes carry-only: 
   assert.deepEqual([next([old]), notices()], [{ initiation: null, reason: 'busy' }, [{ id: old.id, state: 'carry', outcome: 'dropped:expired' }]]);
   const recent = job(B, j => { j.endedAt = clock.now - INITIATION.completionMs + MINUTE; });
   next([recent]); assert.deepEqual(notices(), []);
-  // 02:00 Beijing (once the quiet hours): handed out like by day, though nobody wrote lately.
+  // 02:00 Beijing: she is asleep (sleep.md), so it waits: nothing is handed out and it is not made carry-only.
   clock.now += 10 * HOUR;
   // (What was handed out above and never reported has meanwhile ended as unknown.)
   a.initiationLog(); notices();
@@ -199,6 +199,9 @@ test('when she may not start a turn about a finished job it becomes carry-only: 
   notices();
   const night = job(OWNER);
   say(OWNER, 'MOCK 一小时前', clock.now - HOUR);
+  assert.deepEqual([next([night]), notices()], [{ initiation: null, reason: 'idle' }, []]);
+  // The operator wakes her: she starts one like by day (the owner's line came before she fell asleep: no morning turn).
+  assert.deepEqual(a.sleepWake(), { ended: true, woke: true, morning: 0 });
   assert.deepEqual([next([night]).initiation.streamId, notices()], [stream(OWNER), [{ id: night.id, state: 'issued' }]]);
 });
 

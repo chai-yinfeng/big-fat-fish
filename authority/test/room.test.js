@@ -24,7 +24,8 @@ async function fixture(t, { jobs } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'authority-room-'));
   // 2027-01-15 16:00 in Beijing: day, outside her night.
   const clock = { now: 1_800_000_000_000 };
-  const authority = new Authority({ file: path.join(root, 'state.sqlite'), clock: () => clock.now });
+  // A fixed random source: her night is 01:00-07:00 exactly (no jitter).
+  const authority = new Authority({ file: path.join(root, 'state.sqlite'), clock: () => clock.now, random: () => 0.5 });
   const tokens = { room: randomBytes(32).toString('hex'), capability: randomBytes(32).toString('hex'), admin: randomBytes(32).toString('hex'), maintenance: randomBytes(32).toString('hex') };
   const socketPath = path.join(root, 'api.sock');
   authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
@@ -47,7 +48,7 @@ async function fixture(t, { jobs } = {}) {
     req.end(body === undefined ? undefined : JSON.stringify(body));
   });
   let seq = 0;
-  const say = (uid, text) => authority.observe('qq', { eventId: `e-${++seq}`, streamId: stream(uid), actorId: `qq:${SELF}:user:${uid}`, role: 'user', text, at: clock.now });
+  const say = (uid, text, role = 'user') => authority.observe('qq', { eventId: `e-${++seq}`, streamId: stream(uid), actorId: role === 'user' ? `qq:${SELF}:user:${uid}` : 'qq:model', role, text, at: clock.now });
   /** Every row of every table: what a write would change. */
   const dump = () => JSON.stringify(authority.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(({ name }) => [name, authority.store.db.prepare(`SELECT * FROM "${name}"`).all()]));
   return { authority, clock, tokens, request, say, dump, asked };
@@ -85,8 +86,11 @@ test('room state: only the contract keys, whatever people, messages and jobs exi
   };
   // Nobody has spoken: idle since now. 16:00 Beijing is day; weather is the neutral default; there is no mood.
   assert.deepEqual(await read(), { version: 1, source: 'authority', at: clock.now, since: clock.now, clock: { timezone: 'Asia/Shanghai', minute: 960, phase: 'day' }, weather: 'clear', lamp: 'off', activity: 'idle', pose: 'sitting' });
-  // A conversation moved just now: the phone pose, since that message. Which conversation it was is not in the answer.
-  say(A, '妈妈说今天好累啊'); const spoke = clock.now; clock.now += 20000;
+  // Somebody wrote to her just now: that does not put the phone in her hand (only what she sends does).
+  say(A, '妈妈说今天好累啊'); clock.now += 20000;
+  assert.equal((await read()).activity, 'idle');
+  // She sent a message just now: the phone pose, since that message. Which conversation it was is not in the answer.
+  say(A, 'MOCK 她回的话', 'assistant'); const spoke = clock.now; clock.now += 20000;
   assert.deepEqual([(await read()).activity, (await read()).pose, (await read()).since], ['replying', 'phone', spoke]);
   clock.now = spoke + PHONE_MS; assert.equal((await read()).activity, 'replying');
   clock.now += 1; assert.deepEqual([(await read()).activity, (await read()).since], ['idle', spoke]);
@@ -98,13 +102,15 @@ test('room state: only the contract keys, whatever people, messages and jobs exi
   authority.setWorldPaused({ paused: true }); say(OWNER, '今天好累啊');
   assert.equal((await read()).activity, 'idle');
   authority.setWorldPaused({ paused: false });
-  // Her night (23:30-08:00 Beijing, fixed: it holds nothing back): asleep since it began; the running job no longer shows; a message wakes her.
+  // Her night (sleep.md), as Authority keeps it once settled (a bridge asks): asleep since she fell asleep (01:00 here,
+  // nobody had written lately); the running job no longer shows; a message somebody sends her does not wake her.
   clock.now = 1_800_000_000_000 + 11 * HOUR;
+  assert.equal(authority.sleepState('qq').asleep, true);
   const asleep = await read();
-  assert.deepEqual([asleep.activity, asleep.pose, asleep.lamp, asleep.clock.phase, asleep.since], ['sleeping', 'bed', 'off', 'night', clock.now - 3.5 * HOUR]);
+  assert.deepEqual([asleep.activity, asleep.pose, asleep.lamp, asleep.clock.phase, asleep.since], ['sleeping', 'bed', 'off', 'night', clock.now - 2 * HOUR]);
   say(OWNER, '今天好累啊'); clock.now += 1000;
-  assert.deepEqual([(await read()).activity, (await read()).lamp], ['replying', 'on']);
-  // Nothing the operator sets moves it: an older release's quiet hours (none at all) are not read. From 08:00 the job shows again.
+  assert.deepEqual([(await read()).activity, (await read()).lamp], ['sleeping', 'off']);
+  // Nothing the operator sets moves it: an older release's quiet hours (none at all) are not read. Once she wakes the job shows again.
   clock.now += HOUR; authority.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ items: [], quiet: { fromMinute: 0, toMinute: 0 } }));
   assert.equal((await read()).activity, 'sleeping');
   clock.now = 1_800_000_000_000 + 16 * HOUR;

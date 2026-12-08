@@ -30,6 +30,17 @@ export class AuthorityClient {
     if (![value.eventId, value.streamId, value.actorId].every(v => text(v)) || !['user', 'assistant', 'external'].includes(value.role) || !text(value.text, 16000) || !Number.isSafeInteger(value.at) || value.at < 0) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/observations', value);
   }
+  /** A conversation channel's credential, for a private message of the person: kept for her morning while she is
+   * asleep (`{asleep:true, observationId, ...}`, as `observe` answers), or nothing written (`{asleep:false}`). */
+  async asleepObserve(value) {
+    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
+    if (value.origin !== undefined && !['attachment', 'screen-ocr'].includes(value.origin)) throw fail('INVALID_REQUEST');
+    if (value.confidence !== undefined && (value.origin !== 'screen-ocr' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1))) throw fail('INVALID_REQUEST');
+    if (![value.eventId, value.streamId, value.actorId].every(v => text(v)) || value.role !== 'user' || !text(value.text, 16000) || !Number.isSafeInteger(value.at) || value.at < 0) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/sleep/observe', value);
+  }
+  /** A conversation channel's credential: is she asleep now (`{asleep}`)? */
+  sleepState() { return this.#request('POST', '/v1/sleep/state', {}); }
   async submit(value) {
     closed(value, ['proposalId', 'observationId', 'type', 'payload'], ['proposalId', 'observationId', 'type', 'payload']);
     if (![value.proposalId, value.observationId, value.type].every(v => text(v)) || !object(value.payload)) throw fail('INVALID_REQUEST');
@@ -110,8 +121,9 @@ export class AuthorityClient {
   /** A conversation channel's credential, as an ordinary turn of this conversation begins: a finished background job of it that
    * the person was not told about yet, handed out to ride on this turn, or `initiation: null`. */
   async initiationCarry(value) {
-    closed(value, ['streamId'], ['streamId']);
-    if (!text(value.streamId)) throw fail('INVALID_REQUEST');
+    // `night`: this bridge can put the messages of her night before the person's new ones (a morning request).
+    closed(value, ['streamId', 'night'], ['streamId']);
+    if (!text(value.streamId) || value.night !== undefined && typeof value.night !== 'boolean') throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/initiations/carry', value);
   }
   /** A conversation channel's credential: the day's cap (`kind`: `budget_exhausted`) stopped a turn in this
@@ -183,6 +195,13 @@ export class AuthorityClient {
   }
   /** Maintenance credential: the night Authority wants her reflection made for, or `task: null` with a reason. */
   reflectionNext() { return this.#request('POST', '/v1/maintenance/reflection/next', {}); }
+  /** Maintenance credential: the next summary of the earlier messages of a night to make, or `task: null`. */
+  nightNext() { return this.#request('POST', '/v1/maintenance/night/next', {}); }
+  async nightCommit(value) {
+    closed(value, ['taskId', 'outcome', 'summary'], ['taskId', 'outcome']);
+    if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome) || value.summary !== undefined && typeof value.summary !== 'string') throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/maintenance/night/commit', value);
+  }
   async reflectionCommit(value) {
     closed(value, ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'], ['taskId', 'outcome']);
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');

@@ -629,7 +629,11 @@ export class Authority extends ReflectionDomain {
     }
     return { ...this.tagged(scope), capabilityId, memoryEpoch, worldRevision: world.revision };
   }
-  observe(capabilityId,input){
+  /** `night` (the route /v1/sleep/observe, a private message of the person): only while she is asleep, settled in the
+   * same transaction (initiations.js `asleepNow`), so a message is either kept for her morning or answered, never
+   * neither: `{asleep:false}` and nothing is written when she is awake; otherwise the answer of an observation with
+   * `asleep:true`. */
+  observe(capabilityId,input,night=false){
     capability(this.store,capabilityId);
     closed(input,['eventId','streamId','actorId','role','text','at','origin','confidence'], ['eventId','streamId','actorId','role','text','at']);
     // `screen-ocr`: the text was read off a screen by OCR (a channel without platform text, e.g. WeChat); `confidence`
@@ -641,7 +645,16 @@ export class Authority extends ReflectionDomain {
     text(input.text,32000);
     integer(input.at);
     const encoded=canonical(input);
+    if(night&&(!this.conversationChannel(capabilityId)||input.role!=='user'))fail('VALIDATION_ERROR','Only a message of the person is kept for the morning');
     return this.store.transaction(()=>{
+      if(night&&this.store.db.prepare('SELECT audience FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId,input.streamId)?.audience!=='private')fail('VALIDATION_ERROR','Only a private message is kept for the morning');
+      if(night&&!this.asleepNow())return{asleep:false};
+      const kept=this.#observeRow(capabilityId,input,encoded);
+      return night?{...kept,asleep:true}:kept;
+    });
+  }
+  #observeRow(capabilityId,input,encoded){
+    {
       const binding = this.store.db.prepare('SELECT entity_id,person_id,audience FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, input.streamId);
       // Her own conversation holds no observation: nobody speaks in it and nothing in it is sent.
       if (binding?.person_id === SELF_PERSON) fail('FORBIDDEN', 'Nothing is observed in her own conversation', 403);
@@ -670,7 +683,7 @@ export class Authority extends ReflectionDomain {
       return{
         observationId:id,duplicate:false
       };
-    });
+    }
   }
   submit(capabilityId,input){
     capability(this.store,capabilityId);
