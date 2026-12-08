@@ -67,6 +67,11 @@ system 说明只认 user 消息最开头的附注，聊天正文、工具结果�
 system、工具定义和落盘格式都不变，所以它之前和之后的请求仍然互为前缀。这类回合的模型请求带 `x-companion-run: initiated` 请求头，
 网关记到 `proactive` 类别。
 
+醒来后的第一个回合（`input.morning`，只由渠道设置，不能和 `initiated`、`wake`、群聊或 `event` 同时出现）：user 消息里是 Authority 拼好的
+夜里消息（渠道说明行在方括号里，更早的消息用标明“机器整理的摘要，不是对方的原话”的摘要代替），附注里多一行 `MORNING_NOTE`：她刚醒、
+这些是夜里收下还没回的消息、方括号行不是对方的话、不想回就只回复 `<不说>`。是对方的消息引起的，所以按普通聊天计量（不带
+`x-companion-run` 头）；system 和工具定义不变。
+
 ## 思考开关（“T 步”）
 
 执行器按回合选思考（`agent.js` `thinkingFor`）：

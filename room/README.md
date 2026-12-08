@@ -49,12 +49,12 @@ node --run test:room
 | activity | 含义 | 默认 pose |
 |---|---|---|
 | `idle` | 发呆 | `sitting` |
-| `replying` | 在看手机（刚有会话动过；可能在回，也可能只是在刷，页面不说是哪种） | `phone` |
+| `replying` | 在看手机（她刚发过消息；不说发给谁） | `phone` |
 | `speaking` | 在说话（语音） | `mic` |
 | `watching` | 在看视频 | `screen` |
 | `writing` | 在写日记 | `notebook` |
 | `working` | 后台在忙一件事（沙箱、后台任务） | `laptop` |
-| `sleeping` | 睡了（夜里 23:30–08:00） | `bed` |
+| `sleeping` | 睡了（她真的睡着时：从 Authority 记下的入睡时刻到醒来，见 authority/PROTOCOL.md“Her night”） | `bed` |
 
 `phase` 由 `minute` 决定：05:00 清晨、07:30 白天、17:30 傍晚、19:30 夜里。没给 `lamp` 时，
 傍晚和夜里她醒着就开灯。一个活动以后可以有多个 pose（`POSES` 里每个活动是一个列表）。
