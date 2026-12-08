@@ -170,7 +170,13 @@ companion-conversation QQ delivery adapter → 实际回执
   都查；高位保险命中视为故障，当天不再醒、不再找人。
 - 她自己查网页时，只能读本次醒来里自己 search 返回过的链接；网页内容是外部内容，读后写的东西带污点，不能单独进她的自我认识，也不能经理由
   进别人的会话。
-- 任何一次忘记都连带退役 `<渠道>:self` 的会话代。
+- **工作区时间**：她可以在一次醒来里要一段工作区时间（`companion_self` `work`，计入当天自己做的事的故障保险），醒来正常结束后由同一个调度器
+  马上交出（约十分钟）。还在她自己的会话 `<渠道>:self`，但执行器另开一份会话历史，工具只有 `companion_workspace`：在她自己的文件夹
+  （`<数据根>/workspace`）里列、读、新建、修改文本文件，以及照常查网页；不执行命令或代码。简报只有时间、工作区概况、她自己的条目和自我认识、
+  她最近自己读过的网页，**没有任何人的小卡、日记、心情或随笔**；这段时间里到点的醒来等它结束再来、重新出卡。文件内容不进任何人的会话；
+  读过网页之后写的文件永久标成外部内容，读回时照样标着。控制台只看到执行器报给 Authority 的大小、文件名和时间。
+- 任何一次忘记都连带退役 `<渠道>:self` 的会话代（工作区时间那份会话历史一起退役）；**她工作区里的文件不随忘记删除**（工作区时间看不到任何人
+  的材料，被忘记的话进不去；她自己的条目被忘记时，据它写下的文件仍留着）。
 
 细节（时间点、小卡内容、保险数值、记录）见 [authority/README.md](authority/README.md)“主动行为”。
 
@@ -243,8 +249,10 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 - 微信渠道（桥和读官方 Linux 客户端屏幕的驱动，`capabilities/wechat`）在仓库里，还没进发行包，生产没接；控制台只有 QQ 有接入配置卡片
   （`/qq`，绑定主人）；别的渠道的主人账号用“认成同一个人”挂到主人身上。
 - 执行器以 companion 用户运行、没有文件系统隔离（home-agent 的非特权 user manager 会静默跳过挂载/命名空间类选项）；网络经 seccomp 限制为
-  Unix socket；模型只能调用三个受限工具，它们不访问文件系统（看视频时的 yt-dlp 和 ffmpeg 是内容服务的子进程，装了 bubblewrap 就在里面跑，见
-  [capabilities/providers/video/README.md](capabilities/providers/video/README.md)）。
+  Unix socket；模型平时只能调用三个受限工具，它们不访问文件系统（看视频时的 yt-dlp 和 ffmpeg 是内容服务的子进程，装了 bubblewrap 就在里面跑，见
+  [capabilities/providers/video/README.md](capabilities/providers/video/README.md)）。工作区时间的 `companion_workspace` 是唯一碰文件的工具：
+  执行器在自己进程里按路径校验读写 `<数据根>/workspace`（不跟随链接、不碰特殊文件、写前写后都核对真实路径），没有单独的沙箱进程；两个
+  执行器（QQ、微信）共用同一个工作区配置 `operator/workspace.json`。
 - Live2D 未实施；房间是占位画，随发行包发布，只听 `127.0.0.1:4173`，对外只经主人配置的 tailscale serve 在 tailnet 内访问，不开公网、
   没有登录。
 
