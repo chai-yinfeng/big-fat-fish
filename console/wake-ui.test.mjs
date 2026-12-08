@@ -109,6 +109,36 @@ test('the initiative page: waking (switch, count and window), its log with whom 
   assert.equal(h.nodes(card(h, h.render())).find(node => node.type === 'input'), undefined);
 });
 
+test('her workspace: a read-only card of sizes, names and times (never a file\'s text); her work time in the log names nobody', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
+  const workspace = { bytes: 3 * 1024 * 1024, files: 2, maxBytes: 1024 ** 3, at: AT, list: [{ path: '读书笔记/星空.md', bytes: 2048, at: AT }, { path: 'web.md', bytes: 512, at: AT - 1000, outside: true }] };
+  const work = { id: 'k-1', type: 'work', at: AT + 1, endedAt: AT + 60000, reason: 'work', outcome: 'done', wakeId: 'w-3', counts: { items: 2, reads: 1 }, did: { search: 1, wrote: 3 } };
+  states.wake = view({ workspace, workPending: true, log: [work, entry('w-3', { did: { work: 'accepted', rested: false } }), entry('w-2', { did: { work: 'rejected:daily_limit', rested: false } }), { type: 'skip', day: '2026-11-07', at: AT - 10, counts: { work_missed: 1 } }] });
+  assert.equal(validWake(states.wake), true);
+  for (const bad of [{ ...workspace, bytes: -1 }, { ...workspace, list: [{ path: 3, bytes: 1, at: AT }] }, { ...workspace, list: [{ path: 'a', bytes: 1, at: AT, outside: 'yes' }] }, { ...workspace, at: undefined }])
+    assert.equal(validWake(view({ workspace: bad })), false);
+  const h = await harness(states, () => null);
+  const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
+  assert.deepEqual(h.nodes(h.render()).filter(node => node.type === 'h2').map(node => h.textOf(node)), ['wake.title', 'wake.log', 'wake.workspace.title', 'wake.reachTitle', 'initiative.title']);
+  const read = key => card(h, h.render(key => zh[key] || key), zh[key]);
+  const shown = squeezed(h.textOf(read('wake.workspace.title')));
+  for (const part of ['她要的工作区时间正在等着交出去', '已用 3.0 MB / 1.00 GB', '文件数 2', '读书笔记/星空.md', '2.0 KB', 'web.md 含网页内容', '512 B']) assert.ok(shown.includes(part), part);
+  // Read-only: no field, no form, one button (refresh).
+  assert.deepEqual(h.nodes(read('wake.workspace.title')).filter(node => ['input', 'button', 'form', 'textarea'].includes(node.type)).map(node => node.type), ['button']);
+  const cells = table => table.children[1].children.map(row => row.children.map(cell => squeezed(h.textOf(cell))));
+  assert.deepEqual(cells(h.nodes(read('wake.log')).find(node => node.type === 'table')).map(row => row.slice(1)), [
+    ['她要的工作区时间', '—', '查了 1、写了文件 3', '—'],
+    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '要了工作区时间', '没有点名任何人'],
+    ['到点', '2（没出卡： 开关关着 ×1、刚聊过 ×1）', '要了工作区时间（今天自己做的事到了故障保险）', '没有点名任何人'],
+    ['没醒成或保险命中: 工作区时间没给：一小时内没能交出去（桥不在线或一直在忙） ×1'],
+  ]);
+  // Not reported yet: the card says so; an Authority before it (no key) shows no card.
+  states.wake = view({ workspace: null, workPending: false });
+  assert.ok(squeezed(h.textOf(read('wake.workspace.title'))).includes('还没有工作区的报告'));
+  states.wake = view();
+  assert.equal(h.nodes(h.render()).some(node => node.type === 'h2' && h.textOf(node) === 'wake.workspace.title'), false);
+});
+
 test('the switches, a person\'s switch, the count, the window and "wake now" send what they say and read the page again; a blocked wake-up says why', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative' };
   states.wake = view({ wake: { enabled: false, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, people } });
@@ -150,10 +180,11 @@ test('wake strings exist in both locales for every reason, outcome, check and re
   assert.deepEqual(keys(DICTIONARIES.en.wake).sort(), keys(DICTIONARIES.zh.wake).sort());
   for (const locale of ['zh', 'en']) {
     const { wake } = DICTIONARIES[locale];
-    for (const [group, names] of Object.entries({ reason: ['schedule', 'manual'], outcome: ['failed', 'unknown', 'deferred', 'dropped'], check: ['accepted', 'rejected'], sent: ['waiting', 'sent', 'partial', 'declined', 'none'],
+    for (const [group, names] of Object.entries({ reason: ['schedule', 'manual', 'work'], outcome: ['failed', 'unknown', 'deferred', 'dropped'], check: ['accepted', 'rejected'], sent: ['waiting', 'sent', 'partial', 'declined', 'none'],
       excluded: ['reach_off', 'switch', 'boundary', 'recent', 'budget', 'fuse', 'target'],
       rejected: ['not_candidate', 'duplicate', 'after_read', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote', 'wake_not_done', 'reach_off', 'switch', 'boundary', 'budget', 'fuse', 'target', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour'],
-      skip: ['off', 'paused', 'quiet_hours', 'budget', 'busy', 'missed', 'fuse', 'fuse:wakes_per_day', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour', 'fuse:messages_per_turn', 'target', 'expired', 'epoch', 'unsupported', 'person_spoke', 'reach_off', 'switch', 'boundary', 'fuse_messages'],
+      skip: ['off', 'paused', 'quiet_hours', 'budget', 'busy', 'missed', 'fuse', 'fuse:wakes_per_day', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour', 'fuse:messages_per_turn', 'target', 'expired', 'epoch', 'unsupported', 'person_spoke', 'reach_off', 'switch', 'boundary', 'fuse_messages', 'work_paused', 'work_budget', 'work_fuse', 'work_missed', 'work_target'],
+      workRefused: ['budget', 'fuse', 'daily_limit'], did: ['wrote', 'work'],
       person: ['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'] }))
       for (const key of names) assert.equal(typeof wake[group][key], 'string', `${locale} ${group}.${key}`);
   }
