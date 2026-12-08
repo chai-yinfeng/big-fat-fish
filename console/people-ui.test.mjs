@@ -79,6 +79,25 @@ test('overview shows today’s token totals and cache hit rate, and omits them f
   assert.ok(!JSON.stringify(render()).includes('spend.tokens.'), 'an older gateway reports no totals');
 });
 
+test('overview shows today\'s cache hit rate by spend category and the overall rate of the days before, numbers only', async () => {
+  const one = (cacheHit, cacheMiss) => ({ requests: 1, cacheHit, cacheMiss, output: 1, reasoning: 0 });
+  const withDays = { ...world, spend: { ...spend, tokens: one(30000, 10000), tokensBy: { conversation: one(900, 100), proactive: one(0, 0) },
+    history: [{ day: '2026-11-10', tokens: one(1, 3), tokensBy: {} }, { day: '2026-11-11', tokens: one(2, 2), tokensBy: { conversation: one(2, 2) } }] } };
+  const states = { token: 'operator-test', input: '', data: withDays, draft: {}, tab: 'overview' };
+  const { render, nodes } = await harness(states, () => null);
+  const cells = tree => Object.fromEntries(nodes(tree).filter(n => n.type === 'div' && n.children[0]?.type === 'dt').map(n => [n.children[0].children[0], n.children[1].children[0]]));
+  const shown = cells(render()), text = JSON.stringify(render());
+  // Titled like the spend lines (the capabilities charged to the category); no input yet: no rate.
+  assert.deepEqual([shown['聊天'], shown['主动开口']], ['90%', '—']);
+  // Newest day first.
+  assert.deepEqual([shown['2026-11-11'], shown['2026-11-10']], ['50%', '25%']);
+  assert.ok(text.indexOf('2026-11-11') < text.indexOf('2026-11-10'));
+  assert.ok(text.includes('spend.tokens.byCategory') && text.includes('spend.tokens.days'));
+  // A gateway that keeps neither: no such lines.
+  states.data = { ...world, spend: { ...spend, tokens: one(1, 1) } };
+  assert.ok(!JSON.stringify(render()).includes('spend.tokens.byCategory') && !JSON.stringify(render()).includes('spend.tokens.days'));
+});
+
 test('people page lists admitted people and conversations with opaque labels and masked numbers', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'people' };
   states.people = { ...people, conversations };

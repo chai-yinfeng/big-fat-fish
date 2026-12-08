@@ -142,7 +142,7 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   `/v1/activity/completions`, vision and web; ignored for maintenance, runs she starts herself and group turns; never
   sent to the provider. `spend.json` adds `byPerson: {tag: micro-yuan}` (spent and held; at most 256 tags; emptied with
   the day). It only counts: no call is ever refused for a person's own spend.
-- Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,tokens:{requests,cacheHit,cacheMiss,output,reasoning}}`
+- Control socket: `GET /spend` → `{day,timezone,spentYuan,reservedYuan,capYuan,percent,tier,byTier:{conversation,maintenance,vision,web,generation,proactive,group,activity},calls,unreportedUsage,window,pricing,tokens:{requests,cacheHit,cacheMiss,output,reasoning},tokensBy:{<category>:{same}},history:[{day,tokens,tokensBy}]}` (`tokensBy`: today's by spend category, only categories with reported usage; `history`: the Beijing days before today that had any, 7 days in all with today, oldest first)
   (`tier`: `normal`, or `exhausted` once the cap is used up; `tokens`: the day's reported chat/maintenance usage,
   observation only); `GET /spend/people` → `{day,capYuan,totalYuan,tags:[{tag,yuan}]}`: the day by tag, for Authority
   to match to people (it holds the key; the gateway still knows nobody), only on the control socket, which only
@@ -169,7 +169,7 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   账号）。她先开口的回合、群聊、后台整理不带标签。标签不进模型上下文、会话文件和日志；后台任务的标签只在内存里，重启后重跑的任务不记到
   任何人头上。
 - 旧版本留下的 `ownerDecisions`、设置文件里的档位和份额字段、`usage-limits.json` 原样保留、不再读取（回退时旧版本照常读它们）。
-- 同一处按日累计上报的 token（命中/未命中输入、输出、其中推理、请求数），控制台概览显示缓存命中率；只用于观察，不参与上限。
+- 同一处按日累计上报的 token（命中/未命中输入、输出、其中推理、请求数），也按花费类别分开累计，前几天的数字连同今天一共留 7 天；控制台概览显示缓存命中率、今天各类别的命中率和前几天的整体命中率；只用于观察，不参与上限。
 - 她先开口的回合记在 `proactive` 类别。醒来的回合同样记在 `proactive` 类（开思考）：按 deepseek-flash 的价目估算（推断，未实测），每次醒来
   一到两次模型请求，输入主要是她自己会话的重放窗口（稳定后约 8k–15k token），不命中缓存时高峰约 ¥0.02–0.04、闲时减半，每天 6 次（默认）约
   ¥0.1–0.25；每次都跑满输出上限的最坏情况约 ¥0.7/天，到每日花费上限就停。

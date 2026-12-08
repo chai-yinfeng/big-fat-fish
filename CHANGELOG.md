@@ -4,6 +4,7 @@
 
 ## Unreleased
 
+- 缓存命中率按类别分开、留 7 天（**不改表结构、不迁移数据**；只改网关花费状态文件的内容和 `GET /spend` 的返回，旧文件照样能读；system 和工具定义不变）：网关按花费类别（`x-companion-run` 等已有标记决定的 conversation、proactive、group、maintenance、activity…）累计上报的 token，前几天的连同今天一共留 7 天（没上报过用量的日子不留）。控制台“今日花费”卡多两组数字：今天各类别的缓存命中率、前几天每天的整体命中率。验证：`test:model` 66、`test:console` 115 通过。
 - 没有画像时的常驻档案按北京时间的天固定（**不改表结构、不迁移数据**；system 和工具定义不变，只是逐条档案一天之内不再随新事实变化）：当天第一次为这个人拼上下文时定下事实 id 列表和 cutoff（metadata `profile.days`，只有 id），当天后面按 id 重读同一批、同一顺序（已删的行跳过），新学到或改了的事实次日进档案（当天仍可被检索到）；忘记、人的合并/撤销、置顶/取消置顶立即作废全部列表。有画像的私聊不变。验证：`test:authority` 338 通过（新增 `profile-day.test.js` 两条：当天新事实不改档案、次日更新；忘记、置顶、合并、撤销立即生效）。
 - 控制台清空工作区（**不改表结构、不迁移数据**；system 和工具定义不变；`/v1/self` 多一个可选字段 `workspaceCleared`，执行器输入多一个只随 `wake` 的 `workspaceClear`，operator 多一个路由）：控制台“她的工作区”卡上带二次确认的“清空工作区”，`POST /workspace/clear` 只记请求；下一次交出的醒来或工作区时间带上它，执行器在那次 run 之前删掉 `files/` 下全部文件和子目录（不跟随链接，`state.json` 重置），回报数量或失败码；Authority 收到才清掉请求、记数量和 audit，失败或没回报就下次再带。还没有执行器报过工作区时路由回 409 `workspace_unavailable`，按钮置灰。验证：test:authority/conversation/console/qq/wechat、完整 `node --run test`。未验证：staging、真实 QQ/微信。
 - 工作区删文件（**不改表结构、不迁移数据**；只改工作区时间的工具 `companion_workspace` 和 `WORK_PROMPT`，和人聊天的工具定义、system 不变；上限数值不变）：多一个动作 `delete`，删一个普通文件（不删目录、不递归、不跟随链接，路径规则和读写相同，删前再核对父目录真实路径）；删不存在的文件回“没有这个文件”；删完把工作区概况报给 Authority。

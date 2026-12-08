@@ -9,6 +9,9 @@ import { SPEND_CATEGORIES } from '../capabilities/providers/index.js';
 // Money is kept in integer micro-yuan (1 CNY = 1e6) to avoid float drift.
 const MICROS = 1_000_000;
 const BEIJING_MS = 8 * 3600000; // Asia/Shanghai has no DST; independent of the host TZ.
+const DAY_MS = 24 * 3600000;
+/** Token numbers are kept for this many Beijing days, today included. */
+export const TOKEN_DAYS = 7;
 // The spend categories come from the capability declarations (capabilities/providers/index.js: SPEND_CATEGORIES),
 // e.g. `proactive`: the chat completions of a run she starts herself; `activity`: model work for something she does
 // besides talking. They are only counted apart: the one daily cap stops all of them at once.
@@ -158,7 +161,8 @@ const budgetError = () => Object.assign(new Error('The daily capability budget i
  * 100% on every reservation is refused (BUDGET_EXHAUSTED) until the Beijing day ends.
  * A call reserved for a person (their tag) is also counted under it, for the operator to see who used what; it is
  * never refused for that.
- * It also adds up the day's reported chat token usage (measurement only: never used for the cap).
+ * It also adds up the day's reported chat token usage (measurement only: never used for the cap), in all and by spend
+ * category, and keeps those numbers of the TOKEN_DAYS - 1 Beijing days before (`history`; days with nothing are absent).
  */
 export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock = Date.now }) {
   // `storedSettings`: the settings file as read, older releases' fields and all; a change is written over it, so a
@@ -166,7 +170,14 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
   let settings = { ...DEFAULT_SPEND_SETTINGS }, storedSettings = {}, pricing = DEFAULT_PRICING, pricingSource = 'default', queue = Promise.resolve();
   const TOKENS = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'];
   const noTokens = () => Object.fromEntries(TOKENS.map(key => [key, 0]));
-  const fresh = day => ({ schema: 1, day, spentMicros: 0, reservedMicros: 0, byTier: Object.fromEntries(CATEGORIES.map(c => [c, 0])), calls: 0, unreported: 0, tokens: noTokens(), byPerson: {} });
+  const validTokens = value => object(value) && TOKENS.every(k => Number.isSafeInteger(value[k]) && value[k] >= 0);
+  const keptTokens = value => validTokens(value) ? Object.fromEntries(TOKENS.map(k => [k, value[k]])) : noTokens();
+  // By category: only known categories with valid numbers are kept (anything else, from an older or damaged file, is dropped).
+  const keptBy = value => Object.fromEntries(Object.entries(object(value) ? value : {}).filter(([category, tokens]) => CATEGORIES.includes(category) && validTokens(tokens)).map(([category, tokens]) => [category, keptTokens(tokens)]));
+  const add = (tokens, usage) => ({ requests: tokens.requests + 1, cacheHit: tokens.cacheHit + usage.cacheHit, cacheMiss: tokens.cacheMiss + usage.cacheMiss, output: tokens.output + usage.output, reasoning: tokens.reasoning + usage.reasoning });
+  /** The days kept before `day`: the TOKEN_DAYS - 1 before it at most, oldest first. */
+  const recent = (history, day) => { const from = beijingDay(Date.parse(`${day}T00:00:00+08:00`) - (TOKEN_DAYS - 1) * DAY_MS); return history.filter(entry => entry.day >= from && entry.day < day).slice(-(TOKEN_DAYS - 1)); };
+  const fresh = day => ({ schema: 1, day, spentMicros: 0, reservedMicros: 0, byTier: Object.fromEntries(CATEGORIES.map(c => [c, 0])), calls: 0, unreported: 0, tokens: noTokens(), tokensBy: {}, history: [], byPerson: {} });
   let state = fresh(beijingDay(clock()));
   const reservations = new Map();
   const serial = operation => { const next = queue.then(operation); queue = next.catch(() => {}); return next; };
@@ -174,7 +185,9 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
     const day = beijingDay(clock());
     // In-flight reservations from the previous day are carried into (and settle in) the new day.
     if (state.day !== day) {
-      state = { ...fresh(day), reservedMicros: [...reservations.values()].reduce((sum, r) => sum + r.amount, 0) };
+      // The day's token numbers go into the history (when it had any).
+      const history = recent([...state.history, ...(state.tokens.requests ? [{ day: state.day, tokens: state.tokens, tokensBy: state.tokensBy }] : [])], day);
+      state = { ...fresh(day), reservedMicros: [...reservations.values()].reduce((sum, r) => sum + r.amount, 0), history };
       for (const { person, amount } of reservations.values()) count(person, amount);
     }
   }
@@ -207,10 +220,12 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
         if (stored?.schema === 1 && typeof stored.day === 'string' && ['spentMicros', 'reservedMicros', 'calls', 'unreported'].every(k => Number.isSafeInteger(stored[k]) && stored[k] >= 0) && object(stored.byTier)) {
           // A reservation held across a restart is charged: its call may have been billed.
           // A state file from a release without token totals starts them at zero.
-          const tokens = object(stored.tokens) && TOKENS.every(k => Number.isSafeInteger(stored.tokens[k]) && stored.tokens[k] >= 0) ? Object.fromEntries(TOKENS.map(k => [k, stored.tokens[k]])) : noTokens();
+          const tokens = keptTokens(stored.tokens), tokensBy = keptBy(stored.tokensBy);
+          const history = recent((Array.isArray(stored.history) ? stored.history : []).filter(entry => object(entry) && typeof entry.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(entry.day) && validTokens(entry.tokens))
+            .map(entry => ({ day: entry.day, tokens: keptTokens(entry.tokens), tokensBy: keptBy(entry.tokensBy) })), stored.day);
           // A tag's number already holds what was in flight for it.
           const byPerson = Object.fromEntries(Object.entries(object(stored.byPerson) ? stored.byPerson : {}).filter(([tag, micros]) => PERSON_TAG.test(tag) && Number.isSafeInteger(micros) && micros >= 0).slice(0, MAX_TAGS));
-          state = { ...fresh(stored.day), ...stored, spentMicros: stored.spentMicros + stored.reservedMicros, reservedMicros: 0, byTier: { ...fresh(stored.day).byTier, ...stored.byTier }, tokens, byPerson };
+          state = { ...fresh(stored.day), ...stored, spentMicros: stored.spentMicros + stored.reservedMicros, reservedMicros: 0, byTier: { ...fresh(stored.day).byTier, ...stored.byTier }, tokens, tokensBy, history, byPerson };
         }
       } catch (error) { if (error.code !== 'ENOENT') throw error; }
       roll();
@@ -229,6 +244,10 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
         // Today's chat-completion token totals as the provider reported them (`requests` = responses that
         // reported usage; `reasoning` is part of `output`). Cache hit rate = cacheHit / (cacheHit + cacheMiss).
         tokens: { ...state.tokens },
+        // The same by spend category (only categories with reported usage today), and the days before today that had
+        // any (at most TOKEN_DAYS - 1, oldest first), each with its totals and its categories.
+        tokensBy: Object.fromEntries(Object.entries(state.tokensBy).map(([category, tokens]) => [category, { ...tokens }])),
+        history: state.history.map(entry => ({ day: entry.day, tokens: { ...entry.tokens }, tokensBy: Object.fromEntries(Object.entries(entry.tokensBy).map(([category, tokens]) => [category, { ...tokens }])) })),
       };
     },
     settings: () => ({ ...settings }),
@@ -280,7 +299,7 @@ export function createSpendMeter({ stateFile, settingsFile, pricingFile, clock =
           ...state, reservedMicros: Math.max(0, state.reservedMicros - handle.amount), spentMicros: state.spentMicros + amount,
           byTier: { ...state.byTier, [handle.category]: (state.byTier[handle.category] ?? 0) + amount },
           calls: state.calls + (charge ? 1 : 0), unreported: state.unreported + (charge && cost === null ? 1 : 0),
-          ...(charge && usage ? { tokens: { requests: state.tokens.requests + 1, cacheHit: state.tokens.cacheHit + usage.cacheHit, cacheMiss: state.tokens.cacheMiss + usage.cacheMiss, output: state.tokens.output + usage.output, reasoning: state.tokens.reasoning + usage.reasoning } } : {}),
+          ...(charge && usage ? { tokens: add(state.tokens, usage), tokensBy: { ...state.tokensBy, [handle.category]: add(state.tokensBy[handle.category] ?? noTokens(), usage) } } : {}),
         };
         // What was held under the person's tag becomes what was charged.
         count(handle.person, amount - handle.amount);

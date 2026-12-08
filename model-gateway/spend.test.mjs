@@ -126,6 +126,42 @@ test('token totals: per Beijing day, only charged calls with reported usage, kep
   assert.deepEqual([older.status().calls, older.status().tokens], [1, zero]);
 });
 
+test('token totals by spend category, and the days before kept for seven days in all, across a restart', async t => {
+  const dir = await directory(t);
+  let now = Date.parse('2026-11-08T04:00:00Z'); // noon in Beijing
+  const files = { stateFile: path.join(dir, 'spend.json'), settingsFile: path.join(dir, 'spend-settings.json'), pricingFile: path.join(dir, 'model-pricing.json') };
+  const meter = createSpendMeter({ ...files, clock: () => now });
+  await meter.start();
+  assert.deepEqual([meter.status().tokensBy, meter.status().history], [{}, []]);
+  const usage = (hit, miss) => parseUsage({ prompt_tokens: hit + miss, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss, completion_tokens: 10 });
+  const call = async (category, hit, miss, options = {}) => meter.settle(await meter.reserve(category, () => 1000), 100, { usage: usage(hit, miss), ...options });
+  await call('conversation', 900, 100); await call('conversation', 800, 200); await call('proactive', 100, 900);
+  await call('maintenance', 50, 50, { charge: false }); // released: no tokens
+  const one = (requests, cacheHit, cacheMiss) => ({ requests, cacheHit, cacheMiss, output: requests * 10, reasoning: 0 });
+  assert.deepEqual(meter.status().tokensBy, { conversation: one(2, 1700, 300), proactive: one(1, 100, 900) });
+  assert.deepEqual(meter.status().tokens, one(3, 1800, 1200), 'the categories add up to the day');
+  // The next Beijing day: yesterday is history; a day with nothing reported is not kept.
+  now += 24 * 3600000;
+  assert.deepEqual(meter.status().history, [{ day: '2026-11-08', tokens: one(3, 1800, 1200), tokensBy: { conversation: one(2, 1700, 300), proactive: one(1, 100, 900) } }]);
+  assert.deepEqual([meter.status().tokens, meter.status().tokensBy], [one(0, 0, 0), {}]);
+  now += 24 * 3600000;
+  await call('group', 10, 90);
+  const restarted = createSpendMeter({ ...files, clock: () => now });
+  await restarted.start();
+  assert.deepEqual(restarted.status().tokensBy, { group: one(1, 10, 90) }, 'kept across a restart');
+  assert.deepEqual(restarted.status().history.map(entry => entry.day), ['2026-11-08']);
+  // Seven days in all, today included: 11-08 drops out on 11-15.
+  now = Date.parse('2026-11-14T04:00:00Z');
+  assert.deepEqual(restarted.status().history.map(entry => entry.day), ['2026-11-08', '2026-11-10']);
+  now = Date.parse('2026-11-15T04:00:00Z');
+  assert.deepEqual(restarted.status().history.map(entry => entry.day), ['2026-11-10']);
+  // A damaged history or category entry is dropped, the rest loads.
+  await fs.writeFile(files.stateFile, JSON.stringify({ schema: 1, day: '2026-11-15', spentMicros: 0, reservedMicros: 0, byTier: {}, calls: 0, unreported: 0, tokens: one(1, 1, 1), tokensBy: { conversation: { requests: -1 }, nope: one(1, 1, 1), group: one(1, 1, 1) }, history: [{ day: 'x', tokens: one(1, 1, 1) }, { day: '2026-11-14', tokens: one(2, 2, 2) }] }), { mode: 0o600 });
+  const older = createSpendMeter({ ...files, clock: () => now });
+  await older.start();
+  assert.deepEqual([older.status().tokensBy, older.status().history], [{ group: one(1, 1, 1) }, [{ day: '2026-11-14', tokens: one(2, 2, 2), tokensBy: {} }]]);
+});
+
 test('one cap: nothing changes at 60% or 80%, everything stops at 100%, raising the cap lets everything go on at once', async t => {
   const dir = await directory(t);
   const meter = createSpendMeter({ stateFile: path.join(dir, 's.json'), settingsFile: path.join(dir, 'ss.json'), pricingFile: path.join(dir, 'p.json'), clock: () => BJ('20:00') });

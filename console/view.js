@@ -607,6 +607,11 @@ export function WorldConsole({ t, standalone = false }) {
     const yuanText = value => `¥${value.toFixed(value < 1 ? 4 : 2)}`;
     // Today's token totals; absent from a gateway that does not report them.
     const tokens = ['requests', 'cacheHit', 'cacheMiss', 'output', 'reasoning'].every(key => Number.isFinite(spend.tokens?.[key])) ? spend.tokens : null;
+    const rate = value => Number.isFinite(value?.cacheHit) && Number.isFinite(value?.cacheMiss) && value.cacheHit + value.cacheMiss ? `${Math.round(value.cacheHit / (value.cacheHit + value.cacheMiss) * 1000) / 10}%` : '—';
+    const titleOf = category => { const row = (Array.isArray(spend.categories) ? spend.categories : []).find(entry => entry.category === category); return row ? row.capabilities.map(item => { const label = t(`quotaPanel.rows.${item.id}`); return label === `quotaPanel.rows.${item.id}` ? item.title : label; }).join(' · ') : category; };
+    // Today's hit rate by spend category, and the days before (a gateway that keeps none sends neither).
+    const byCategory = tokens && spend.tokensBy && typeof spend.tokensBy === 'object' ? Object.entries(spend.tokensBy).filter(([, value]) => value && typeof value === 'object') : [];
+    const days = tokens && Array.isArray(spend.history) ? spend.history.filter(entry => typeof entry?.day === 'string' && entry.tokens && typeof entry.tokens === 'object') : [];
     return h('section', { className: 'bff-card' }, head,
       h('div', { className: 'bff-spread bff-small' }, h('span', { className: 'bff-muted' }, `${t('spend.today')} ${spend.day} · ${t(`spend.window.${spend.window}`)}`), h('span', { className: 'bff-mono' }, `${yuanText(spend.spentYuan)} / ¥${spend.capYuan}`)),
       h('div', { className: `bff-progress ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } })),
@@ -617,6 +622,10 @@ export function WorldConsole({ t, standalone = false }) {
         h('dt', null, title), h('dd', { className: 'bff-mono' }, value)))),
       tokens && h('dl', { className: 'bff-kv' }, ...[['hitRate', tokens.cacheHit + tokens.cacheMiss ? `${Math.round(tokens.cacheHit / (tokens.cacheHit + tokens.cacheMiss) * 1000) / 10}%` : '—'], ...['cacheHit', 'cacheMiss', 'output', 'reasoning', 'requests'].map(key => [key, tokens[key].toLocaleString('en-US')])].map(([key, value]) => h('div', { key },
         h('dt', null, t(`spend.tokens.${key}`)), h('dd', { className: 'bff-mono' }, value)))),
+      byCategory.length > 0 && h('p', { className: 'bff-small bff-muted' }, t('spend.tokens.byCategory')),
+      byCategory.length > 0 && h('dl', { className: 'bff-kv' }, ...byCategory.map(([category, value]) => h('div', { key: category }, h('dt', null, titleOf(category)), h('dd', { className: 'bff-mono' }, rate(value))))),
+      days.length > 0 && h('p', { className: 'bff-small bff-muted' }, t('spend.tokens.days')),
+      days.length > 0 && h('dl', { className: 'bff-kv' }, ...[...days].reverse().map(entry => h('div', { key: entry.day }, h('dt', null, entry.day), h('dd', { className: 'bff-mono' }, rate(entry.tokens))))),
       tokens && text('spend.tokens.hint'),
       text('spend.hint'),
       // The cap is only shown here; it is changed in the parameter panel below.
