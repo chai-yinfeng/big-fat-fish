@@ -379,7 +379,12 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 - 本机先跑：`node --test deploy/staging/scenarios.test.mjs` 用本 checkout 的真实 Authority、
   网关、执行器、QQ 桥和记忆 worker 进程回放同一份场景（静默等待缩短，worker 每秒一拍）。同样分段：段与段之间停掉所有服务进程、
   用 python 调 staging-agent.py 的 `reset_replay` 重置同一个数据根、再全部启动；第一遍开始前也先让世界运行、等记忆 worker 写出整合状态后照样重置一次；第二遍是完整回放（每段之前都这样重置），不再挑场景。
-  两遍共约半小时，测试超时设为 60 分钟。
+  本机回放分成几份同时跑（`scenarios.test.mjs` 的 `SHARDS`）：每份一套独立的数据根、端口和 socket，按文件顺序跑自己那些场景两遍；
+  合起来每个场景仍然恰好两遍、断言不变。一份必须带上它的场景依赖的前面场景：要先成为 Authority 里的人（B1 数 MOCK-A 的行、PK1 数 MOCK-E 的行、MOCK-2 挂 MOCK-B、W 组找 MOCK-T/MOCK-U）、
+  同组前面的场景（G7/G12/G13 读 G6 的摘要、W5 在 W 最后、SR3/SR4 在 SR1 之后），以及第二遍里 G10、Z1 需要 S1–M8 先跑过（否则它们的 `absent` 会看到第一遍那一回合；看来是 M6 改人格把它移出了重放的历史）。
+  新场景放进它依赖的那份；份与份之间的先后（比如整合批次够不够用、G 在 W 之前）本机不再检查，staging 仍按整个文件在一个世界上回放。
+  停服务时假微信驱动立刻应答微信桥挂着的长轮询（`fake-driver.mjs` 的 `POST /wake`），否则每次重启要等 25 秒。
+  最长的一份两遍约 9 分钟；完整测试的 python 部分（`node --run test:python`）与 node 部分同时跑（`scripts/run-tests.mjs`，输出放在 node 之后）。测试超时仍是 60 分钟。
 - staging 的记忆 worker 每 5 秒一拍、被当天上限拒绝后 10 秒重试（memory-worker.json 的 `tickMs`、`consolidationDeferMs`；
   生产缺省 60 秒 / 30 分钟）。每次回放前，staging agent 在 Authority 停着的时候把每个私聊会话的整合游标放到它最新的一条
   原话、清零当日批次（`reset_consolidation`），所以两次回放的起点相同；已写入的摘要和事实保留。私密日记和每晚回看的标记设为写到北京时间的昨天（不是删掉）：北京 06:00 前 Authority 会为还没写完昨天的这两项各留一批，删掉标记会让夜里回放只剩 22 批、白天 24 批（G6/G12 夜里失败）；这样回放在任何时间都是 24 批。

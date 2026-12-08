@@ -656,9 +656,17 @@ agent.reset_replay(Path(sys.argv[2]))`;
 async function stack(t) {
   const root = path.join(fs.realpathSync(fs.mkdtempSync('/tmp/fscn-')), 'companion-staging'), base = path.join(root, 'companion-world-v1');
   const children = [];
+  // Every service asked to stop, as staging stops its units. The WeChat bridge stops once its long poll to the screen
+  // driver ends (25 s): the fake driver is asked to answer it now (fake-driver.mjs `POST /wake`), until all have exited.
+  const wakeDriver = () => new Promise(resolve => { const req = http.request({ socketPath: path.join(base, 'scenario/wechat.sock'), method: 'POST', path: '/wake', agent: false }, res => { res.resume(); res.on('end', resolve); }); req.on('error', resolve); req.end(); });
+  const stop = async running => {
+    for (const child of running) child.kill('SIGTERM');
+    let exited = false;
+    const all = Promise.all(running.map(child => child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => child.once('exit', resolve)))).then(() => { exited = true; });
+    while (!exited) { await wakeDriver(); await Promise.race([all, new Promise(resolve => setTimeout(resolve, 200))]); }
+  };
   t.after(async () => {
-    for (const child of children) child.kill('SIGTERM');
-    await Promise.all(children.map(child => child.exitCode !== null ? null : new Promise(resolve => child.once('exit', resolve))));
+    await stop(children);
     fs.rmSync(path.dirname(root), { recursive: true, force: true });
   });
   for (const dir of ['operator', 'authority-data', 'ipc/authority', 'ipc/operator', 'service-config', 'qq-runtime/private', 'scenario']) fs.mkdirSync(path.join(base, dir), { recursive: true, mode: 0o700 });
@@ -747,13 +755,16 @@ async function stack(t) {
   // world reset as before any replay (staging-agent.py `reset_replay`, run here as it is), every service started again.
   const sockets = ['ipc/operator/operator.sock', 'ipc/authority/authority.sock', 'ipc/model/inference.sock', 'ipc/content/content.sock', 'ipc/conversation/execute.sock', 'ipc/qq-control/control.sock', 'ipc/conversation-wechat/execute.sock', 'ipc/wechat-control/control.sock'].map(file => path.join(base, file));
   const restart = async () => {
-    const running = children.splice(0);
-    for (const child of running) child.kill('SIGTERM');
-    await Promise.all(running.map(child => child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => child.once('exit', resolve))));
+    const times = [Date.now()];
+    await stop(children.splice(0));
+    times.push(Date.now());
     const reset = spawnSync('python3', ['-I', '-B', '-c', RESET_REPLAY, path.join(project, 'deploy/staging/staging-agent.py'), base], { encoding: 'utf8' });
     if (reset.status !== 0) throw new Error('reset_replay failed: ' + reset.stderr);
+    times.push(Date.now());
     for (const file of [...sockets, files.mockControl]) fs.rmSync(file, { force: true });
     await services();
+    times.push(Date.now());
+    return `stop ${times[1] - times[0]}ms, reset ${times[2] - times[1]}ms, start ${times[3] - times[2]}ms`;
   };
   // The room page's server (in this process), in real mode against the stack's Authority: D2 reads the notebook through it.
   const reading = { socketPath: path.join(base, 'ipc/authority/authority.sock'), credentialFile: path.join(base, 'room-config/room.token') };
@@ -768,7 +779,7 @@ async function stack(t) {
     req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
   });
   // Silence windows are shortened here; staging waits the full time.
-  const runner = input => new Runner({ ...roomCaller(room.address().port), data: input, modelScript: files.script, modelLog: files.log, operator: call(path.join(base, 'ipc/operator/operator.sock'), { authorization: 'Bearer ' + operatorToken }), onebot: call(files.control, {}), mock: call(files.mockControl, {}), wechat: call(files.wechatControl, {}), gateway: gatewayCaller(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), gatewayAnswer: gatewayReader(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 1500))) });
+  const runner = (input, say) => new Runner({ ...roomCaller(room.address().port), data: input, say, modelScript: files.script, modelLog: files.log, operator: call(path.join(base, 'ipc/operator/operator.sock'), { authorization: 'Bearer ' + operatorToken }), onebot: call(files.control, {}), mock: call(files.mockControl, {}), wechat: call(files.wechatControl, {}), gateway: gatewayCaller(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), gatewayAnswer: gatewayReader(path.join(base, 'ipc/model/inference.sock'), fs.readFileSync(path.join(base, 'service-config/inference.token'), 'utf8').trim()), sleep: ms => new Promise(resolve => setTimeout(resolve, Math.min(ms, 1500))) });
   return { runner, data, files, fake, base, restart, call };
 }
 
@@ -1117,9 +1128,33 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 
 });
 
-// (83 scenarios in two segments, twice, take about half an hour on their own, longer beside the rest of the suite.)
+// The replay runs in shards, each on its own stack (data root, ports, sockets), all at once; each shard replays its
+// part twice on its own state, segment by segment, as staging replays the whole file twice on one world. A shard keeps
+// the file order and every scenario a later one of it builds on, found by replaying smaller shards: whoever must
+// already be a person in Authority (B1 counts MOCK-A's lines, PK1 MOCK-E's, MOCK-2 attaches MOCK-B, the W group
+// reaches MOCK-T and MOCK-U), a group's earlier scenarios (G7, G12 and G13 read G6's digests, W5 last of W, SR3 and
+// SR4 after SR1), and in the second replay what the whole file did in between: G10 and Z1 fail there unless S1-M8 ran
+// before them (their absent checks then see the first replay's turn of that conversation, which the persona change of
+// M6 apparently takes out of the replayed history). A new scenario goes into the shard of the scenarios it builds on.
+// (91 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
+const SHARDS = [
+  ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'Z1', 'B1'],
+  ['M9', 'M10', 'M12', 'M13', 'D1', 'QT1', 'PK1'],
+  ['H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'V1', 'V2', 'V3', 'V4', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2'],
+  ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'N1'],
+  ['D2', 'SR1', 'SR3', 'SR4', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
+  ['SR2', 'SR5', 'SR6', 'PT1'],
+];
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
-  const { runner, data, files, fake, base, restart, call } = await stack(t);
+  const data = shipped();
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'N1'];
+  const ids = [...first, 'SR2', 'SR5', 'SR6', 'PT1'];
+  assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6', 'PT1']]);
+  // Each shard: its segments (lists of IDs, each in file order), in order. Every scenario is in exactly one shard.
+  const shards = SHARDS.map(shard => scenarioSegments(data, shard));
+  assert.deepEqual(shards.flat(2).toSorted(), ids.toSorted(), 'every scenario is in exactly one shard');
+  const order = results => results.toSorted((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+  const stacks = await Promise.all(shards.map(() => stack(t)));
   // In segments, as staging replays: before each segment every service is stopped, the world reset as before a replay
   // and every service started again (one segment uses up the day's maintenance batches). A fresh world has no
   // consolidation state for the reset to mark until her memory worker first looks while the world runs: without it
@@ -1131,41 +1166,54 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
     await new Promise(resolve => setTimeout(resolve, 20));
     return first === (await run.operator('GET', '/memory/consolidation')).since;
   };
-  const replay = async ({ fresh }) => {
-    const results = [];
+  const replayShard = async ({ runner, restart }, segments, { fresh, label }) => {
+    const results = [], seconds = since => ((Date.now() - since) / 1000).toFixed(1) + 's';
+    let at = Date.now();
     if (fresh) {
       const warm = runner(data);
       await warm.setPaused(false);
       for (let n = 0; !(await consolidationState(warm)); n++) { if (n >= 120) throw new Error('the memory worker never wrote its consolidation state'); await new Promise(resolve => setTimeout(resolve, 500)); }
+      t.diagnostic(`${label}: warm-up ${seconds(at)}`);
     }
-    for (const ids of scenarioSegments(data)) {
-      await restart();
-      results.push(...(await runner(data).run(ids)).results);
+    for (const ids of segments) {
+      at = Date.now();
+      const restarted = await restart();
+      let last = Date.now();
+      const scenarios = [];
+      const say = line => { const id = /^scenario (\S+)/.exec(line)?.[1]; if (id) { scenarios.push(`${id} ${seconds(last)}`); last = Date.now(); } };
+      results.push(...(await runner(data, say).run(ids)).results);
+      t.diagnostic(`${label}: ${ids[0]}..${ids.at(-1)} (${ids.length} scenarios) ${seconds(at)}; restart ${restarted}; ${scenarios.join(', ')}`);
     }
+    return results;
+  };
+  const replay = async options => {
+    const results = order((await Promise.all(shards.map((segments, index) => replayShard(stacks[index], segments, { ...options, label: `${options.label}, shard ${index + 1}` })))).flat());
     return { passed: results.filter(result => result.ok).length, failed: results.filter(result => !result.ok).length, results };
   };
-  const summary = await replay({ fresh: true });
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'N1'];
-  const ids = [...first, 'SR2', 'SR5', 'SR6', 'PT1'];
-  assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6', 'PT1']]);
+  const summary = await replay({ fresh: true, label: 'first replay' });
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
   assert.equal(summaryLine(summary), '91/91 passed: ' + ids.map(id => id + ' PASS').join(', '));
-  // Nothing was ever typed on WeChat to a remark code outside the scenario file.
-  const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
-  assert.ok(wechatSent.calls.every(item => Object.values(data.wechat).includes(item.account)));
-  // Nothing was ever delivered to a QQ number outside the scenario file.
-  const numbers = new Set(Object.values(data.people).map(person => person.qq));
-  assert.ok(fake.sent.every(message => numbers.has(message.user_id)));
-  // The gateway process really metered the scripted usage and kept the mock key out of the request log.
-  assert.ok(!fs.readFileSync(files.log, 'utf8').includes('MOCK-KEY'));
-  assert.equal(JSON.parse(fs.readFileSync(path.join(base, 'model-data/spend-settings.json'), 'utf8')).dailyCapYuan, 5);
+  for (const [index, { files, fake, base, call }] of stacks.entries()) {
+    // Nothing was ever typed on WeChat to a remark code outside the scenario file.
+    const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
+    assert.ok(wechatSent.calls.every(item => Object.values(data.wechat).includes(item.account)));
+    // Nothing was ever delivered to a QQ number outside the scenario file.
+    const numbers = new Set(Object.values(data.people).map(person => person.qq));
+    assert.ok(fake.sent.every(message => numbers.has(message.user_id)));
+    // The gateway process really metered the scripted usage and kept the mock key out of the request log.
+    assert.ok(!fs.readFileSync(files.log, 'utf8').includes('MOCK-KEY'));
+    // The cap the scenarios leave behind (the last shard ends with SR6, which sets it back; a shard that never sets one has none).
+    const settings = path.join(base, 'model-data/spend-settings.json');
+    if (index === stacks.length - 1 || fs.existsSync(settings)) assert.equal(JSON.parse(fs.readFileSync(settings, 'utf8')).dailyCapYuan, 5);
+  }
 
   await t.test('a second full replay on the same state passes too (staging replays again after the rollback round trip)', async () => {
-    const second = await replay({ fresh: false });
+    const second = await replay({ fresh: false, label: 'second replay' });
     assert.deepEqual(second.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
   });
 
   await t.test('a broken expectation fails the scenario and names the step', async () => {
+    const { runner } = stacks[0];
     const broken = shipped();
     broken.scenarios = [{ id: 'X1', title: 'isolation must hold', model: [], steps: [
       { say: { from: 'MOCK-B', text: 'MOCK-X1 蓝鲸队长 是谁（MOCK-B 再问）' } },
