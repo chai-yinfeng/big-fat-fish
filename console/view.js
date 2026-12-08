@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -192,6 +192,8 @@ export function WorldConsole({ t, standalone = false }) {
   // confirmation; and the confirmation to undo the newest merge.
   const [mergeDraft, setMergeDraft] = useState({ from: '', into: '', preview: null, confirmed: false });
   const [mergeUndo, setMergeUndo] = useState(false);
+  // A person's portrait (read-only): the person chosen by opaque label and the view read for them (GET /people/portrait).
+  const [portraitDraft, setPortraitDraft] = useState({ person: '', view: null });
   // Persona cards: the library, the card in the editor (null: the current one), its title,
   // tags and summary as typed (null: unchanged), the new-card form, and the switch or deletion awaiting confirmation.
   const [cards, setCards] = useState(null);
@@ -764,6 +766,37 @@ export function WorldConsole({ t, standalone = false }) {
         shown,
         h('button', { type: 'submit', disabled: busy || !ready }, t('peoplePanel.merge.save'))));
   }
+  // "Portrait": what the memory worker wrote of one person at night, read-only. Each sentence with what it rests on
+  // (a fact the person said, a digest of their chats, or gone); a sentence whose material is gone is not shown to her.
+  // It enters only that person's own private conversation. The versions it replaced, and how the last night went.
+  function portraitCard() {
+    if (!people.people.length) return null;
+    const name = person => person.owner ? t('peoplePanel.owner') : person.label;
+    const view = portraitDraft.view && portraitDraft.view.person === portraitDraft.person ? portraitDraft.view : null;
+    const look = () => run(async () => {
+      const value = await request('/people/portrait', undefined, token, { person: portraitDraft.person });
+      if (!validPortrait(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+      setPortraitDraft({ person: portraitDraft.person, view: value });
+    });
+    const source = item => item.kind === 'fact' ? `${t('peoplePanel.portrait.fact')} ${item.key}: ${item.value}`
+      : item.kind === 'digest' ? `${t('peoplePanel.portrait.digest')}${item.date ? ` ${item.date}` : ''} ${item.summary}` : t('peoplePanel.portrait.gone');
+    const last = view?.state.last;
+    const shown = view && h('div', { className: 'bff-stack-sm' },
+      h('p', { className: 'bff-small bff-muted' }, [view.locked ? t('peoplePanel.portrait.locked') : null,
+        last ? `${t('peoplePanel.portrait.last')} ${last.day} · ${t(`peoplePanel.portrait.written.${last.written}`)} · ${t('peoplePanel.portrait.sentences')} ${last.sentences}${Object.keys(last.rejected).length ? ` · ${t('peoplePanel.portrait.rejected')} ${Object.entries(last.rejected).map(([code, count]) => `${code} ${count}`).join(', ')}` : ''}` : t('peoplePanel.portrait.neverRun')].filter(Boolean).join(' · ')),
+      view.current ? h('ol', { className: 'bff-small' }, ...view.current.sentences.map((sentence, index) => h('li', { key: index },
+        h('span', null, sentence.text), sentence.shown ? null : h(React.Fragment, null, ' ', badge(t('peoplePanel.portrait.hidden'), 'warn')),
+        h('ul', { className: 'bff-muted' }, ...sentence.sources.map(item => h('li', { key: item.id }, source(item))))))) : text('peoplePanel.portrait.none'),
+      view.current ? h('p', { className: 'bff-small bff-muted' }, `${t('peoplePanel.portrait.day')} ${view.current.day ?? '—'}`) : null,
+      view.versions.length ? h('details', null, h('summary', null, `${t('peoplePanel.portrait.versions')} (${view.versions.length})`),
+        h('ul', { className: 'bff-small' }, ...view.versions.map(item => h('li', { key: item.id }, `${item.day ?? '—'} · ${item.text}`)))) : null);
+    return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.portrait.title')), text('peoplePanel.portrait.hint'),
+      h('div', { className: 'bff-stack-sm' },
+        h('label', null, h('span', null, t('peoplePanel.person')), h('select', { value: portraitDraft.person, disabled: busy, onChange: event => setPortraitDraft({ person: event.target.value, view: null }) },
+          h('option', { value: '' }, '—'), ...people.people.map(person => h('option', { key: person.label, value: person.label }, name(person))))),
+        button('peoplePanel.portrait.read', look, { className: 'bff-ghost bff-sm', icon: 'eye', disabled: busy || !portraitDraft.person }),
+        shown));
+  }
   // The newest merge, while it can still be undone: who went into whom, and the undo (confirmed first). One that a forget
   // made final (its backups were deleted) only says so.
   function mergeUndoCard() {
@@ -794,6 +827,7 @@ export function WorldConsole({ t, standalone = false }) {
           h('thead', null, h('tr', null, ...['peoplePanel.person', 'peoplePanel.account', 'peoplePanel.conversations'].map(key => h('th', { key, scope: 'col' }, t(key))))),
           h('tbody', null, ...people.people.map(person => h('tr', { key: person.label },
             h('td', null, who(person.personId)), h('td', { className: 'bff-mono' }, person.actors.map(actor => `${actor.capabilityId} ${maskAccount(actor.externalActorId)}`).join(', ')), h('td', { className: 'bff-mono' }, String(person.conversations))))))) : h('div', { className: 'bff-empty' }, icon('people'), h('p', null, t('peoplePanel.empty')))),
+      portraitCard(),
       attachCard(),
       mergeCard(),
       h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.conversationsTitle')), text('peoplePanel.conversationsHint'),

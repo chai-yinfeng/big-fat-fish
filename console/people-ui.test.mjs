@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConsole, fakeReact } from './test-harness.mjs';
-import { operatorRequest, spendPayload, maskAccount, validSpend, mergeQuery, validMergePreview } from './operator-client.js';
+import { operatorRequest, spendPayload, maskAccount, validSpend, mergeQuery, validMergePreview, portraitQuery, validPortrait } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const spend = { day: '2026-11-09', timezone: 'Asia/Shanghai', spentYuan: 1.2345, reservedYuan: 0.01, capYuan: 5, percent: 24.9, tier: 'normal', byTier: { conversation: 1.2, maintenance: 0.0345, vision: 0, web: 0, proactive: 0.002, activity: 0.5, generation: 0 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file',
@@ -198,4 +198,46 @@ test('"merge into…": a preview by labels first, then the confirmed merge; the 
   assert.equal(undoCard(), undefined);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/merge', fetchImpl: async () => ({}) }), /operator_post_required/);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/merge/preview', fetchImpl: async () => ({}) }), /operator_query_unsupported/);
+});
+
+test('"portrait": read-only, by label; each sentence with what it rests on, one whose material is gone marked not shown; nothing raw is rendered', async () => {
+  const view = {
+    entityId: 'default', person: 'p-bbbbbb', owner: false, locked: false,
+    current: { id: 'portrait-2', at: 2, day: '2026-12-07', text: 'MOCK-在上海工作。MOCK-喜欢爬山。', sentences: [
+      { text: 'MOCK-在上海工作。', shown: true, sources: [{ id: 'f-1', kind: 'fact', key: 'MOCK-城市', value: 'MOCK-上海' }, { id: 'd-1', kind: 'digest', summary: 'MOCK-聊了工作', date: '2026-12-06' }] },
+      { text: 'MOCK-喜欢爬山。', shown: false, sources: [{ id: 'f-2', kind: 'gone' }] }] },
+    versions: [{ id: 'portrait-1', at: 1, day: '2026-12-06', text: 'MOCK-旧的一版。' }],
+    state: { lastDay: '2026-12-07', lastAt: 2, last: { day: '2026-12-07', written: 'written', sentences: 2, rejected: { uncited: 1 } } },
+  };
+  assert.equal(validPortrait(view), true);
+  assert.equal(validPortrait({ ...view, current: null, versions: [], state: { lastDay: null, lastAt: null, last: null } }), true);
+  for (const bad of [{ ...view, person: 'person:qq:1' }, { ...view, locked: 'no' }, { ...view, current: { ...view.current, sentences: [{ text: 'x', shown: true, sources: [{ id: 'f', kind: 'other' }] }] } }, { ...view, state: { ...view.state, last: 'written' } }])
+    assert.equal(validPortrait(bad), false);
+  assert.equal(portraitQuery({ person: 'p-bbbbbb' }), '?person=p-bbbbbb');
+  for (const bad of [{}, { person: 'person:qq:1' }]) assert.throws(() => portraitQuery(bad), /invalid_portrait_query/);
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'people' };
+  states.people = { ...people, conversations, merges: [] };
+  const { render, nodes, calls } = await harness(states, url => url.includes('/people/portrait') ? view : {});
+  const card = () => nodes(render()).filter(node => node.type === 'section' && nodes(node).some(child => child.type === 'h2' && child.children.includes('peoplePanel.portrait.title'))).at(-1);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  // Every person can be chosen (the owner by the word, never an account); nothing is read before one is chosen.
+  const select = nodes(card()).find(node => node.type === 'select');
+  assert.deepEqual(nodes(select).filter(node => node.type === 'option').map(node => node.props.value), ['', 'p-aaaaaa', 'p-bbbbbb']);
+  const read = () => nodes(card()).find(node => node.type === 'button' && node.children.includes('peoplePanel.portrait.read'));
+  assert.equal(read().props.disabled, true);
+  states.portraitDraft = { person: 'p-bbbbbb', view: null };
+  read().props.onClick(); await settle();
+  assert.deepEqual(calls.map(call => [call.method, call.url.slice(call.url.indexOf('/people'))]), [['GET', '/people/portrait?person=p-bbbbbb']]);
+  const text = JSON.stringify(card());
+  assert.ok(text.includes('MOCK-在上海工作。') && text.includes('peoplePanel.portrait.fact MOCK-城市: MOCK-上海') && text.includes('peoplePanel.portrait.digest 2026-12-06 MOCK-聊了工作'));
+  assert.ok(text.includes('peoplePanel.portrait.hidden') && text.includes('peoplePanel.portrait.gone') && text.includes('MOCK-旧的一版。') && text.includes('peoplePanel.portrait.written.written') && text.includes('uncited 1'));
+  for (const raw of ['987654321', '123456789', 'person:qq:', 'person:owner']) assert.ok(!text.includes(raw), raw);
+  // Read-only: no form, nothing posted, no input but the person select.
+  assert.ok(!nodes(card()).some(node => node.type === 'form' || node.type === 'input'));
+  assert.ok(calls.every(call => call.method === 'GET'));
+  // Another person chosen: the view read for the first is not shown for them.
+  states.portraitDraft = { ...states.portraitDraft, person: 'p-aaaaaa' };
+  assert.ok(!JSON.stringify(card()).includes('MOCK-在上海工作。'));
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/portrait', fetchImpl: async () => ({}) }), /operator_query_unsupported/);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/portrait', payload: {}, fetchImpl: async () => ({}) }), /operator_get_required/);
 });
