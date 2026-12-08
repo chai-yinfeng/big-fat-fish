@@ -447,11 +447,12 @@ test('ops/config-keys.mjs prints only key names and the version, including every
   const printed = JSON.parse(out.stdout);
   assert.deepEqual(Object.keys(printed), ['version', 'files']);
   assert.equal(printed.version, JSON.parse(fs.readFileSync(path.join(here, '../../package.json'), 'utf8')).version);
-  assert.deepEqual(Object.keys(printed.files), ['authority.json', 'content.json', 'memory-worker.json', 'model-gateway.json', 'providers/video.json', 'qq-bridge.json']);
+  assert.deepEqual(Object.keys(printed.files), ['authority.json', 'content.json', 'memory-worker.json', 'model-gateway.json', 'providers/video.json', 'qq-bridge.json', 'wechat-bridge.json']);
   assert.ok(Object.values(printed.files).every(keys => keys.length && keys.every(key => /^[A-Za-z0-9.]+$/.test(key))));
   // deploy/staging/staging-agent.py writes these (or asks first).
   for (const [label, key] of [['memory-worker.json', 'tickMs'], ['memory-worker.json', 'consolidationDeferMs'], ['qq-bridge.json', 'onebotPort'], ['qq-bridge.json', 'initiationPollMs'], ['qq-bridge.json', 'pacing'], ['content.json', 'allowRawSmallPng'], ['authority.json', 'operator']]) assert.ok(printed.files[label].includes(key), `${label} ${key}`);
   assert.ok(printed.files['model-gateway.json'].includes('budgets.web'));
+  for (const key of ['driverSocket', 'operatorTokenHash', 'sendHoldMs', 'pacing', 'group']) assert.ok(printed.files['wechat-bridge.json'].includes(key), `wechat-bridge.json ${key}`);
 });
 
 test('the QQ bridge group settings are optional (no release writes them); a value out of range is refused, as the bridge would refuse to start; an unknown key is refused here only', async t => {

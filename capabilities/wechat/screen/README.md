@@ -127,6 +127,8 @@ venv 建在仓库外面，比如 `python3 -m venv /tmp/wxscreen-venv && /tmp/wxs
 
 ## 在容器里运行（第 1 阶段，尚未做过）
 
+在 PoC 容器上校准的步骤、清单和只出数字的探针见 [deploy/wechat/calibration/README.md](../../../deploy/wechat/calibration/README.md)；Python 依赖的锁文件是 `deploy/wechat/requirements.lock`。
+
 1. 镜像加装 numpy 和 OCR：`pip install -r requirements.txt -r requirements-ocr.txt`，在 home-agent 上走 tuna 镜像；也可以用 Ubuntu 24.04 的 `python3-numpy`，但版本不同，需要另外验证。把本目录复制到 `/opt/wxscreen/`。
 2. 准备 HMAC 密钥文件，放在主机 0600 的位置，挂成 `/run/secrets/wxscreen.hmac`，属主是容器里的 `wx` 用户。
 3. 卷：`state_dir`（默认 `/state/wxscreen`）放在持久卷上；`/run/wxscreen` 必须是 tmpfs（socket 和截图都在这里）。

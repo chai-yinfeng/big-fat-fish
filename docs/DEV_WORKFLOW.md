@@ -522,7 +522,7 @@ sourceRevision、productVersion、每个文件的 sha256 和可执行文件列�
 `prepare-*`/`bootstrap.mjs` 从这些模块取版本号与默认值（`authority.json` 的 `schemaVersion`、`speech.json` 的
 `schemaVersion`、`content.json` 的 `store.ttlMs`/`maxBytes`），生成的文件与以前逐字节相同。发行包带
 `ops/config-keys.mjs`：`node ops/config-keys.mjs` 打印一行 JSON `{version, files: {<文件>: [键名…]}}`（有配置
-模块的 6 个文件，嵌套键写成 `pacing.x`；只有键名，无值）。staging agent 写可选键前先问它，没有这个脚本的旧版本
+模块的 7 个文件，含 `wechat-bridge.json`，嵌套键写成 `pacing.x`；只有键名，无值）。staging agent 写可选键前先问它，没有这个脚本的旧版本
 退回搜源码。
 
 回退到有后台整理之前的版本（965c638 及更早）时，库里已有的摘要、后台事实、整合游标都原样留着，旧版本能直接运行，

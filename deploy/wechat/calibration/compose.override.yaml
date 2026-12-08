@@ -1,0 +1,14 @@
+# Calibration only: layered over the PoC compose file on home-agent-dev (agent account, rootless daemon):
+#   docker compose -f ~/wechat-poc/src/compose.yaml -f <this file> up -d
+# Same project (wechat-poc), same container, same login volume; only the image and three mounts change.
+# Recreating the container restarts WeChat: tell the owner first, a new QR scan may be needed (README.md).
+services:
+  wechat-poc:
+    image: wechat-poc-wxscreen:${WXSCREEN_TAG:?set WXSCREEN_TAG to the image tag built from the commit}
+    volumes:
+      # The driver's socket directory (host 0700, agent). wxscreen runs as container root, which under the rootless
+      # daemon is the agent account, so the socket (0600) belongs to agent and only agent can connect.
+      - ${HOME}/wechat-poc/wxscreen-sock:/run/wxscreen-sock
+      # HMAC key for the driver's tails and send ledger: host 0600, agent, at least 16 bytes.
+      - ${HOME}/wechat-poc/secrets/wxscreen.hmac:/run/secrets/wxscreen.hmac:ro
+      - ${HOME}/wechat-poc/calib/wxscreen.json:/etc/wxscreen.json:ro
