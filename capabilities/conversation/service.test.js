@@ -782,10 +782,12 @@ test('carried event: a background result rides on a real message of the person, 
 // by default). PINNED_SYSTEM_SHA256 is a QQ conversation:
 // base prompt, QQ part, fixture persona.
 // PINNED_NEUTRAL_SYSTEM_SHA256 is the same without any channel part.
-const PINNED_NEUTRAL_SYSTEM_SHA256 = '2d3246158ecafc165c0be974c6ca02ab1bf60a5f7842b96e5b0804731e1eb01c';
+// Both system hashes changed once more, deliberately (owner-decided 12-08): the base prompt's sentence on the standing
+// profile says it was put together from earlier chats about this person, not words the person is saying now.
+const PINNED_NEUTRAL_SYSTEM_SHA256 = '651a58da72c1601e8e1c36be1a39eb4e55bf47af2c13545e8adc2f40caa1e9c8';
 // The two tool hashes below changed once more, deliberately: companion_scope's propose gained the type intent.note
 // (its `type` enum, the `due` payload field and the payload description). Owner-approved on 11-14 (design §3.2).
-const PINNED_SYSTEM_SHA256 = 'e460174841df0a7c6f65c46cab6b297b889423b12345b96c4b6554da7e7e2f34', PINNED_TOOLS_SHA256 = '1cd26c123dcde2006a87327e98fa2423ebd500ef5c5fc33bb93c58a9bc406171';
+const PINNED_SYSTEM_SHA256 = '2df6033d2df3068853c885677867df3dcde8b0b49ffe06bd9776bacc33c0cb3c', PINNED_TOOLS_SHA256 = '1cd26c123dcde2006a87327e98fa2423ebd500ef5c5fc33bb93c58a9bc406171';
 // With companion_activity (the first tool added since): the two earlier definitions are still the pinned bytes above,
 // and the third follows them. PINNED_ALL_TOOLS_SHA256 is the three together, to be changed only on purpose.
 // Both tool hashes changed once more, deliberately (owner-approved): companion_content's `url` description gained the
