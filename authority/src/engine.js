@@ -838,8 +838,10 @@ export class Authority extends PortraitDomain {
     const personal=scope.audience==='private'&&!group&&scope.personId!==SELF_PERSON&&registered.policy==='conversation.v1';
     // `profile`: also return this person's standing profile (outside `budgetChars`); what it shows is not retrieved.
     // In a person's own private conversation it is their portrait (portrait.js) with their pinned facts after it, when
-    // something of the portrait may be shown; otherwise, as before, their facts line by line.
-    const entries=input.profile?this.profileEntries(scope,registered.policy):[],portrait=input.profile&&personal?this.portraitShown(e.id,scope.personId):null,
+    // something of the portrait may be shown; otherwise their facts line by line, as fixed for the Beijing day
+    // (memory.js `profileDayEntries`), so the system text does not change with every fact learnt during the day.
+    const portrait=input.profile&&personal?this.portraitShown(e.id,scope.personId):null,
+    entries=!input.profile?[]:portrait?this.profileEntries(scope,registered.policy):this.profileDayEntries(scope,registered.policy),
     profile=portrait?renderPortrait(portrait,entries.filter(entry=>entry.pinned)):renderProfile(entries);
     // What did not fit is left to retrieval; the ceiling record counts it (ceilings.js).
     if(continuation.skipped)this.ceilingHit('context.continuation',{skipped:continuation.skipped,budget:CONTINUATION_CHARS});
