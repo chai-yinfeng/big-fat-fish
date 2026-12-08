@@ -352,7 +352,7 @@
     },
     {
       "id": "M12",
-      "title": "budget-gates-consolidation: the turn that first moves dialogue out of the window (the third) reaches the daily cap; from then on no consolidation request is made and nothing moves; once the cap is raised it catches up; a conversation gets two batches a day",
+      "title": "budget-gates-consolidation: the turn that first moves dialogue out of the window (the third) reaches the daily cap; from then on no consolidation request is made and nothing moves; once the cap is raised it catches up; dialogue that has left the window is not held back by the two batches a conversation gets a day",
       "model": [
         { "match": "MOCK-M12-{run} 第3轮", "reply": "MOCK-REPLY-M12 好", "usage": { "prompt_tokens": 30000, "completion_tokens": 10000 } },
         { "match": "MOCK-M12", "reply": "MOCK-REPLY-M12 好" },
@@ -373,8 +373,8 @@
         { "converse": { "from": "MOCK-F", "text": "MOCK-M12-{run} 再聊第{n}轮", "times": 1, "reply": "MOCK-REPLY-M12 好", "pad": 6000 } },
         { "expectConsolidation": { "person": "MOCK-F", "calls": 2 } },
         { "converse": { "from": "MOCK-F", "text": "MOCK-M12-{run} 又聊第{n}轮", "times": 2, "reply": "MOCK-REPLY-M12 好", "pad": 6000 } },
-        { "expectConsolidation": { "person": "MOCK-F", "calls": 2, "waitingMin": 4, "steadyMs": 12000 } },
-        { "expectConsolidationInput": { "contains": "MOCK-M12-{run}", "count": 2 } }
+        { "expectConsolidation": { "person": "MOCK-F", "calls": 4, "steadyMs": 12000 } },
+        { "expectConsolidationInput": { "contains": "MOCK-M12-{run}", "count": 4 } }
       ],
       "finally": [
         { "spendSettings": { "dailyCapYuan": 5 } }
