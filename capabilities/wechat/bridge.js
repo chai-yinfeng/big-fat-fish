@@ -193,7 +193,10 @@ export class WeChatBridge {
     let done = null;
     try {
       const world = (await this.authority.health()).world; item.worldRevision = world.revision;
-      if (world.paused || this.turns.full(streamId)) { item.status = 'paused'; this.save(); return null; }
+      if (world.paused || this.turns.full(streamId)) {
+        if (!world.paused) reportCeiling(this.authority, this.log, 'wechat.stream_queue', { queued: this.turns.queued(streamId), max: this.turns.streamQueueLimit });
+        item.status = 'paused'; this.save(); return null;
+      }
       // Asleep: Authority keeps the message for her morning turn and nothing else happens (as on QQ).
       if (await this.keptForMorning(observation, item)) return null;
       const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });

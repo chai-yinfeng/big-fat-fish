@@ -28,7 +28,7 @@ export const CEILINGS = Object.freeze({
   // Met by a channel's bridge or conversation executor.
   channel: Object.freeze([
     'qq.group_line', 'qq.stream_queue', 'qq.inbound_text', 'qq.inbound_segments', 'qq.inbound_voice', 'qq.inbound_unreadable',
-    'wechat.group_line', 'wechat.ocr_text', 'workspace.state', 'conversation.tool_results', 'conversation.window',
+    'wechat.group_line', 'wechat.ocr_text', 'wechat.stream_queue', 'workspace.state', 'conversation.tool_results', 'conversation.window',
   ]),
 });
 export const CEILING_NAMES = Object.freeze([...CEILINGS.authority, ...CEILINGS.maintenance, ...CEILINGS.channel]);

@@ -253,6 +253,17 @@ test('a paused world or a changed memory epoch stops a turn before anything is s
   assert.equal(f.records()[1].status, 'paused'); assert.equal(f.driver.calls.length, 0);
 });
 
+test('a conversation whose queue is full: the new message is not handled, and the ceiling record says so (as on QQ)', async t => {
+  const f = await fixture(t);
+  const hits = [];
+  f.authority.ceilingHit = async value => { hits.push(value); return { recorded: true }; };
+  f.bridge.turns.full = () => true; f.bridge.turns.queued = () => 8;
+  f.say('Z01', '在吗'); await f.exchange();
+  assert.deepEqual([f.records()[0].status, f.requests.length], ['paused', 0]);
+  assert.ok(f.logs.some(line => line.startsWith('ceiling reached: wechat.stream_queue queued=8 max=')));
+  assert.deepEqual(hits, [{ name: 'wechat.stream_queue' }]);
+});
+
 test('runs she starts herself: to the owner, to a person Authority named, a notice; never to anyone else, completions dropped', async t => {
   const f = await fixture(t);
   const later = f.now + 600000;
