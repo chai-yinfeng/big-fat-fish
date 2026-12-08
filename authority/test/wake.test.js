@@ -520,13 +520,19 @@ test('the three fuses an earlier release stored are ignored when read and kept a
   assert.deepEqual(metadata(a, 'initiative').reach.fuses, { ...old, per_day: 30 });
 });
 
-test('the other fuse: too many messages in one turn (the bridge refuses and reports it); wake-ups a day have none', t => {
+test('the only fuse is reach-outs a day: a turn of too many messages is that turn dropped (kept in the logs), nothing stops and the owner is not told; wake-ups a day have none', t => {
   const { a, clock, say, view, enable, wakeNow, done, reach, next } = fixture(t);
   say(A, 'MOCK-A 嗯'); say(OWNER, 'MOCK-OWNER 在'); clock.now += HOUR; enable(A);
   const wake = wakeNow(); reach([A, 'MOCK 想聊聊']); done(wake.id);
   const { initiation } = next();
   a.initiationAck('qq', { id: initiation.id, outcome: 'dropped:fuse_messages' });
-  assert.deepEqual([view().fuse?.name, view().reach.people.find(item => item.person === label(A)).reached7, next().initiation.kind], ['messages_per_turn', 0, 'notice']);
+  // No fuse, no notice to the owner, not counted as a reach-out; the outcome is on the request and in the wake log.
+  assert.deepEqual([view().fuse, view().reach.people.find(item => item.person === label(A)).reached7, next()], [null, 0, { initiation: null, reason: 'idle' }]);
+  assert.equal(a.initiationLog().items.find(item => item.id === initiation.id).outcome, 'dropped:fuse_messages');
+  assert.equal(view().log.find(entry => entry.id === wake.id).reach[0].outcome, 'dropped:fuse_messages');
+  assert.ok(!view().log.some(entry => entry.type === 'skip' && Object.keys(entry.counts).some(key => key.startsWith('fuse'))));
+  // The same day she still wakes and may reach out again.
+  clock.now += 10 * MINUTE; assert.equal(wakeNow().kind, 'wake');
   // However many wake-ups a Beijing day already had, the next one runs: the day's times bound them, not a fuse.
   clock.now += DAY;
   const log = Array.from({ length: 60 }, (_, index) => ({ id: `w-${index}`, type: 'wake', at: clock.now - index, endedAt: clock.now, reason: 'manual', outcome: 'done', counts: {}, did: { rested: true }, reach: [], fuses: [] }));

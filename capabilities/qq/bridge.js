@@ -36,9 +36,12 @@ const NOTICES = {
 export function noticeText(code, fields) {
   return typeof code === 'string' && Object.hasOwn(NOTICES, code) && fields === undefined ? NOTICES[code] : null;
 }
-/** High fuse (authority/src/wake.js REACH.messagesPerTurn): messages one turn she decided to start may send. */
+/** Messages one turn she decided to start may send (authority/src/wake.js REACH.messagesPerTurn): more drops that one
+ * turn (`dropped:fuse_messages`); it is not a fuse, nothing else stops. */
 const MAX_INITIATED_MESSAGES = 4;
 const JOB_REF = /^job:[a-f0-9-]{36}$/;
+/** Finished jobs one merged turn may name (authority/src/initiations.js INITIATION.mergeJobs, and the request itself). */
+const MAX_MERGED_JOBS = 4;
 /** Her own conversation on this channel, as Authority names it (authority/src/wake.js `selfStream`): where a private
  * wake-up runs. It is nobody's: nothing is sent from it and nothing in it is observed. */
 const WAKE_STREAM = 'qq:self';
@@ -634,7 +637,8 @@ export class QQBridge {
     try {
       await this.reportInitiations();
       // `busy`: turns are queued or running here. Authority holds her private wake-up back meanwhile; nothing else changes.
-      const { initiation } = await this.authority.initiationNext({ busy: this.turns.busy() });
+      // `merge`: this bridge runs one turn for several things of one conversation (`jobRefs`, below).
+      const { initiation } = await this.authority.initiationNext({ busy: this.turns.busy(), merge: true });
       if (initiation) { await this.initiate(cfg, initiation); await this.reportInitiations(); }
     } catch {} finally { this.initiating = false; }
   }
@@ -654,9 +658,11 @@ export class QQBridge {
    * kind. `proactive` without an event block (the operator's "try it on me") and `notice`: this bot's private
    * conversation with the owner, nobody else. `proactive` with Authority's event block (she named this person in her
    * wake-up and Authority accepted it) and `completion` (a background job ended): this bot's private conversation with
-   * that person, who must be the owner or still a friend. Never a group. The same request a second time does nothing. */
+   * that person, who must be the owner or still a friend. Never a group. The same request a second time does nothing.
+   * Merged (this bridge asks with `merge`): `jobRefs`, the finished jobs of that same conversation told in the same turn,
+   * after her reach-out's event block or as one completion turn. Each result is read here in that conversation's scope. */
   async initiate(cfg, initiation) {
-    const { id, kind, streamId, memoryEpoch, expiresAt, jobRef } = initiation ?? {};
+    const { id, kind, streamId, memoryEpoch, expiresAt, jobRef, jobRefs } = initiation ?? {};
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return;
     const requestId = INITIATION_PREFIX + id;
     if (this.state.records[requestId]) return;
@@ -671,6 +677,7 @@ export class QQBridge {
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || target[1] !== this.selfId || target[1] !== cfg.expectedSelfId || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
       if (completion && (typeof jobRef !== 'string' || !JOB_REF.test(jobRef) || !this.media)) return end('dropped:target');
+      if (jobRefs !== undefined && (!(completion || reach) || !Array.isArray(jobRefs) || !jobRefs.length || jobRefs.length > MAX_MERGED_JOBS || jobRefs.some(ref => typeof ref !== 'string' || !JOB_REF.test(ref)) || new Set(jobRefs).size !== jobRefs.length || completion && jobRefs[0] !== jobRef || !this.media)) return end('dropped:target');
       if (target[2] !== cfg.allowedCallerUID && !((completion || reach) && await this.isFriend(target[2]))) return end('dropped:target');
       if (!(this.clock() < expiresAt)) return end('dropped:expired');
       const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
@@ -689,7 +696,7 @@ export class QQBridge {
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);
       if (!lease) return end('dropped:person_spoke');
-      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(jobRefs ? { jobRefs } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
   /** A fixed notice to the owner (NOTICES), as Authority asked for it: no model is asked, the text is this file's.
@@ -725,7 +732,7 @@ export class QQBridge {
   /** The initiated run itself, in its conversation's queue: a turn with no message of the person. Her reply is split
    * and sent like any reply, each message with its own receipt; the first that fails or is unknown ends it, and
    * nothing is sent twice. Only delivered messages are observed as hers. */
-  async initiated({ cfg, kind, requestId, item, streamId, userId, jobRef, event: given, light = false, poke = false }) {
+  async initiated({ cfg, kind, requestId, item, streamId, userId, jobRef, jobRefs, event: given, light = false, poke = false }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId, text: '' };
     const end = status => { item.status = status; this.save(); };
     let sending = false, report = null;
@@ -735,7 +742,10 @@ export class QQBridge {
       item.status = 'processing'; this.save();
       // A finished job's result is read from the content service inside this conversation's own scope; Authority never
       // carries the text, and a job of another conversation cannot be read here.
-      const event = given ?? (jobRef ? completionEvent(await this.media.call(scope, 'jobResult', { ref: jobRef })) : INITIATION_EVENTS[kind]);
+      const told = async ref => completionEvent(await this.media.call(scope, 'jobResult', { ref }));
+      // Merged: her reach-out's event block (when there is one), then each job's, one after the other.
+      const event = jobRefs ? [...(given ? [given] : []), ...await Promise.all(jobRefs.map(told))].join('\n\n')
+        : given ?? (jobRef ? await told(jobRef) : INITIATION_EVENTS[kind]);
       // A sticker marker is taken out and dropped: a run she starts herself sends no sticker yet.
       await this.turns.renew(streamId);
       const reply = await executeConversation(this.executor, { scope, requestId, input: { text: event, initiated: true, ...(light ? { light: true } : {}), ...(poke ? { poke: true } : {}) } }), text = this.sayable(takeStickerMarker(reply).text);
@@ -745,8 +755,8 @@ export class QQBridge {
       report = [...pieces.map(piece => deliveryPart({ type: 'text', text: piece })), ...markerParts(reply).map(mark => mark.part)];
       pieces.forEach((piece, index) => meant.set(report[index], piece));
       if (!report.length) report = [{ kind: 'text', status: 'unsent' }];
-      // High fuse: a turn she decided to start herself never sends more than this many messages. More is a fault:
-      // none of them goes out, and Authority is told (it stops what she starts for the day and tells the owner).
+      // A turn she decided to start herself never sends more than this many messages. More: none of them goes out and
+      // Authority is told (it keeps the outcome; nothing else stops and the owner is not told).
       if (kind === 'proactive' && pieces.length > MAX_INITIATED_MESSAGES) { for (const part of report) part.status = 'unsent'; return end('dropped:fuse_messages'); }
       for (const [index, piece] of pieces.entries()) {
         if (index) await this.sleep(segmentGap(piece, this.pacing, this.random));

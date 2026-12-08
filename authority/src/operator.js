@@ -188,7 +188,12 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       if (req.method === 'GET' && req.url === '/conversations') { respond(200, { ok: true, value: authority.listConversations() }); return; }
       // Read-only: the newest runs she was asked to start herself and how each ended (labels and times, no text).
       // Read-only: her private wake-up (settings, schedule, her moods and notes, the wake log with the pick worked through).
-      if (req.method === 'GET' && req.url === '/initiative') { respond(200, { ok: true, value: authority.initiativeView() }); return; }
+      // Each person's inbox there includes the finished jobs the content service lists as untold (read-only; unreachable: none).
+      if (req.method === 'GET' && req.url === '/initiative') {
+        let pending = [];
+        try { const value = contentJobs ? await contentJobs({ action: 'pending' }) : null; pending = Array.isArray(value?.jobs) ? value.jobs : []; } catch {}
+        respond(200, { ok: true, value: authority.initiativeView(pending) }); return;
+      }
       // Read-only: what she keeps for herself (her items and self document per persona card, the owner's lock, how the
       // last nightly reflection went). Her own words; nothing of anyone.
       if (req.method === 'GET' && url.pathname === '/self/reflection') {

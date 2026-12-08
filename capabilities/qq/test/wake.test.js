@@ -74,19 +74,19 @@ test('a wake-up names her own conversation and nothing else; one that cannot run
   assert.deepEqual([f.runs.length, f.sends.length, f.observations.length], [3, 0, 0]);
 });
 
-test('the bridge tells Authority whether it has turns queued or running, so her wake-up waits for people', async t => {
+test('the bridge tells Authority whether it has turns queued or running, so her wake-up waits for people, and that it can run merged turns', async t => {
   const f = await fixture(t);
   await f.bridge.pollInitiations();
-  assert.deepEqual(f.polls, [{ busy: false }]);
+  assert.deepEqual(f.polls, [{ busy: false, merge: true }]);
   // A person's turn is running: the poll says so.
   let release;
   f.reply = () => new Promise(resolve => { release = () => resolve('MOCK 在呢'); });
   const turn = f.bridge.receive(f.message(200, 41));
   while (!f.runs.length) await new Promise(resolve => setTimeout(resolve, 1));
   await f.bridge.pollInitiations();
-  assert.deepEqual(f.polls.at(-1), { busy: true });
+  assert.deepEqual(f.polls.at(-1), { busy: true, merge: true });
   release(); await turn;
   while (f.bridge.streams.size) await new Promise(resolve => setTimeout(resolve, 1));
   await f.bridge.pollInitiations();
-  assert.deepEqual(f.polls.at(-1), { busy: false });
+  assert.deepEqual(f.polls.at(-1), { busy: false, merge: true });
 });

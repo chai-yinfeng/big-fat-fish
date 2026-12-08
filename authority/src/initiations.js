@@ -20,6 +20,14 @@
 //   once: in a turn she starts, or with the person's next message (`carried`), never both and never again.
 // Storage (no schema change): everything lives under the metadata key 'initiations': the requests and the day the
 // cap notice was queued. The quiet hours an older release kept there (`quiet`) are left as they are and not read.
+// The scheduler and the inbox (no schema change): one person's inbox is the requests above that name them, waiting or
+// out, plus the finished jobs of their conversations the content service lists as untold. The scheduler is this
+// file's deterministic code on the bridge's poll (no model, no timer of its own): it holds every request against the
+// rules of INBOX_RULES, and a request it may not hand out is closed with that rule's name as `dropped:<rule>`. A bridge
+// that says it can (`next {merge:true}`) is handed everything ripe for one conversation as one turn: her reach-out to
+// that person and the finished jobs of the same conversation (at most INITIATION.mergeJobs), or several finished jobs of
+// one conversation. Authority still never carries a job's result: it hands out the job references, and the bridge reads
+// each result in that conversation's own scope. A bridge that does not say so is handed exactly what it was before.
 // A third kind is handed out through the same `next` and reported through the same `ack`, and reaches nobody:
 // - `wake`: her private wake-up (wake.js). It runs in her own conversation, sends nothing, and is kept apart from the
 //   requests above (metadata keys 'initiative' and 'initiative.log').
@@ -45,7 +53,23 @@ export const INITIATION = Object.freeze({
   kept: 50,
   /** She may start a turn about a finished job this long after it ended; later it only rides on the person's next message. */
   completionMs: 120 * MINUTE,
+  /** Finished jobs one merged turn may carry besides her reach-out (the rest go in a later turn or ride on a message). */
+  mergeJobs: 3,
 });
+/** The scheduler's rules, by name: why something in a person's inbox has not been handed out (the operator's inbox
+ * view), and, for a waiting request it closes, its outcome `dropped:<name>`. Hard rules first (each closes the
+ * request), then the ones that only hold it until the bridge's next ask. */
+export const INBOX_RULES = Object.freeze([
+  // Closing: the world paused (or paused and resumed since), not fetched in time, the conversation is no longer that
+  // person's newest private one (for a job: no longer the one it was registered in), a forget moved its memory epoch,
+  // the message that asked for a job was forgotten, reaching out switched off, the person's switch off, the one fuse
+  // hit today, the spend cap refused her today, a boundary of that person, the person has spoken since.
+  'paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke',
+  // Holding: a request is out on that channel; another request of that channel is ahead; waiting for the bridge's next
+  // ask (about once a minute); a finished job past INITIATION.completionMs (or held back once) only rides on the
+  // person's next message; handed out, waiting for the bridge's report.
+  'channel_busy', 'queued', 'next_poll', 'carry_only', 'out',
+]);
 /** How a fetched request may end, as the bridge reports it; besides these, `dropped:<reason>`. */
 export const INITIATION_OUTCOMES = Object.freeze(['sent', 'partial', 'unknown', 'failed', 'declined', 'deferred:budget', 'carried']);
 /** A finished job with one of these outcomes is settled: she was told (or may have been), or it can never be told.
@@ -165,16 +189,24 @@ export class InitiationDomain extends OpenDiaryDomain {
     return untold;
   }
   /** A finished job is handed out: from here on it is never offered again. */
-  #issue(state, job, capabilityId, now, carried) {
+  #issue(state, job, capabilityId, now, carried, mergedInto = null) {
     const item = {
       id: randomUUID(), kind: 'completion', source: 'job', capabilityId, streamId: job.scope.streamId, personId: job.scope.personId, entityId: job.scope.entityId,
-      memoryEpoch: job.scope.memoryEpoch, jobRef: job.id, keepUntil: job.expiresAt, ...(carried ? { carried: true } : {}), createdAt: now, issuedAt: now, expiresAt: now + INITIATION.ttlMs, status: 'issued',
+      memoryEpoch: job.scope.memoryEpoch, jobRef: job.id, keepUntil: job.expiresAt, ...(carried ? { carried: true } : {}), ...(mergedInto ? { mergedInto } : {}), createdAt: now, issuedAt: now, expiresAt: now + INITIATION.ttlMs, status: 'issued',
     };
     state.items.push(item); this.#notices.push({ id: job.id, state: 'issued' });
     return { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt, jobRef: item.jobRef, ...(carried ? { carried: true } : {}) };
   }
   #view(item) {
-    return { id: item.id, kind: item.kind, source: item.source, person: opaquePerson(item.personId), owner: item.personId === OWNER, status: item.status, outcome: item.outcome ?? null, createdAt: item.createdAt, issuedAt: item.issuedAt ?? null, endedAt: item.endedAt ?? null };
+    return { id: item.id, kind: item.kind, source: item.source, person: opaquePerson(item.personId), owner: item.personId === OWNER, status: item.status, outcome: item.outcome ?? null, createdAt: item.createdAt, issuedAt: item.issuedAt ?? null, endedAt: item.endedAt ?? null, ...(item.mergedInto ? { mergedInto: item.mergedInto } : {}) };
+  }
+  /** Finished jobs of the same conversation as `item` that are ripe now, handed out with it as one turn: each is its
+   * own completion request (so it is settled, reported and never told twice like any other), marked `mergedInto`.
+   * Returns their job references. */
+  #merge(state, item, ready, capabilityId, now) {
+    const joined = ready.filter(job => job.scope.streamId === item.streamId && job.scope.entityId === item.entityId && job.scope.memoryEpoch === item.memoryEpoch && job.id !== item.jobRef).slice(0, INITIATION.mergeJobs);
+    for (const job of joined) { this.#issue(state, job, capabilityId, now, false, item.id); ready.splice(ready.indexOf(job), 1); }
+    return joined.map(job => job.id);
   }
   /** Operator only: one initiated run towards the owner's own private conversation, on the channel where the owner
    * last spoke. The request takes no
@@ -205,9 +237,11 @@ export class InitiationDomain extends OpenDiaryDomain {
    * request, and is only handed requests of its own channel. At most one request is out per channel. `jobs` is what the content service lists as finished and untold (the
    * transport asks it with Authority's own control credential; the caller of this route supplies nothing). */
   initiationNext(capabilityId, input = {}, jobs = []) {
-    // `busy`: the caller has turns queued or running. It only ever holds back her own wake-up.
-    closed(input, ['busy'], []);
+    // `busy`: the caller has turns queued or running. It only ever holds back her own wake-up. `merge`: the caller can
+    // run one turn for several things of one conversation (`jobRefs`); without it nothing is merged.
+    closed(input, ['busy', 'merge'], []);
     if (input.busy !== undefined && typeof input.busy !== 'boolean') fail('VALIDATION_ERROR', 'busy must be boolean');
+    if (input.merge !== undefined && typeof input.merge !== 'boolean') fail('VALIDATION_ERROR', 'merge must be boolean');
     if (capability(this.store, capabilityId).policy !== 'conversation.v1') fail('FORBIDDEN', 'Initiations are for conversation channels', 403);
     return this.store.transaction(() => {
       const state = this.#state(), stored = JSON.stringify(state), world = this.worldStatus(), now = this.now();
@@ -234,9 +268,18 @@ export class InitiationDomain extends OpenDiaryDomain {
             const intents = this.openIntents(item.entityId, item.personId), today = beijingDay(now);
             item.intentIds = intents.filter(intent => intent.dueDate === null || intent.dueDate <= today).map(intent => intent.id);
             initiation.event = renderReachEvent({ reason: item.reason, intents, stats: this.#personStats(this.#initiative(), item.entityId, item.personId, now), now });
-            initiation.light = true;
+            // Merged with finished jobs of the same conversation, the turn is no longer light: it answers what the
+            // person asked for, as a completion's turn does.
+            const jobRefs = input.merge === true ? this.#merge(state, item, ready, capabilityId, now) : [];
+            if (jobRefs.length) { item.jobRefs = jobRefs; initiation.jobRefs = jobRefs; } else initiation.light = true;
           }
-        } else if (ready.length) initiation = this.#issue(state, ready[0], capabilityId, now, false);
+        } else if (ready.length) {
+          initiation = this.#issue(state, ready[0], capabilityId, now, false);
+          if (input.merge === true) {
+            const primary = state.items.at(-1), jobRefs = this.#merge(state, primary, ready.slice(1), capabilityId, now);
+            if (jobRefs.length) { primary.jobRefs = jobRefs; initiation.jobRefs = [primary.jobRef, ...jobRefs]; }
+          }
+        }
         // Nothing for anybody: her own wake-up may be due (a request to a person always goes first).
         else {
           const wake = this.#wakeNext(capabilityId, { busy: input.busy === true, world, now, state });
@@ -276,21 +319,49 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (wake) return wake;
       // `done` is how a wake-up ends, and nothing else ends that way.
       if (input.outcome === 'done') fail('CONFLICT', 'Initiation is not a wake-up', 409);
-      if (!item || item.capabilityId !== capabilityId || item.status === 'waiting') fail('CONFLICT', 'Initiation is not out', 409);
+      // A job merged into another request is reported through that request, never on its own.
+      if (!item || item.capabilityId !== capabilityId || item.status === 'waiting' || item.mergedInto) fail('CONFLICT', 'Initiation is not out', 409);
       // `carried` is how a result that rode on the person's message ends, and nothing else ends that way.
       if (input.outcome === 'carried' && !item.carried) fail('CONFLICT', 'Initiation was not carried', 409);
       if (item.status === 'closed') {
         if (item.outcome === input.outcome) return { status: 'recorded', replayed: true };
         if (!item.unreported) fail('CONFLICT', 'Initiation was already reported', 409);
       }
-      this.#close(item, input.outcome, now); delete item.unreported;
-      if (item.jobRef) this.#notices.push({ id: item.jobRef, state: SETTLED.includes(input.outcome) ? 'closed' : 'carry', outcome: input.outcome });
+      // The request and every job merged into it end alike: one turn told them all, or none.
+      for (const ended of [item, ...state.items.filter(entry => entry.mergedInto === item.id && (entry.status !== 'closed' || entry.unreported))]) {
+        this.#close(ended, input.outcome, now); delete ended.unreported;
+        if (ended.jobRef) this.#notices.push({ id: ended.jobRef, state: SETTLED.includes(input.outcome) ? 'closed' : 'carry', outcome: input.outcome });
+      }
       // The gateway's spend cap refused the run (it stops this kind of work first): recorded, nothing is retried.
       if (input.outcome === 'deferred:budget') state.deferredAt = now;
       if (item.source === 'reach') this.#reachEnded(state, item, now, this.worldStatus());
       this.#save(state);
       return { status: 'recorded' };
     });
+  }
+  /** Each person's inbox, read-only (settles and saves nothing): the requests that name them, waiting or out, and the
+   * finished jobs of their conversations that `jobs` (the content service's untold list) holds and nothing here has
+   * handed out yet. Each entry says which rule of INBOX_RULES it waits on as things stand now. Opaque labels, kinds,
+   * times and rule names only: no reason, no text, no account. */
+  #inbox(state, jobs, world, now) {
+    const people = new Map(), add = (personId, entry) => { if (!people.has(personId)) people.set(personId, []); people.get(personId).push(entry); };
+    const open = state.items.filter(item => item.status !== 'closed');
+    const holding = (capabilityId, before) => open.some(item => item.status === 'issued' && item.capabilityId === capabilityId) ? 'channel_busy'
+      : open.some(item => item.status === 'waiting' && item.capabilityId === capabilityId && (before === undefined || open.indexOf(item) < before)) ? 'queued' : 'next_poll';
+    for (const [index, item] of open.entries()) {
+      const rule = item.status === 'issued' ? 'out' : this.#refusal(item, world, now)?.slice('dropped:'.length) ?? holding(item.capabilityId, index);
+      add(item.personId, { id: item.id, kind: item.kind, source: item.source, status: item.status, rule, createdAt: item.createdAt, expiresAt: item.expiresAt ?? null, ...(item.mergedInto ? { mergedInto: item.mergedInto } : {}) });
+    }
+    const channels = this.store.db.prepare("SELECT s.capability_id AS id FROM streams s JOIN capabilities c ON c.id=s.capability_id AND c.policy='conversation.v1' WHERE s.stream_id=?");
+    for (const job of Array.isArray(jobs) ? jobs.filter(validJob) : []) {
+      if (state.items.some(item => item.jobRef === job.id) || typeof job.scope.personId !== 'string') continue;
+      const bound = typeof job.scope.streamId === 'string' ? channels.all(job.scope.streamId).map(row => row.id) : [];
+      const refused = bound.length === 1 ? this.#jobRefusal(job, bound[0]) : 'dropped:target', hold = refused ? null : this.#jobHold(job, world, now);
+      const rule = refused ? refused.slice('dropped:'.length) : job.notice === 'carry' || hold === 'dropped:expired' ? 'carry_only' : hold ? hold.slice('dropped:'.length) : holding(bound[0]);
+      add(job.scope.personId, { id: job.id, kind: 'completion', source: 'job', status: 'ready', rule, createdAt: job.endedAt, expiresAt: job.endedAt + INITIATION.completionMs });
+    }
+    return [...people].map(([personId, items]) => ({ person: opaquePerson(personId), owner: personId === OWNER, items }))
+      .sort((a, b) => b.owner - a.owner || (a.person < b.person ? -1 : 1));
   }
   /** Operator only: the content service's job list with each conversation replaced by an opaque person label. */
   jobList(listing) {
@@ -526,8 +597,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     if (['sent', 'partial'].includes(outcome)) for (const id of item.intentIds ?? []) this.settleIntentNow(item.entityId, id);
     if (outcome === 'deferred:budget') own.deferredDay = beijingDay(now);
-    // The bridge refused to send more messages in one turn than the fuse allows.
-    if (outcome === 'dropped:fuse_messages') this.#tripFuse(own, log, state.items, 'messages_per_turn', now, world);
+    // A turn of more messages than the bridge's split allows (`dropped:fuse_messages`) is only that turn dropped: the
+    // outcome is kept here and in the wake log, and nothing else stops. The one fuse is reach-outs a day.
     const shown = log.find(entry => entry.type === 'wake' && entry.id === item.wakeId)?.reach?.find(entry => entry.initiationId === item.id);
     if (shown) shown.outcome = outcome;
     this.#saveInitiative(own); this.#saveWakeLog(log);
@@ -927,9 +998,10 @@ export class InitiationDomain extends OpenDiaryDomain {
   }
   /** Operator only, read-only: the switches, the times of day and the schedule, each person's switch and soft facts,
    * her moods and notes (her own words, newest first), and the wake log, newest first: when and why she woke, how
-   * many cards she was given, what she did, whom she named, what the checks said and what became of each request.
-   * Opaque labels only; no message text, no intent text, no account. */
-  initiativeView() {
+   * many cards she was given, what she did, whom she named, what the checks said and what became of each request;
+   * and each person's inbox, with the rule each entry waits on. Opaque labels only; no message text, no intent text,
+   * no account. */
+  initiativeView(jobs = []) {
     this.store.check();
     const own = this.#initiative(), log = this.#wakeLog(), now = this.now(), settings = this.#wakeSettings(own);
     const newest = list => [...(list ?? [])].reverse().map(item => ({ id: recordId(item), text: item.text, at: item.at, wakeId: item.wakeId, cardId: item.cardId ?? DEFAULT_CARD_ID }));
@@ -940,6 +1012,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),
+      // Each person's inbox (`jobs`: the content service's untold list, when the operator route could ask for it).
+      inbox: this.#inbox(this.#state(), jobs, this.worldStatus(), now), rules: INBOX_RULES,
       log: [...log].sort((a, b) => b.at - a.at),
     };
   }
