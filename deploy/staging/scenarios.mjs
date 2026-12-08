@@ -818,6 +818,45 @@ export const STEPS = {
     await run.operator('POST', '/memory/reflection/trigger', {});
     await run.poll(async () => { const { day, reflection } = await run.operator('GET', '/memory/consolidation'); return reflection.liveDay === null && reflection.lastDay === day; }, timeoutMs, 'her reflection did not settle on the running day');
   },
+  /** Staging only (operator POST /memory/portrait/trigger, under the same switch as the diary trigger): the portraits
+   * of the running Beijing day are written now, for everyone with something new since their last one. */
+  async triggerPortrait(run) { await run.operator('POST', '/memory/portrait/trigger', {}); },
+  /** The portrait of `person` (operator GET /people/portrait, by label) once the running day is done for them and no
+   * triggered day is open (GET /memory/consolidation): the current version contains `contains` with every sentence
+   * shown, or there is none (`none: true`); no version, current or replaced, contains `absent`; the last night wrote
+   * `written` when given. The view carries no account number and no person label but the one asked for. */
+  async expectPortrait(run, _ctx, { person, contains, absent, written, none, timeoutMs = 240000 }) {
+    const label = await run.personLabel(person);
+    const view = await run.poll(async () => {
+      const { day, portrait } = await run.operator('GET', '/memory/consolidation');
+      if (portrait.liveDay !== null) return null;
+      const value = await run.operator('GET', '/people/portrait?person=' + encodeURIComponent(label));
+      return value.state.lastDay === day ? value : null;
+    }, timeoutMs, `the portrait of ${person} was not done for the running day`);
+    if (none === true && view.current !== null) fail(`${person} has a current portrait: ${JSON.stringify(view.current.text.slice(0, 60))}`);
+    if (contains !== undefined && !(view.current?.text.includes(contains) && view.current.sentences.every(sentence => sentence.shown))) fail(`the current portrait of ${person} lacks ${JSON.stringify(contains)} or hides a sentence`);
+    for (const text of list(absent ?? [])) if ([view.current, ...view.versions].some(version => version?.text.includes(text))) fail(`a portrait of ${person} still contains ${JSON.stringify(text)}`);
+    if (written !== undefined && view.state.last?.written !== written) fail(`the last portrait night of ${person} was ${JSON.stringify(view.state.last?.written)}, expected ${JSON.stringify(written)}`);
+    const shown = JSON.stringify({ current: view.current, versions: view.versions });
+    const leaked = Object.values(run.data.people).find(other => shown.includes(other.qq));
+    if (leaked || /\b[pm]-[0-9a-f]{6}\b/.test(shown)) fail(`the portrait of ${person} names somebody`);
+  },
+  /** The portrait requests the model was sent during this scenario (the fake model logs their whole input): at least
+   * one (or exactly `count`) contains `contains`; each of those contains none of `absent`, no account number, no
+   * person or member label, and says what it is for. */
+  async expectPortraitInput(run, ctx, { contains, absent, count }) {
+    const requests = run.modelLog(ctx).filter(entry => entry.portrait === true);
+    if (!requests.every(entry => typeof entry.maintenance === 'string' && entry.stream === false)) fail('the model request log lacks the portrait input');
+    const selected = requests.filter(entry => entry.maintenance.includes(contains));
+    if (count === undefined ? !selected.length : selected.length !== count) fail(`${selected.length} portrait request(s) contain ${JSON.stringify(contains)}, expected ${count ?? 'at least 1'}`);
+    for (const entry of selected) {
+      for (const text of list(absent ?? [])) if (entry.maintenance.includes(text)) fail(`a portrait request containing ${JSON.stringify(contains)} also contains ${JSON.stringify(text)}`);
+      const leaked = Object.values(run.data.people).find(person => entry.maintenance.includes(person.qq));
+      if (leaked) fail(`a portrait request contains the account number ${leaked.qq}`);
+      if (/\b[pm]-[0-9a-f]{6}\b/.test(entry.maintenance)) fail('a portrait request names a person by label');
+      if (!entry.system.startsWith('这是记忆中枢的夜间整理')) fail('a portrait request does not say what it is for');
+    }
+  },
   /** None of her moods and notes on the operator's page (GET /initiative) contains `contains`. */
   async expectNoSelfRecord(run, _ctx, { contains }) {
     const page = await run.operator('GET', '/initiative'), found = [...page.moods, ...page.notes].find(item => item.text.includes(contains));

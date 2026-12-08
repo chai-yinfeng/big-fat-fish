@@ -199,6 +199,12 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       if (req.method === 'GET' && url.pathname === '/self/reflection') {
         respond(200, { ok: true, value: authority.reflectionView(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }); return;
       }
+      // Read-only: one person's portrait (by label): its sentences with what each rests on, the versions it replaced,
+      // the lock and how the last nightly run for them went.
+      if (req.method === 'GET' && url.pathname === '/people/portrait') {
+        if ([...url.searchParams.keys()].some(key => !['person', 'entityId'].includes(key))) throw Object.assign(new Error('Invalid portrait request'), { statusCode: 400, code: 'INVALID_REQUEST' });
+        respond(200, { ok: true, value: authority.portraitView({ person: url.searchParams.get('person') ?? '', ...(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }) }); return;
+      }
       if (req.method === 'GET' && req.url === '/initiative/log') { respond(200, { ok: true, value: authority.initiationLog() }); return; }
       // Read-only: the content service's background jobs (state, times, result, why one was refused), people as opaque labels.
       if (req.method === 'GET' && req.url === '/jobs') {
@@ -283,6 +289,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Her self document of one persona card: locked against the nightly reflection, or emptied; and one of her
         // items removed (none of these is a forget; no pause needed).
         '/self/doc/lock': 'setSelfDocLock', '/self/doc/clear': 'clearSelfDoc', '/self/item/delete': 'deleteSelfItem',
+        // A person's portrait locked against the nightly run, or unlocked (not a forget; no pause needed).
+        '/people/portrait/lock': 'setPortraitLock',
         // An old-format public draft (the public half of the old diary task, which no longer writes any) can still be published.
         '/diary/publish': 'publishDiary',
         // Who gets an open diary, and a new passcode for one of them (shown to the owner once).
@@ -365,6 +373,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/memory/reflection/trigger' && allowDiaryTrigger === true) {
         // Staging and tests only, under the same switch: the running day is reflected on now.
         value = authority.reflectionTrigger(object(body, []));
+      } else if (req.url === '/memory/portrait/trigger' && allowDiaryTrigger === true) {
+        // Staging and tests only, under the same switch: the portraits of the running day are written now.
+        value = authority.portraitTrigger(object(body, []));
       } else if (req.url === '/conversation/settings') {
         // Whether everyday chat thinks (runs she starts herself think regardless) and how many lines of the person make
         // a private conversation lively (zestMessages). Applies from the next run on.

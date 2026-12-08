@@ -4,12 +4,12 @@ import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope,
 import { POLICIES, validatePayload, review } from './policies.js';
 import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
-import { renderContextParts, renderProfile, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
+import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ZEST, ZEST_KEY, ZEST_KINDS, renderZest } from './zest.js';
-import { ReflectionDomain } from './reflection.js';
+import { PortraitDomain } from './portrait.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
 import { TurnLeases } from './turns.js';
@@ -46,7 +46,7 @@ function channelId(capabilityId,value){
   if(typeof value!=='string'||value.length>128||!value.startsWith(capabilityId+':')||!/^[A-Za-z0-9:._-]+$/.test(value))fail('VALIDATION_ERROR','Invalid channel identifier');
   return value;
 }
-export class Authority extends ReflectionDomain {
+export class Authority extends PortraitDomain {
   constructor(options){
     super();
     closed(options,['file','clock','persona','initialPaused','migrations','contentService','random'],['file']);
@@ -824,8 +824,6 @@ export class Authority extends ReflectionDomain {
     const exclude=input.exclude??[];
     if(!Array.isArray(exclude)||exclude.length>MAX_CONTEXT_EXCLUDE)fail('VALIDATION_ERROR','exclude must be a bounded list of memory IDs');
     exclude.forEach(identifier);
-    // `profile`: also return this person's standing profile (outside `budgetChars`); what it shows is not retrieved.
-    const profile=renderProfile(input.profile?this.profileEntries(scope,registered.policy):[]);
     // Continuation: this person's newest digests of dialogue outside the window, for the run's note. Outside
     // `budgetChars` and the retrieval cap; what it shows is not retrieved as well.
     // Her feeling in a digest is shown only to the card it was written under (cards.js).
@@ -834,6 +832,11 @@ export class Authority extends ReflectionDomain {
     // capability): the only place anything of hers (`person:self`) is shown outside her own conversation, and only by
     // this path, never by retrieval (NOT_SELF still holds there).
     const personal=scope.audience==='private'&&!group&&scope.personId!==SELF_PERSON&&registered.policy==='conversation.v1';
+    // `profile`: also return this person's standing profile (outside `budgetChars`); what it shows is not retrieved.
+    // In a person's own private conversation it is their portrait (portrait.js) with their pinned facts after it, when
+    // something of the portrait may be shown; otherwise, as before, their facts line by line.
+    const entries=input.profile?this.profileEntries(scope,registered.policy):[],portrait=input.profile&&personal?this.portraitShown(e.id,scope.personId):null,
+    profile=portrait?renderPortrait(portrait,entries.filter(entry=>entry.pinned)):renderProfile(entries);
     // `selfDoc`: also return her self document (the current persona card's current version) for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
     const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.currentSelfDoc(e.id,this.currentCardId(e.id)):null);
@@ -862,7 +865,8 @@ export class Authority extends ReflectionDomain {
       ...rendered,
       // The entries rendered into memoryText, so the caller can pass them back as `exclude`.
       memoryIds:[...injected],
-      // Stable for a person until their pinned items or facts change; '' unless `profile` was asked for.
+      // Stable for a person until their pinned items or facts change (with a portrait: until it changes, at most once a
+      // night, a pinned fact changes or a source of one of its sentences goes); '' unless `profile` was asked for.
       profileText:profile.text,
       // Her self document; '' unless `selfDoc` was asked for in a person's private conversation and there is one.
       selfText:selfDoc.text,

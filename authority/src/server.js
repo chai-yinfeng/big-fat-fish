@@ -38,6 +38,8 @@ const SCHEMAS = {
   '/v1/maintenance/reflection/commit': ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'],
   '/v1/maintenance/night/next': [],
   '/v1/maintenance/night/commit': ['taskId', 'outcome', 'summary'],
+  '/v1/maintenance/portrait/next': [],
+  '/v1/maintenance/portrait/commit': ['taskId', 'outcome', 'sentences'],
   '/v1/diary/code': ['streamId'],
   '/v1/cleanup/next': ['party'],
   '/v1/cleanup/ack': ['id', 'memoryEpoch', 'party', 'report'],
@@ -229,6 +231,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         // Her night: a summary of the earlier messages a person sent while she slept (initiations.js).
         else if (route === '/v1/maintenance/night/next') value = authority.nightNext(grant.entityId, body);
         else if (route === '/v1/maintenance/night/commit') value = authority.nightCommit(grant.entityId, body);
+        else if (route === '/v1/maintenance/portrait/next') value = authority.portraitNext(grant.entityId, body);
+        else if (route === '/v1/maintenance/portrait/commit') value = authority.portraitCommit(grant.entityId, body);
         else value = authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();

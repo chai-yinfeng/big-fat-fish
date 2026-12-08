@@ -207,6 +207,13 @@ export class AuthorityClient {
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/reflection/commit', value);
   }
+  /** Maintenance credential: the person whose portrait Authority wants written next, or `task: null` with a reason. */
+  portraitNext() { return this.#request('POST', '/v1/maintenance/portrait/next', {}); }
+  async portraitCommit(value) {
+    closed(value, ['taskId', 'outcome', 'sentences'], ['taskId', 'outcome']);
+    if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/maintenance/portrait/commit', value);
+  }
   async #request(method, path, value, maxResponseBytes = this.#maxResponseBytes) {
     let body;
     try { body = value === undefined ? undefined : Buffer.from(JSON.stringify(value)); } catch { throw fail('INVALID_REQUEST'); }

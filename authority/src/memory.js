@@ -319,10 +319,11 @@ export class MemoryDomain {
     before=integer(input.beforeRevision??Number.MAX_SAFE_INTEGER),
     now=this.worldStatus().worldNow;
     if(input.person!==undefined&&(typeof input.person!=='string'||!/^(p-[0-9a-f]{6}|none)$/.test(input.person)))fail('VALIDATION_ERROR','person must be an opaque person label or none');
-    const owners=this.store.db.prepare('SELECT person_id AS personId,COUNT(*) AS items FROM memory_items WHERE entity_id=? GROUP BY person_id').all(e.id),
+    // A person's portrait (portrait.js) is shown on the people page, not here.
+    const owners=this.store.db.prepare("SELECT person_id AS personId,COUNT(*) AS items FROM memory_items WHERE entity_id=? AND collection<>'portrait' GROUP BY person_id").all(e.id),
     wanted=owners.filter(o=>o.personId!==null&&opaquePerson(o.personId)===input.person).map(o=>o.personId),
     scope=input.person===undefined?'':input.person==='none'?' AND person_id IS NULL':wanted.length?` AND person_id IN (${placeholders(wanted)})`:' AND 0';
-    const found=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND revision<?${scope} ORDER BY revision DESC,id LIMIT ?`).all(e.id,before,...wanted,limit+1),
+    const found=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND collection<>'portrait' AND revision<?${scope} ORDER BY revision DESC,id LIMIT ?`).all(e.id,before,...wanted,limit+1),
     rows=found.slice(0,limit);
     const entries=rows.map(r=>{
       const entry=this.store.memory(r);
@@ -386,7 +387,8 @@ export class MemoryDomain {
       // A digest paraphrases one person's private conversation: it is never made public.
       // Nor is an intent: her to-do about one person stays that person's.
       // Nor anything of her own (self-items.js): it is read in her own conversation and nowhere else.
-      if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals'||row.person_id===SELF_PERSON||SELF_ITEM_KINDS.includes(row.kind))fail('FORBIDDEN','Not a public material',403);
+      // Nor a person's portrait (portrait.js): it stands in that person's own conversation only.
+      if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals'||row.collection==='portrait'||row.person_id===SELF_PERSON||SELF_ITEM_KINDS.includes(row.kind))fail('FORBIDDEN','Not a public material',403);
       if(SENSITIVE.test(memoryContent(JSON.parse(row.body))))fail('FORBIDDEN','Sensitive material requires a separate explicit process',403);
       const body={
         ...JSON.parse(row.body),visibility:'public'
@@ -540,6 +542,12 @@ export class MemoryDomain {
       const text=record.text.normalize('NFKC').toLowerCase();
       return forgotten.filter(token=>text.includes(token)).length>=Math.min(2,forgotten.length);
     }).slice(0,50).map(({kind,id})=>({kind,id}));
+    // A person's portrait (portrait.js), every version: each sentence names what it rests on (`from`, memory IDs). A
+    // sentence citing anything that goes is removed from it (a version left with no sentence goes whole); the owner's
+    // lock does not hold it back. A version selected itself goes whole, with the rest above.
+    const portraitRows=this.store.db.prepare("SELECT id,body FROM memory_items WHERE entity_id=? AND collection='portrait'").all(e.id).filter(row=>!memoryIds.has(row.id)).map(row=>({id:row.id,sentences:JSON.parse(row.body).sentences??[]})),
+    touches=sentence=>(sentence.from??[]).some(id=>memoryIds.has(id)),
+    portraits=portraitRows.filter(row=>row.sentences.some(touches)).map(row=>({id:row.id,removed:row.sentences.filter(touches).length,left:row.sentences.filter(sentence=>!touches(sentence)).length}));
     const sourceEvents=[...sources].map(id=>this.store.db.prepare('SELECT capability_id AS capabilityId,stream_id AS streamId,event_id AS eventId FROM observations WHERE id=?').get(id));
     // Scope: a person-private memory could only have reached that person's own
     // conversations (and its source streams). Public/unowned material, or a
@@ -588,6 +596,8 @@ export class MemoryDomain {
       // Moods and notes that stay but share retrieval tokens with the forgotten text (at most 50): for the owner to
       // decide one by one (`deleteSelfRecord`).
       mentionInitiative,
+      // Portrait versions that lose sentences (`removed`, how many; `left`, how many stay: none, and the version goes).
+      portraits,
       sourceObservationIds:[...sources],
       sourceEvents,
       affectedStreams:(entityWide?allStreams:scoped).map(({capabilityId,streamId})=>({capabilityId,streamId})),
@@ -613,6 +623,16 @@ export class MemoryDomain {
         this.store.db.prepare('DELETE FROM memory_items WHERE id=? AND entity_id=?').run(id,input.entityId);
         // A consolidation receipt names the digest it wrote (a hash, no text).
         this.store.db.prepare("DELETE FROM diary_receipts WHERE diary_id=? AND kind='consolidation'").run(id);
+      }
+      // Portraits: the sentences citing what goes are removed, in every version (the preview's list, worked out again
+      // here against the same closure).
+      for(const portrait of preview.portraits){
+        const row=this.store.db.prepare("SELECT body FROM memory_items WHERE id=? AND collection='portrait'").get(portrait.id);
+        if(!row)continue;
+        const body=JSON.parse(row.body),gone=new Set(preview.memoryIds);
+        body.sentences=(body.sentences??[]).filter(sentence=>!(sentence.from??[]).some(id=>gone.has(id)));
+        if(body.sentences.length)this.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify(body),portrait.id);
+        else this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(portrait.id);
       }
       for(const id of preview.diaryIds){
         this.store.db.prepare('DELETE FROM diary_receipts WHERE diary_id=?').run(id);
@@ -666,6 +686,8 @@ export class MemoryDomain {
       this.store.audit({
         type:'memory.forgotten',entityId:input.entityId,ids:preview.expandedIds,memoryEpoch:epoch,epochScope:preview.epochScope,revision:this.store.nextRevision(),at:this.now(),
         // Counts only, and only when something of her private time went along.
+        // How many portrait versions lost sentences, when any did.
+        ...(preview.portraits.length?{portraits:preview.portraits.length}:{}),
         ...(preview.initiative.wakeIds.length||preview.initiative.activityIds?.length?{initiative:{wakes:preview.initiative.wakeIds.length,moods:preview.initiative.moodIds.length,notes:preview.initiative.noteIds.length,reasons:preview.initiative.reasons,requests:preview.initiative.requestIds.length,...(preview.initiative.activityIds?.length?{activities:preview.initiative.activityIds.length}:{})}}:{})
       });
       return{
@@ -932,7 +954,8 @@ export class MemoryDomain {
   memoryCounts(input={}){
     closed(input,['entityId'],[]);
     const e=this.entity(input.entityId??DEFAULT_ENTITY_ID),counts={facts:0,digests:0,essays:0,diary:0,selfDoc:0,selfNotes:0},docs=new Set();
-    for(const row of this.store.db.prepare('SELECT * FROM memory_items WHERE entity_id=?').all(e.id)){
+    // A person's portrait (portrait.js) is none of these.
+    for(const row of this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection<>'portrait'").all(e.id)){
       const entry=this.store.memory(row);
       if(entry.kind==='digest')counts.digests++;
       else if(entry.personId!==SELF_PERSON)counts.facts++;

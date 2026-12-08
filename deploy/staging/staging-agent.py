@@ -551,7 +551,10 @@ def reset_consolidation(database, now=None):
     The private diary and the reflection are marked written up to the Beijing day before `now` (default: the
     wall clock), not removed: before 06:00 Beijing Authority holds back a batch of the day's 24 for each of the two
     that has not covered yesterday yet, so a replay at night would get 22 and one by day 24. Marked so, a replay
-    gets 24 at any hour; the running day can still be triggered. Returns the number of conversations."""
+    gets 24 at any hour; the running day can still be triggered. People's portraits likewise count as done up to
+    yesterday for everyone with a private conversation (what each was last written from is kept, so a trigger asks
+    only for those with something new), with no request open and no owner's lock left. Returns the number of
+    conversations."""
     if not Path(database).exists():
         return 0
     db = sqlite3.connect(str(database))
@@ -570,6 +573,15 @@ def reset_consolidation(database, now=None):
             # again), and her own items of earlier replays go (below), which would otherwise fill the limits of a kind
             # after a few replays.
             own['reflection'] = {'lastDay': yesterday}
+            if 'portrait' in own or db.execute("SELECT 1 FROM streams WHERE entity_id=? AND audience='private' AND person_id<>'person:self'", (entity,)).fetchone():
+                people = {}
+                for person, mine in (own.get('portrait') or {}).get('people', {}).items():
+                    people[person] = {key: value for key, value in mine.items() if key in ('revision', 'lastAt', 'last')}
+                for (person,) in db.execute("SELECT DISTINCT person_id FROM streams WHERE entity_id=? AND audience='private' AND person_id<>'person:self'", (entity,)).fetchall():
+                    people.setdefault(person, {})
+                for mine in people.values():
+                    mine['lastDay'] = yesterday
+                own['portrait'] = {'people': people}
             streams = own.setdefault('streams', {})
             for capability, stream in db.execute("SELECT capability_id,stream_id FROM streams WHERE entity_id=? AND (audience='private' OR (audience='shared' AND person_id='group:'||stream_id))", (entity,)).fetchall():
                 entry = streams.setdefault(capability + '\0' + stream, {})
@@ -580,9 +592,10 @@ def reset_consolidation(database, now=None):
                     entry['lastObservationId'] = newest[0]
                 count += 1
         db.execute("UPDATE metadata SET value=? WHERE key='consolidation'", (json.dumps(state),))
-        db.execute("DELETE FROM maintenance_tasks WHERE mode IN ('consolidation','diary','diary.open','reflection')")
-        # The owner's settings of her reflection (the lock of a persona card's self document, when one was cleared).
-        db.execute("DELETE FROM metadata WHERE key='reflection'")
+        db.execute("DELETE FROM maintenance_tasks WHERE mode IN ('consolidation','diary','diary.open','reflection','portrait')")
+        # The owner's settings of her reflection (the lock of a persona card's self document, when one was cleared)
+        # and of people's portraits (a lock).
+        db.execute("DELETE FROM metadata WHERE key IN ('reflection','portrait')")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_items'").fetchone():
             own_items = "SELECT id FROM memory_items WHERE person_id='person:self' AND kind IN ('wonder','want','view','selfdoc')"
             db.execute('DELETE FROM memory_tokens WHERE memory_id IN (%s)' % own_items)

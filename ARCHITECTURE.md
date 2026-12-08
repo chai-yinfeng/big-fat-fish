@@ -15,6 +15,7 @@
 | 摘要 | 对话滚出重放窗口后，由后台整理写成的一段记录（代码里 `kind:'digest'`） |
 | 后台整理 | 把滚出窗口的原话写成摘要、抽出事实和打算的过程（代码里 consolidation） |
 | 夜间自省 | 每晚她只用自己的材料整理自己：好奇、想做的事、看法、对自己的认识（代码里 reflection） |
+| 画像 | 每晚记忆 worker 给一个人写的一段中立描述（这是个什么样的人、和她什么关系），只依据这个人自己说过、被记下的事和与这个人聊天的摘要，每句标明依据；放在这个人自己私聊的常驻档案里（代码里 portrait） |
 | 对话里的自省 | 她和某个人聊天时当场记下的一句自省（提案类型 `self.note`） |
 | 主动行为 | 不是对方先说话的这一组，分 **醒来**（她的私下时间，代码里 wake）和 **主动找人**（醒来后点名去找某人，代码里 reach）；技术上它们和“对我试一次”、后台任务做完的告知一样，都走“她先开口的回合”（`input.initiated`） |
 | 花费 / 每日花费上限 | 钱叫花费；唯一的限制叫每日花费上限 |
@@ -51,7 +52,7 @@ companion-conversation QQ delivery adapter → 实际回执
   拿回执。渠道只是入口，人和记忆不属于任何渠道。
 - **内容服务**（`capabilities/media/`、`capabilities/speech/`、`capabilities/providers/`）：看图、听语音、合成语音、联网、
   看视频、她的表情库、后台任务。它们只产出“机器派生内容”，不直接写记忆。
-- **记忆 worker**（`capabilities/memory/`）：在后台做三件需要模型的事：后台整理、写日记、夜间自省。它只搬运文字，判断和写入都在
+- **记忆 worker**（`capabilities/memory/`）：在后台做四件需要模型的事：后台整理、写日记、夜间自省、写画像。它只搬运文字，判断和写入都在
   Authority。
 - **模型网关**（`model-gateway/`）：唯一能连付费模型的出口，持有所有供应商 Key，按每日花费上限管花费。分开是为了让 Key 和钱只在一处。
 - **主动行为**（在 Authority 里）：让她不只是被动回话：定时醒来、在自己的空间里想事情，再决定要不要去找某个人。
@@ -154,6 +155,10 @@ companion-conversation QQ delivery adapter → 实际回执
   私聊、群、learning 能力里都读不到；都不能公开。例外只走单独的路，只在任何人的私聊（群、learning 能力没有）：system 里常驻当前人格卡
   的自我认识；聊在兴头上时（Authority 确定性判定，不调模型），附注里多一块她自己未过期的看法和好奇（当前卡的，≤400 字），只在兴头开始
   那一轮或有新条目时放一次，同一条在同一段私聊里放过就排到没放过的后面；不放随笔、心情、日记、自用打算，也不附任何“要提起”的指令。
+- **画像**（`memory_items` 的 `portrait` 集合，属于那个人、私有）：只进这个人自己的私聊，作为常驻档案（取代逐条事实，主人置顶的事实
+  仍跟在后面，合计不超过 1000 字）；别人的私聊、群、她醒来时的私下会话、检索、search、read、recall、日记输入都没有；不能公开。每句标明
+  依据的事实或摘要，依据被忘记、被取代或不再属于这个人的句子不给她看；忘记时把引用被忘内容的句子从所有版本里删掉。合并两个人时画像
+  跟着记忆一起搬，撤销能还原。控制台人物页只读显示。
 - **日记**：私密日记只有她和主人看得到，不进任何人的对话、不进记忆工具；明面日记每人一篇，输入只有这个人自己当天的摘要和感受，只能由本人
   凭日记口令在房间页读，口令只存哈希，口令原文不进模型。
 - **群**：见下面“群聊”。
@@ -274,7 +279,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 | QQ 桥 | 私聊入口、连发合并与节奏、引用/戳一戳/分享卡片、送达报告、取她先开口的回合、群聊数值、语音与表情 | [capabilities/qq/README.md](capabilities/qq/README.md) |
 | 微信桥 | 读屏驱动、备注码账号、群与心跳 | [capabilities/wechat/README.md](capabilities/wechat/README.md) |
 | Authority | 注入追踪、人格卡库、她先开口的请求、打算、自有条目、主动行为（醒来、主动找人） | [authority/README.md](authority/README.md)，接口 [authority/PROTOCOL.md](authority/PROTOCOL.md) |
-| 记忆 worker | 后台整理、私密日记、明面日记、夜间自省（worker 与 Authority 两侧） | [capabilities/memory/README.md](capabilities/memory/README.md) |
+| 记忆 worker | 后台整理、私密日记、明面日记、夜间自省、画像（worker 与 Authority 两侧） | [capabilities/memory/README.md](capabilities/memory/README.md) |
 | 模型网关 | 推理与控制 socket、花费计量、能力用量账本、供应商适配 | [model-gateway/README.md](model-gateway/README.md) |
 | 语音 | 本地 ASR/TTS、长音频、CPU 与资源 | [capabilities/speech/README.md](capabilities/speech/README.md) |
 | 看视频 | yt-dlp、笔记、静帧、Cookie、沙盒 | [capabilities/providers/video/README.md](capabilities/providers/video/README.md) |
