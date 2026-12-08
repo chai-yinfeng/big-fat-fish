@@ -57,7 +57,7 @@ import { SENSITIVE } from './policies.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
-import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
+import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, cardOrder, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
 /** The most the operator may set a high fuse to. */
@@ -771,15 +771,19 @@ export class InitiationDomain extends OpenDiaryDomain {
   }
   /** The soft facts about one person: times and counts from their private conversations, and her own reach-outs to
    * them from the lasting record (`own.reach.people`), which does not depend on how many requests are still kept.
-   * "Unanswered" is over once the person has written after her last reach-out. */
+   * "Unanswered" is over once the person has written after her last reach-out. Also, for her cards: how many lines
+   * each side wrote today (Beijing day), and when she wrote last (`lastSelfAt`). */
   #personStats(own, entityId, personId, now) {
     const row = this.store.db.prepare(`SELECT MIN(json_extract(o.body,'$.at')) AS firstAt,MAX(json_extract(o.body,'$.at')) AS lastAt,
       MAX(CASE WHEN json_extract(o.body,'$.role')='user' THEN json_extract(o.body,'$.at') END) AS lastUserAt,
-      COALESCE(SUM(json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=?),0) AS lines14
-      FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id WHERE s.person_id=? AND s.audience='private' AND s.entity_id=? AND o.forgotten=0`).get(now - REACH.chatterMs, personId, entityId);
+      MAX(CASE WHEN json_extract(o.body,'$.role')='assistant' THEN json_extract(o.body,'$.at') END) AS lastSelfAt,
+      COALESCE(SUM(json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=?),0) AS lines14,
+      COALESCE(SUM(json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=?),0) AS todayUser,
+      COALESCE(SUM(json_extract(o.body,'$.role')='assistant' AND json_extract(o.body,'$.at')>=?),0) AS todaySelf
+      FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id WHERE s.person_id=? AND s.audience='private' AND s.entity_id=? AND o.forgotten=0`).get(now - REACH.chatterMs, beijingMidnight(now), beijingMidnight(now), personId, entityId);
     const record = own.reach?.people?.[personId] ?? {}, reachedAt = Number.isSafeInteger(record.lastAt) ? record.lastAt : null;
     return {
-      firstAt: row.firstAt, lastAt: row.lastAt, lastUserAt: row.lastUserAt, lines14: row.lines14, reachedAt,
+      firstAt: row.firstAt, lastAt: row.lastAt, lastUserAt: row.lastUserAt, lastSelfAt: row.lastSelfAt, lines14: row.lines14, todayUser: row.todayUser, todaySelf: row.todaySelf, reachedAt,
       unanswered: reachedAt === null || (row.lastUserAt ?? 0) > reachedAt ? 0 : record.unanswered ?? 0,
       reached7: (record.ats ?? []).filter(at => at >= now - REACH.reachedMs).length,
     };
@@ -791,36 +795,37 @@ export class InitiationDomain extends OpenDiaryDomain {
       : this.#boundary(entityId, personId, now) ? 'boundary' : !this.#recentStream(personId) ? 'target' : null;
   }
   /** The cards of one wake-up: one for every person she may reach out to now, and how many people were left out, by
-   * reason. Nobody is a candidate while reaching out is switched off. */
+   * reason. Nobody is a candidate while reaching out is switched off. The order (wake.js cardOrder) only decides who
+   * comes first, and so who is left out when the cards do not all fit; it excludes nobody. */
   #cards(own, entityId, now) {
-    const settings = this.#reachSettings(own), cards = [], excluded = {};
+    const settings = this.#reachSettings(own), cards = [], excluded = {}, candidates = [];
     let chars = 0, digestsCut = 0;
     for (const personId of this.#people(entityId)) {
       const stats = this.#personStats(own, entityId, personId, now);
       const reason = this.#reachRefusal(own, entityId, personId, now) ?? (stats.lastAt !== null && now - stats.lastAt < settings.recentMs ? 'recent' : null);
+      if (reason) { excluded[reason] = (excluded[reason] ?? 0) + 1; continue; }
       const digests = [], ids = [];
-      let left = REACH.digestChars, text = '';
-      if (!reason) {
-        // Machine digests of this person's dialogue: the newest one or two, 200 characters between them; one the
-        // sensitive lexicon matches is left out, as it is from her diary's material.
-        for (const memory of this.recentDigests(entityId, personId, REACH.digests)) {
-          const summary = String(memory.summary ?? '');
-          if (!summary || SENSITIVE.test(summary)) continue;
-          if (left < 20) { digestsCut++; continue; }
-          const shown = clip(summary, left);
-          if (shown !== summary) digestsCut++;
-          left -= [...shown].length; digests.push({ day: beijingDay(memory.toAt), summary: shown }); ids.push(memory.id);
-        }
-        const intents = this.openIntents(entityId, personId);
-        ids.push(...intents.map(intent => intent.id));
-        text = renderCard({ label: opaquePerson(personId), stats, intents, digests }, now);
+      let left = REACH.digestChars, cut = 0;
+      // Machine digests of this person's dialogue: the newest one or two, 200 characters between them; one the
+      // sensitive lexicon matches is left out, as it is from her diary's material.
+      for (const memory of this.recentDigests(entityId, personId, REACH.digests)) {
+        const summary = String(memory.summary ?? '');
+        if (!summary || SENSITIVE.test(summary)) continue;
+        if (left < 20) { cut++; continue; }
+        const shown = clip(summary, left);
+        if (shown !== summary) cut++;
+        left -= [...shown].length; digests.push({ day: beijingDay(memory.toAt), summary: shown }); ids.push(memory.id);
       }
-      const leftOut = reason ?? (cards.length >= REACH.cards || chars + text.length > REACH.cardsChars ? 'budget' : null);
-      if (leftOut) { excluded[leftOut] = (excluded[leftOut] ?? 0) + 1; continue; }
-      // `ids`: the digests and intents this card shows (memory IDs; kept with the wake-up for a later forget, never shown).
-      chars += text.length; cards.push({ personId, label: opaquePerson(personId), text, ids });
+      const intents = this.openIntents(entityId, personId);
+      ids.push(...intents.map(intent => intent.id));
+      candidates.push({ personId, stats, intents, cut, ids, text: renderCard({ label: opaquePerson(personId), stats, intents, digests }, now) });
     }
-    // `digestsCut`: digests a card cut or left out for its 200 characters (the ceiling record only).
+    for (const candidate of cardOrder(candidates, beijingDay(now))) {
+      if (cards.length >= REACH.cards || chars + candidate.text.length > REACH.cardsChars) { excluded.budget = (excluded.budget ?? 0) + 1; continue; }
+      // `ids`: the digests and intents this card shows (memory IDs; kept with the wake-up for a later forget, never shown).
+      chars += candidate.text.length; digestsCut += candidate.cut; cards.push({ personId: candidate.personId, label: opaquePerson(candidate.personId), text: candidate.text, ids: candidate.ids });
+    }
+    // `digestsCut`: digests a shown card cut or left out for its 200 characters (the ceiling record only).
     return { cards, excluded, digestsCut };
   }
   /** Whether one more reach-out would hit the high fuse (reach-outs a Beijing day, to anybody): 'per_day', or null.

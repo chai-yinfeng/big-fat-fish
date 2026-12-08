@@ -7,7 +7,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { opaquePerson } from '../src/context.js';
-import { SELF_PERSON, WAKE, REACH, ACTIVITY, REASON_CATEGORIES, nextWake, wakePlan, refusedReason, refusedText, repeatsWords, withoutLabels, renderBriefing, renderCard, renderReachEvent } from '../src/wake.js';
+import { SELF_PERSON, WAKE, REACH, ACTIVITY, REASON_CATEGORIES, nextWake, wakePlan, refusedReason, refusedText, repeatsWords, withoutLabels, renderBriefing, renderCard, renderReachEvent, cardOrder } from '../src/wake.js';
 import { createAuthorityServer } from '../src/server.js';
 import { createOperatorServer } from '../src/operator.js';
 
@@ -1045,4 +1045,44 @@ test('her own conversation carries no spend tag: what she reads and searches in 
   assert.equal('spendTag' in a.context('qq', { streamId: OWN, query: '' }).scope, false);
   assert.equal('spendTag' in a.contentScope('qq', { streamId: OWN, memoryEpoch: wake.memoryEpoch }), false);
   done(wake.id);
+});
+
+test('card lines: today\'s lines on each side, and her last message still unanswered (and whether it was her reach-out); none when there is nothing to say', () => {
+  const now = START, base = { lastAt: now - 3 * HOUR, lines14: 4, firstAt: now - 40 * DAY, reachedAt: null, unanswered: 0, reached7: 0, lastUserAt: now - 3 * HOUR, lastSelfAt: now - 4 * HOUR, todayUser: 0, todaySelf: 0 };
+  const card = stats => renderCard({ label: 'p-0a1b2c', stats: { ...base, ...stats }, intents: [], digests: [] }, now).split('\n');
+  assert.equal(card({}).length, 2);
+  assert.equal(card({ todayUser: 3, todaySelf: 2 })[1], '  今天你们聊过：对方说了 3 句，你说了 2 句。');
+  assert.equal(card({ lastSelfAt: now - 2 * HOUR })[1], '  你发的最后一条对方还没回，是 2 小时前发的。');
+  assert.equal(card({ lastSelfAt: now - 2 * HOUR, reachedAt: now - 2 * HOUR + 5000, unanswered: 1 })[1], '  你发的最后一条（你主动找的那条）对方还没回，是 2 小时前发的。');
+  // Answered after her last message: no such line.
+  assert.equal(card({ lastSelfAt: now - 2 * HOUR, lastUserAt: now - HOUR }).length, 2);
+  assert.match(renderBriefing({ now, reason: 'schedule', diary: null, mood: null, cards: card({}), reachedToday: 0 }), /卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么/);
+});
+
+test('card order: a due intent first, her unanswered last message last, the rest by the latest exchange; nobody dropped', () => {
+  const now = START, today = '2027-01-15';
+  const person = (id, lastAt, { due = null, waiting = false } = {}) => ({ id, intents: due ? [{ text: 'MOCK', dueDate: due }] : [{ text: 'MOCK', dueDate: null }],
+    stats: lastAt === null ? { lastAt, lastUserAt: null, lastSelfAt: null, reachedAt: null } : { lastAt, lastUserAt: waiting ? lastAt - 1000 : lastAt, lastSelfAt: waiting ? lastAt : lastAt - 1000, reachedAt: null } });
+  const order = cardOrder([
+    person('old', now - 5 * DAY), person('waiting', now - DAY, { waiting: true }), person('new', now - HOUR), person('due', now - 9 * DAY, { due: today }),
+    person('later', now - 2 * DAY, { due: '2027-02-01' }), person('never', null), person('dueWaiting', now - 3 * HOUR, { due: '2027-01-10', waiting: true }),
+  ], today).map(row => row.id);
+  assert.deepEqual(order, ['dueWaiting', 'due', 'new', 'later', 'old', 'never', 'waiting']);
+});
+
+test('in a real briefing: a due intent puts its person first, her unanswered last message puts its person last; today\'s lines are counted per side', t => {
+  const { say, propose, clock, enable, wakeNow } = fixture(t);
+  // A: talked most recently, but her last message has no answer. B: an intent due today. Owner: plain.
+  say(OWNER, 'MOCK-OWNER 早');
+  clock.now += 10 * MINUTE;
+  assert.equal(propose(say(B, 'MOCK-B 今天下午面试'), 'intent.note', { text: 'MOCK-打算乙 问问面试', quote: '今天下午面试', due: '2027-01-15' }).status, 'accepted');
+  clock.now += 10 * MINUTE;
+  say(A, 'MOCK-A 在吗'); say(A, 'MOCK-A 有空聊聊'); clock.now += 1000; say(A, 'MOCK-REPLY 在的', { she: true });
+  clock.now += 2 * HOUR; enable(A, B, OWNER);
+  const briefing = wakeNow().briefing, at = uid => briefing.indexOf(`[${label(uid)}]`);
+  assert.ok(at(B) >= 0 && at(OWNER) >= 0 && at(A) >= 0);
+  assert.ok(at(B) < at(OWNER) && at(OWNER) < at(A), briefing);
+  const cardA = briefing.slice(at(A));
+  assert.match(cardA, /\n  今天你们聊过：对方说了 2 句，你说了 1 句。\n  你发的最后一条对方还没回，是 2 小时前发的。/);
+  assert.doesNotMatch(briefing.slice(at(B), at(OWNER)), /还没回，是/);
 });

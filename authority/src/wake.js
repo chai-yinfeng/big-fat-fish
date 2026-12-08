@@ -211,10 +211,28 @@ export function softFacts(stats, now) {
   ].join('；') + '。';
 }
 const intentLine = intent => `- ${intent.dueDate ? `（到 ${intent.dueDate}）` : '（没定日子）'}${JSON.stringify(clip(intent.text, REACH.intentChars))}`;
-/** One person's card. `card`: { label, stats, intents: [{ text, dueDate|null }], digests: [{ day, summary }] }. */
+/** Has her last message to this person had no answer yet (`stats` of initiations.js #personStats)? Then since when,
+ * and whether it was her reach-out (her reach-out record is the newest thing she did there). Null otherwise. */
+export function waitingOn(stats) {
+  if (!Number.isSafeInteger(stats.lastSelfAt) || Number.isSafeInteger(stats.lastUserAt) && stats.lastUserAt >= stats.lastSelfAt) return null;
+  return { since: stats.lastSelfAt, reach: Number.isSafeInteger(stats.reachedAt) && stats.reachedAt >= stats.lastSelfAt };
+}
+/** The order of her cards: a person with an intent of hers that is due (dated today or earlier) first; a person whose
+ * last message is hers and unanswered last; the rest between; in each group the most recent exchange first. Only the
+ * order (and so who is left out when the cards do not all fit): nobody is excluded here. `candidates`: [{ stats,
+ * intents }]; `today`: the Beijing day. */
+export function cardOrder(candidates, today) {
+  const group = candidate => candidate.intents.some(intent => intent.dueDate && intent.dueDate <= today) ? 0 : waitingOn(candidate.stats) ? 2 : 1;
+  return [...candidates].sort((a, b) => group(a) - group(b) || (b.stats.lastAt ?? -1) - (a.stats.lastAt ?? -1));
+}
+/** One person's card. `card`: { label, stats, intents: [{ text, dueDate|null }], digests: [{ day, summary }] }. Below the
+ * soft facts, when there is something to say: how much you two said today, and that her last message has no answer. */
 export function renderCard(card, now) {
+  const waiting = waitingOn(card.stats), today = (card.stats.todayUser ?? 0) + (card.stats.todaySelf ?? 0);
   return [
     `[${card.label}] ${softFacts(card.stats, now)}`,
+    ...(today ? [`  今天你们聊过：对方说了 ${card.stats.todayUser ?? 0} 句，你说了 ${card.stats.todaySelf ?? 0} 句。`] : []),
+    ...(waiting ? [`  你发的最后一条${waiting.reach ? '（你主动找的那条）' : ''}对方还没回，是 ${ago(now - waiting.since)}前发的。`] : []),
     card.intents.length ? `  你留给这个人的打算：\n${card.intents.map(intent => '  ' + intentLine(intent)).join('\n')}` : '  你没有给这个人留下打算。',
     ...(card.digests.length ? [`  最近的经历摘要（机器整理，不是原话）：\n${card.digests.map(digest => `  - （${digest.day}）${JSON.stringify(digest.summary)}`).join('\n')}`] : []),
   ].join('\n');
@@ -232,7 +250,7 @@ export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, 
     diary ? `你最近一篇日记（${diary.day}）：${JSON.stringify(diary.text)}` : '你还没有写过日记。',
     mood ? `你上次写下的心情（${ago(now - mood.at)}前）：${JSON.stringify(mood.text)}` : '你还没有写过心情。',
     `今天你已经主动找过 ${reachedToday} 个人。`,
-    cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，方括号里是这个人的代号；卡上的数字只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。',
+    cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，方括号里是这个人的代号；卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。',
     ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
     ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
     ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
