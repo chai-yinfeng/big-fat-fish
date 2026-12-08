@@ -21,7 +21,9 @@ import { INTENT, OPEN_INTENT_SQL, validDueDate } from './intents.js';
 const HOUR = 3600000, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export const CONSOLIDATION = Object.freeze({
   /** Batches handed out per conversation and for the whole entity, per Beijing day. `perDay` is a fault guard (the
-   * per-conversation count and the daily spend cap bound the work first); the nightly diary and reflection share it. */
+   * per-conversation count and the daily spend cap bound the work first); the nightly diary and reflection share it.
+   * A batch of lines that have left the replay window (`rollout`) is not held back by `perStreamPerDay`: until it is
+   * consolidated those lines are neither replayed nor in a digest. */
   perStreamPerDay: 2, perDay: 200,
   /** One batch: serialized size of its observations, the share of one observation, and their number. */
   batchChars: 4600, observationChars: 1500, batchObservations: 100,
@@ -85,7 +87,7 @@ export class ConsolidationDomain extends MemoryDomain {
   /** The observations after a conversation's cursor (at most 400): `leading(before)` are the first ones older
    * than a time, `rolledOut` the completed runs the executor no longer replays, `silent(row)` tells a row with
    * nothing to read. */
-  #after(stream, state, since) {
+  #after(stream, state, since, rollout = this.windows.get(streamKey(stream.capabilityId, stream.streamId))) {
     const rows = this.store.db.prepare('SELECT id,body,forgotten FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? ORDER BY rowid LIMIT 400')
       .all(stream.capabilityId, stream.streamId, this.#cursorRow(state)).map(row => ({ id: row.id, ...JSON.parse(row.body), forgotten: Boolean(row.forgotten) }));
     // Nothing to read: forgotten, older than the backfill bound, or not a line of this dialogue.
@@ -94,7 +96,7 @@ export class ConsolidationDomain extends MemoryDomain {
     // The window starts at a run's stored timestamp, taken after that run's own message was observed
     // and before its reply was: the lines before it end with the previous run's reply. A trailing line
     // of the person is the first replayed run's (or one never answered) and stays for a later batch.
-    const rollout = this.windows.get(streamKey(stream.capabilityId, stream.streamId)), rolledOut = rollout === undefined ? [] : leading(rollout);
+    const rolledOut = rollout === undefined ? [] : leading(rollout);
     while (rolledOut.length && rolledOut.at(-1).role === 'user') rolledOut.pop();
     return { silent, leading, rolledOut };
   }
@@ -137,10 +139,17 @@ export class ConsolidationDomain extends MemoryDomain {
         found = this.#batch(stream, state, own.since, now);
       }
       if (!found || !found.batch.some(row => row.role === 'user' && !row.omitted)) continue;
-      if (own.calls >= perDay || state.calls >= CONSOLIDATION.perStreamPerDay) { reason = 'budget'; continue; }
+      if (own.calls >= perDay || state.calls >= CONSOLIDATION.perStreamPerDay && found.trigger !== 'rollout') { reason = 'budget'; continue; }
       return { stream, key, state, found };
     }
     return { reason };
+  }
+  /** context(): how many lines of a conversation have left its replay window (before `windowFromAt`) and are not
+   * consolidated yet (at most the 400 rows read after its cursor). Read-only. */
+  windowGap(entityId, capabilityId, streamId, windowFromAt) {
+    const own = this.consolidationState()[entityId], since = own?.since ?? this.now() - CONSOLIDATION.backfillDays * DAY;
+    const { silent, rolledOut } = this.#after({ capabilityId, streamId }, own?.streams?.[streamKey(capabilityId, streamId)], since, windowFromAt);
+    return rolledOut.filter(row => !silent(row)).length;
   }
   // For the diary (diary.js): it keeps its marker in this same state and spends the same daily batches.
   /** This entity's part of `all` (a `consolidationState()`), with the daily counters of today. */

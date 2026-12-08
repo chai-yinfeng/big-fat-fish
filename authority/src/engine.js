@@ -30,6 +30,8 @@ export const MAX_CONTEXT_EXCLUDE = 256;
 export const SPEND_TAG_KEY = 'spend.tagKey';
 /** Metadata key of the world's conversation settings (no schema change). */
 export const CONVERSATION_SETTINGS_KEY = 'conversation.settings';
+/** Metadata key of each conversation's replay window start, as its executor last reported it (no schema change). */
+export const WINDOWS_KEY = 'context.windows';
 const OWNER = 'person:owner';
 /** Metadata key of the settings of group chat (no schema change): `{ callNames: [...] }`. */
 export const GROUP_SETTINGS_KEY = 'groups.settings';
@@ -76,15 +78,25 @@ export class Authority extends PortraitDomain {
     this.processing=false;
     this.traces=[];
     this.traceSeq=0;
-    // Where each private conversation's replay window starts, as its executor last reported it
-    // (`windowFromAt` of context()). In memory only: after a restart the nightly routine covers the gap.
-    this.windows=new Map();
+    // Where each conversation's replay window starts, as its executor last reported it (`windowFromAt` of
+    // context()); kept in the metadata key WINDOWS_KEY as well, so that a restart still knows it.
+    this.windows=null;
     // One turn of a person at a time across channels (turns.js). In memory only: a restart forgets every lease.
     this.turnLeases=new TurnLeases(()=>this.now());
   }
   now(){
     return integer(this.clock());
   }
+  /** The replay windows (above), read from WINDOWS_KEY on first use. */
+  get windows(){
+    if(!this.windowsMap){
+      let stored={};
+      try{ stored=JSON.parse(this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(WINDOWS_KEY)?.value??'{}'); }catch{}
+      this.windowsMap=new Map(Object.entries(stored&&typeof stored==='object'?stored:{}).filter(([,at])=>Number.isSafeInteger(at)));
+    }
+    return this.windowsMap;
+  }
+  set windows(value){ this.windowsMap=value; }
   worldStatus(){
     const w=this.store.get('state').world,
     realNow=this.now();
@@ -825,7 +837,16 @@ export class Authority extends PortraitDomain {
     // dialogue it covers ended before it (without it no digest is returned: the original may still be replayed).
     // An enabled group reports its window the same way, for its own group digests.
     const windowFromAt=input.windowFromAt!==undefined&&(scope.audience==='private'||group)&&registered.policy==='conversation.v1'?Math.min(input.windowFromAt,this.now()):undefined;
-    if(windowFromAt!==undefined)this.windows.set(`${capabilityId}\u0000${input.streamId}`,windowFromAt);
+    if(windowFromAt!==undefined){
+      const key=`${capabilityId}\u0000${input.streamId}`;
+      if(this.windows.get(key)!==windowFromAt){
+        this.windows.set(key,windowFromAt);
+        this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(WINDOWS_KEY,JSON.stringify(Object.fromEntries(this.windows)));
+      }
+      // Lines that have left the window and are not consolidated yet are in no digest: the ceiling record counts it.
+      const gap=this.windowGap(e.id,capabilityId,input.streamId,windowFromAt);
+      if(gap)this.ceilingHit('context.window_gap',{lines:gap});
+    }
     // `exclude`: IDs the caller already shows the model (the executor's persisted notes); never retrieved again.
     const exclude=input.exclude??[];
     if(!Array.isArray(exclude)||exclude.length>MAX_CONTEXT_EXCLUDE)fail('VALIDATION_ERROR','exclude must be a bounded list of memory IDs');

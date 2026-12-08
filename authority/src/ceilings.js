@@ -15,7 +15,7 @@ export const CEILING_DAYS = 7;
 export const CEILINGS = Object.freeze({
   // Met inside Authority.
   authority: Object.freeze([
-    'context.profile', 'context.profile_pinned', 'context.portrait', 'context.continuation',
+    'context.profile', 'context.profile_pinned', 'context.portrait', 'context.continuation', 'context.window_gap',
     'portrait.input', 'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents',
     'diary.input', 'reflection.input', 'wake.thoughts', 'wake.essays', 'wake.card_digests',
     'morning.line', 'morning.summary_input', 'morning.summary',

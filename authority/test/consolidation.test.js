@@ -345,7 +345,7 @@ test('the cursor moves with the digest: a batch handed out twice is committed on
   assert.ok(a.store.db.prepare("SELECT canonical FROM diary_receipts WHERE kind='consolidation'").all().every(row => /^[0-9a-f]{64}$/.test(row.canonical)));
 });
 
-test('budget: two batches per conversation and 24 for everyone per Beijing day; a call the spend tier refused is handed back', t => {
+test('budget: the daily fault guard for everyone; a call the spend tier refused is handed back; dialogue that left the window is not held back by the two batches a conversation', t => {
   const { a, clock, say, rollOut, next, commit, cursor } = fixture(t);
   const round = uid => { say(uid, `MOCK-${uid}-${clock.now}`); rollOut(uid); };
   const status = () => a.consolidationStatus();
@@ -356,21 +356,21 @@ test('budget: two batches per conversation and 24 for everyone per Beijing day; 
   assert.deepEqual(commit({ taskId: task.taskId, outcome: 'deferred' }), { status: 'deferred' });
   assert.deepEqual(commit({ taskId: task.taskId, outcome: 'deferred' }), { status: 'deferred' }, 'reported twice, returned once');
   assert.deepEqual([status().calls, status().streams.find(row => row.person === opaquePerson(person(A))).calls, status().paused, cursor(A)], [0, 0, 'spend', null]);
-  // Afterwards the same batch is done; the conversation gets one more today, and no third.
+  // Afterwards the same batch is done; dialogue that left the window keeps going past two batches a conversation.
   ({ task } = next()); commit(answer(task.taskId));
   assert.equal(status().paused, null);
   round(A); ({ task } = next()); commit(answer(task.taskId));
-  round(A);
-  const before = cursor(A);
-  assert.deepEqual(next(), { entityId: DEFAULT_ENTITY_ID, task: null, reason: 'budget' });
-  assert.deepEqual([status().calls, cursor(A), status().streams.find(row => row.person === opaquePerson(person(A))).behind.observations, status().streams.find(row => row.person === opaquePerson(person(A))).waiting], [2, before, 2, 2]);
-  // Other conversations still get theirs; the daily total stops at 24.
+  round(A); ({ task } = next()); assert.equal(task.trigger, 'rollout'); commit(answer(task.taskId));
+  assert.deepEqual([status().calls, status().streams.find(row => row.person === opaquePerson(person(A))).calls], [3, 3]);
+  // Other conversations still get theirs; the daily fault guard stops everything, dialogue that left the window too.
   round(B); ({ task } = next()); assert.equal(task.observations.length, 2); commit(answer(task.taskId));
   const all = a.consolidationState(); all[DEFAULT_ENTITY_ID].calls = CONSOLIDATION.perDay;
   a.store.db.prepare("UPDATE metadata SET value=? WHERE key='consolidation'").run(JSON.stringify(all));
-  round(OWNER);
+  round(OWNER); round(A);
+  const before = cursor(A);
   assert.equal(next().reason, 'budget');
   assert.equal(status().paused, 'daily');
+  assert.equal(cursor(A), before);
   // A new Beijing day starts every counter again.
   clock.now += DAY;
   assert.deepEqual([status().calls, status().paused], [0, null]);
@@ -380,6 +380,36 @@ test('budget: two batches per conversation and 24 for everyone per Beijing day; 
   // A paused world hands out nothing.
   a.setWorldPaused({ paused: true });
   assert.deepEqual(next(), { entityId: DEFAULT_ENTITY_ID, task: null, reason: 'paused' });
+});
+
+test('the nightly routine keeps two batches a conversation; what left the replay window goes past them, is known after a restart, and counts context.window_gap while it waits', t => {
+  const { a, clock, say, next, commit, cursor } = fixture(t);
+  const at = clock.now;
+  // 250 lines of yesterday: more than two batches (at most 100 observations each).
+  for (let i = 0; i < 250; i++) say(A, `MOCK-昨天第${i}句`, { at: at - 2 * HOUR + i });
+  say(A, 'MOCK-REPLY 嗯', { she: true, at: at - HOUR });
+  clock.now = at + 12 * HOUR; // 04:00 the next Beijing day
+  for (let n = 0; n < CONSOLIDATION.perStreamPerDay; n++) { const { task } = next(); assert.equal(task.trigger, 'nightly'); commit(answer(task.taskId)); }
+  assert.deepEqual(next(), { entityId: DEFAULT_ENTITY_ID, task: null, reason: 'budget' }, 'no backlog out of the window: two a conversation');
+  const gaps = () => a.ceilingsView().rows.find(row => row.name === 'context.window_gap')?.today ?? 0;
+  assert.equal(gaps(), 0);
+  // The executor reports that all of it has left its replay window: the rest is handed out, past the two.
+  const lines = [];
+  a.log = line => lines.push(line);
+  a.context('qq', { streamId: stream(A), query: 'MOCK', windowFromAt: clock.now });
+  assert.equal(gaps(), 1);
+  const waiting = Number(/context\.window_gap\D*(\d+)/.exec(lines.join('\n'))?.[1]);
+  assert.ok(waiting > 0 && waiting < 100, String(waiting));
+  assert.deepEqual(JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='context.windows'").get().value), { [`qq\u0000${stream(A)}`]: clock.now });
+  // A restart forgets nothing of it.
+  a.windows = null;
+  const { task } = next();
+  assert.equal(task.trigger, 'rollout');
+  assert.deepEqual([task.observations.length, task.observations.at(-1).text], [waiting, 'MOCK-REPLY 嗯']);
+  commit(answer(task.taskId));
+  a.context('qq', { streamId: stream(A), query: 'MOCK', windowFromAt: clock.now });
+  assert.equal(gaps(), 1, 'nothing left out of the window: no more counted');
+  assert.ok(cursor(A));
 });
 
 test('an unusable answer is retried and the batch is skipped after three; unsafe digest text is refused but the cursor moves', t => {
