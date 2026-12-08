@@ -33,6 +33,42 @@ export const WAKE = Object.freeze({
   busyRetryMs: 5 * MINUTE,
   moodChars: 120, noteChars: 400, moods: 30, notes: 30, log: 300,
 });
+/** Her night (she sleeps; not quiet hours: it holds back whom she answers, not what she says on her own). The two
+ * centres of a night in minutes of the Beijing day (the defaults; the operator sets them with the wake-up settings,
+ * `sleepAt` the evening one, `wakeAt` the morning one), how far each night's two times are moved at random either way,
+ * and how long a night may be (between the centres) so the moved times never cross. A wake-up that falls in her
+ * night is skipped (`asleep`). */
+export const SLEEP = Object.freeze({ sleepAt: 60, wakeAt: 7 * 60, jitterMs: 30 * MINUTE, minMinutes: 2 * 60, maxMinutes: 12 * 60 });
+/** The minutes of her night between two centres (a night may cross midnight). */
+export const nightMinutes = (sleepAt, wakeAt) => (wakeAt - sleepAt + 1440) % 1440;
+/** The night that ends on the Beijing day starting at `midnight`: `{ day, sleepAt, wakeAt }` (ms), each centre moved by
+ * up to SLEEP.jitterMs either way (`random` in [0,1)). A night whose evening centre is later in the day than its
+ * morning one began the evening before. Drawn once and kept (a restart does not draw it again). */
+export function nightPlan(midnight, { sleepAt, wakeAt }, random) {
+  const moved = () => Math.round((random() * 2 - 1) * SLEEP.jitterMs);
+  const start = sleepAt < wakeAt ? sleepAt : sleepAt - 1440;
+  return { day: beijingDay(midnight), sleepAt: midnight + start * MINUTE + moved(), wakeAt: midnight + wakeAt * MINUTE + moved() };
+}
+/** Her first turn in a private conversation after a night (the morning): the newest messages of the night that fit one
+ * turn (as many as a burst of a bridge holds: 8 messages, 4000 characters), and a machine summary of the earlier ones
+ * (at most `summaryChars`; made of the newest `summaryLines` / `summaryInputChars` of them). The summary is waited
+ * for at most `summaryWaitMs` after she woke; a task handed out and not committed is handed out again after
+ * `summaryRetryMs`. What waits in the inbox is void `ttlMs` after she woke (the messages stay in the history). */
+export const MORNING = Object.freeze({ lines: 8, chars: 4000, summaryChars: 200, summaryLines: 100, summaryInputChars: 6000, summaryWaitMs: 10 * MINUTE, summaryRetryMs: 5 * MINUTE, ttlMs: 12 * HOUR });
+/** One line of the summary, as it stands in a line of square brackets. */
+const bracketed = value => String(value).replace(/\s+/g, ' ').replace(/[\[［]/g, '（').replace(/[\]］]/g, '）').trim();
+/** What stands where the person's message would be in her morning turn: a channel-fact line, the summary of the
+ * earlier messages of the night (machine-made, labelled so: never the person's words) or that there are more that could
+ * not be summarized, then the newest messages as the person wrote them, in order. `carried`: the person has written
+ * again since she woke; their new messages follow this block in the same turn. */
+export function renderMorning({ lines, earlier = 0, covered = earlier, summary = null, carried = false }) {
+  return [
+    '[你睡着时对方发来的消息，夜里收下的，你还没有回过：]',
+    ...(earlier ? [summary ? `[更早还有 ${earlier} 条${covered < earlier ? `（摘要只概括了其中较晚的 ${covered} 条）` : ''}，下面是机器整理的摘要，不是对方的原话：${bracketed(summary)}]` : `[更早还有 ${earlier} 条，未能概括。]`] : []),
+    ...lines,
+    ...(carried ? ['[夜里的消息到这里为止，下面是你醒来以后对方发来的：]'] : []),
+  ].join('\n');
+}
 /** How a fetched wake may end, as the bridge reports it; besides these, `dropped:<reason>`. */
 export const WAKE_OUTCOMES = Object.freeze(['done', 'failed', 'unknown', 'deferred:budget']);
 /** Reaching out (design §3.0, §3.4). */

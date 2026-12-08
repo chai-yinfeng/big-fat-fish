@@ -12,7 +12,7 @@ import { splitReply } from './split.js';
 import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from './pacing.js';
 import { replySegments } from './faces.js';
 import { channel } from '../channels/index.js';
-import { TurnQueue, pendingFileOf } from '../channels/turns.js';
+import { TurnQueue, pendingFileOf, morningInput } from '../channels/turns.js';
 import { takeStickerMarker, stickerMarkers, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
 
 const identifier = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -232,12 +232,30 @@ export class QQBridge {
       const world = (await this.authority.health()).world; item.worldRevision = world.revision;
       if (world.paused || this.turns.full(observation.streamId)) { item.status = 'paused'; this.save(); return; }
       if (!poke && !message.media.length && !message.replyTo && message.authoredText.trim() === DIARY_CODE_PHRASE) return await this.diaryCode(observation, item, uid);
+      // Asleep: a message is kept by Authority for her morning turn and nothing else happens; a poke is ignored.
+      if (poke ? await this.asleep() : await this.keptForMorning(observation, item)) { if (poke) { item.status = 'asleep'; this.save(); } return; }
       const scope = await this.authority.context({ streamId: observation.streamId, query: observation.text.slice(0, 512), budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
       if (message.replyTo) message.quote = await this.quoteOf(message.replyTo, uid);
       return await this.turns.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) });
     } finally { this.turns.forget(requestId); }
+  }
+  /** Is she asleep now (authority/src/initiations.js "Her night")? An Authority without it, or not answering: awake. */
+  async asleep() {
+    if (typeof this.authority.sleepState !== 'function') return false;
+    try { return (await this.authority.sleepState())?.asleep === true; } catch { return false; }
+  }
+  /** A person's private message while she may be asleep: Authority keeps it (as the observation it would be anyway) for
+   * her morning turn and says so, or says she is awake and keeps nothing (the message gets its turn as usual). Kept:
+   * the record says `night` (or `forgotten`), and nothing else is done; no turn, no lease, no model. An Authority
+   * without it, or not answering: awake (the turn's own observe then says what is wrong). */
+  async keptForMorning(observation, item) {
+    if (typeof this.authority.asleepObserve !== 'function') return false;
+    let kept; try { kept = await this.authority.asleepObserve(observation); } catch { return false; }
+    if (kept?.asleep !== true) return false;
+    item.status = kept.forgotten ? 'forgotten' : 'night'; this.save();
+    return true;
   }
   /** The line put before a message that quotes another (only one level; see quotedText). Her own message is read from
    * what this bridge delivered, otherwise from the platform (get_msg); in this private conversation the quoted words
@@ -464,6 +482,8 @@ export class QQBridge {
     const line = { eventId: observation.eventId, actorId: observation.actorId, uid, name: message.senderName, text: [quoted?.line, [said, marks].filter(Boolean).join(' ') || AT_FACT].filter(Boolean).join(' '), at: observation.at, arrival };
     if (!by) { group.buffer.push(line, now); return; }
     const silent = name => { this.log(`qq group limited: ${name}`); group.buffer.push(line, now); };
+    // Asleep: silent, before any limit counts the call.
+    if (await this.asleep()) return silent('asleep');
     if (!this.groupLimits.allow(`sender\0${streamId}\0${uid}`, settings.perSenderTurns, settings.perSenderWindowMs, now)) return silent('perSenderTurns');
     if (this.groupTurnsToday(streamId) >= settings.perGroupTurnsPerDay) return silent('perGroupTurnsPerDay');
     // The group's burst not yet taken by a turn takes this call too; otherwise it would be one more turn in the queue.
@@ -671,6 +691,7 @@ export class QQBridge {
     try {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing });
       const target = typeof streamId === 'string' ? /^qq:([1-9]\d{0,19}):private:([1-9]\d{0,19})$/.exec(streamId) : null;
+      if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
       const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined;
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
       if (notice ? noticed === null : !completion && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
@@ -698,6 +719,23 @@ export class QQBridge {
       if (!lease) return end('dropped:person_spoke');
       await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(jobRefs ? { jobRefs } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
+  }
+  /** Her morning turn in one private conversation, as Authority handed it out (`morning`): the person's messages of her
+   * night (kept by Authority as they came, already observed: nothing is observed again) as the turn's text, each one
+   * evidence. She may answer them or say nothing. The person must be the owner or still a friend. A turn of the person
+   * already queued here, or on another channel, goes first: this one waits for the person's turn lease (waiting holds
+   * no slot) and is never dropped for it. Sent and reported like a run she starts herself; nothing is sent twice. */
+  async morning({ cfg, initiation, requestId, item, end, target }) {
+    const { streamId, memoryEpoch, expiresAt } = initiation;
+    const morning = morningInput(initiation);
+    if (!morning || !target || target[1] !== this.selfId || target[1] !== cfg.expectedSelfId || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
+    if (target[2] !== cfg.allowedCallerUID && !await this.isFriend(target[2])) return end('dropped:target');
+    if (!(this.clock() < expiresAt)) return end('dropped:expired');
+    const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
+    if (world.paused) return end('dropped:paused');
+    if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
+    Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
+    await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind: 'morning', requestId, item, streamId, userId: target[2], morning }), undefined, { requestId });
   }
   /** A fixed notice to the owner (NOTICES), as Authority asked for it: no model is asked, the text is this file's.
    * It is not her speech, so it is not observed and no conversation replays it. Sent once: without a platform receipt
@@ -732,7 +770,7 @@ export class QQBridge {
   /** The initiated run itself, in its conversation's queue: a turn with no message of the person. Her reply is split
    * and sent like any reply, each message with its own receipt; the first that fails or is unknown ends it, and
    * nothing is sent twice. Only delivered messages are observed as hers. */
-  async initiated({ cfg, kind, requestId, item, streamId, userId, jobRef, jobRefs, event: given, light = false, poke = false }) {
+  async initiated({ cfg, kind, requestId, item, streamId, userId, jobRef, jobRefs, event: given, light = false, poke = false, morning = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId, text: '' };
     const end = status => { item.status = status; this.save(); };
     let sending = false, report = null;
@@ -744,11 +782,12 @@ export class QQBridge {
       // carries the text, and a job of another conversation cannot be read here.
       const told = async ref => completionEvent(await this.media.call(scope, 'jobResult', { ref }));
       // Merged: her reach-out's event block (when there is one), then each job's, one after the other.
-      const event = jobRefs ? [...(given ? [given] : []), ...await Promise.all(jobRefs.map(told))].join('\n\n')
+      const event = morning ? null : jobRefs ? [...(given ? [given] : []), ...await Promise.all(jobRefs.map(told))].join('\n\n')
         : given ?? (jobRef ? await told(jobRef) : INITIATION_EVENTS[kind]);
-      // A sticker marker is taken out and dropped: a run she starts herself sends no sticker yet.
+      // A sticker marker is taken out and dropped: a run she starts herself sends no sticker yet. Nor does her morning turn.
       await this.turns.renew(streamId);
-      const reply = await executeConversation(this.executor, { scope, requestId, input: { text: event, initiated: true, ...(light ? { light: true } : {}), ...(poke ? { poke: true } : {}) } }), text = this.sayable(takeStickerMarker(reply).text);
+      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(poke ? { poke: true } : {}) };
+      const reply = await executeConversation(this.executor, { scope, requestId, input }), text = this.sayable(takeStickerMarker(reply).text);
       if (DECLINED.test(text)) return end('declined');
       const pieces = splitReply(text).filter(piece => piece.trim());
       // What becomes of each message, and of the dropped markers, is reported when the run ends (finally).
@@ -788,11 +827,17 @@ export class QQBridge {
   async carry(scope) {
     if (!this.media || typeof this.authority.initiationCarry !== 'function') return null;
     try {
-      const { initiation } = await this.authority.initiationCarry({ streamId: scope.streamId });
+      // `night`: her morning request of this conversation, if it has not gone out yet, rides on this turn instead.
+      const { initiation } = await this.authority.initiationCarry({ streamId: scope.streamId, night: true });
       const key = typeof initiation?.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(initiation.id) ? INITIATION_PREFIX + initiation.id : null;
       if (!key || this.state.records[key]) return null;
       const item = this.state.records[key] = { status: 'processing' }; this.carrying = true; this.save();
       try {
+        if (initiation.kind === 'morning') {
+          const morning = initiation.carried === true && initiation.streamId === scope.streamId && initiation.memoryEpoch === scope.memoryEpoch ? morningInput(initiation) : null;
+          if (!morning) { item.status = 'dropped:target'; this.save(); return null; }
+          return { item, morning };
+        }
         if (initiation.kind !== 'completion' || initiation.streamId !== scope.streamId || initiation.memoryEpoch !== scope.memoryEpoch || typeof initiation.jobRef !== 'string' || !JOB_REF.test(initiation.jobRef)) { item.status = 'dropped:target'; this.save(); return null; }
         return { item, event: completionEvent(await this.media.call(scope, 'jobResult', { ref: initiation.jobRef })) };
       } catch { item.status = 'failed'; this.save(); return null; }
@@ -899,12 +944,19 @@ export class QQBridge {
       // stored reply is replayed and a result handed out now would be counted as told without reaching her.
       carry = turn.some(entry => entry.recovered) ? null : await this.carry(scope);
       const evidence = turn.filter(entry => !entry.message.poke).map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: entry.message.observation.role }));
-      const input = { text: prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence, ...(carry ? { event: carry.event } : {}) };
+      // Her morning riding on this turn: the night's messages (and how many earlier ones) before the person's new ones.
+      // Too long together: this turn goes without them (reported failed; they are not shown as read).
+      let night = carry?.morning ?? null;
+      if (night && night.text.length + 1 + prepared.executionText.length > 24000) { carry.item.status = 'failed'; this.save(); night = null; carry = null; }
+      const input = night ? { text: night.text + '\n' + prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence: [...night.evidence, ...evidence], morning: true }
+        : { text: prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence, ...(carry ? { event: carry.event } : {}) };
       const requestId = said().requestId;
       // `[表情:词]` never reaches the chat: taken out here, its word picks a sticker below.
       await this.turns.renew(scope.streamId);
       const reply = await executeConversation(this.executor, { scope, requestId, input, timeoutMs: this.media && (prepared.mediaRefs.length || /音频|语音|转写|识别|qwen/i.test(prepared.queryText)) ? 420000 : 120000 });
       const taken = takeStickerMarker(reply), word = taken.word, text = this.sayable(taken.text), marks = markerParts(reply), chosen = marks.find(mark => mark.word)?.part;
+      // The night's messages were in a stored turn: she has read them, whether or not she answers.
+      if (night) { carry.item.status = 'carried'; this.save(); }
       // The executor's output guard left nothing to say (or she said nothing): nothing is sent.
       if (DECLINED.test(text)) { end('declined'); return; }
       // The executor has stored her reply: what becomes of it is reported when the turn ends (finally), wherever it ends.

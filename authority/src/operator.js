@@ -374,6 +374,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/initiative/wake') {
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));
+      } else if (req.url === '/initiative/sleep/wake') {
+        // "Wake her up": ends this night only (her night, not a switch); the body is empty.
+        value = authority.sleepWake(object(body, []));
       } else if (req.url === '/spend/settings') {
         object(body, ['dailyCapYuan']);
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });

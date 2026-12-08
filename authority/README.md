@@ -112,6 +112,8 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 `src/wake.js`（方法在 `initiations.js`；设计 §3.0，取代早先“只看计数、加权抽签”的 6b；不改表结构）：Authority 里一个确定性的调度器
 决定什么时候让她醒（不调模型），渠道桥在取发起请求时取到 `wake`，只执行、不发送；她在这一回合里点名想找的人，经 Authority 校验后各
 登记一个发起请求，在那个人自己的私聊里开口（6c）。隔离口径在这里放宽的那一处见 ARCHITECTURE“主动行为”。
+她睡觉（半随机的入睡和醒来时刻、私聊还热时推迟、夜里消息留到早上、每段私聊一个早上的回合、控制台“现在叫醒她”）也在 `initiations.js`
+（“Her night”）和 `wake.js`（`SLEEP`、`MORNING`），契约见 PROTOCOL.md “Her night”。
 
 ### 什么时候醒
 

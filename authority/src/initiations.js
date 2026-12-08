@@ -31,15 +31,32 @@
 // A third kind is handed out through the same `next` and reported through the same `ack`, and reaches nobody:
 // - `wake`: her private wake-up (wake.js). It runs in her own conversation, sends nothing, and is kept apart from the
 //   requests above (metadata keys 'initiative' and 'initiative.log').
+// Her night (wake.js SLEEP; not quiet hours): each night's two times are drawn once from the two centres of the wake-up
+// settings and kept (`own.sleep` in 'initiative': `{day,key,sleepAt,wakeAt,fellAt?,fellRow?,postponed?,endedAt?,ended?}`).
+// From `sleepAt` she falls asleep as soon as no private conversation has moved for `recentMinutes` (the reach-out
+// setting, the same "chatting lately" of her wake-up's cards) and no turn of a person is under way; until then she
+// stays up, and kept up past `wakeAt` she does not sleep that night (`ended: 'chatting'`). Asleep, she answers nobody
+// and starts nothing: a bridge keeps a private message as an observation and runs no turn (`asleepObserve`, engine.js),
+// a request to a person or a finished job waits (`asleep`), a wake-up due is skipped (`asleep`), and only a fixed
+// notice to the owner goes out (that is not her speaking). She wakes at `wakeAt`, or when the operator wakes her
+// (`sleepWake`: only this night). Waking, every private conversation in which the person wrote while she slept gets
+// one request of kind `morning` (`source: 'night'`) in that person's inbox: a turn in that conversation showing what
+// the person wrote in the night (the observations kept then, read again as they stand: a forgotten one is not shown),
+// the newest that fit one turn and a machine summary of the earlier ones (made by the memory worker: `nightNext`,
+// `nightCommit`; within the spend cap like all its work; if it fails, she is told how many earlier ones there are and
+// that they could not be summarized). One request per conversation, so a person who wrote on two channels gets two
+// turns, each in its own conversation, one after the other under the person's turn lease. If the person writes again
+// before it went out, it rides on that turn instead (`initiationCarry` with `night`), never both.
 import { randomUUID } from 'node:crypto';
 import { capability, closed, enumeration, fail, identifier } from './identity.js';
 import { OpenDiaryDomain } from './open-diary.js';
 import { opaquePerson } from './context.js';
-import { roomNight, roomProjection, ROOM_NIGHT } from './room.js';
+import { roomProjection } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
+import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
-import { ACTIVITY, REACH, SELF_PERSON, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
+import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
 /** The most the operator may set a high fuse to. */
@@ -69,6 +86,10 @@ export const INBOX_RULES = Object.freeze([
   // ask (about once a minute); a finished job past INITIATION.completionMs (or held back once) only rides on the
   // person's next message; handed out, waiting for the bridge's report.
   'channel_busy', 'queued', 'next_poll', 'carry_only', 'out',
+  // Holding, of her night: she is asleep; her morning turn waits for the summary of the earlier messages of the night
+  // (at most MORNING.summaryWaitMs); her morning turn waits while the world is paused (it is not dropped by a pause:
+  // the messages were kept before it).
+  'asleep', 'summary', 'held_paused',
 ]);
 /** How a fetched request may end, as the bridge reports it; besides these, `dropped:<reason>`. */
 export const INITIATION_OUTCOMES = Object.freeze(['sent', 'partial', 'unknown', 'failed', 'declined', 'deferred:budget', 'carried']);
@@ -86,6 +107,7 @@ const DELETABLE_LISTS = Object.freeze({ ...RECORD_LISTS, activity: 'activities' 
 
 const clock = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const validMinute = value => Number.isInteger(value) && value >= 0 && value < 1440;
+const validNight = (sleepAt, wakeAt) => validMinute(sleepAt) && validMinute(wakeAt) && nightMinutes(sleepAt, wakeAt) >= SLEEP.minMinutes && nightMinutes(sleepAt, wakeAt) <= SLEEP.maxMinutes;
 
 export class InitiationDomain extends OpenDiaryDomain {
   // What the content service is to be told about its finished jobs (handed out, settled, carry-only). The transport
@@ -103,13 +125,14 @@ export class InitiationDomain extends OpenDiaryDomain {
     state.items = state.items.filter(item => !dropped.has(item));
     this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(state));
   }
-  #close(item, outcome, now) { item.status = 'closed'; item.outcome = outcome; item.endedAt = now; }
+  // A closed morning request keeps no summary text (only its counts).
+  #close(item, outcome, now) { item.status = 'closed'; item.outcome = outcome; item.endedAt = now; if (item.summary) delete item.summary.text; }
   /** Closes what can no longer go out: a waiting request that is refused now, and a fetched request without a
    * report (its delivery is unknown, and it is never handed out again). */
   #settle(state, world, now) {
     for (const item of state.items) {
       if (item.status === 'issued' && now - item.issuedAt >= INITIATION.reportMs) { this.#close(item, 'unknown', now); item.unreported = true; if (item.jobRef) this.#notices.push({ id: item.jobRef, state: 'closed', outcome: 'unknown' }); }
-      else if (item.status === 'waiting') { const refusal = this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
+      else if (item.status === 'waiting') { const refusal = item.kind === 'morning' ? this.#morningRefusal(item, now) : this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
       else continue;
       if (item.status === 'closed' && item.source === 'reach') this.#reachEnded(state, item, now, world);
     }
@@ -245,18 +268,23 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (capability(this.store, capabilityId).policy !== 'conversation.v1') fail('FORBIDDEN', 'Initiations are for conversation channels', 403);
     return this.store.transaction(() => {
       const state = this.#state(), stored = JSON.stringify(state), world = this.worldStatus(), now = this.now();
+      // Her night first: it may end now (and leave her morning requests in `state`), or begin.
+      const asleep = this.#sleepNow(state, now);
       this.#settle(state, world, now);
       let initiation = null, reason = world.paused ? 'paused' : 'idle';
       // A finished job she may not start a turn about now becomes carry-only, whether or not anything is handed out.
-      const ready = this.#untold(state, jobs, capabilityId).filter(job => job.notice !== 'carry').filter(job => {
+      // Asleep: none is looked at (each stays as it is; past INITIATION.completionMs it rides on the next turn).
+      const ready = asleep ? [] : this.#untold(state, jobs, capabilityId).filter(job => job.notice !== 'carry').filter(job => {
         const hold = this.#jobHold(job, world, now);
         if (hold) this.#notices.push({ id: job.id, state: 'carry', outcome: hold });
         return !hold;
       });
       if (state.items.some(item => item.status === 'issued' && item.capabilityId === capabilityId)) reason = 'busy';
       else {
-        const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId);
-        if (item) {
+        // Asleep, only a fixed notice to the owner goes out; a morning request waits for its summary and through a pause.
+        const item = state.items.find(entry => entry.status === 'waiting' && entry.capabilityId === capabilityId && (entry.kind === 'notice' || !asleep) && (entry.kind !== 'morning' || !this.#morningHold(entry, world, now)));
+        if (item?.kind === 'morning') initiation = this.#morningOut(state, item, now);
+        else if (item) {
           item.status = 'issued'; item.issuedAt = now;
           initiation = { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt };
           if (item.kind === 'notice') initiation.notice = item.notice;
@@ -282,7 +310,7 @@ export class InitiationDomain extends OpenDiaryDomain {
         }
         // Nothing for anybody: her own wake-up may be due (a request to a person always goes first).
         else {
-          const wake = this.#wakeNext(capabilityId, { busy: input.busy === true, world, now, state });
+          const wake = this.#wakeNext(capabilityId, { busy: input.busy === true, world, now, state, asleep });
           if (wake === 'out') reason = 'busy'; else if (wake) initiation = wake;
         }
       }
@@ -296,10 +324,20 @@ export class InitiationDomain extends OpenDiaryDomain {
    * `carried` once the model has it), and she does not start a turn about it. The conversation the caller names
    * only selects among jobs registered in it; every check of a completion applies. */
   initiationCarry(capabilityId, input, jobs = []) {
-    closed(input, ['streamId']); identifier(input.streamId);
+    // `night`: the caller can put the messages of her night before the person's new ones (a morning request of this
+    // conversation that has not gone out yet: it rides on this turn instead, with the summary if it is made already,
+    // otherwise saying that the earlier ones could not be summarized). It goes before a finished job.
+    closed(input, ['streamId', 'night'], ['streamId']); identifier(input.streamId);
+    if (input.night !== undefined && typeof input.night !== 'boolean') fail('VALIDATION_ERROR', 'night must be boolean');
     if (capability(this.store, capabilityId).policy !== 'conversation.v1') fail('FORBIDDEN', 'Initiations are for conversation channels', 403);
     return this.store.transaction(() => {
       const state = this.#state(), stored = JSON.stringify(state), world = this.worldStatus(), now = this.now();
+      if (input.night === true && !world.paused) {
+        this.#sleepNow(state, now); this.#settle(state, world, now);
+        const morning = state.items.find(item => item.kind === 'morning' && item.status === 'waiting' && item.capabilityId === capabilityId && item.streamId === input.streamId);
+        const initiation = morning ? this.#morningOut(state, morning, now, true) : null;
+        if (initiation) { this.#save(state); return { initiation }; }
+      }
       const job = this.#untold(state, jobs, capabilityId).find(entry => entry.scope.streamId === input.streamId);
       const initiation = job && !world.paused ? this.#issue(state, job, capabilityId, now, true) : null;
       if (JSON.stringify(state) !== stored) this.#save(state);
@@ -348,16 +386,21 @@ export class InitiationDomain extends OpenDiaryDomain {
     const open = state.items.filter(item => item.status !== 'closed');
     const holding = (capabilityId, before) => open.some(item => item.status === 'issued' && item.capabilityId === capabilityId) ? 'channel_busy'
       : open.some(item => item.status === 'waiting' && item.capabilityId === capabilityId && (before === undefined || open.indexOf(item) < before)) ? 'queued' : 'next_poll';
+    // As the stored night stands (nothing is settled here): asleep now or not.
+    const asleep = this.#asleepStored(this.#initiative(), now);
     for (const [index, item] of open.entries()) {
-      const rule = item.status === 'issued' ? 'out' : this.#refusal(item, world, now)?.slice('dropped:'.length) ?? holding(item.capabilityId, index);
-      add(item.personId, { id: item.id, kind: item.kind, source: item.source, status: item.status, rule, createdAt: item.createdAt, expiresAt: item.expiresAt ?? null, ...(item.mergedInto ? { mergedInto: item.mergedInto } : {}) });
+      const morning = item.kind === 'morning', refused = morning ? this.#morningRefusal(item, now) : this.#refusal(item, world, now);
+      const rule = item.status === 'issued' ? 'out' : refused?.slice('dropped:'.length) ?? (morning ? this.#morningHold(item, world, now) : asleep && item.kind !== 'notice' ? 'asleep' : null) ?? holding(item.capabilityId, index);
+      // A morning request names a conversation: its person is whoever that conversation is bound to now (a merge moves it).
+      const personId = morning ? this.#streamPerson(item.capabilityId, item.streamId) ?? item.personId : item.personId;
+      add(personId, { id: item.id, kind: item.kind, source: item.source, status: item.status, rule, createdAt: item.createdAt, expiresAt: item.expiresAt ?? null, ...(item.mergedInto ? { mergedInto: item.mergedInto } : {}) });
     }
     const channels = this.store.db.prepare("SELECT s.capability_id AS id FROM streams s JOIN capabilities c ON c.id=s.capability_id AND c.policy='conversation.v1' WHERE s.stream_id=?");
     for (const job of Array.isArray(jobs) ? jobs.filter(validJob) : []) {
       if (state.items.some(item => item.jobRef === job.id) || typeof job.scope.personId !== 'string') continue;
       const bound = typeof job.scope.streamId === 'string' ? channels.all(job.scope.streamId).map(row => row.id) : [];
       const refused = bound.length === 1 ? this.#jobRefusal(job, bound[0]) : 'dropped:target', hold = refused ? null : this.#jobHold(job, world, now);
-      const rule = refused ? refused.slice('dropped:'.length) : job.notice === 'carry' || hold === 'dropped:expired' ? 'carry_only' : hold ? hold.slice('dropped:'.length) : holding(bound[0]);
+      const rule = refused ? refused.slice('dropped:'.length) : job.notice === 'carry' || hold === 'dropped:expired' ? 'carry_only' : hold ? hold.slice('dropped:'.length) : asleep ? 'asleep' : holding(bound[0]);
       add(job.scope.personId, { id: job.id, kind: 'completion', source: 'job', status: 'ready', rule, createdAt: job.endedAt, expiresAt: job.endedAt + INITIATION.completionMs });
     }
     return [...people].map(([personId, items]) => ({ person: opaquePerson(personId), owner: personId === OWNER, items }))
@@ -369,13 +412,15 @@ export class InitiationDomain extends OpenDiaryDomain {
     return { limits: listing?.limits ?? null, jobs: jobs.map(({ scope, ...job }) => ({ ...job, person: typeof scope?.personId === 'string' ? opaquePerson(scope.personId) : null, owner: scope?.personId === OWNER })) };
   }
   /** The room's read-only projection (room.js): a category of activity and its times, nothing of anyone. Unlike
-   * `initiationLog()` it settles and saves nothing, so it may be polled. The newest message time is taken from the
-   * last 64 observations to arrive, which bounds the read whatever the history's size. */
+   * `initiationLog()` it settles and saves nothing, so it may be polled. She is asleep as her stored night says (since
+   * she fell asleep). The newest message time is that of her own messages among the last 64 observations to arrive
+   * (which bounds the read whatever the history's size): what somebody sends her, at night or by day, does not put
+   * her phone in her hand. */
   roomState(listing) {
     this.store.check();
-    const now = this.now();
-    const lastAts = this.store.db.prepare("SELECT json_extract(body,'$.at') AS at FROM observations ORDER BY rowid DESC LIMIT 64").all().map(row => row.at);
-    return roomProjection({ now, paused: this.worldStatus().paused, quiet: { now: roomNight(now), fromMinute: ROOM_NIGHT.fromMinute }, jobs: listing?.jobs, lastAts });
+    const now = this.now(), own = this.#initiative();
+    const lastAts = this.store.db.prepare("SELECT json_extract(body,'$.at') AS at,json_extract(body,'$.role') AS role FROM observations ORDER BY rowid DESC LIMIT 64").all().filter(row => row.role === 'assistant').map(row => row.at);
+    return roomProjection({ now, paused: this.worldStatus().paused, quiet: { now: this.#asleepStored(own, now), since: own.sleep?.fellAt }, jobs: listing?.jobs, lastAts });
   }
   /** Operator only: the newest requests and how each ended. Opaque labels and times, no text, no account.
    * Reading it also closes what can no longer go out, so the list never shows a dead request as waiting. */
@@ -391,8 +436,11 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** Operator only; any of (there are no quiet hours to set: `quietHours` is refused like any unknown key):
-   * - `wake:{enabled?,count?,from?,to?}`: her private wake-up (off until the operator turns it on), how many times a
-   *   Beijing day (1..12) and the window of the day the times are drawn in (`'HH:MM'`, `from` before `to`).
+   * - `wake:{enabled?,count?,from?,to?,sleepAt?,wakeAt?}`: her private wake-up (off until the operator turns it on), how
+   *   many times a Beijing day (1..12) and the window of the day the times are drawn in (`'HH:MM'`, `from` before `to`);
+   *   the two centres of her night (`'HH:MM'`, the evening one and the morning one; wake.js SLEEP: between them at
+   *   least 2 and at most 12 hours). New centres apply from the next night that has not begun (tonight's, unless she
+   *   is asleep already).
    * - `reach:{enabled?,people?,recentMinutes?,fuses?}`: whether a wake-up may lead to a turn she starts (off until
    *   turned on); `people` `{<opaque label>: boolean}`, one person's switch (off for everyone but the owner until
    *   turned on); how recent a chat keeps a person out (0..1440 minutes); the high fuse of wake.js, `{per_day}` (1..1000). */
@@ -400,15 +448,20 @@ export class InitiationDomain extends OpenDiaryDomain {
     closed(input, ['wake', 'reach'], []);
     if (input.wake === undefined && input.reach === undefined) fail('VALIDATION_ERROR', 'Nothing to change');
     const minuteOf = value => { const match = typeof value === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value) : null; if (!match) fail('VALIDATION_ERROR', 'Times are HH:MM'); return Number(match[1]) * 60 + Number(match[2]); };
-    let plan = null;
+    let plan = null, night = null;
     if (input.wake !== undefined) {
-      closed(input.wake, ['enabled', 'count', 'from', 'to'], []);
+      closed(input.wake, ['enabled', 'count', 'from', 'to', 'sleepAt', 'wakeAt'], []);
       if (input.wake.enabled !== undefined && typeof input.wake.enabled !== 'boolean') fail('VALIDATION_ERROR', 'enabled must be boolean');
       if (input.wake.count !== undefined && !(Number.isInteger(input.wake.count) && input.wake.count >= 1 && input.wake.count <= WAKE.maxCount)) fail('VALIDATION_ERROR', 'count is out of range');
       if (['count', 'from', 'to'].some(key => input.wake[key] !== undefined)) {
         const stored = this.#wakeSettings(this.#initiative());
         plan = { count: input.wake.count ?? stored.count, from: input.wake.from === undefined ? stored.from : minuteOf(input.wake.from), to: input.wake.to === undefined ? stored.to : minuteOf(input.wake.to) };
         if (plan.to - plan.from < plan.count) fail('VALIDATION_ERROR', 'from must come before to');
+      }
+      if (['sleepAt', 'wakeAt'].some(key => input.wake[key] !== undefined)) {
+        const stored = this.#sleepSettings(this.#initiative());
+        night = { sleepAt: input.wake.sleepAt === undefined ? stored.sleepAt : minuteOf(input.wake.sleepAt), wakeAt: input.wake.wakeAt === undefined ? stored.wakeAt : minuteOf(input.wake.wakeAt) };
+        if (!validNight(night.sleepAt, night.wakeAt)) fail('VALIDATION_ERROR', 'A night is 2 to 12 hours long');
       }
     }
     const reach = input.reach;
@@ -423,10 +476,12 @@ export class InitiationDomain extends OpenDiaryDomain {
       const now = this.now();
       const own = this.#initiative();
       if (input.wake) {
-        const { enabled, count, from, to } = this.#wakeSettings(own);
-        own.wake = { enabled: input.wake.enabled ?? enabled, ...(plan ?? { count, from, to }) };
+        const { enabled, count, from, to } = this.#wakeSettings(own), stored = own.wake?.sleepAt === undefined ? {} : this.#sleepSettings(own);
+        own.wake = { enabled: input.wake.enabled ?? enabled, ...(plan ?? { count, from, to }), ...(night ?? stored) };
         // New times: drawn afresh and scheduled from now on (a time of today that has passed is not made up for).
         if (plan) { delete own.nextAt; delete own.plan; own.slotAt = now; }
+        // A new night: drawn again for the next night that has not begun; a night she is asleep in now stays as it is.
+        if (night && !(own.sleep?.fellAt && !own.sleep.endedAt)) delete own.sleep;
       }
       if (reach) {
         const stored = own.reach ||= {};
@@ -446,12 +501,225 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (input.wake || reach) this.#saveInitiative(own);
       const wake = this.#wakeSettings(own);
       return {
-        ...(input.wake ? { wake: { enabled: wake.enabled, count: wake.count, from: clock(wake.from), to: clock(wake.to) } } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
+        ...(input.wake ? { wake: { enabled: wake.enabled, count: wake.count, from: clock(wake.from), to: clock(wake.to) } } : {}), ...(night ? { sleep: this.#sleepClock(own) } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
       };
     });
   }
 
 
+
+  // ---- Her night (wake.js SLEEP and MORNING; see the head of this file). ----
+  /** The two centres of her night (minutes of the Beijing day): the stored ones, or the defaults. */
+  #sleepSettings(own) {
+    const { sleepAt, wakeAt } = own.wake ?? {};
+    return validNight(sleepAt, wakeAt) ? { sleepAt, wakeAt } : { sleepAt: SLEEP.sleepAt, wakeAt: SLEEP.wakeAt };
+  }
+  #sleepClock(own) { const { sleepAt, wakeAt } = this.#sleepSettings(own); return { sleepAt: clock(sleepAt), wakeAt: clock(wakeAt) }; }
+  /** Asleep as the stored night says (nothing is drawn or settled): she fell asleep, nobody woke her, her time to wake
+   * has not come. */
+  #asleepStored(own, now) { const night = own.sleep; return !!night && Number.isSafeInteger(night.fellAt) && !night.endedAt && now < night.wakeAt; }
+  /** The stored night for the operator: times only. */
+  #sleepView(own, now) {
+    const night = own.sleep;
+    return { asleep: this.#asleepStored(own, now), night: night ? { day: night.day, sleepAt: night.sleepAt, wakeAt: night.wakeAt, fellAt: night.fellAt ?? null, postponed: night.postponed === true, endedAt: night.endedAt ?? null, ended: night.ended ?? null } : null };
+  }
+  /** The person a conversation is bound to now, or null. */
+  #streamPerson(capabilityId, streamId) { return this.store.db.prepare('SELECT person_id AS personId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId)?.personId ?? null; }
+  #streamEntity(item) { return this.store.db.prepare('SELECT entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(item.capabilityId, item.streamId)?.entityId ?? null; }
+  #lastRow() { return this.store.db.prepare('SELECT MAX(rowid) AS n FROM observations').get().n ?? 0; }
+  /** When a private conversation of a person last moved, either side (`at` of the newest of the last 500 observations
+   * to arrive; her own conversation is nobody's and holds none), or null. */
+  #lastPrivateAt() {
+    return this.store.db.prepare(`SELECT MAX(json_extract(o.body,'$.at')) AS at FROM (SELECT * FROM observations ORDER BY rowid DESC LIMIT 500) o
+      JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id JOIN capabilities c ON c.id=s.capability_id AND c.policy='conversation.v1'
+      WHERE s.audience='private' AND s.person_id<>?`).get(SELF_PERSON).at ?? null;
+  }
+  /** Her night as of `now`, settled: a night that is over ends (she wakes, and her morning requests go into `state`),
+   * the next one is drawn when none is kept, and from its `sleepAt` she falls asleep once no private conversation has
+   * moved for `recentMinutes` and no turn of a person is under way (a turn lease, authority/src/turns.js); till then
+   * she stays up (`postponed`). Returns whether she is asleep. Saves her own state and the log itself; the caller
+   * saves `state`. Inside a transaction. */
+  #sleepNow(state, now) {
+    const own = this.#initiative(), stored = JSON.stringify(own), log = this.#wakeLog(), logged = JSON.stringify(log);
+    let night = own.sleep;
+    // Kept up past her time to wake, she did not sleep this night at all.
+    if (night && !night.endedAt && now >= night.wakeAt) this.#nightEnd(own, log, state, night.wakeAt, now, Number.isSafeInteger(night.fellAt) ? 'schedule' : 'chatting');
+    night = own.sleep;
+    if (!night || night.endedAt) {
+      // The next night: the one ending today, unless it is over or is the one that just ended; then tomorrow's.
+      const settings = this.#sleepSettings(own), random = this.random ?? Math.random, midnight = beijingMidnight(now);
+      let next = nightPlan(midnight, settings, random);
+      if (now >= next.wakeAt || night?.day === next.day) next = nightPlan(midnight + DAY, settings, random);
+      own.sleep = night = next;
+    }
+    let asleep = false;
+    if (now >= night.sleepAt) {
+      if (Number.isSafeInteger(night.fellAt)) asleep = true;
+      else {
+        const lastAt = this.#lastPrivateAt(), recentMs = this.#reachSettings(own).recentMs;
+        const turning = [...(this.turnLeases?.byPerson?.values() ?? [])].some(lease => lease.expiresAt > now);
+        if (turning || lastAt !== null && now - lastAt < recentMs) night.postponed = true;
+        else { night.fellAt = Math.min(now, Math.max(night.sleepAt, (lastAt ?? 0) + recentMs)); night.fellRow = this.#lastRow(); asleep = true; }
+      }
+    }
+    if (JSON.stringify(own) !== stored) this.#saveInitiative(own);
+    if (JSON.stringify(log) !== logged) this.#saveWakeLog(log);
+    return asleep;
+  }
+  /** Inside a transaction (engine.js `observe` with `night`, `sleepState`): her night settled as of now; whether she
+   * is asleep. */
+  asleepNow() {
+    const state = this.#state(), stored = JSON.stringify(state), asleep = this.#sleepNow(state, this.now());
+    if (JSON.stringify(state) !== stored) this.#save(state);
+    return asleep;
+  }
+  /** A conversation channel's credential: is she asleep now (`{asleep}`, settled as `next` settles it)? A bridge asks
+   * before a turn that is not a person's private message (a poke, a group). */
+  sleepState(capabilityId, input = {}) {
+    closed(input, [], []);
+    if (capability(this.store, capabilityId).policy !== 'conversation.v1') fail('FORBIDDEN', 'Not a conversation channel', 403);
+    return this.store.transaction(() => ({ asleep: this.asleepNow() }));
+  }
+  /** The night ends at `endedAt` (`how`: `schedule`, her time to wake; `manual`, the operator woke her; `chatting`, she
+   * never fell asleep): one log entry (times and a count, nothing of anyone), and, if she slept, one morning request
+   * for every private conversation in which the person wrote while she slept (by Authority's order of arrival). */
+  #nightEnd(own, log, state, endedAt, now, how) {
+    const night = own.sleep;
+    night.endedAt = endedAt; night.ended = how;
+    let streams = 0;
+    if (Number.isSafeInteger(night.fellAt)) {
+      const toRow = this.#lastRow(), fromRow = night.fellRow ?? toRow;
+      const rows = this.store.db.prepare(`SELECT DISTINCT o.capability_id AS capabilityId,o.stream_id AS streamId FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id
+        JOIN capabilities c ON c.id=s.capability_id AND c.policy='conversation.v1' WHERE o.rowid>? AND o.rowid<=? AND o.forgotten=0 AND s.audience='private' AND s.person_id<>? AND json_extract(o.body,'$.role')='user'
+        ORDER BY o.capability_id,o.stream_id`).all(fromRow, toRow, SELF_PERSON);
+      for (const { capabilityId, streamId } of rows) {
+        const item = { id: randomUUID(), kind: 'morning', source: 'night', capabilityId, streamId, personId: this.#streamPerson(capabilityId, streamId), fromRow, toRow, createdAt: now, expiresAt: now + MORNING.ttlMs, status: 'waiting' };
+        const { earlier } = this.#nightLines(item);
+        if (earlier.length) item.summary = { state: 'pending', since: now, count: earlier.length };
+        state.items.push(item);
+      }
+      streams = rows.length;
+    }
+    log.push({ type: 'sleep', id: randomUUID(), day: night.day, at: night.sleepAt, sleepAt: night.sleepAt, wakeAt: night.wakeAt, fellAt: night.fellAt ?? null, postponed: night.postponed === true, endedAt, ended: how, streams });
+  }
+  /** The person's messages of the night in a morning request's conversation as they stand now (a forgotten one is
+   * not among them), in order: `shown`, the newest that fit one turn (MORNING.lines, MORNING.chars; at least one),
+   * and `earlier`, the rest. */
+  #nightLines(item) {
+    const rows = this.store.db.prepare(`SELECT id,event_id AS eventId,json_extract(body,'$.text') AS text FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND rowid<=? AND forgotten=0 AND json_extract(body,'$.role')='user' ORDER BY rowid`)
+      .all(item.capabilityId, item.streamId, item.fromRow, item.toRow).map(row => ({ ...row, text: String(row.text ?? '') }));
+    let chars = 0, cut = rows.length;
+    while (cut > 0 && rows.length - cut < MORNING.lines) {
+      const length = [...rows[cut - 1].text].length;
+      if (cut < rows.length && chars + length > MORNING.chars) break;
+      chars += length; cut--;
+    }
+    return { shown: rows.slice(cut), earlier: rows.slice(0, cut) };
+  }
+  /** Why a morning request can never go out (`dropped:<reason>`), or null: not handed out within MORNING.ttlMs; the
+   * conversation is no longer a private one with an account of its person bound on that channel; nothing of the
+   * night is left in it (all forgotten). */
+  #morningRefusal(item, now) {
+    if (now >= item.expiresAt) return 'dropped:expired';
+    const stream = this.store.db.prepare('SELECT person_id AS personId,audience FROM streams WHERE capability_id=? AND stream_id=?').get(item.capabilityId, item.streamId);
+    if (!stream || stream.audience !== 'private' || stream.personId === SELF_PERSON || !this.store.db.prepare('SELECT 1 FROM actors WHERE capability_id=? AND person_id=? LIMIT 1').get(item.capabilityId, stream.personId)) return 'dropped:target';
+    return this.#nightLines(item).shown.length ? null : 'dropped:forgotten';
+  }
+  /** What holds a morning request back for now (a rule of INBOX_RULES), or null. */
+  #morningHold(item, world, now) {
+    if (world.paused) return 'held_paused';
+    return item.summary?.state === 'pending' && now - item.summary.since < MORNING.summaryWaitMs ? 'summary' : null;
+  }
+  /** A morning request goes out (to the bridge's ask, or riding on a turn of the person: `carried`): its event, built
+   * now from the night's messages as they stand, in the conversation's memory epoch as it stands now (a forget
+   * meanwhile does not void it), for whoever the conversation is bound to now. A summary not made by now is given up:
+   * she is told how many earlier messages there are and that they could not be summarized. Null (the request closed)
+   * when nothing of the night is left. */
+  #morningOut(state, item, now, carried = false) {
+    const { shown, earlier } = this.#nightLines(item);
+    if (!shown.length) { this.#close(item, 'dropped:forgotten', now); return null; }
+    const stream = this.store.db.prepare('SELECT person_id AS personId,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(item.capabilityId, item.streamId);
+    const summary = item.summary?.state === 'done' && typeof item.summary.text === 'string' ? item.summary : null;
+    if (item.summary && !summary) { item.summary.state = 'failed'; delete item.summary.issuedAt; }
+    Object.assign(item, { status: 'issued', issuedAt: now, personId: stream.personId, entityId: stream.entityId, memoryEpoch: this.streamEpoch(this.entity(stream.entityId), item.capabilityId, item.streamId), ...(carried ? { carried: true } : {}) });
+    const lines = shown.map(row => clip(row.text, MORNING.chars)), queryText = lines.join('\n').trim().slice(-512);
+    return {
+      id: item.id, kind: 'morning', streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: now + INITIATION.ttlMs, ...(carried ? { carried: true } : {}),
+      text: renderMorning({ lines, earlier: earlier.length, covered: summary?.covered ?? earlier.length, summary: summary?.text ?? null, carried }),
+      ...(queryText ? { queryText } : {}), evidence: shown.map(row => ({ ref: row.id, eventId: row.eventId, role: 'user' })),
+    };
+  }
+  /** Maintenance credential: the next summary of the earlier messages of a night to make, or `task: null` with a
+   * reason. `{taskId, lines:[{text}]}`: the newest of the earlier messages of one conversation (MORNING.summaryLines,
+   * MORNING.summaryInputChars), in order, the person's words only (nothing of hers, no label, no account). A task
+   * nobody committed is handed out again after MORNING.summaryRetryMs, until MORNING.summaryWaitMs after she woke. */
+  nightNext(entityId, input = {}) {
+    closed(input, [], []);
+    return this.store.transaction(() => {
+      const state = this.#state(), now = this.now();
+      if (this.worldStatus().paused) return { task: null, reason: 'paused' };
+      const item = state.items.find(entry => entry.kind === 'morning' && entry.status === 'waiting' && entry.summary?.state === 'pending' && now - entry.summary.since < MORNING.summaryWaitMs
+        && !(now - (entry.summary.issuedAt ?? -Infinity) < MORNING.summaryRetryMs) && this.#streamEntity(entry) === entityId);
+      if (!item) return { task: null, reason: 'idle' };
+      const { earlier } = this.#nightLines(item), lines = [];
+      let chars = 0;
+      for (const row of [...earlier].reverse()) {
+        const text = clip(row.text, MORNING.summaryInputChars);
+        if (lines.length >= MORNING.summaryLines || lines.length && chars + text.length > MORNING.summaryInputChars) break;
+        chars += text.length; lines.unshift({ id: row.id, text });
+      }
+      if (!lines.length) delete item.summary;
+      else Object.assign(item.summary, { issuedAt: now, sourceIds: lines.map(line => line.id), count: earlier.length, covered: lines.length });
+      this.#save(state);
+      return lines.length ? { task: { taskId: item.id, lines: lines.map(line => ({ text: line.text })) } } : { task: null, reason: 'idle' };
+    });
+  }
+  /** Maintenance credential: the answer to a summary task. `outcome` `ok` with `summary` (kept on one line, cut to
+   * MORNING.summaryChars; refused, like a digest, when it holds a note delimiter or a long number), or `invalid` /
+   * `deferred` (the spend cap): then she is told that the earlier messages could not be summarized. One that is no
+   * longer wanted (handed out, forgotten, made again) is `skipped`. */
+  nightCommit(entityId, input) {
+    closed(input, ['taskId', 'outcome', 'summary'], ['taskId', 'outcome']); identifier(input.taskId); enumeration(input.outcome, ['ok', 'invalid', 'deferred']);
+    if (input.summary !== undefined && (typeof input.summary !== 'string' || input.summary.length > 4000)) fail('VALIDATION_ERROR', 'summary is a bounded string');
+    return this.store.transaction(() => {
+      const state = this.#state(), item = state.items.find(entry => entry.id === input.taskId && entry.kind === 'morning');
+      if (!item || item.status !== 'waiting' || item.summary?.state !== 'pending' || !item.summary.issuedAt || this.#streamEntity(item) !== entityId) return { status: 'skipped' };
+      const text = input.outcome === 'ok' && typeof input.summary === 'string' ? clip(input.summary.replace(/\s+/g, ' ').trim(), MORNING.summaryChars) : '';
+      const kept = Boolean(text) && !UNSAFE_DIGEST.test(text);
+      if (kept) Object.assign(item.summary, { state: 'done', text }); else item.summary.state = 'failed';
+      delete item.summary.issuedAt;
+      this.#save(state);
+      return { status: kept ? 'committed' : 'failed' };
+    });
+  }
+  /** For a forget (memory.js `forgetApply`, inside its transaction): a summary of a night that was made, or is being
+   * made, from a message now forgotten is dropped and made again from what is left (a task out for it is no longer
+   * taken). The morning request itself reads the night's messages as they stand when it goes out. */
+  forgetNight(preview) {
+    const state = this.#state(), now = this.now(), gone = new Set(preview.sourceObservationIds ?? []);
+    let changed = false;
+    for (const item of state.items) {
+      if (item.kind !== 'morning' || item.status === 'closed' || !item.summary || !(item.summary.sourceIds ?? []).some(id => gone.has(id))) continue;
+      item.summary = { state: 'pending', since: now }; changed = true;
+    }
+    if (changed) this.#save(state);
+  }
+  /** Operator only: wake her now. Ends this night only, as at her time to wake (her morning requests are made), when
+   * it is under way: she is asleep, or it is her bed time and she is still up (then she does not sleep tonight).
+   * `{ended, woke, morning}`: whether a night was ended, whether she was asleep, how many morning requests it made.
+   * The request names nothing and nobody. */
+  sleepWake(input = {}) {
+    closed(input, [], []);
+    return this.store.transaction(() => {
+      const state = this.#state(), now = this.now(), asleep = this.#sleepNow(state, now), own = this.#initiative(), night = own.sleep;
+      if (!night || night.endedAt || now < night.sleepAt) { this.#save(state); return { ended: false, woke: false, morning: 0 }; }
+      const log = this.#wakeLog(), before = state.items.length;
+      this.#nightEnd(own, log, state, now, now, 'manual');
+      this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
+      this.store.audit({ type: 'initiative.sleep-woken', asleep, morning: state.items.length - before, at: now });
+      return { ended: true, woke: asleep, morning: state.items.length - before };
+    });
+  }
 
   // ---- Her private wake-up and reaching out from it (wake.js). ----
   #initiative() {
@@ -622,16 +890,16 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (!entry) { entry = { type: 'skip', day, at: now, counts: {} }; log.push(entry); }
     entry.counts[reason] = (entry.counts[reason] ?? 0) + 1; entry.at = now;
   }
-  /** What would stop a wake-up as things stand (the bridge being busy aside), or null. */
-  #wakeBlocked(own, world, now) {
+  /** What would stop a wake-up as things stand (the bridge being busy aside), or null. `asleep`: she is asleep now. */
+  #wakeBlocked(own, world, now, asleep = false) {
     const today = beijingDay(now);
-    return world.paused ? 'paused' : own.deferredDay === today ? 'budget' : own.fuse?.day === today ? 'fuse' : null;
+    return world.paused ? 'paused' : asleep ? 'asleep' : own.deferredDay === today ? 'budget' : own.fuse?.day === today ? 'fuse' : null;
   }
   /** Is her wake-up due on this channel, and may it happen now? Returns the request to hand out, 'out' while one is
    * out, or null. Only the channel the owner last spoke on carries wake-ups (so one bridge runs them). Decided here
    * and nowhere else: the caller only says whether it has turns queued. A wake-up that is due and may not happen is
    * counted with its reason and not made up for (a busy bridge only puts it off by a few minutes). */
-  #wakeNext(capabilityId, { busy, world, now, state }) {
+  #wakeNext(capabilityId, { busy, world, now, state, asleep = false }) {
     const target = this.#recentStream(OWNER);
     if (!target || target.capabilityId !== capabilityId) return null;
     const own = this.#initiative(), stored = JSON.stringify(own), log = this.#wakeLog(), logged = JSON.stringify(log), random = this.random ?? Math.random;
@@ -661,7 +929,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     delete own.holdUntil;
     const streamId = selfStream(capabilityId), reason = manual ? 'manual' : 'schedule';
     const bound = this.store.db.prepare('SELECT person_id AS personId,audience,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId);
-    const blocked = this.#wakeBlocked(own, world, now) ?? (busy ? 'busy' : bound && (bound.personId !== SELF_PERSON || bound.audience !== 'private') ? 'target' : null);
+    const blocked = this.#wakeBlocked(own, world, now, asleep) ?? (busy ? 'busy' : bound && (bound.personId !== SELF_PERSON || bound.audience !== 'private') ? 'target' : null);
     if (blocked === 'busy') { this.#skip(log, blocked, now); own.holdUntil = now + WAKE.busyRetryMs; return done(null); }
     // From here on what was due is used up, whether or not she wakes.
     delete own.manualAt; if (scheduled) delete own.nextAt;
@@ -982,7 +1250,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       const own = this.#initiative(), now = this.now();
       own.manualAt = now;
       this.#saveInitiative(own);
-      return { scheduledAt: now, blocked: !this.#wakeSettings(own).enabled ? 'off' : this.#wakeBlocked(own, this.worldStatus(), now) };
+      return { scheduledAt: now, blocked: !this.#wakeSettings(own).enabled ? 'off' : this.#wakeBlocked(own, this.worldStatus(), now, this.#asleepStored(own, now)) };
     });
   }
   /** What the operator sees of the two switches and of each person (opaque labels, times and counts; no text). */
@@ -1009,6 +1277,9 @@ export class InitiationDomain extends OpenDiaryDomain {
       // Besides the settings, fixed values shown read-only: the most times a day, and the fault guard on what she reads
       // on her own a day.
       wake: { enabled: settings.enabled, count: settings.count, from: clock(settings.from), to: clock(settings.to), maxCount: WAKE.maxCount, activityPerDay: ACTIVITY.perDay },
+      // Her night: the two centres, and the night as stored (nothing is drawn or settled here), the next or the
+      // current one, and whether she is asleep now.
+      sleep: { ...this.#sleepClock(own), ...this.#sleepView(own, now) },
       reach: this.#reachView(own, now), fuse: own.fuse?.day === beijingDay(now) ? { name: own.fuse.name, at: own.fuse.at } : null,
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt } : null,
       wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),

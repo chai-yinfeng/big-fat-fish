@@ -642,6 +642,8 @@ export class MemoryDomain {
       this.store.db.prepare('DELETE FROM maintenance_tasks WHERE entity_id=?').run(input.entityId);
       // Her private time: the moods, notes and reasons made after reading what is now gone (the same set the preview listed).
       this.forgetInitiativeApply(preview.initiative);
+      // Her night: a summary made from a forgotten message is dropped and made again (initiations.js `forgetNight`).
+      this.forgetNight(preview);
       this.forgetZest(input.entityId,preview);
       // Entity-wide: bump the entity epoch (every conversation restarts). Scoped:
       // bump only the affected streams, so other people's sessions survive.

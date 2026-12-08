@@ -88,6 +88,16 @@ export const awayWindow = now => {
   const hour = Math.floor((now + (8 + 6) * 3600000) / 3600000) % 24, from = Math.min(hour, 22), clock = h => `${String(h).padStart(2, '0')}:00`;
   return { from: clock(from), to: clock(from + 1) };
 };
+/** The two centres of her night (`{ sleepAt, wakeAt }`, `HH:MM` Beijing) for a replay. `away`: a 2-hour night beginning
+ * on the hour 9 hours after `now` (her one wake-up, awayWindow, is 6 hours away), so that she sleeps through no replay
+ * (moved by up to half an hour either way, it still begins hours from now). Otherwise a night she is in now: it began
+ * an hour ago and ends in three, so that its random moves keep `now` inside it. */
+export const nightWindow = (now, away) => {
+  const minute = Math.floor((now + 8 * 3600000) / 60000) % 1440;
+  const clock = value => { const m = (value % 1440 + 1440) % 1440; return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; };
+  const from = away ? Math.floor(minute / 60) * 60 + 9 * 60 : minute - 60;
+  return { sleepAt: clock(from), wakeAt: clock(from + (away ? 120 : 240)) };
+};
 const includes = (text, { contains, absent }) => (contains === undefined || text.includes(contains)) && (absent === undefined || !text.includes(absent));
 
 /** Step implementations. `run` is the Runner; `ctx` is per-scenario state. */
@@ -1066,6 +1076,33 @@ export const STEPS = {
     const set = (await run.operator('POST', '/initiative/settings', { wake: { enabled, ...(enabled ? { count: 1, ...awayWindow(Date.now()) } : {}) } })).wake;
     if (set?.enabled !== enabled) fail(`the wake-up switch is ${set?.enabled}, expected ${enabled}`);
   },
+  /** Her night through the same route (`wake` `sleepAt`/`wakeAt`): `at: "now"` makes one she is in now (she falls asleep
+   * once no private chat moved for `recentMinutes` and no turn is under way), `at: "away"` puts it hours away again
+   * (the runner does that before every replay). */
+  async night(run, _ctx, { at }) {
+    if (!['now', 'away'].includes(at)) fail(`night: at is "now" or "away", not ${JSON.stringify(at)}`);
+    const want = nightWindow(Date.now(), at === 'away'), set = (await run.operator('POST', '/initiative/settings', { wake: want })).sleep;
+    if (set?.sleepAt !== want.sleepAt || set?.wakeAt !== want.wakeAt) fail(`her night is ${JSON.stringify(set)}, expected ${JSON.stringify(want)}`);
+  },
+  /** Her night as the operator's page shows it (GET /initiative `sleep`), once a bridge has settled it: `asleep`, and
+   * whether falling asleep was put off for a chat or a turn (`postponed`). The page never holds an account number. */
+  async expectSleep(run, _ctx, { asleep, postponed, timeoutMs = 90000 }) {
+    let seen = null;
+    try {
+      await run.poll(async () => {
+        const page = await run.operator('GET', '/initiative'), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => JSON.stringify(page.sleep).includes(account.qq));
+        if (leaked) fail(`her night on the page contains the account number ${leaked.qq}`);
+        seen = page.sleep;
+        return seen?.night && seen.asleep === asleep && (postponed === undefined || seen.night.postponed === postponed);
+      }, timeoutMs, 'timeout');
+    } catch (error) { if (error.message !== 'timeout') throw error; fail(`her night is ${JSON.stringify(seen)}, expected asleep ${asleep}${postponed === undefined ? '' : ', postponed ' + postponed}`); }
+  },
+  /** The operator's "wake her now" (POST /initiative/sleep/wake): this night ends. When given, `woke`: whether she was
+   * asleep; `morning`: how many morning turns it left (one per private conversation somebody wrote in while she slept). */
+  async wakeHer(run, _ctx, { woke, morning }) {
+    const value = await run.operator('POST', '/initiative/sleep/wake', {});
+    if (woke !== undefined && value.woke !== woke || morning !== undefined && value.morning !== morning) fail(`waking her answered ${JSON.stringify(value)}, expected woke ${woke}${morning === undefined ? '' : ', morning ' + morning}`);
+  },
   /** Reaching out through the same route (`reach`): the switch, one person's switch by name (`people`: { "MOCK-T":
    * true }, sent as that person's opaque label), how recent a chat keeps a person out (`recentMinutes`; 0 so that
    * somebody who just spoke in the scenario still gets a card) and the one high fuse (`fuses`: { "per_day": n }; the
@@ -1467,6 +1504,9 @@ export class Runner {
     if (typeof this.wechat === 'function') await this.operator('POST', '/wechat', { ownerAccount: this.wechatCode(this.owner) });
     await this.operator('POST', '/qq', { allowedCallerUID: this.qq(this.owner) });
     await this.operator('POST', '/model', { model: 'deepseek-flash', apiKey: MOCK_MODEL_KEY });
+    // Her night hours away from now (a night she is in is ended first: its hours cannot be moved while she sleeps).
+    await this.operator('POST', '/initiative/sleep/wake', {});
+    await this.operator('POST', '/initiative/settings', { wake: nightWindow(Date.now(), true) });
     await this.setPaused(false);
     await this.poll(async () => { const status = await this.operator('GET', '/qq'); return status.configured && status.callerConfigured && !status.paused; }, 15000, 'the QQ bridge is not configured');
     await this.poll(async () => (await this.operator('GET', '/people')).qq?.friends === Object.values(this.data.people).filter(person => person.friend).length, 15000, 'the QQ bridge did not load the friend list');

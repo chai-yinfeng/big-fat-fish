@@ -7,6 +7,8 @@ import { CONTENT_ACTIONS, CONTENT_FIELDS } from '../../capabilities/providers/in
 
 const SCHEMAS = {
   '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
+  '/v1/sleep/observe': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
+  '/v1/sleep/state': [],
   '/v1/proposals': ['proposalId', 'observationId', 'type', 'payload'],
   '/v1/context': ['streamId', 'query', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'zest', 'windowFromAt'],
   '/v1/admin/capabilities': ['id', 'policy'],
@@ -21,7 +23,7 @@ const SCHEMAS = {
   '/v1/groups/members': ['streamId', 'members', 'complete'],
   '/v1/initiations/next': ['busy', 'merge'],
   '/v1/initiations/ack': ['id', 'outcome'],
-  '/v1/initiations/carry': ['streamId'],
+  '/v1/initiations/carry': ['streamId', 'night'],
   '/v1/limits/hit': ['streamId', 'kind'],
   '/v1/turns/begin': ['streamId', 'requestId'],
   '/v1/turns/renew': ['leaseId'],
@@ -34,6 +36,8 @@ const SCHEMAS = {
   '/v1/maintenance/diary/commit': ['taskId', 'outcome', 'private', 'open', 'usedIds'],
   '/v1/maintenance/reflection/next': [],
   '/v1/maintenance/reflection/commit': ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'],
+  '/v1/maintenance/night/next': [],
+  '/v1/maintenance/night/commit': ['taskId', 'outcome', 'summary'],
   '/v1/diary/code': ['streamId'],
   '/v1/cleanup/next': ['party'],
   '/v1/cleanup/ack': ['id', 'memoryEpoch', 'party', 'report'],
@@ -222,6 +226,9 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/commit') value = authority.reflectionCommit(grant.entityId, body);
+        // Her night: a summary of the earlier messages a person sent while she slept (initiations.js).
+        else if (route === '/v1/maintenance/night/next') value = authority.nightNext(grant.entityId, body);
+        else if (route === '/v1/maintenance/night/commit') value = authority.nightCommit(grant.entityId, body);
         else value = authority.maintenanceDiary(grant.entityId, body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();
@@ -234,6 +241,9 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         if (!route.startsWith('/v1/admin/') && grant.role !== 'capability') throw failure('FORBIDDEN');
         const body = await bodyOf(req, SCHEMAS[route], maxBodyBytes);
         if (route === '/v1/observations') value = authority.observe(grant.capabilityId, body);
+        // A private message while she may be asleep: kept for her morning if she is, nothing written if she is not.
+        else if (route === '/v1/sleep/observe') value = authority.observe(grant.capabilityId, body, true);
+        else if (route === '/v1/sleep/state') value = authority.sleepState(grant.capabilityId, body);
         else if (route === '/v1/proposals') { value = authority.submit(grant.capabilityId, body); schedule(); }
         else if (route === '/v1/context') value = authority.context(grant.capabilityId, body);
         else if (route === '/v1/memory/search') value = authority.memorySearch(grant.capabilityId, body);

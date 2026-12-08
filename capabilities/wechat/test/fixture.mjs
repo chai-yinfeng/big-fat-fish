@@ -39,6 +39,10 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
     // Spend limits the bridge reported (POST /v1/limits/hit).
     limits: [],
     limitsHit: async value => { authority.limits.push(value); return { recorded: true }; },
+    // Her night: while `asleep`, a private message is kept here (`kept`) for her morning turn.
+    asleep: false, kept: [],
+    sleepState: async () => ({ asleep: authority.asleep }),
+    asleepObserve: async value => { if (!authority.asleep) return { asleep: false }; authority.kept.push(value); return { asleep: true, observationId: 'night-' + authority.kept.length, duplicate: false }; },
   };
   const executor = {
     execute: async request => { requests.push(request); return executor.reply ? executor.reply(request) : '好'; },

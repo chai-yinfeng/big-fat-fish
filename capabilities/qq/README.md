@@ -59,6 +59,12 @@ unsent，交给平台时改成 unknown，拿到回执才是 sent；表情包带�
 - 醒来（`wake`）也从这次轮询取到：桥告诉 Authority 自己有没有回合在排队或执行（`busy`），拿到 `wake` 后只核对会话号是 `qq:self`、
   世界没暂停、代次没变，在那段会话自己的队列里把 Authority 给的简报交给执行器跑一次，然后回报 `done`（或没跑成的原因）；不发任何
   消息、不落 observation、不报告送达。
+- 她睡着时（Authority 的“她的夜”，见 PROTOCOL.md “Her night”）：私聊消息照常认证后交给 `/v1/sleep/observe`，Authority 收下就是一条
+  普通 observation，桥不起回合、不取租约、不调模型（`receive` 结果 `night`）；戳一戳和群里叫她都静默（先问 `/v1/sleep/state`，桥问
+  不到 Authority 时按醒着处理）。醒来后每段有夜里消息的私聊一个 `morning` 请求：桥照常核对目标、代次、过期，进那段私聊自己的队列、
+  等这个人的回合租约（不因对方先说话作废），把 Authority 拼好的文字作为用户消息交给执行器（`input.morning`），回复照常拆条、等回执，
+  状态不明不重发。对方先开口时桥在 `carry` 里带 `night:true`，夜里的消息就接在对方这条前面同一回合里回（`carried`）；合起来超过
+  24000 字时这件事记 `failed`，回合照常只回对方这条。
 
 ## 群聊的数值
 

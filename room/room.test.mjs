@@ -186,6 +186,7 @@ async function liveAuthority(t) {
   authority.bindActor({ capabilityId: 'qq', externalActorId: 'qq:1:user:2', personId: 'person:owner' });
   authority.bindStream({ capabilityId: 'qq', streamId: 'qq:1:private:2', personId: 'person:owner', audience: 'private' });
   authority.observe('qq', { eventId: 'e1', streamId: 'qq:1:private:2', actorId: 'qq:1:user:2', role: 'user', text: SECRETS[5], at: Date.now() - 3600000 });
+  authority.observe('qq', { eventId: 'e1r', streamId: 'qq:1:private:2', actorId: 'qq:model', role: 'assistant', text: 'MOCK-REPLY 好', at: Date.now() - 3600000 + 1 });
   const app = createAuthorityServer({ authority, socketPath, credentials: [{ hash: sha(token), role: 'room' }, { hash: sha(other), role: 'capability', capabilityId: 'qq' }],
     contentJobs: async () => ({ jobs: [{ id: SECRETS[7], title: SECRETS[8], result: SECRETS[9], scope: { personId: SECRETS[0] }, status: 'queued', startedAt: null }] }) });
   await app.start();
@@ -209,8 +210,8 @@ test('serve: fake mode has no state route; real mode hands on the contract and n
   const response = await get('state'), text = await response.text(), state = JSON.parse(text);
   assert.equal(response.status, 200);
   assert.equal(acceptLive(state), state);
-  // This Authority runs on the real clock. The owner spoke an hour ago and the only job is queued: idle since that
-  // message, or asleep when the test happens to run in her night (23:30-08:00 Beijing).
+  // This Authority runs on the real clock. The owner spoke and she answered an hour ago, and the only job is queued:
+  // idle since her answer (only her own messages count), or asleep if her night has begun (her stored night).
   assert.ok(state.activity === 'idle' ? state.at - state.since >= 3600000 : state.activity === 'sleeping', state.activity);
   assert.ok(Math.abs(Date.now() - state.at) < 60000);
   assert.deepEqual(Object.keys(state), ['version', 'source', 'at', 'since', 'clock', 'weather', 'lamp', 'activity', 'pose']);

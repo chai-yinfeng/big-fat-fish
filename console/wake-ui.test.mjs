@@ -169,13 +169,48 @@ test('wake strings exist in both locales for every reason, outcome, check and re
     for (const [group, names] of Object.entries({ reason: ['schedule', 'manual'], outcome: ['failed', 'unknown', 'deferred', 'dropped'], check: ['accepted', 'rejected'], sent: ['waiting', 'sent', 'partial', 'declined', 'none'],
       excluded: ['reach_off', 'switch', 'boundary', 'recent', 'budget', 'fuse', 'target'],
       rejected: ['not_candidate', 'duplicate', 'after_read', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote', 'wake_not_done', 'reach_off', 'switch', 'boundary', 'budget', 'fuse', 'target', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour'],
-      skip: ['off', 'paused', 'quiet_hours', 'budget', 'busy', 'missed', 'fuse', 'fuse:wakes_per_day', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour', 'fuse:messages_per_turn', 'target', 'expired', 'epoch', 'unsupported', 'person_spoke', 'reach_off', 'switch', 'boundary', 'fuse_messages'],
+      skip: ['off', 'paused', 'quiet_hours', 'budget', 'busy', 'missed', 'fuse', 'fuse:wakes_per_day', 'fuse:per_day', 'fuse:per_person_day', 'fuse:per_person_week', 'fuse:per_hour', 'fuse:messages_per_turn', 'target', 'expired', 'epoch', 'unsupported', 'person_spoke', 'reach_off', 'switch', 'boundary', 'fuse_messages', 'asleep'],
       person: ['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'] }))
       for (const key of names) assert.equal(typeof wake[group][key], 'string', `${locale} ${group}.${key}`);
     // Every rule of the scheduler (authority/src/initiations.js INBOX_RULES), kind and status the inbox can show.
-    for (const [group, names] of Object.entries({ rule: ['paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke', 'channel_busy', 'queued', 'next_poll', 'carry_only', 'out'],
-      kind: ['reach', 'poke', 'notice', 'job'], status: ['waiting', 'issued', 'ready'], columns: ['person', 'kind', 'status', 'rule', 'since'] }))
+    for (const [group, names] of Object.entries({ rule: ['paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke', 'channel_busy', 'queued', 'next_poll', 'carry_only', 'out', 'asleep', 'summary', 'held_paused'],
+      kind: ['reach', 'poke', 'notice', 'job', 'night'], status: ['waiting', 'issued', 'ready'], columns: ['person', 'kind', 'status', 'rule', 'since'] }))
       for (const key of names) assert.equal(typeof wake.inbox[group][key], 'string', `${locale} inbox.${group}.${key}`);
+    // Her night: how a night ended (authority/src/initiations.js `#nightEnd`).
+    for (const key of ['schedule', 'chatting', 'manual']) assert.equal(typeof wake.sleep.ended[key], 'string', `${locale} sleep.ended.${key}`);
+    assert.equal(typeof DICTIONARIES[locale].params.sleepWindow.label, 'string');
   }
   assert.match(DICTIONARIES.zh.wake.hint, /看不到任何人的小卡，也不会给任何人发消息/);
+});
+
+test('her night: the waking card shows its two centres, tonight\'s times and whether she is asleep; "wake her now" posts an empty body and reads the page again; a night is a line of the log', async () => {
+  const sleep = { sleepAt: '01:00', wakeAt: '07:00', asleep: true, night: { day: '2027-01-15', sleepAt: AT - 3600000, wakeAt: AT + 18000000, fellAt: AT - 1800000, postponed: true, endedAt: null, ended: null } };
+  const night = { id: 's-1', type: 'sleep', day: '2027-01-14', at: AT - 86400000, sleepAt: AT - 86400000, wakeAt: AT - 64800000, fellAt: AT - 86000000, postponed: false, endedAt: AT - 64800000, ended: 'schedule', streams: 2 };
+  const sleepless = { ...night, id: 's-0', fellAt: null, ended: 'chatting', streams: 0 };
+  const page = view({ sleep, log: [night, sleepless, ...view().log], inbox: [{ person: 'p-3d4e5f', owner: false, items: [{ id: 'm-1', kind: 'morning', source: 'night', status: 'waiting', rule: 'summary', createdAt: AT }] }] });
+  assert.equal(validWake(page), true);
+  for (const bad of [{ ...sleep, sleepAt: '1:00' }, { ...sleep, asleep: 'yes' }, { ...sleep, night: { sleepAt: 'x' } }]) assert.equal(validWake({ ...page, sleep: bad }), false, JSON.stringify(bad));
+  const fetchImpl = async () => ({ ok: true, status: 200, json: async () => ({ ok: true, value: {} }) });
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/initiative/sleep/wake', fetchImpl }), /operator_post_required/);
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative', wake: page };
+  let answer = { ended: true, woke: true, morning: 1 };
+  const h = await harness(states, (url, options) => options.method === 'POST' ? answer : page);
+  const text = squeezed(h.textOf(card(h, h.render())));
+  assert.ok(text.includes('wake.sleep.centres 01:00–07:00'), text);
+  assert.ok(text.includes('wake.sleep.asleep（wake.sleep.since'), text);
+  const log = squeezed(h.textOf(card(h, h.render(), 'wake.log')));
+  // (This harness has no dictionary: a name without words shows as its code.)
+  assert.ok(log.includes('wake.sleep.logged：') && log.includes('（schedule）') && log.includes('wake.sleep.streams 2'), log);
+  assert.ok(log.includes('wake.sleep.noSleep（chatting）'), log);
+  const inbox = squeezed(h.textOf(card(h, h.render(), 'wake.inbox.title')));
+  assert.ok(inbox.includes('morning') && inbox.includes('summary'), inbox);
+  const press = async () => { h.nodes(card(h, h.render())).find(node => node.type === 'button' && h.textOf(node).includes('wake.sleep.wakeHer')).props.onClick(); await settled(); };
+  await press();
+  assert.deepEqual(h.calls.splice(0), [{ url: '/initiative/sleep/wake', method: 'POST', payload: {} }, { url: '/initiative', method: 'GET', payload: undefined }]);
+  assert.ok(Object.values(states).includes('wake.sleep.woken'));
+  answer = { ended: false, woke: false, morning: 0 }; await press();
+  assert.ok(Object.values(states).includes('wake.sleep.notAsleep'));
+  // An Authority before her night sends none: no line and no button.
+  states.wake = view();
+  assert.ok(!h.nodes(card(h, h.render())).some(node => node.type === 'button' && h.textOf(node).includes('wake.sleep.wakeHer')));
 });

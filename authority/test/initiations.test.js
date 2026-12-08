@@ -161,10 +161,11 @@ test('there are no quiet hours to set: the setting is refused, and one an older 
   const { a, clock, next, outcomes } = fixture(t);
   const beijing = (hour, minute) => Date.UTC(2027, 0, 15, hour - 8, minute);
   for (const bad of [{}, { quietHours: { from: '23:30', to: '08:00' } }, { quietHours: { from: '00:00', to: '00:00' } }, { quietHours: { from: '23:30', to: '08:00' }, wake: { enabled: true } }]) assert.throws(() => a.initiationSettings(bad), { code: 'VALIDATION_ERROR' }, JSON.stringify(bad));
-  // An older release's quiet hours (all day long) under the same metadata key: a poke at 03:00 goes out all the same.
+  // An older release's quiet hours (all day long) under the same metadata key: a poke at 15:00 goes out all the same.
+  // (At 03:00 she is asleep, which holds every poke back: sleep.md; that is her night, not these quiet hours.)
   const old = { items: [], quiet: { fromMinute: 0, toMinute: 1439 } };
   a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiations',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(old));
-  clock.now = beijing(3, 0) + 24 * HOUR;
+  clock.now = beijing(15, 0) + 24 * HOUR;
   assert.equal(a.initiationPoke().status, 'waiting');
   assert.equal(next().initiation.kind, 'proactive');
   assert.deepEqual(outcomes(), ['issued']);
