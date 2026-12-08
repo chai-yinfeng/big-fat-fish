@@ -550,6 +550,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       const settings = this.#sleepSettings(own), random = this.random ?? Math.random, midnight = beijingMidnight(now);
       let next = nightPlan(midnight, settings, random);
       if (now >= next.wakeAt || night?.day === next.day) next = nightPlan(midnight + DAY, settings, random);
+      // A night that began the evening before and ended before midnight (the operator woke her): tomorrow's is that one.
+      if (night?.day === next.day) next = nightPlan(midnight + 2 * DAY, settings, random);
       own.sleep = night = next;
     }
     let asleep = false;

@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { MORNING, SLEEP, nightPlan, renderMorning } from '../src/wake.js';
 import { opaquePerson } from '../src/context.js';
@@ -214,6 +215,36 @@ test('the operator wakes her: this night only; the person writing before it went
   const merged = next().initiation;
   assert.deepEqual([merged.kind, merged.streamId, merged.text], ['morning', stream(B), renderMorning({ lines: ['MOCK 乙'] })]);
   assert.equal(stored().items.find(item => item.id === merged.id).personId, 'person:owner');
+});
+
+test('a night that begins before midnight, woken before midnight by the operator, is not drawn again the same evening', t => {
+  const { a, clock, night } = fixture(t);
+  a.initiationSettings({ wake: { sleepAt: '22:00', wakeAt: '02:00' } });
+  clock.now = beijing(0, 22, 30);
+  assert.equal(a.sleepState('qq').asleep, true);
+  night(A, 'MOCK 甲');
+  clock.now = beijing(0, 23);
+  assert.deepEqual(a.sleepWake(), { ended: true, woke: true, morning: 1 });
+  // Awake for the rest of this night: the next one begins tomorrow evening, and her morning turn goes out.
+  assert.equal(a.sleepState('qq').asleep, false);
+  assert.equal(a.initiativeView().sleep.night.sleepAt, beijing(1, 22));
+  assert.equal(a.initiationNext('qq', { merge: true }).initiation.kind, 'morning');
+});
+
+test('her morning turn goes out alone to a bridge that can merge: a finished job of the same conversation is not merged into it and goes next', t => {
+  const { a, clock, night, next } = fixture(t);
+  clock.now = beijing(1, 2);
+  night(A, 'MOCK 甲');
+  clock.now = beijing(1, 7, 5);
+  const job = { id: 'job:' + randomUUID(), capability: 'demo', status: 'done', failureCode: null, scope: { entityId: DEFAULT_ENTITY_ID, streamId: stream(A), personId: person(A), audience: 'private', memoryEpoch: 0 }, source: { requestId: 'MOCK-request', sourceEventId: null }, endedAt: clock.now, worldRevision: a.worldStatus().revision, expiresAt: clock.now + 24 * HOUR, notice: 'pending' };
+  const morning = a.initiationNext('qq', { merge: true }, [job]).initiation;
+  assert.deepEqual([morning.kind, morning.streamId, morning.jobRefs, morning.jobRef], ['morning', stream(A), undefined, undefined]);
+  // The inbox does not count her morning turn as held for her sleep: it is out.
+  assert.equal(a.initiativeView().inbox.find(entry => entry.person === opaquePerson(person(A))).items.find(item => item.kind === 'morning').rule, 'out');
+  assert.deepEqual(a.initiationNext('qq', { merge: true }, [job]), { initiation: null, reason: 'busy' });
+  a.initiationAck('qq', { id: morning.id, outcome: 'sent' });
+  const told = a.initiationNext('qq', { merge: true }, [job]).initiation;
+  assert.deepEqual([told.kind, told.jobRef], ['completion', job.id]);
 });
 
 test('the centres of her night are set with the wake-up settings: 2 to 12 hours apart; a night she is asleep in stays as it is', t => {
