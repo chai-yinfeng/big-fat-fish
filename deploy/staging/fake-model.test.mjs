@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
-import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
+import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, nightLines, DEFAULT_NIGHT, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
@@ -282,6 +282,19 @@ test('scripted model: a reflection request is answered by a `reflection` rule, "
   assert.deepEqual(parseReflection(planReply(body, [{ match: 'MOCK-日记甲', reply: 'MOCK-聊天回复' }]).text), {});
   // A rule with `reflection` answers no chat.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-日记甲' }] }, rules.slice(1)).text, DEFAULT_REPLY);
+});
+
+test('scripted model: a night summary request is answered by a `night` rule whose match is in one of its lines, otherwise by the default; nothing else is', async () => {
+  const { nightMessages, parseNight } = await import('../../capabilities/memory/night.js');
+  const body = { stream: false, messages: nightMessages({ taskId: 't', lines: [{ text: 'MOCK-夜里一' }, { text: 'MOCK-夜里二' }] }) };
+  assert.deepEqual(nightLines(body, body.messages[1].content), ['MOCK-夜里一', 'MOCK-夜里二']);
+  assert.equal(nightLines({ stream: true, messages: body.messages }, body.messages[1].content), null);
+  assert.deepEqual([reflectionRows(body, body.messages[1].content), diaryRows(body, body.messages[1].content), consolidationRows(body, body.messages[1].content)], [null, null, null]);
+  const rules = [{ match: 'MOCK-夜里二', reply: 'MOCK-聊天回复' }, { match: 'MOCK-夜里二', night: { summary: 'MOCK-NIGHT 对方问了一件事' } }];
+  const plan = planReply(body, rules);
+  assert.deepEqual([plan.night, plan.userText, plan.stream, plan.maintenance, parseNight(plan.text)], [true, '', false, body.messages[1].content, 'MOCK-NIGHT 对方问了一件事']);
+  assert.equal(parseNight(planReply(body, rules.slice(0, 1)).text), DEFAULT_NIGHT);
+  assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-夜里二' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });
 
 test('scripted model: a list under `self` is one companion_self call after another, then the reply; "@text" in an activity\'s `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {

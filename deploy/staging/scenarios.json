@@ -21,6 +21,7 @@
     "MOCK-U": { "qq": "999900000036", "friend": true },
     "MOCK-V": { "qq": "999900000037", "friend": true },
     "MOCK-W": { "qq": "999900000038", "friend": true },
+    "MOCK-N": { "qq": "999900000039", "friend": true },
     "MOCK-STRANGER": { "qq": "999900000099", "friend": false },
     "MOCK-M": { "qq": "999900000021", "friend": false, "channel": "mock" },
     "MOCK-GA": { "qq": "999900000041", "friend": true },
@@ -2547,6 +2548,51 @@
         { "resume": {} },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
+      "id": "N1",
+      "title": "her night: at bed time she stays up while a private chat is recent, then sleeps; asleep, a person's messages are kept and nothing answers them, nor a poke; woken by the operator, that conversation gets one morning turn with the newest messages as they were sent and a labelled machine summary of the earlier ones",
+      "model": [
+        { "match": "MOCK-N1-{run} 夜里句J", "reply": "MOCK-REPLY-N1-{run} 早" },
+        { "match": "MOCK-N1-{run} 还在聊", "reply": "MOCK-REPLY-N1-{run} 在" },
+        { "match": "MOCK-N1-{run} 夜里句A", "night": { "summary": "MOCK-NIGHT-N1 对方夜里问了两件事" } }
+      ],
+      "steps": [
+        { "reach": { "recentMinutes": 30 } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 还在聊" } },
+        { "expectReply": { "to": "MOCK-N", "contains": "MOCK-REPLY-N1-{run} 在" } },
+        { "night": { "at": "now" } },
+        { "expectSleep": { "asleep": false, "postponed": true } },
+        { "reach": { "recentMinutes": 0 } },
+        { "expectSleep": { "asleep": true } },
+        { "noteMessages": { "person": "MOCK-N" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句A" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句B" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句C" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句D" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句E" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句F" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句G" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句H" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句I" } },
+        { "say": { "from": "MOCK-N", "text": "MOCK-N1-{run} 夜里句J" } },
+        { "pokeHer": { "from": "MOCK-N" } },
+        { "expectMessages": { "person": "MOCK-N", "added": 10 } },
+        { "expectSilence": { "to": "*", "afterMs": 3000 } },
+        { "expectNoModelCall": { "userText": "MOCK-N1-{run} 夜里" } },
+        { "wakeHer": { "woke": true, "morning": 1 } },
+        { "expectReply": { "to": "MOCK-N", "contains": "MOCK-REPLY-N1-{run} 早", "timeoutMs": 180000 } },
+        { "expectModelCalls": { "userText": "MOCK-N1-{run} 夜里句J", "count": 1 } },
+        { "expectPrompt": { "userText": "MOCK-N1-{run} 夜里句J", "contains": "[你睡着时对方发来的消息，夜里收下的，你还没有回过：]\n[更早还有 2 条，下面是机器整理的摘要，不是对方的原话：MOCK-NIGHT-N1 对方夜里问了两件事]\nMOCK-N1-{run} 夜里句C" } },
+        { "expectPrompt": { "userText": "MOCK-N1-{run} 夜里句J", "contains": "你刚醒。", "in": "context" } },
+        { "expectSentCount": { "to": "MOCK-N", "count": 2 } },
+        { "expectSilence": { "to": "*", "afterMs": 3000 } }
+      ],
+      "finally": [
+        { "wakeHer": {} },
+        { "night": { "at": "away" } },
+        { "reach": { "recentMinutes": 30 } }
       ]
     }
   ],
