@@ -96,8 +96,19 @@ screen shows no ids, only the title and nicknames, so:
 - The console's channels page has a card for the owner's remark code (`GET/POST /wechat`).
 - Staging replays WX1–WX4 with `test/fake-driver.mjs` as the driver.
 
+- The Authority sandbox mounts `ipc/wechat-control` read-only at `/authority/wechat-control` once that directory exists
+  (`ops/isolation/launch.py`), so the operator reaches the bridge's control socket.
+
+## The driver container
+
+Defined in [deploy/wechat/](../../deploy/wechat/README.md), the same way as QQ's NapCat container: `deploy/wechat/prepare.mjs`
+(shipped in the release) writes `wechat-runtime/` (compose file, the driver's HMAC key, the login data and state
+directories, `socket/`); the bridge reaches the driver at `wechat-runtime/socket/driver.sock` (`ops/prepare-wechat.mjs`),
+a socket the container (running as companion's uid) creates 0600. The image is built by the agent on the dev account and
+loaded by the owner; the login window (noVNC) is closed unless the owner opens it with `deploy/wechat/open-login.mjs`.
+The owner's first go-live commands: docs/DEV_WORKFLOW.md, "微信驱动：构建、首次登录、日常、回退".
+
 ## Not done yet (before it can go live)
 
-- The Authority unit's mount of `ipc/wechat-control` at `/authority/wechat-control` (a separate commit, pending the
-  owner's approval); without it the operator cannot reach the bridge.
-- The driver container.
+- Calibration on the real client (deploy/wechat/calibration/README.md), then the owner's first go-live; neither the image
+  nor the container has run yet.

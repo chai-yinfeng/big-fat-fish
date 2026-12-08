@@ -185,3 +185,30 @@ test('the room credential is rotated with the rest: new token, new hash in its o
   assert.ok(!JSON.parse(read('operator/authority.json')).credentials.some(row => row.role === 'room'));
   for (const relative of ['room-config/room.token', 'operator/room-credential.json']) assert.equal(fs.statSync(path.join(base, relative)).mode & 0o777, 0o600);
 });
+
+test('a world with WeChat prepared rotates its capability credential and executor caller token, and the bridge\'s operator hash', async t => {
+  const { prepareWeChat } = await import('./prepare-wechat.mjs');
+  const base = world(t);
+  prepareWeChat(base);
+  const read = relative => fs.readFileSync(path.join(base, relative), 'utf8');
+  const json = relative => JSON.parse(read(relative));
+  const names = ['wechat-worker/capability.token', 'conversation-wechat-config/caller.token', 'operator/console.token'];
+  const old = Object.fromEntries(names.map(relative => [relative, read(relative).trim()]));
+  const result = await rotateTokens({ base, probe: idle });
+  for (const relative of ['wechat-worker/capability.token', 'conversation-wechat-config/caller.token']) assert.ok(result.rotated.includes(relative), relative);
+  for (const relative of ['operator/wechat-bridge.json', 'operator/conversation-wechat.json', 'operator/authority.json']) assert.ok(result.changedFiles.includes(relative), relative);
+  const now = Object.fromEntries(names.map(relative => [relative, read(relative).trim()]));
+  for (const relative of names) { assert.notEqual(now[relative], old[relative], relative); assert.match(now[relative], /^[A-Za-z0-9_-]{43}$/); }
+  const authority = json('operator/authority.json');
+  assert.equal(authority.credentials.filter(row => row.capabilityId === 'wechat').length, 1);
+  assert.equal(authority.credentials.find(row => row.capabilityId === 'wechat').hash, sha(now['wechat-worker/capability.token']));
+  assert.equal(json('operator/conversation-wechat.json').callerTokenHash, sha(now['conversation-wechat-config/caller.token']));
+  assert.equal(json('operator/wechat-bridge.json').operatorTokenHash, sha(now['operator/console.token']));
+  // Files that only name the token files (read at start) are unchanged.
+  assert.equal(json('operator/wechat-bridge.json').authority.tokenFile, path.join(base, 'wechat-worker/capability.token'));
+  assert.equal(json('operator/conversation-wechat.json').authority.tokenFile, path.join(base, 'wechat-worker/capability.token'));
+  const oldStrings = [...Object.values(old), ...Object.values(old).map(sha)];
+  assert.ok(!oldStrings.some(value => JSON.stringify(result).includes(value)), 'summary must not contain secrets');
+  for (const [relative, { content }] of walk(base, relative => relative.startsWith('rotation-backup-'))) for (const value of oldStrings) assert.ok(!content.includes(value), 'old value remains in ' + relative);
+  for (const relative of [...names, 'operator/wechat-bridge.json', 'operator/conversation-wechat.json']) assert.equal(fs.statSync(path.join(base, relative)).mode & 0o777, 0o600, relative);
+});

@@ -20,6 +20,7 @@ export const MODULES = Object.freeze({
   'model-gateway.json': 'model-gateway/config.mjs',
   'providers/video.json': 'capabilities/providers/video/config.js',
   'qq-bridge.json': 'capabilities/qq/config.js',
+  'wechat-bridge.json': 'capabilities/wechat/config.js',
 });
 
 export async function configKeys() {

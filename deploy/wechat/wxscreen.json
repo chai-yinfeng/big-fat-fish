@@ -1,0 +1,8 @@
+{
+  "socket_path": "/run/wxscreen-sock/driver.sock",
+  "socket_mode": 384,
+  "state_dir": "/state/wxscreen",
+  "shot_dir": "/run/wx/shots",
+  "hmac_key_path": "/run/secrets/wxscreen.hmac",
+  "ocr_engine": "rapidocr"
+}

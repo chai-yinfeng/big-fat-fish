@@ -26,6 +26,22 @@ class OcrEngine:
         raise NotImplementedError
 
 
+class OcrTap:
+    """Passes reads through to an engine and keeps the lowest confidence it
+    saw (None before any read), so a caller can log that number without the
+    text."""
+
+    def __init__(self, engine):
+        self.engine = engine
+        self.confidence = None
+
+    def read(self, frame, box):
+        res = self.engine.read(frame, box)
+        if self.confidence is None or res.confidence < self.confidence:
+            self.confidence = res.confidence
+        return res
+
+
 class UnavailableOcr(OcrEngine):
     def read(self, frame, box):
         raise OcrUnavailable('no OCR engine configured')

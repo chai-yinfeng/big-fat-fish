@@ -1,0 +1,82 @@
+# 生产主机微信驱动容器
+
+和 QQ 的 NapCat 容器同一套做法（[deploy/qq/README.md](../qq/README.md)）：`prepare.mjs` 以 companion 身份生成运行目录，主人用 sudo 起容器，
+`open-login.mjs` 在 Mac 上开登录窗口。不同的是镜像：微信驱动镜像由 agent 在开发账号下构建、`docker save` 成文件，主人核对后 `sudo docker load`，
+主机上**从不 pull、从不 build**（compose 里 `pull_policy: never`）。主人首次上线的完整命令按顺序在
+[docs/DEV_WORKFLOW.md](../../docs/DEV_WORKFLOW.md)“微信驱动：构建、首次登录、日常、回退”。**本目录的定义还没有在真机上运行过。**
+
+| 文件 | 作用 |
+|---|---|
+| `prepare.mjs` | 生成 `wechat-runtime/`；`--upgrade` 换镜像标签；`--expected-sha256 <uid> <gid>` 在任何机器上算出 compose.yaml 应有的 sha256。随发行包 |
+| `Dockerfile`、`entrypoint.sh`、`wx-vnc`、`wx-netcheck`、`wxscreen.json` | 驱动镜像：官方 Linux 微信（固定 sha256 的 deb）+ Xvfb/openbox + wxscreen 与本地 OCR（`requirements.lock` 逐个校验）+ 只在需要时启动的 x11vnc/noVNC |
+| `build-image.sh` | agent 在 home-agent-dev 的 rootless daemon 下构建并 `docker save`，打印 tar 的 sha256 和镜像 id |
+| `open-login.mjs` | 主人在 Mac 上开、关登录窗口（`--print` 只打印命令） |
+| `vendor/SHA256SUMS` | 微信 deb 的固定 sha256；deb 本身（232 MB）不进 Git |
+| `calibration/` | 只用于 PoC 容器上的真机校准，见其 README |
+
+## 运行目录（prepare.mjs）
+
+以 companion 身份运行（`~/.local/share/companion-world-v1/wechat-runtime/`，目录 0700、文件 0600）：
+
+- `compose.yaml`：项目名 `companion-world-wechat`、容器名 `companion-wechat-driver`（与 QQ 的 `companion-world-qq` 分开），镜像 `prepare.mjs` 里的 `IMAGE`，
+  `user` 为 companion 的 uid:gid，`cap_drop: ALL`、`no-new-privileges`，只发布 `127.0.0.1:6080`（登录窗口），`restart: unless-stopped`。
+- `private/wxscreen.hmac`：32 字节随机数，驱动给尾巴和发送记录做 HMAC 用；只读挂进容器，不打印，不轮换（忘记时驱动里的 HMAC 指纹保留，主人已定）。
+- `data/home`：微信的登录数据和聊天库（容器里的 `/home/wx`）；`data/state`：驱动的状态（seq、尾巴 HMAC、发送记录的长度和 HMAC）。
+- `socket/`：驱动的 socket 目录；容器在里面建 `driver.sock`（0600）。`ops/prepare-wechat.mjs` 把桥指向 `wechat-runtime/socket/driver.sock`。
+- `prepared.json`：标记，最后写。
+
+再次运行只确认（不换密钥、不重写 compose）。目录不完整、属主不对、文件是链接或权限放宽、compose.yaml 与本脚本渲染的不一致（有人改过）都会拒绝，
+不自动修复或删除。`IMAGE` 换了以后，旧目录会被拒绝，须加 `--upgrade`：只重写 `compose.yaml` 和 `prepared.json`，密钥和数据不动。
+两个准备脚本谁先谁后都行（`ops/prepare-wechat.mjs` 可能先建了 `socket/`）。
+
+## 隔离：谁以什么身份能读写什么
+
+| 谁 | 身份 | 能读写 | 读不到 |
+|---|---|---|---|
+| 驱动容器（微信客户端 + wxscreen） | companion 的 uid/gid，无 capability，非 privileged | 只有四个挂载：`data/home`、`data/state`、`socket/`（读写），`private/wxscreen.hmac`（只读）；容器里的 tmpfs | `compose.yaml`、`prepared.json`、世界数据、各种令牌、Authority 和其他服务的 socket；主机回环上的端口（`wx-netcheck` 实测） |
+| 桥 `companion-wechat.service` | companion | 经 `socket/driver.sock` 调驱动的四个接口 | 微信数据卷（不挂、不读） |
+| agent 账号 | agent | 自己在 home-agent-dev 上构建的镜像和 tar | companion 的 0700 家目录（socket、密钥、compose、数据都在里面）；rootful daemon（不在 docker 组） |
+| 主人 | blackmagic + sudo | 载入镜像、起停容器、开关登录窗口 | — |
+| 模型 | — | 只有本回合输入里的 OCR 文字（带“可能识别错”标注） | socket、HMAC、VNC 密码、微信数据 |
+
+驱动看得到它的屏幕，包括会话列表里所有人的预览：这是读屏方案固有的；它只读带 `Z\d{2}` 备注码的会话，其他人不读、不报。
+容器只出公网（微信要联网），走 Docker 默认的项目网络；首次启动后用 `wx-netcheck` 确认连不到主机的 3001/3082/4173/6099/7890。
+
+## 登录窗口
+
+平时 x11vnc/noVNC 不运行，`127.0.0.1:6080` 上 docker-proxy 在听但连上即断。`node deploy/wechat/open-login.mjs` 做四件事：
+`ssh -t <主机> 'sudo docker exec companion-wechat-driver wx-vnc start'`（容器生成一次性 VNC 密码，**8 位**：VNC 协议只用前 8 个字符，所以就生成 8 位；
+密码只打印在主人这个终端，x11vnc 读完即删文件，只留在它的内存里）→ SSH 隧道 `127.0.0.1:6080` → 浏览器打开 `http://127.0.0.1:6080/vnc.html`
+（URL 不带密码，在 noVNC 里输入）→ Ctrl-C 时关隧道并 `wx-vnc stop`（杀掉 x11vnc 和 websockify，密码作废）。微信不重启。
+`--print` 只打印这四条命令。开着的这段时间，主机上任何本地账号都能连到 127.0.0.1:6080，挡住它们的只有这个一次性密码；所以扫完立刻关。
+
+## 镜像：构建、核对、载入
+
+agent 在 home-agent-dev 的 rootless daemon 下，从要发布的那个提交的 `git archive` 构建（`build-image.sh <companion uid> <companion gid>`），
+得到 `~/wechat-image/<镜像名>.tar`（agent 家目录，0600）、tar 的 sha256 和镜像 id。主人 `echo "<sha256>  <tar>" | sudo sha256sum -c - && sudo docker load -i <tar>`。
+
+这个 sha256 **证明**：主人载入的文件就是 agent 报出 sha256 时的那个文件，中间没被换过或改过。它**不证明**：这个镜像是从 main 上那个提交原样构建的
+（构建不可复现：apt 包、基础镜像会变；agent 可以构建任何东西再报它的哈希）。对镜像内容的信任与对 agent 交给 companion-deploy 的发布包一样，靠的是
+agent 只按仓库里的 Dockerfile 构建、主人可审 diff。载入后再比对镜像 id 可以多一层核对；rootful daemon 若用 containerd 镜像存储，id 可能与
+rootless 下不同【未验证】，不同时以 tar 的 sha256 为准并记下。
+
+构建时的网络：apt 走 tuna（镜像里写死的源），pip 走 tuna PyPI 镜像，home-agent 上通常直连即可。需要代理时按 PoC 的做法临时给 rootless daemon
+配（[deploy/home-agent-proxy/README.md](../home-agent-proxy/README.md)，代理 `http://127.0.0.1:7890`），构建完撤掉；代理地址不写进 Dockerfile、compose 或镜像。
+微信 deb：从 PoC 目录拷（`~/wechat-poc/src/vendor/`）或按 PoC README 从腾讯 CDN 直连下载，`vendor/SHA256SUMS` 校验不过就停（腾讯换版时 URL 不变、内容会变）。
+
+## 风险（如实）
+
+- **companion 的进程能改之后由 root 执行的文件**：`compose.yaml` 在 companion 的目录里、属 companion，执行器（以 companion 运行、无文件系统隔离）
+  理论上能改它，主人下次 `sudo docker compose up` 就会按改过的内容（比如加 `privileged`）起容器。QQ 的 `qq-runtime/compose.yaml` 一样存在这个问题。
+  防护（不改结构）：主人每次 `up` 之前先 `sha256sum -c` 核对 compose.yaml 与仓库确定性渲染出的值（`prepare.mjs --expected-sha256 <uid> <gid>`），不一致就不执行；
+  命令里固定 `--env-file /dev/null -p companion-world-wechat -f <绝对路径>`，同目录下的 `.env`、`compose.override.yaml` 都不会被读。
+- 镜像出自 agent 构建（见上）。
+- 登录窗口开着时，本机其他账号能连 6080，只有一次性密码挡着。
+- 容器日志（`json-file`，3×1 MB，只有 root 能 `docker logs`）只有入口脚本的行和 wxscreen 白名单日志（状态、类型、长度、HMAC、置信度），没有正文；微信自己的输出只在容器 tmpfs。
+- 微信数据卷里是平台侧的聊天库（同 QQ，`outside-control`），忘记覆盖不到。
+
+## 不要做
+
+- 不 `pull`、不在主机上 `build`、不用任何 `prune`，只按项目名 `companion-world-wechat` 和容器名 `companion-wechat-driver` 操作；不碰 NapCat 的容器和镜像。
+- 不给容器挂 Docker socket、整个 `wechat-runtime/`、HOME 或世界数据。
+- 不把 VNC 密码、HMAC 密钥、登录页截图贴进会话或写进文件。

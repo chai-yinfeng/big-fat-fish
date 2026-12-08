@@ -25,7 +25,7 @@ import emoji
 import health
 import store
 from dedup import normalize
-from ocr import OcrUnavailable
+from ocr import OcrTap, OcrUnavailable
 
 SENT, FAILED, UNKNOWN = 'sent', 'failed', 'unknown'
 ATTEMPTING = 'attempting'
@@ -176,8 +176,11 @@ class Sender:
         self.x.key('ctrl+v')
         self.nav.pause(2)
         img = self.x.capture()
+        tap = OcrTap(self.ocr)
         read = bubbles.read_text_box(img, self.cal['regions']['input_text'],
-                                     self.cal['bubbles']['white'], self.ocr, self.cal, self.templates)
+                                     self.cal['bubbles']['white'], tap, self.cal, self.templates)
+        if tap.confidence is not None:
+            self.log('ocr', kind='input', conf=tap.confidence)   # readback: the number only
         if similarity(read, text) < self.cal['ocr']['readback_min_similarity']:
             self.nav.clear_input()
             return FAILED, 'readback_mismatch'

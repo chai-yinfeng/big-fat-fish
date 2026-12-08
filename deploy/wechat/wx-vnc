@@ -1,0 +1,48 @@
+#!/bin/bash
+# Opens or closes the login window inside the driver container. Run by the owner only, through
+#   sudo docker exec companion-wechat-driver wx-vnc start|stop|status
+# (deploy/wechat/open-login.mjs does exactly that over `ssh -t`). WeChat is not restarted.
+# start: a new one-time password (8 characters: the VNC protocol uses only the first 8), printed once on the
+#        owner's terminal and nowhere else; x11vnc reads it from a 0600 tmpfs file and deletes it at once, so it lives
+#        only in x11vnc's memory. noVNC listens on the container's 6080, which compose publishes on 127.0.0.1 only.
+# stop:  kills x11vnc and websockify: the password is void. A later start makes a new one.
+set -euo pipefail
+
+DIR=/run/wx/vnc   # tmpfs
+
+running() { [ -s "$DIR/$1.pid" ] && kill -0 "$(cat "$DIR/$1.pid")" 2>/dev/null; }
+
+stop() {
+  for name in websockify x11vnc; do
+    if [ -s "$DIR/$name.pid" ]; then kill "$(cat "$DIR/$name.pid")" 2>/dev/null || true; fi
+  done
+  rm -rf "$DIR"
+}
+
+case "${1:-}" in
+  start)
+    stop
+    install -d -m 0700 "$DIR"
+    pass=$(python3 -I -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(8)))')
+    (umask 077; printf '%s\n' "$pass" >"$DIR/pass")
+    setsid x11vnc -display :99 -localhost -rfbport 5900 -passwdfile "rm:$DIR/pass" -forever -shared -noxdamage -quiet \
+      </dev/null >"$DIR/x11vnc.out" 2>&1 &
+    echo $! >"$DIR/x11vnc.pid"
+    setsid websockify --web /usr/share/novnc 0.0.0.0:6080 127.0.0.1:5900 </dev/null >"$DIR/websockify.out" 2>&1 &
+    echo $! >"$DIR/websockify.pid"
+    sleep 1
+    if ! running x11vnc || ! running websockify; then stop; echo "wx-vnc: could not open the login window" >&2; exit 1; fi
+    echo "Login window open. One-time VNC password (8 characters, void after wx-vnc stop): $pass"
+    ;;
+  stop)
+    stop
+    echo "Login window closed; the password is void."
+    ;;
+  status)
+    if running x11vnc && running websockify; then echo open; else echo closed; fi
+    ;;
+  *)
+    echo "usage: wx-vnc start|stop|status" >&2
+    exit 2
+    ;;
+esac

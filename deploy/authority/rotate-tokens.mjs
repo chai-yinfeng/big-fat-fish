@@ -6,6 +6,7 @@
 // Run on the VM as the world owner while EVERY service is stopped:
 //   systemctl --user stop companion-*.socket companion-*.service   (as companion)
 //   docker compose -f <base>/qq-runtime/compose.yaml stop           (as root)
+// (The WeChat screen driver container holds none of these tokens and may keep running.)
 //   sudo -u companion <node> rotate-tokens.mjs [--base DIR] [--dry-run]
 // Running services keep old hashes/tokens in memory and would fail or diverge.
 // Replaced files are copied to <base>/rotation-backup-<timestamp>/ (0700) with
@@ -38,10 +39,11 @@ export const INVENTORY = [
       { file: 'operator/authority.json', field: 'operator.tokenHash', check: (json, hash) => json.operator?.tokenHash === hash },
       { file: 'operator/model-gateway.json', field: 'operatorTokenHash', check: (json, hash) => json.operatorTokenHash === hash },
       { file: 'operator/qq-bridge.json', field: 'operatorTokenHash', check: (json, hash) => json.operatorTokenHash === hash },
+      { file: 'operator/wechat-bridge.json', field: 'operatorTokenHash', check: (json, hash) => json.operatorTokenHash === hash },
     ],
     readers: ['purge-execution.mjs', 'deploy/qq/*', 'open-world.mjs', 'browser console sessionStorage (re-enter)'] },
   { file: 'service-config/health.token', format: 'base64url',
-    hashes: [{ file: 'operator/authority.json', field: 'credentials[role=capability,capabilityId!=qq].hash', check: credentialCount(row => row.role === 'capability' && row.capabilityId !== 'qq') }],
+    hashes: [{ file: 'operator/authority.json', field: 'credentials[role=capability,capabilityId!=qq,wechat].hash', check: credentialCount(row => row.role === 'capability' && row.capabilityId !== 'qq' && row.capabilityId !== 'wechat') }],
     readers: ['content.json authority.tokenFile', 'model-gateway.json authority.tokenFile'] },
   { file: 'service-config/inference.token', format: 'base64url', optional: true,
     hashes: [{ file: 'operator/model-gateway.json', field: 'inferenceTokenHash', check: (json, hash) => json.inferenceTokenHash === hash }],
@@ -52,6 +54,13 @@ export const INVENTORY = [
   { file: 'conversation-config/caller.token', format: 'base64url', optional: true,
     hashes: [{ file: 'operator/conversation.json', field: 'callerTokenHash', check: (json, hash) => json.callerTokenHash === hash }],
     readers: ['qq-bridge.json conversation.tokenFile (read per request)'] },
+  // WeChat (deploy/authority/prepare-wechat.mjs): its own capability credential and its own executor's caller token.
+  { file: 'wechat-worker/capability.token', format: 'base64url', optional: true,
+    hashes: [{ file: 'operator/authority.json', field: 'credentials[capabilityId=wechat].hash', check: credentialCount(row => row.role === 'capability' && row.capabilityId === 'wechat') }],
+    readers: ['wechat-bridge.json authority.tokenFile', 'conversation-wechat.json authority.tokenFile'] },
+  { file: 'conversation-wechat-config/caller.token', format: 'base64url', optional: true,
+    hashes: [{ file: 'operator/conversation-wechat.json', field: 'callerTokenHash', check: (json, hash) => json.callerTokenHash === hash }],
+    readers: ['wechat-bridge.json conversation.tokenFile (read per request)'] },
   { glob: 'memory-config/*.token', format: 'base64url', optional: true,
     hashes: [{ file: 'operator/authority.json', field: 'credentials[role=maintenance].hash', check: credentialCount(row => row.role === 'maintenance') }],
     readers: ['memory-worker.json authority.tokenFile'] },
@@ -69,8 +78,8 @@ export const INVENTORY = [
 ];
 
 // Directories whose files must not retain any old value afterwards (top level only).
-const SCAN_DIRS = ['operator', 'service-config', 'qq-worker', 'conversation-config', 'memory-config', 'room-config', 'authority-content', 'qq-runtime', 'qq-runtime/private', 'qq-runtime/data/config'];
-const SOCKETS = ['ipc/authority/authority.sock', 'ipc/operator/operator.sock', 'ipc/model/inference.sock', 'ipc/model-control/control.sock', 'ipc/qq-control/control.sock', 'ipc/content/content.sock', 'ipc/conversation/execute.sock'];
+const SCAN_DIRS = ['operator', 'service-config', 'qq-worker', 'conversation-config', 'wechat-worker', 'conversation-wechat-config', 'memory-config', 'room-config', 'authority-content', 'qq-runtime', 'qq-runtime/private', 'qq-runtime/data/config'];
+const SOCKETS = ['ipc/authority/authority.sock', 'ipc/operator/operator.sock', 'ipc/model/inference.sock', 'ipc/model-control/control.sock', 'ipc/qq-control/control.sock', 'ipc/content/content.sock', 'ipc/conversation/execute.sock', 'ipc/wechat-control/control.sock', 'ipc/conversation-wechat/execute.sock'];
 const PORTS = [3001, 6099, 3082, 4173];
 
 const fail = code => { throw Object.assign(new Error(code), { rotation: true }); };

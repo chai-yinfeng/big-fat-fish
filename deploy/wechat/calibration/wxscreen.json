@@ -1,0 +1,7 @@
+{
+  "socket_path": "/run/wxscreen-sock/driver.sock",
+  "state_dir": "/state/wxscreen",
+  "shot_dir": "/run/wxpoc/wxshots",
+  "ocr_engine": "rapidocr",
+  "known_accounts": ["Z01"]
+}

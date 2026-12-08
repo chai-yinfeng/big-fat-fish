@@ -1,0 +1,36 @@
+#!/usr/bin/python3 -I
+"""Run by the owner after the first start: sudo docker exec companion-wechat-driver wx-netcheck
+From inside the driver container, tries the host's service ports on the container network's gateway (the host side
+of the bridge) and on 127.0.0.1 (the container's own loopback). All of them must be closed: the host's services
+listen on 127.0.0.1 only and the driver must not reach them. Prints one line per address and port, then
+`NETCHECK PASSED` or `NETCHECK FAILED`."""
+import socket
+import struct
+
+PORTS = (3001, 3082, 4173, 6099, 7890)
+
+
+def gateway():
+    with open('/proc/net/route') as f:
+        for line in f.readlines()[1:]:
+            fields = line.split()
+            if fields[1] == '00000000' and int(fields[3], 16) & 2:
+                return socket.inet_ntoa(struct.pack('<L', int(fields[2], 16)))
+    return None
+
+
+def is_open(host, port):
+    try:
+        with socket.create_connection((host, port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+hosts = [h for h in (gateway(), '127.0.0.1') if h]
+bad = [(h, p) for h in hosts for p in PORTS if is_open(h, p)]
+for h in hosts:
+    for p in PORTS:
+        print('%s:%d %s' % (h, p, 'OPEN' if (h, p) in bad else 'closed'))
+print('NETCHECK %s' % ('FAILED' if bad else 'PASSED'))
+raise SystemExit(1 if bad else 0)
