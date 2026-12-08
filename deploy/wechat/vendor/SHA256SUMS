@@ -1,0 +1,8 @@
+# 微信 Linux 官方 deb（第 −1 阶段，2026-12-01 在 Mac 上下载）
+# 来源页面: https://linux.weixin.qq.com/   （页面里的 x86_64 deb 直链）
+# 下载地址: https://dldir1v6.qq.com/weixin/Universal/Linux/WeChatLinux_x86_64.deb
+#   该 URL 不带版本号，以后会被腾讯换成新版本；本文件固定的是这一次下到的字节。
+#   服务器 Last-Modified: Fri, 20 Nov 2026 06:53:58 GMT
+# deb control: Package=wechat  Version=4.1.13.29  Architecture=amd64  Installed-Size=771611 (KiB)
+# 文件大小: 231889724 bytes
+d5b21c6e21186a58b2c2fd41712a4ef90f9452735931a6b8500e85c5b0913b0b  WeChatLinux_x86_64.deb

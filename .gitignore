@@ -59,3 +59,6 @@ __pycache__/
 
 # 主人的生图工作目录；定稿后整理进房间图片目录时删掉这一条
 room-art-draft/
+
+# The official WeChat deb for the driver image: 232 MB, fetched on the build host and checked against SHA256SUMS.
+/deploy/wechat/vendor/*.deb

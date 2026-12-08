@@ -41,13 +41,18 @@ test('the driver log summary is counts and confidence numbers only', () => {
     { evt: 'send', status: 'failed', reason: 'readback_mismatch', len: 5, ms: 2000 },
     { evt: 'gap', count: 2 },
     { evt: 'unattributed', reason: 'title' },
+    { evt: 'ocr', kind: 'title', conf: 0.97 },
+    { evt: 'ocr', kind: 'input', conf: 0.88 },
+    { evt: 'ocr', kind: 'badge', conf: 0.99 },
   ].map(row => JSON.stringify({ ts: '2026-12-08T00:00:00Z', ...row }));
   const summary = summarizeLog(lines.join('\n') + '\nnot json\n');
-  assert.equal(summary.lines, 10); assert.equal(summary.unreadable, 1);
+  assert.equal(summary.lines, 13); assert.equal(summary.unreadable, 1);
   assert.deepEqual(summary.states, { LOGGED_IN: 1 });
   assert.deepEqual(summary.events, { text: 3, image: 1 });
   assert.deepEqual(summary.confidence.text, { n: 3, min: 0.75, p10: 0.75, p50: 0.85, max: 0.95, below090: 2, below080: 1 });
   assert.deepEqual(summary.sends, { sent: 1, 'failed/readback_mismatch': 1 });
+  assert.deepEqual(summary.confidence['ocr.input'], { n: 1, min: 0.88, p10: 0.88, p50: 0.88, max: 0.88, below090: 1, below080: 0 });
+  assert.deepEqual(Object.keys(summary.confidence).sort(), ['ocr.badge', 'ocr.input', 'ocr.title', 'text']);
   assert.equal(summary.gaps, 1); assert.deepEqual(summary.unattributed, { title: 1 });
 });
 

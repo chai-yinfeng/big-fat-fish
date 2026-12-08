@@ -739,7 +739,7 @@ async function stack(t) {
     await ready(path.join(base, 'ipc/wechat-control/control.sock'));
   };
   // The fake WeChat screen driver lives across the restarts below (its event numbers go on, as a real driver's do).
-  const driver = spawn(process.execPath, [path.join(project, 'capabilities/wechat/test/fake-driver.mjs'), '--socket', path.join(base, 'wechat-runtime/driver.sock'), '--control', files.wechatControl], { stdio: 'ignore' });
+  const driver = spawn(process.execPath, [path.join(project, 'capabilities/wechat/test/fake-driver.mjs'), '--socket', path.join(base, 'wechat-runtime/socket/driver.sock'), '--control', files.wechatControl], { stdio: 'ignore' });
   t.after(() => driver.exitCode === null ? new Promise(resolve => { driver.once('exit', resolve); driver.kill('SIGTERM'); }) : null);
   await ready(files.wechatControl);
   await services();

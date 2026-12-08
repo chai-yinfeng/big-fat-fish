@@ -38,6 +38,9 @@ test('prepare-wechat gives the channel its own capability credential and its own
   assert.equal(bridge.conversation.socketPath, executor.socketPath);
   assert.equal(executor.callerTokenHash, hash(fs.readFileSync(bridge.conversation.tokenFile, 'utf8').trim()));
   assert.equal(bridge.operatorTokenHash, hash('console-token'));
+  // The driver's socket sits in its own directory, the only runtime directory besides the login data the container mounts.
+  assert.equal(bridge.driverSocket, path.join(base, 'wechat-runtime/socket/driver.sock'));
+  assert.equal(fs.statSync(path.join(base, 'wechat-runtime/socket')).mode & 0o777, 0o700);
   assert.deepEqual(Object.keys(executor).sort(), ['authority', 'callerTokenHash', 'gateway', 'sessionsDir', 'socketPath']);
   // Again: nothing new, the same token.
   prepareWeChat(base);

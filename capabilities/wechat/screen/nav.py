@@ -10,8 +10,9 @@ import badges
 
 
 class Navigator:
-    def __init__(self, backend, ocr, cal, sleep, known=None, rand=random.random):
+    def __init__(self, backend, ocr, cal, sleep, known=None, rand=random.random, log=None):
         self.x = backend
+        self.log = log or (lambda *a, **k: None)
         self.ocr = ocr
         self.cal = cal
         self.sleep = sleep
@@ -25,6 +26,7 @@ class Navigator:
 
     def title(self, img):
         res = self.ocr.read(img, self.cal['regions']['title_text'])
+        self.log('ocr', kind='title', conf=res.confidence)    # the number only, never the title
         return res.text, res.confidence
 
     def attribution(self, img, expect=None):

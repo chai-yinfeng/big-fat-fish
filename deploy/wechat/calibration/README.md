@@ -82,13 +82,55 @@ $P state --socket ~/wechat-poc/wxscreen-sock/driver.sock
 
 通过线（沿用 PoC 计划 Q1/Q2）：错归属 0、误报 `sent` 0、自动重发 0。任一项不过：记录编号序列和计数，改 `calibration.py` 或驱动后重来；同一项两轮不过，停下报告主人。
 
-现有驱动日志只记事件、发送和状态的置信度/结果；标题、输入框回读、角标数字的置信度没有单独的日志行，要量它们的分布须在校准中给驱动加日志行（同样只记数字）。
+置信度：消息气泡在驱动日志的 `evt:"event"` 行，标题、输入框回读、角标数字在 `evt:"ocr"` 行（`kind` 为 `title`、`input`、`badge`），都只有数字；`probe.mjs log` 按类分别给出 n、min、p10、p50、max 和低于 0.9、0.8 的条数（键名 `text`、`ocr.title`、`ocr.input`、`ocr.badge`）。
 
 ## 四、真实桥（清单通过后）
 
-桥、桥重启后的 10 分钟内重跑、QQ 与微信的回合租约，要在开发数据根（home-agent-dev 上 agent 账号的世界，不是生产）上跑真实的 `capabilities/wechat/main.mjs`，
-其 `wechat-bridge.json` 的 `driverSocket` 指向 `~/wechat-poc/wxscreen-sock/driver.sock`。桥一启动就会读事件并回复：这时 `probe.mjs events` 不能再用（两边会抢确认序号）；
-回复会真实发到主人大号，按测试消息的批准执行。开发数据根的具体搭法【待定】，按当时 staging 工具的状态另写步骤。
+用 staging 留下的开发世界跑真实的桥：只在 home-agent-dev、agent 账号、`~/companion-staging` 这个数据根上，**绝不连生产**（生产的 socket 和配置都在 companion 的 0700 目录里，agent 本来也打不开）。
+
+**执行前须主人确认**（隔离上的取舍，见本节末“会落到哪里”）：这一步会让主人大号发来的文字进入 agent 能读的开发世界，开发世界里的她也会真实回复到主人大号。
+
+前提：
+- 一次 staging（`node deploy/staging/run.mjs`）用带微信的 release 跑完并留在原地：`~/companion-staging/src/companion/current` 存在，`companion-staging-wechat.service`、`companion-staging-conversation-wechat.service` 都是 active。
+- 开发世界的模型是假模型：`systemctl --user cat companion-staging-model.service | grep -c tools/fake-model.mjs` 输出 1。不是 1 就停（staging 没有模型 key，调不到真模型，回合会失败，测不出东西）。
+- 第二节的 PoC 驱动在跑；从这里开始不再用 `probe.mjs events`（桥和探针会抢事件的确认序号）。
+
+```sh
+export XDG_RUNTIME_DIR=/run/user/$(id -u)
+S=~/companion-staging; B=$S/.local/share/companion-world-v1; N=$S/.local/opt/companion/bin/node; U=http://127.0.0.1:13082
+H="authorization: Bearer $(cat $B/operator/console.token)"          # 开发世界自己的令牌，不是生产的
+# 1. 假模型对“校准”只回一句固定的话（规则格式见 deploy/staging/fake-model.mjs 文件头）
+printf '[{"match":"校准","reply":"收到"}]\n' > $S/scenario/model-script.json
+# 2. 桥改连 PoC 驱动（文件保持 0600），重启桥
+$N -e 'const fs=require("fs"),[f,p]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(f));c.driverSocket=p;fs.writeFileSync(f,JSON.stringify(c,null,2)+"\n",{mode:0o600})' \
+  $B/operator/wechat-bridge.json $HOME/wechat-poc/wxscreen-sock/driver.sock
+systemctl --user restart companion-staging-wechat.service
+curl -sS -H "$H" $U/wechat                       # 期望 connected 与 loggedIn 为 true
+# 3. 暂停 → 绑定主人备注码 → 恢复（只在测试的这几分钟不暂停）
+rev() { curl -sS -H "$H" $U/world | $N -pe 'JSON.parse(require("fs").readFileSync(0)).revision'; }
+curl -sS -H "$H" -H 'content-type: application/json' -d "{\"paused\":true,\"expectedRevision\":$(rev)}" $U/world/pause
+curl -sS -H "$H" -H 'content-type: application/json' -d '{"ownerAccount":"Z01"}' $U/wechat
+curl -sS -H "$H" -H 'content-type: application/json' -d "{\"paused\":false,\"expectedRevision\":$(rev)}" $U/world/pause
+```
+
+清单（通过线同第三节）：
+
+| # | 项 | 主人配合 | 通过判定 |
+|---|---|---|---|
+| B1 | 一问一答 | 发 校准 40 | 大号收到一条“收到”；`journalctl --user -u companion-staging-wechat --since -5min` 无报错 |
+| B2 | 连发合并 | 10 秒内发 校准 41–45 | 只回一条 |
+| B3 | 桥重启 | 无 | `systemctl --user restart companion-staging-wechat.service` 后发 校准 46：回一条，之前的不重回 |
+| B4 | 驱动重启 | 无 | 按第二节重启驱动后发 校准 47：回一条，之前的不重回 |
+| B5 | 掉线不发 | 约定时间 | 驱动停着时发 校准 48：15 分钟内不回（`held`），驱动恢复后不补发 |
+
+QQ 与微信的回合租约在这里测不了（开发世界没有真实的 QQ），以 staging WX3（假驱动）为准。
+
+收尾（每次都做）：暂停开发世界（同第 3 步）；`printf '[]\n' > $S/scenario/model-script.json`；`driverSocket` 改回 `$B/wechat-runtime/socket/driver.sock` 并重启桥，或直接 `python3 -I $S/tools/staging-agent.py reset`（删掉整个开发世界，下次 staging 重建）。
+
+会落到哪里（主人确认的就是这些）：
+- 主人大号发来的文字（应当只有“校准 NN”）经 OCR 进开发世界的数据库、桥和执行器的会话，以及假模型的请求日志 `$S/scenario/model-requests.jsonl`，agent 账号可读；`staging-agent.py reset` 删掉整个开发世界。
+- 开发世界恢复期间，她可能按开发世界的设置自己醒来、找主人说话；所以只在测试的几分钟恢复，其余时间保持暂停。
+- 回复只会发到绑定的 `Z01`；驱动只认 `Z\d{2}` 备注码，其他人没有码。
 
 ## 五、收尾
 

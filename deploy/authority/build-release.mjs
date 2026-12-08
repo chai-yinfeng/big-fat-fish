@@ -42,6 +42,8 @@ function copy(relative, destination = relative) {
   } else throw new Error('Unadmitted source entry');
 }
 for (const item of ['model-gateway', 'authority/src', 'authority/test', 'authority/package.json', 'authority/PROTOCOL.md', 'capabilities/qq', 'capabilities/wechat', 'capabilities/memory', 'capabilities/media', 'capabilities/speech', 'capabilities/providers', 'capabilities/channels', 'deploy/qq', 'room']) copy(item);
+// The WeChat driver container's runtime preparation and its notes (the image itself is built apart, deploy/wechat/README.md).
+for (const item of ['prepare.mjs', 'README.md']) copy('deploy/wechat/' + item);
 // Dependency-free conversation modules used by QQ, the purge and the shipped tests; the executor itself is bundled below.
 for (const item of ['index.js', 'executor.js', 'client.js', 'sessions.js', 'delivery.js', 'tools.js', 'tool-rules.js', 'package.json']) copy('capabilities/conversation/' + item);
 for (const item of ['bootstrap.mjs', 'prepare-model.mjs', 'prepare-qq.mjs', 'prepare-conversation.mjs', 'prepare-memory.mjs', 'prepare-speech.mjs', 'prepare-content.mjs', 'prepare-console.mjs', 'prepare-room.mjs', 'prepare-wechat.mjs', 'prepare-persona-inbox.mjs', 'install-speech.mjs', 'install-video.mjs', 'benchmark-speech.mjs', 'media-runtime.package.json', 'purge-execution.mjs', 'preflight.mjs', 'diag-export.mjs', 'tone-metrics.mjs', 'old-data-preview.mjs', 'config-keys.mjs', 'isolation/launch.py', 'isolation/units']) copy('deploy/authority/' + item, 'ops/' + item);

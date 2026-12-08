@@ -61,12 +61,15 @@ def find_badges(img, cal):
 _COUNT = re.compile(r'^\d{1,2}$')
 
 
-def read_count(img, badge, ocr):
-    """Unread count from the badge digits; None for '99+' or unreadable."""
+def read_count(img, badge, ocr, log=None):
+    """Unread count from the badge digits; None for '99+' or unreadable.
+    `log` gets the confidence only (calibration), never the digits."""
     try:
         res = ocr.read(img, badge.box)
     except Exception:
         return None
+    if log is not None:
+        log('ocr', kind='badge', conf=res.confidence)
     text = res.text.strip()
     if not _COUNT.match(text):
         return None

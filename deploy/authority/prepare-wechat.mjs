@@ -19,7 +19,7 @@ export function prepareWeChat(base = path.join(os.homedir(), '.local/share/compa
   const file = path.join(base, 'operator/authority.json'), gatewayToken = path.join(base, 'service-config/inference.token');
   if (!fs.existsSync(file) || !fs.existsSync(gatewayToken)) throw Error('WECHAT_PREREQUISITES');
   const authority = JSON.parse(fs.readFileSync(file, 'utf8'));
-  for (const dir of ['wechat-worker', 'wechat-data', 'wechat-runtime', 'ipc/wechat-control', 'conversation-wechat-config', 'conversation-wechat-data/sessions', 'ipc/conversation-wechat']) fs.mkdirSync(path.join(base, dir), { recursive: true, mode: 0o700 });
+  for (const dir of ['wechat-worker', 'wechat-data', 'wechat-runtime/socket', 'ipc/wechat-control', 'conversation-wechat-config', 'conversation-wechat-data/sessions', 'ipc/conversation-wechat']) fs.mkdirSync(path.join(base, dir), { recursive: true, mode: 0o700 });
   const token = name => { const target = path.join(base, name); if (!fs.existsSync(target)) fs.writeFileSync(target, randomBytes(32).toString('base64url') + '\n', { flag: 'wx', mode: 0o600 }); return target; };
   const hash = value => createHash('sha256').update(value).digest('hex');
   const tokenFile = token('wechat-worker/capability.token'), callerToken = token('conversation-wechat-config/caller.token');
@@ -41,7 +41,8 @@ export function prepareWeChat(base = path.join(os.homedir(), '.local/share/compa
     authority: { socketPath: path.join(base, 'ipc/authority/authority.sock'), tokenFile },
     conversation: { socketPath: executor.socketPath, tokenFile: callerToken },
     controlSocket: path.join(base, 'ipc/wechat-control/control.sock'),
-    driverSocket: path.join(base, 'wechat-runtime/driver.sock'),
+    // The driver container mounts only wechat-runtime/socket (deploy/wechat/prepare.mjs), never the runtime root.
+    driverSocket: path.join(base, 'wechat-runtime/socket/driver.sock'),
     operatorTokenHash: hash(fs.readFileSync(path.join(base, 'operator/console.token'), 'utf8').trim()),
     settingsFile: path.join(base, 'wechat-data/settings.json'), stateFile: path.join(base, 'wechat-data/dispatch.json'),
   };

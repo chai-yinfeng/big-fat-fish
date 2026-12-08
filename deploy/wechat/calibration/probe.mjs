@@ -54,6 +54,9 @@ export function summarizeLog(text) {
     else if (row.evt === 'event') {
       bump(out.events, code(row.kind));
       if (typeof row.conf === 'number') (conf[code(row.kind)] ||= []).push(row.conf);
+    } else if (row.evt === 'ocr') {
+      // Title, input readback and badge reads (nav.py, sender.py, badges.py): the confidence only.
+      if (typeof row.conf === 'number') (conf['ocr.' + code(row.kind)] ||= []).push(row.conf);
     } else if (row.evt === 'send') bump(out.sends, code(row.status) + (row.reason ? '/' + code(row.reason) : ''));
     else if (row.evt === 'gap') out.gaps++;
     else if (row.evt === 'unattributed') bump(out.unattributed, code(row.reason));

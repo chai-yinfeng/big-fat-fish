@@ -67,7 +67,7 @@ class Driver:
         self.own = dedup.OwnSends(os.path.join(sd, 'own_sends.json'), clock=clock)
         self.ledger = SendLedger(os.path.join(sd, 'sends.json'), clock)
         known = set(cfg['known_accounts']) if cfg.get('known_accounts') else None
-        self.nav = Navigator(backend, ocr, cal, sleep, known=known)
+        self.nav = Navigator(backend, ocr, cal, sleep, known=known, log=self.log)
         self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.sender = Sender(backend, ocr, self.nav, cal, self.ledger, self.own, hasher,
                              self.check_state, self.log, clock=mono, sleep=sleep, templates=self.emoji)
@@ -191,7 +191,7 @@ class Driver:
         # One chat per tick: opening and parking can reorder the list, so
         # the remaining badges are found again on a fresh frame next tick.
         b = found[0]
-        count = bd.read_count(img, b, self.ocr)
+        count = bd.read_count(img, b, self.ocr, self.log)
         self.nav.open_row(b.row)
         try:
             att = self.nav.attribution(self.x.capture())

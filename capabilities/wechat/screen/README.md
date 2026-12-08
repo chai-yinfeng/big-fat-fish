@@ -98,7 +98,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 同一气泡两次 OCR 的结果是否稳定。结果不稳定时，HMAC 对不上，会被报成 gap。
 - 鼠标滚轮每次翻多少；翻页缝合在重复句很多时可能有歧义（目前取最长重叠，并用角标数核对）。
 - `XdotoolBackend` 整体，包括窗口探测、点击坐标和 xclip。
-- RapidOCR 在真截图上的置信度分布：气泡、标题、输入框、角标数字各自的典型值和最低值（只记数字，不存截图和文字），据此核对 0.8 / 0.9 这几个阈值；字太小时是否需要放大再识别。
+- RapidOCR 在真截图上的置信度分布：气泡、标题、输入框、角标数字各自的典型值和最低值（只记数字，不存截图和文字），据此核对阈值：标题置信度下限 0.8（`calibration.py` `ocr.title_min_confidence`），回读和送达的相似度 0.9，桥“可能识别错”的界线 0.9；字太小时是否需要放大再识别。驱动日志为此记 `evt:"ocr"` 行（`kind` 为 `title`、`input`、`badge`，只有 `conf` 数字），消息气泡的置信度在 `evt:"event"` 行。
 - 群标题的样式：是不是 `群名(人数)`，括号全角还是半角；未命名的群（标题是成员名拼起来的）是什么样；没有人数的私聊标题会不会被误判成群。
 - 群里昵称行的位置：在气泡上方多高、和气泡隔多少像素（决定 `group.speaker_gap` 和 `speaker_max_gap`）；图片、表情、语音上方是否同样有昵称；"显示群成员昵称"关掉时的样子。
 - 群里的未读角标：免打扰群只有红点没有数字时怎么处理；@ 我时列表里的"[有人@我]"提示。
@@ -125,14 +125,9 @@ venv 建在仓库外面，比如 `python3 -m venv /tmp/wxscreen-venv && /tmp/wxs
 
 端到端：`PYTHON=/path/to/venv/bin/python node --run test:wechat` 会跑 `capabilities/wechat/test/screen-e2e.test.mjs`：node 起 `main.py --fake`，用 `driver-client.js` 走真实 socket。不设 `PYTHON` 且 `python3` 没有 numpy 时打印 SKIP、不算失败。
 
-## 在容器里运行（第 1 阶段，尚未做过）
+## 在容器里运行
 
-在 PoC 容器上校准的步骤、清单和只出数字的探针见 [deploy/wechat/calibration/README.md](../../../deploy/wechat/calibration/README.md)；Python 依赖的锁文件是 `deploy/wechat/requirements.lock`。
+生产的容器定义在 [deploy/wechat/](../../../deploy/wechat/README.md)：镜像（`Dockerfile`，依赖按 `deploy/wechat/requirements.lock` 逐个校验 sha256，本目录复制到 `/opt/wxscreen/`）、配置（`deploy/wechat/wxscreen.json`）、运行目录（`deploy/wechat/prepare.mjs`）。整个容器以 companion 的 uid/gid 运行：
+socket 在 `/run/wxscreen-sock/driver.sock`（0600，主机上是 `wechat-runtime/socket/driver.sock`，桥以 companion 身份连接），`state_dir` 是持久卷 `/state/wxscreen`，截图目录 `/run/wx/shots` 在 tmpfs，HMAC 密钥只读挂在 `/run/secrets/wxscreen.hmac`。**尚未在真机上运行过。**
 
-1. 镜像加装 numpy 和 OCR：`pip install -r requirements.txt -r requirements-ocr.txt`，在 home-agent 上走 tuna 镜像；也可以用 Ubuntu 24.04 的 `python3-numpy`，但版本不同，需要另外验证。把本目录复制到 `/opt/wxscreen/`。
-2. 准备 HMAC 密钥文件，放在主机 0600 的位置，挂成 `/run/secrets/wxscreen.hmac`，属主是容器里的 `wx` 用户。
-3. 卷：`state_dir`（默认 `/state/wxscreen`）放在持久卷上；`/run/wxscreen` 必须是 tmpfs（socket 和截图都在这里）。
-4. 以 `wx` 身份运行（需要能访问 `DISPLAY=:99` 和 `/dev/shm/fb/Xvfb_screen0`）：
-   `python3 -I /opt/wxscreen/main.py --config /etc/wxscreen.json`
-   config 里的键见 `config.DEFAULTS`，未知的键直接报错。真用时要设 `"ocr_engine": "rapidocr"`，群里要识别 @ 我就设 `self_nicknames`。
-5. 桥通过 socket 访问驱动。socket 的权限由 `socket_mode` 控制，默认 0600。如果桥在容器外运行，socket 目录要挂出来，并核对 rootless 下的 uid 映射。
+在 PoC 容器上校准的步骤、清单和只出数字的探针见 [deploy/wechat/calibration/README.md](../../../deploy/wechat/calibration/README.md)。
