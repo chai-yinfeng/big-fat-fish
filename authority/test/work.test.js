@@ -151,6 +151,25 @@ test('what stops it: a wake-up that did not run, a paused world, an hour gone by
   assert.deepEqual([workRefusal({ today: 'd', deferredDay: 'd', fuseDay: null, done: 0, perDay: 50 }), workRefusal({ today: 'd', fuseDay: 'd', done: 0, perDay: 50 }), workRefusal({ today: 'd', done: 49, perDay: 50 })], ['budget', 'fuse', null]);
 });
 
+test('asleep she does not work: a work time she asked for just before she fell asleep is not given, and counted', t => {
+  const f = fixture(t), { a, clock, self, ack, wakeNow, next } = f;
+  // Her night begins half an hour from now (16:00 in Beijing).
+  a.initiationSettings({ wake: { sleepAt: '16:30', wakeAt: '20:30' } });
+  const wake = wakeNow();
+  assert.equal(wake.kind, 'wake');
+  assert.deepEqual(self({ work: true }), { work: 'accepted' });
+  clock.now += 31 * MINUTE;
+  ack(wake.id);
+  assert.equal(a.sleepState('qq').asleep, true);
+  assert.equal(next().initiation, null);
+  assert.equal(metadata(a, 'initiative').workNext, undefined);
+  assert.equal(a.initiativeView().log.find(row => row.type === 'skip').counts.work_asleep, 1);
+  // Awake again: the work time is not made up for.
+  clock.now += 4 * HOUR;
+  assert.equal(a.sleepState('qq').asleep, false);
+  assert.notEqual(next().initiation?.timeoutMs, WORK.timeoutMs);
+});
+
 test('nobody reported it: closed as unknown after 20 minutes, and the late report may replace the outcome', t => {
   const f = fixture(t), { a, clock } = f;
   const { work } = askAndGo(f);

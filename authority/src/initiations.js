@@ -920,8 +920,9 @@ export class InitiationDomain extends OpenDiaryDomain {
       delete own.manualAt; delete own.nextAt; delete own.slotAt; delete own.plan; delete own.holdUntil; delete own.workNext;
       return done(null);
     }
-    // Her work time (work.js), asked for in the wake-up that just ended: before anything that came due meanwhile.
-    if (own.workNext) { const work = this.#workNext(own, log, capabilityId, { busy, world, now }); if (work) return done(work); }
+    // Her work time (work.js), asked for in the wake-up that just ended: before anything that came due meanwhile. Asleep
+    // she does not work: it is not given (`work_asleep`), as a wake-up due in her night is skipped.
+    if (own.workNext) { const work = this.#workNext(own, log, capabilityId, { busy, world, now, asleep }); if (work) return done(work); }
     // The day's times are drawn once and kept with the schedule (`plan`), so a restart does not draw them again.
     const schedule = () => { const next = nextWake(now, settings, own.plan, own.slotAt, random); own.nextAt = next.at; own.slotAt = next.at; own.plan = next.plan; };
     // A schedule without its plan is one of a release before this one (fixed times of day): it is replaced from now on.
@@ -1017,10 +1018,10 @@ export class InitiationDomain extends OpenDiaryDomain {
   }
   /** Her work time (work.js) asked for in the wake-up that just ended, handed out now on this channel, or null (held
    * while the bridge is busy; dropped, and counted, once something stops it or an hour after she asked). */
-  #workNext(own, log, capabilityId, { busy, world, now }) {
+  #workNext(own, log, capabilityId, { busy, world, now, asleep = false }) {
     const asked = own.workNext, streamId = selfStream(capabilityId);
     const bound = this.store.db.prepare('SELECT person_id AS personId,audience,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId);
-    const blocked = this.#wakeBlocked(own, world, now) ?? (now > asked.at + WAKE.lateMs ? 'missed' : !bound || bound.personId !== SELF_PERSON || bound.audience !== 'private' ? 'target' : busy ? 'busy' : null);
+    const blocked = this.#wakeBlocked(own, world, now, asleep) ?? (now > asked.at + WAKE.lateMs ? 'missed' : !bound || bound.personId !== SELF_PERSON || bound.audience !== 'private' ? 'target' : busy ? 'busy' : null);
     if (blocked === 'busy') return null;
     delete own.workNext;
     if (blocked) { this.#skip(log, `work_${blocked}`, now); return null; }
