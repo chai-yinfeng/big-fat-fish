@@ -326,7 +326,8 @@ class ConsolidationResetTests(unittest.TestCase):
             # 04:00 Beijing on 2026-11-11: the diary and the reflection are marked written up to the day before.
             self.assertEqual(sa.reset_consolidation(database, now=1794340800), 2)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
-            self.assertEqual(after, {'e': {'since': 5, 'day': '2026-11-10', 'calls': 0, 'diary': {'lastDay': '2026-11-10'}, 'reflection': {'lastDay': '2026-11-10'}, 'streams': {
+            self.assertEqual(after, {'e': {'since': 5, 'day': '2026-11-10', 'calls': 0, 'diary': {'lastDay': '2026-11-10'}, 'reflection': {'lastDay': '2026-11-10'},
+                'portrait': {'people': {'p1': {'lastDay': '2026-11-10'}, 'p2': {'lastDay': '2026-11-10'}}}, 'streams': {
                 'qq\0MOCK-a': {'calls': 0, 'invalid': 0, 'skipped': 1, 'digests': 3, 'lastObservationId': 'o2'},
                 'qq\0MOCK-b': {'calls': 0, 'invalid': 0, 'lastObservationId': 'o3'}}}})
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
@@ -363,6 +364,31 @@ class ConsolidationResetTests(unittest.TestCase):
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
             self.assertEqual(db.execute('SELECT id FROM memory_items ORDER BY id').fetchall(), [('f1',), ('l1',), ('n1',)])
             self.assertEqual(db.execute('SELECT memory_id FROM memory_tokens').fetchall(), [('f1',)])
+            db.close()
+
+    def test_portraits_count_as_done_up_to_yesterday_keeping_what_each_was_written_from(self):
+        import json
+        import sqlite3
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / 'authority.sqlite'
+            db = sqlite3.connect(str(database))
+            db.executescript('''CREATE TABLE metadata(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+                CREATE TABLE streams(capability_id TEXT,stream_id TEXT,person_id TEXT,audience TEXT,entity_id TEXT);
+                CREATE TABLE observations(id TEXT PRIMARY KEY,capability_id TEXT,stream_id TEXT);
+                CREATE TABLE maintenance_tasks(id TEXT PRIMARY KEY,mode TEXT);''')
+            db.executemany('INSERT INTO streams VALUES(?,?,?,?,?)', [('qq', 'MOCK-a', 'p1', 'private', 'e'), ('qq', 'MOCK-b', 'p2', 'private', 'e'), ('self', 'MOCK-self', 'person:self', 'private', 'e')])
+            db.executemany('INSERT INTO maintenance_tasks VALUES(?,?)', [('t1', 'portrait'), ('t2', 'private')])
+            # As a replay that died mid-night leaves it: a request out, a triggered day, a failed answer, the owner's lock.
+            state = {'e': {'since': 5, 'day': '2026-11-28', 'calls': 3, 'streams': {}, 'portrait': {'issued': 't1', 'liveDay': '2026-11-28', 'skipped': 1, 'last': {'written': 'written'},
+                'people': {'p1': {'lastDay': '2026-11-28', 'lastAt': 9, 'revision': 40, 'invalid': {'day': '2026-11-28', 'count': 1}, 'last': {'written': 'written'}}}}}}
+            db.execute("INSERT INTO metadata VALUES('consolidation',?)", (json.dumps(state),))
+            db.execute("INSERT INTO metadata VALUES('portrait',?)", (json.dumps({'e': {'people': {'p1': {'locked': True}}}}),))
+            db.commit()
+            sa.reset_consolidation(database, now=1795906800)
+            after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
+            self.assertEqual(after['e']['portrait'], {'people': {'p1': {'lastDay': '2026-11-28', 'lastAt': 9, 'revision': 40, 'last': {'written': 'written'}}, 'p2': {'lastDay': '2026-11-28'}}})
+            self.assertEqual(db.execute("SELECT key FROM metadata WHERE key='portrait'").fetchall(), [])
+            self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
             db.close()
 
     def test_a_group_conversation_restarts_like_a_private_one_so_a_second_replay_of_the_day_gets_its_batches(self):

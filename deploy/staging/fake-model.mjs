@@ -37,6 +37,8 @@
 // with `diary: true`, its user message as `maintenance`, and an empty `userText`.
 // An open diary request (one person's digests of the day: the same JSON without `notes`) is answered the same
 // way from the rule's `diary.open`, as `{ open, usedIds }`, and logged with `openDiary: true` instead of `diary`.
+// A portrait request (one person's `facts`, `digests` and `current`, no `day`) is answered from the first rule with
+// `portrait` whose `match` occurs in one of its rows, and logged with `portrait: true` (see planReply).
 // A web search (the gateway's /v1/web/search) gets one fixed MOCK result and is logged with `search: true`
 // and the query as `userText`; a query containing "MOCK-自查" also gets the one page the fake web can be read from. A vision request is a non-streamed chat completion and is answered like one.
 // A release with provider adapters also gets the mock provider (fake-provider.mjs) and its capability row; its
@@ -63,6 +65,12 @@ export function reflectionRows(body, userText) {
   if (body?.stream === true) return null;
   const lists = ['diaries', 'moods', 'essays', 'seen', 'items'];
   try { const input = JSON.parse(userText); return typeof input?.day === 'string' && lists.every(key => Array.isArray(input[key])) ? lists.flatMap(key => input[key]).filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
+}
+/** The material rows of a portrait request of the memory worker (one person's facts and digests, each with a `ref`;
+ * no day, unlike a diary), or null for any other request. */
+export function portraitRows(body, userText) {
+  if (body?.stream === true) return null;
+  try { const input = JSON.parse(userText); return input?.day === undefined && ['facts', 'digests', 'current'].every(key => Array.isArray(input?.[key])) ? [...input.facts, ...input.digests].filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
 /** The material rows of a diary request (its digests and notes, each with a `ref`), or null for any other request. */
 export function diaryRows(body, userText) {
@@ -124,6 +132,19 @@ export function planReply(body, rules = []) {
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
     return { kind: 'text', reflection: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }
+  // A portrait request is answered by the first rule that has `portrait` and whose `match` occurs in one of its rows
+  // (that person's facts and digests): { match, portrait: { sentences: [{ text, from }] } }, where a ref written
+  // "@text" stands for the ref of the first row containing that text. Without such a rule the answer has no sentence
+  // (nothing is written). Logged with `portrait: true` and its user message as `maintenance`.
+  const portrayed = portraitRows(body, userText);
+  if (portrayed) {
+    const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
+    const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.portrait && portrayed.some(row => holds(row, item.match)))?.portrait ?? {};
+    const ref = value => typeof value === 'string' && value.startsWith('@') ? portrayed.find(row => holds(row, value.slice(1)))?.ref ?? 'x999' : value;
+    const answer = { sentences: (scripted.sentences ?? []).map(sentence => ({ text: sentence.text, from: Array.isArray(sentence.from) ? sentence.from.map(ref) : sentence.from })) };
+    const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
+    return { kind: 'text', portrait: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
+  }
   const openMaterial = openDiaryRows(body, userText), material = openMaterial ?? diaryRows(body, userText);
   if (material) {
     const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
@@ -133,7 +154,7 @@ export function planReply(body, rules = []) {
     const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, usedIds: material.filter(row => !scripted || holds(row, scripted.match)).map(row => row.ref) };
     return { kind: 'text', ...(openMaterial ? { openDiary: true } : { diary: true }), maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }
-  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && userText.includes(item.match)) ?? {};
+  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && !item.portrait && userText.includes(item.match)) ?? {};
   const usage = { ...DEFAULT_USAGE, ...rule.usage };
   usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   const users = messages.filter(message => message?.role === 'user');
@@ -197,7 +218,7 @@ export function createFakeUpstream({ scriptFile, logFile }) {
     const body = JSON.parse(options.body);
     let rules = []; try { rules = JSON.parse(fs.readFileSync(scriptFile, 'utf8')); } catch {}
     const plan = planReply(body, Array.isArray(rules) ? rules : []);
-    const entry = { at: Date.now(), stream: plan.stream, tools: Array.isArray(body.tools) ? body.tools.map(tool => tool?.function?.name ?? null) : [], userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool, ...(plan.afterTool ? { toolResult: plan.toolResult } : {}), ...(plan.consolidation ? { consolidation: true, maintenance: plan.maintenance } : {}), ...(plan.diary ? { diary: true, maintenance: plan.maintenance } : {}), ...(plan.openDiary ? { openDiary: true, maintenance: plan.maintenance } : {}), ...(plan.reflection ? { reflection: true, maintenance: plan.maintenance } : {}), answer: plan.kind === 'tool' ? { tool: plan.call } : { text: plan.text }, usage: plan.usage, ...(plan.delayMs ? { delayMs: plan.delayMs } : {}) };
+    const entry = { at: Date.now(), stream: plan.stream, tools: Array.isArray(body.tools) ? body.tools.map(tool => tool?.function?.name ?? null) : [], userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool, ...(plan.afterTool ? { toolResult: plan.toolResult } : {}), ...(plan.consolidation ? { consolidation: true, maintenance: plan.maintenance } : {}), ...(plan.diary ? { diary: true, maintenance: plan.maintenance } : {}), ...(plan.openDiary ? { openDiary: true, maintenance: plan.maintenance } : {}), ...(plan.reflection ? { reflection: true, maintenance: plan.maintenance } : {}), ...(plan.portrait ? { portrait: true, maintenance: plan.maintenance } : {}), answer: plan.kind === 'tool' ? { tool: plan.call } : { text: plan.text }, usage: plan.usage, ...(plan.delayMs ? { delayMs: plan.delayMs } : {}) };
     fs.appendFileSync(logFile, JSON.stringify(entry) + '\n', { mode: 0o600 });
     if (plan.delayMs) await new Promise(resolve => setTimeout(resolve, plan.delayMs));
     return new Response(renderReply(plan), { status: 200, headers: { 'content-type': plan.stream ? 'text/event-stream' : 'application/json' } });

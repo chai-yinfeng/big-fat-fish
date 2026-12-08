@@ -969,6 +969,41 @@
       ]
     },
     {
+      "id": "PT1",
+      "segment": 2,
+      "title": "portrait: at night a person's portrait is written from what they said, citing it; it stands in their own private conversation's system message and nowhere else; the request names nobody; forgetting the line it cites removes it from every version and from the conversation",
+      "model": [
+        {"match": "请记住我的爱好", "propose": {"type": "fact.report", "payload": {"key": "爱好", "value": "MOCK-PT1-{run}-观鸟", "quote": "我的爱好是MOCK-PT1-{run}-观鸟"}}, "reply": "MOCK-REPLY-PT1 记住了"},
+        {"match": "MOCK-PT1-{run}", "reply": "MOCK-REPLY-PT1 好"},
+        {"match": "MOCK-PT1-{run}-观鸟", "portrait": {"sentences": [{"text": "MOCK-画像PT1-{run} 周末常去观鸟。", "from": ["@MOCK-PT1-{run}-观鸟"]}]}}
+      ],
+      "steps": [
+        {"say": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 请记住我的爱好：我的爱好是MOCK-PT1-{run}-观鸟"}},
+        {"expectReply": {"to": "MOCK-S", "contains": "MOCK-REPLY-PT1 记住了"}},
+        {"expectMemory": {"person": "MOCK-S", "contains": "MOCK-PT1-{run}-观鸟"}},
+        {"triggerPortrait": {}},
+        {"expectPortrait": {"person": "MOCK-S", "contains": "MOCK-画像PT1-{run} 周末常去观鸟。", "written": "written"}},
+        {"expectPortraitInput": {"contains": "MOCK-PT1-{run}-观鸟", "count": 1, "absent": ["请记住我的爱好", "MOCK-REPLY-PT1"]}},
+        {"say": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 随便聊聊（MOCK-S 问）"}},
+        {"expectReply": {"to": "MOCK-S", "contains": "MOCK-REPLY-PT1 好"}},
+        {"say": {"from": "MOCK-A", "text": "MOCK-PT1-{run} 随便聊聊（MOCK-A 问）"}},
+        {"expectReply": {"to": "MOCK-A", "contains": "MOCK-REPLY-PT1 好"}},
+        {"expectPrompt": {"userText": "（MOCK-S 问）", "contains": "MOCK-画像PT1-{run} 周末常去观鸟。", "in": "system"}},
+        {"expectPrompt": {"userText": "（MOCK-S 问）", "contains": "关于眼前这位的一段中立描述", "in": "system"}},
+        {"expectPrompt": {"userText": "（MOCK-A 问）", "absent": "MOCK-画像PT1"}},
+        {"forgetMessage": {"person": "MOCK-S", "contains": "MOCK-PT1-{run}-观鸟", "source": "MOCK-PT1-{run} 请记住"}},
+        {"expectCleanup": {"complete": true}},
+        {"resume": {}},
+        {"expectPortrait": {"person": "MOCK-S", "absent": "MOCK-画像PT1-{run}"}},
+        {"say": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 忘了之后再聊（MOCK-S 再问）"}},
+        {"expectReply": {"to": "MOCK-S", "contains": "MOCK-REPLY-PT1 好"}},
+        {"expectPrompt": {"userText": "（MOCK-S 再问）", "absent": "MOCK-画像PT1-{run}"}}
+      ],
+      "finally": [
+        {"resume": {}}
+      ]
+    },
+    {
       "id": "G1",
       "title": "group-not-enabled: in a group nobody enabled, a mention and her name get silence, no model call, no conversation and nothing recorded; a group the owner is not in cannot be enabled",
       "model": [{"match": "MOCK-G1-{run}", "reply": "MOCK-REPLY-G1 不该出现"}],

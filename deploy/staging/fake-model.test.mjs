@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
-import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
+import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, portraitRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
@@ -282,6 +282,23 @@ test('scripted model: a reflection request is answered by a `reflection` rule, "
   assert.deepEqual(parseReflection(planReply(body, [{ match: 'MOCK-日记甲', reply: 'MOCK-聊天回复' }]).text), {});
   // A rule with `reflection` answers no chat.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-日记甲' }] }, rules.slice(1)).text, DEFAULT_REPLY);
+});
+
+test('scripted model: a portrait request is answered by a `portrait` rule, "@text" standing for the ref of the row that holds the text; without a rule no sentence', async () => {
+  const { portraitMessages, parsePortrait } = await import('../../capabilities/memory/portrait.js');
+  const task = { taskId: 't', day: '2026-12-07', facts: [{ ref: 'f1', key: 'MOCK-爱好', value: 'MOCK-观鸟' }], digests: [{ ref: 'd1', date: '2026-12-06', summary: 'MOCK-聊了周末' }], current: [] };
+  const body = { stream: false, messages: portraitMessages(task) };
+  assert.deepEqual(portraitRows(body, body.messages[1].content).map(row => row.ref), ['f1', 'd1']);
+  assert.equal(portraitRows({ stream: true, messages: body.messages }, body.messages[1].content), null);
+  for (const other of [diaryRows, openDiaryRows, reflectionRows, consolidationRows]) assert.equal(other(body, body.messages[1].content), null);
+  const rules = [{ match: 'MOCK-观鸟', reply: 'MOCK-聊天回复' }, { match: 'MOCK-别的', portrait: { sentences: [{ text: 'MOCK-不该用', from: ['f1'] }] } },
+    { match: 'MOCK-观鸟', portrait: { sentences: [{ text: 'MOCK-喜欢观鸟。', from: ['@MOCK-观鸟', '@MOCK-聊了周末'] }, { text: 'MOCK-没依据。', from: ['@MOCK-没有这行'] }] } }];
+  const plan = planReply(body, rules);
+  assert.deepEqual([plan.portrait, plan.diary, plan.reflection, plan.userText, plan.stream, plan.maintenance], [true, undefined, undefined, '', false, body.messages[1].content]);
+  assert.deepEqual(parsePortrait(plan.text), { sentences: [{ text: 'MOCK-喜欢观鸟。', from: ['f1', 'd1'] }, { text: 'MOCK-没依据。', from: ['x999'] }] });
+  assert.deepEqual(parsePortrait(planReply(body, [{ match: 'MOCK-观鸟', reply: 'MOCK-聊天回复' }]).text), { sentences: [] });
+  // A rule with `portrait` answers no chat.
+  assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-观鸟' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });
 
 test('scripted model: a list under `self` is one companion_self call after another, then the reply; "@text" in an activity\'s `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {
