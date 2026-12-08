@@ -12,9 +12,6 @@ import { ZEST_KEY } from './zest.js';
 import { channel } from '../../capabilities/channels/index.js';
 
 const DAY=86400000;
-/** Metadata key of the day's standing-profile lists (`profileDayEntries`): `{ [entityId \0 personId]: { day, cutoff,
- * ids } }`, internal memory IDs only. */
-export const PROFILE_DAYS_KEY='profile.days';
 /** Closed cleanup jobs whose confirmations stay listed for the operator. */
 const CLEANUP_KEPT=20;
 /** The parties of a cleanup job that are processes of a channel (each asks with that channel's credential). */
@@ -236,33 +233,6 @@ export class MemoryDomain {
       return row.visibility==='public'?publicEntry(entry):entry;
     });
   }
-  /** The facts of that standing profile as fixed for one Beijing day, for the line-by-line profile (no portrait): the
-   * day's first context for this person fixes the list (their IDs and the cutoff, metadata PROFILE_DAYS_KEY); the rest
-   * of that day the same rows are read again by ID, in the same order (a fact learnt or replaced meanwhile shows from
-   * the next day; a row that is gone is left out), so the system text stays the same all day. A forget, a merge or
-   * its undo, and a pin set or taken off drop every list at once (`dropProfileDays`). */
-  profileDayEntries(scope,policy){
-    if(scope.audience!=='private'||policy!=='conversation.v1')return[];
-    const day=new Date(this.now()+8*3600000).toISOString().slice(0,10),key=`${scope.entityId}\u0000${scope.personId}`;
-    const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(PROFILE_DAYS_KEY),all=row?JSON.parse(row.value):{},kept=all[key];
-    if(kept?.day===day&&Array.isArray(kept.ids)){
-      if(!kept.ids.length)return[];
-      const v=this.visibility(scope,policy),rows=new Map(this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.entity_id=? AND ${v.sql} AND m.collection='facts' AND m.person_id=? AND m.id IN (${kept.ids.map(()=>'?').join(',')})`)
-        .all(scope.entityId,...v.args,scope.personId,...kept.ids).map(found=>[found.id,found]));
-      return kept.ids.filter(id=>rows.has(id)).map(id=>{
-        const entry=this.store.memory(rows.get(id));
-        return rows.get(id).visibility==='public'?publicEntry(entry):entry;
-      });
-    }
-    const entries=this.profileEntries(scope,policy),cutoff=this.worldStatus().worldNow-this.entity(scope.entityId).retention_days*DAY*4;
-    // Only today's lists are kept.
-    for(const [other,list] of Object.entries(all))if(list?.day!==day)delete all[other];
-    all[key]={day,cutoff,ids:entries.map(entry=>entry.id)};
-    this.store.transaction(()=>this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(PROFILE_DAYS_KEY,JSON.stringify(all)));
-    return entries;
-  }
-  /** Inside the caller's transaction: every day's profile list is dropped; the next context fixes a new one. */
-  dropProfileDays(){ this.store.db.prepare('DELETE FROM metadata WHERE key=?').run(PROFILE_DAYS_KEY); }
   /** The memory tools' `windowFromAt` (when the oldest run the executor replays began): in the person's own private
    * conversation.v1 chat, their digests of dialogue that ended before it (capped at now) may be returned; otherwise,
    * or without it, none. It does not change the window Authority keeps for consolidation (context() reports that).
@@ -405,8 +375,6 @@ export class MemoryDomain {
       const importance = input.importance ?? row.importance, pinned = input.pinned === undefined ? row.pinned : Number(input.pinned);
       this.store.db.prepare('UPDATE memory_items SET importance=?,pinned=?,revision=?,body=? WHERE id=?')
         .run(importance, pinned, this.store.nextRevision(), JSON.stringify(body), row.id);
-      // A pin set or taken off shows in the standing profile at once.
-      if (Boolean(pinned) !== Boolean(row.pinned)) this.dropProfileDays();
       this.store.audit({ type: 'memory.retention', entityId: input.entityId, id: input.id, importance, pinned: Boolean(pinned), eventAt: body.eventAt ?? null, at: this.now() });
       return this.store.memory(this.store.db.prepare('SELECT * FROM memory_items WHERE id=?').get(row.id));
     });
@@ -697,8 +665,6 @@ export class MemoryDomain {
       // Her night: a summary made from a forgotten message is dropped and made again (initiations.js `forgetNight`).
       this.forgetNight(preview);
       this.forgetZest(input.entityId,preview);
-      // The standing profile of the day is fixed again from what is left.
-      this.dropProfileDays();
       // Entity-wide: bump the entity epoch (every conversation restarts). Scoped:
       // bump only the affected streams, so other people's sessions survive.
       if(preview.epochScope==='entity')this.store.db.prepare('UPDATE entities SET memory_epoch=? WHERE id=?').run(preview.memoryEpoch+1,input.entityId);

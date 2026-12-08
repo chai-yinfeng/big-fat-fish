@@ -258,8 +258,6 @@ export function mergePeople(authority, input) {
     const record = { id, at, revision, from, into, fromLabel: opaquePerson(from), intoLabel: opaquePerson(into), counts, conflicts: pairs.length, undo };
     all.records = [...all.records, record].slice(-MERGE.records);
     write(store, MERGES_KEY, all);
-    // The day's standing profiles (memory.js `profileDayEntries`) are fixed again from the merged person's facts.
-    authority.dropProfileDays();
     authority.adminAudit('person.merge', { mergeId: id, from: record.fromLabel, into: record.intoLabel, accounts: undo.actors.length, conversations: undo.streams.length, memory: undo.memory.length, conflicts: pairs.length, diaries: undo.diaries.length });
     return { id, at, from: record.fromLabel, into: record.intoLabel, accounts: undo.actors.length, conversations: undo.streams.length, memory: undo.memory.length, conflicts: pairs.length, diaries: undo.diaries.length, backup: backup ? path.basename(backup) : null };
   });
@@ -363,7 +361,6 @@ export function undoMerge(authority, input) {
     record.undoneAt = authority.now(); record.returned = returned.length;
     delete record.undo;
     write(store, MERGES_KEY, all);
-    authority.dropProfileDays();
     authority.adminAudit('person.merge.undo', { mergeId: record.id, from: record.fromLabel, into: record.intoLabel, returned: returned.length });
     return { id: record.id, from: record.fromLabel, into: record.intoLabel, accounts: undo.actors.length, conversations: undo.streams.length, memory: undo.memory.length, returned: returned.length };
   });
