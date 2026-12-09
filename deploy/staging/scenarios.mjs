@@ -954,9 +954,10 @@ export const STEPS = {
     if (leaked) fail(`the chat request for ${JSON.stringify(leaked.userText.slice(0, 40))} contains ${JSON.stringify(text)}`);
   },
   /** Consolidation status (operator GET /memory/consolidation) of `person`'s conversation: waits until every given
-   * condition holds (`calls` and `digests` exactly, `waitingMin` observations out of the window and not yet
-   * consolidated, `paused` the reason nothing is handed out); with `steadyMs` they must still hold after that time. */
-  async expectConsolidation(run, _ctx, { person, calls, digests, waitingMin, paused, steadyMs = 0, timeoutMs = 90000 }) {
+   * condition holds (`calls` and `digests` exactly, `callsMin` batches at least, `waiting` exactly or `waitingMin` at
+   * least observations out of the window and not yet consolidated, `paused` the reason nothing is handed out); with
+   * `steadyMs` they must still hold after that time. */
+  async expectConsolidation(run, _ctx, { person, calls, callsMin, digests, waiting, waitingMin, paused, steadyMs = 0, timeoutMs = 90000 }) {
     const label = await run.personLabel(person);
     const read = async () => {
       const status = await run.operator('GET', '/memory/consolidation'), row = status.streams.find(item => item.person === label);
@@ -964,9 +965,10 @@ export const STEPS = {
       if (leaked) fail(`the consolidation status contains the account number ${leaked.qq}`);
       return { calls: row?.calls, digests: row?.digests, waiting: row?.waiting, paused: status.paused };
     };
-    const holds = seen => (calls === undefined || seen.calls === calls) && (digests === undefined || seen.digests === digests) && (waitingMin === undefined || seen.waiting >= waitingMin) && (paused === undefined || seen.paused === paused);
+    const holds = seen => (calls === undefined || seen.calls === calls) && (callsMin === undefined || seen.calls >= callsMin) && (digests === undefined || seen.digests === digests)
+      && (waiting === undefined || seen.waiting === waiting) && (waitingMin === undefined || seen.waiting >= waitingMin) && (paused === undefined || seen.paused === paused);
     let seen;
-    const wanted = JSON.stringify({ calls, digests, waitingMin, paused });
+    const wanted = JSON.stringify({ calls, callsMin, digests, waiting, waitingMin, paused });
     try { await run.poll(async () => holds(seen = await read()), timeoutMs, 'timeout'); } catch (error) { if (error.message !== 'timeout') throw error; fail(`consolidation of ${person} is ${JSON.stringify(seen)}, expected ${wanted}`); }
     if (!steadyMs) return;
     await run.sleep(steadyMs);

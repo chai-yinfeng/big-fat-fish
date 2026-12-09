@@ -402,6 +402,9 @@ test('consolidation steps: a digest must be its owner\'s machine digest of the n
   await STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', calls: 1, digests: 1, paused: null, steadyMs: 10 });
   await assert.rejects(STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', calls: 0 }), /consolidation of MOCK-A is \{"calls":1,"digests":1,"waiting":0,"paused":null\}, expected \{"calls":0\}/);
   await assert.rejects(STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', waitingMin: 1 }), /expected \{"waitingMin":1\}/);
+  await STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', callsMin: 1, waiting: 0 });
+  await assert.rejects(STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', callsMin: 2 }), /expected \{"callsMin":2\}/);
+  await assert.rejects(STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', waiting: 1 }), /expected \{"waiting":1\}/);
   let reads = 0; const steady = state.status;
   state.status = () => ({ ...steady, streams: [{ ...steady.streams[0], calls: ++reads > 1 ? 2 : 1 }] });
   await assert.rejects(STEPS.expectConsolidation(run, ctx, { person: 'MOCK-A', calls: 1, steadyMs: 10 }), /became \{"calls":2/);
