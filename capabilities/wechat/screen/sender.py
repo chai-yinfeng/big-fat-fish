@@ -178,7 +178,7 @@ class Sender:
         img = self.x.capture()
         tap = OcrTap(self.ocr)
         read = bubbles.read_text_box(img, self.cal['regions']['input_text'],
-                                     self.cal['bubbles']['white'], tap, self.cal, self.templates)
+                                     self.cal['input']['color'], tap, self.cal, self.templates)
         if tap.confidence is not None:
             self.log('ocr', kind='input', conf=tap.confidence)   # readback: the number only
         if similarity(read, text) < self.cal['ocr']['readback_min_similarity']:
@@ -219,7 +219,8 @@ class Sender:
                 clean_since = None
                 continue
             for b in blocks[idx + 1:]:
-                if b.kind == 'system' and REJECT_MARK in self.ocr.read(img, b.box).text:
+                if b.kind == 'system' and REJECT_MARK in self.ocr.read(
+                        img, bubbles.inner(b.box, -self.cal['bubbles']['system_pad'])).text:
                     return FAILED, 'rejected'
             marker = bubbles.send_marker(img, mine.box, self.cal)
             if marker == 'error':

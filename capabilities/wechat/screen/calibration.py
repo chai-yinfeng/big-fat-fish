@@ -22,7 +22,7 @@ CALIBRATION = {
         'main_min_h': 450,
         'login_max_w': 600,        # the login window (QR / confirm on phone)
         'login_max_h': 750,
-        'pointer_rest': (1100, 20),  # the pointer waits here (top bar, in no region) after clicks
+        'pointer_rest': (640, 10),   # the pointer waits here after clicks (top bar, in no region; at (1100, 20) a tooltip covered the title)
     },
 
     # --- regions (dHash fingerprints and crops) ---
@@ -130,6 +130,28 @@ CALIBRATION = {
         'confirm_tolerance': 24,
         'confirm_min_px': 1500,
     },
+
+    # --- search popup (Ctrl+F, then paste) ---
+    # Measured 2026-12-10: the popup is a window of its own at (76, 75),
+    # 333 px wide, 311 or 588 px high depending on the results. It is made of
+    # sections: a 32 px heading band (heading text at dx 8-9) closed by a
+    # 1 px line, then rows. Suggestion rows (search history, web search) are
+    # 35 px high, text at dx 9-14, no avatar; result rows (contacts, chats)
+    # are 67 px high with an avatar, their name at dx 54-55. The first row of
+    # the first section is highlighted, so Enter opens a suggestion, not the
+    # contact: a result is clicked instead. dx is from the popup's left edge.
+    'search': {
+        'popup_min_w': 300, 'popup_max_w': 400,   # measured 333
+        'popup_min_h': 100,                       # measured 311 and 588
+        'popup_wait': 3.0,             # seconds to wait for the popup after pasting
+        'result_min_dx': 40,           # a line starting at least this far in is a result's name
+        'heading_h': 32,               # measured; documentation only
+        'suggestion_h': 35,            # measured; documentation only
+        'result_h': 67,                # measured; documentation only
+    },
+
+    # --- the input box ---
+    'input': {'color': (250, 250, 250)},   # measured background, for the readback
 
     # --- network banner ---
     'banner': {

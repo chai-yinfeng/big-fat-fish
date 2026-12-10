@@ -1,9 +1,15 @@
 """Moving between conversations: open a list row, open by remark code via
 the search box, park on 文件传输助手, read the title. Opening is never
 trusted by itself; callers always check attribution of the title.
+
+Search: Ctrl+F, paste, then click the one result row of the popup whose
+name is the target (calibration 'search'). Enter is never pressed: it
+opens the popup's first row, a suggestion (web search), not the contact.
 """
 
 import random
+import re
+import unicodedata
 
 import attribution
 import badges
@@ -42,25 +48,71 @@ class Navigator:
         self.x.click(*badges.row_center(self.cal, row))
         self.pause(2)
 
-    def _search(self, query):
+    def _popup(self):
+        """The search popup window, waiting up to search.popup_wait; None
+        when no window of its size shows up."""
+        sc = self.cal['search']
+        waited = 0.0
+        while True:
+            for w in self.x.windows():
+                if sc['popup_min_w'] <= w.w <= sc['popup_max_w'] and w.h >= sc['popup_min_h']:
+                    return w
+            if waited >= sc['popup_wait']:
+                return None
+            self.sleep(0.25)
+            waited += 0.25
+
+    def _search(self, query, accept):
+        """Ctrl+F, paste the query, click the one result whose name `accept`
+        takes. 0 or several such rows: nothing is clicked, the popup is
+        closed with Escape. Returns True when a row was clicked."""
         self.x.key('ctrl+f')
         self.pause()
         self.x.set_clipboard(query)
         self.x.key('ctrl+v')
         self.pause(2)
-        self.x.key('Return')
+        popup = self._popup()
+        if popup is None:
+            reason, hits = 'no_popup', []
+        else:
+            box = (popup.x, popup.y, popup.x + popup.w, popup.y + popup.h)
+            min_dx = self.cal['search']['result_min_dx']
+            hits = [line for line in self.ocr.lines(self.x.capture(), box)
+                    if line.box[0] - popup.x >= min_dx
+                    and accept(unicodedata.normalize('NFKC', line.text).strip())]
+            reason = 'ok' if len(hits) == 1 else ('no_match' if not hits else 'ambiguous')
+        self.log('search', reason=reason, count=len(hits))      # never the text
+        if reason != 'ok':
+            self.x.key('Escape')
+            self.pause()
+            return False
+        x0, y0, x1, y1 = hits[0].box
+        self.x.click((x0 + x1) // 2, (y0 + y1) // 2)
         self.pause(2)
+        return True
 
     def open_account(self, account):
-        """By remark code, or a group by its name."""
+        """By remark code, or a group by its name. The caller checks the
+        title afterwards either way."""
         if attribution.is_group(account):
-            self._search(attribution.group_name(account))
-        else:
-            self._search(account)
+            name = attribution.group_name(account)
+            pattern = self.cal['group']['title']
+
+            def accept(text):
+                g = re.match(pattern, text)
+                return text == name or bool(g and g.group(1).strip() == name)
+            return self._search(name, accept)
+
+        def accept(text):
+            m = attribution.TITLE.match(text)
+            return bool(m and m.group(1) == account)
+        return self._search(account, accept)
 
     def park(self):
         """Back to the parking chat; True when its title is confirmed."""
-        self._search(self.cal['park_title'])
+        park = self.cal['park_title']
+        if not self._search(park, lambda text: text == park):
+            return False
         try:
             text, _ = self.title(self.x.capture())
         except Exception:

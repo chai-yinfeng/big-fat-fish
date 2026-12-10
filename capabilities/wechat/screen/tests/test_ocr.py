@@ -87,6 +87,15 @@ class RapidOcrAdapterTest(unittest.TestCase):
         self.assertEqual(eng.seen[0, 0].tolist(), [0, 0, 200])   # handed over as BGR
         self.assertEqual((res.text, res.confidence), ('早安', 0.61))
 
+    def test_lines_in_full_frame_pixels_top_to_bottom(self):
+        frame = np.zeros((40, 60, 3), dtype=np.uint8)
+        eng = FakeRapid((np.array([quad(2, 12, 9, 20), quad(0, 0, 9, 9), quad(4, 22, 8, 28)], dtype=float),
+                         ('安', '早', ' '), (0.61, 0.97, 0.5)))
+        lines = RapidOcr(eng).lines(frame, (5, 5, 25, 35))
+        self.assertEqual([(l.box, l.text, l.confidence) for l in lines],
+                         [((5, 5, 15, 15), '早', 0.97), ((7, 17, 15, 26), '安', 0.61)])
+        self.assertEqual(RapidOcr(FakeRapid((None, None, None))).lines(frame, (0, 0, 10, 10)), [])
+
     def test_nothing_read(self):
         frame = np.zeros((40, 60, 3), dtype=np.uint8)
         res = RapidOcr(FakeRapid((None, None, None))).read(frame, (0, 0, 10, 10))

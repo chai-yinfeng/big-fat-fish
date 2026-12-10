@@ -17,6 +17,7 @@ from health import WindowInfo
 from xbackend import XBackend
 
 BG = (245, 245, 245)
+POPUP_X, POPUP_Y = 76, 75      # the search popup, measured
 LIST_BG = (232, 232, 232)
 INK = (40, 40, 40)
 GRAY_TEXT = (150, 150, 150)
@@ -150,6 +151,8 @@ class FakeWeChat(XBackend):
         self.alive = True
         self.wins = [WindowInfo(0, 0, 1280, 800)]
         self.moves = []              # move_resize calls: (x, y, w, h)
+        self.keys = []               # every key combo pressed, in order
+        self.lines = {}              # id(frame) -> [(box, text, conf)] for FakeOcr.lines (the search popup)
         self.mode = 'main'           # main | qr | confirm | banner
         self.send_outcome = 'ok'     # ok | spinner | error | vanish
         self.garble_paste = False
@@ -181,12 +184,22 @@ class FakeWeChat(XBackend):
         return self.alive
 
     def windows(self):
-        return list(self.wins)
+        popup = self._popup_layout()
+        return list(self.wins) + ([popup[0]] if popup else [])
 
     def set_clipboard(self, text):
         self.clipboard = text
 
     def click(self, x, y):
+        popup = self._popup_layout()
+        if popup:
+            win, rows = popup
+            self.search = None                   # any click closes the popup
+            if win.x <= x < win.x + win.w and win.y <= y < win.y + win.h:
+                for (_, y0, _, y1), _, title in rows:
+                    if title is not None and y0 <= y < y1:
+                        self._open(title)
+                return
         lx0, ly0, lx1, ly1 = self.cal['regions']['list']
         ix0, iy0, ix1, iy1 = self.cal['regions']['input']
         if lx0 <= x < lx1 and ly0 <= y < ly1:
@@ -197,7 +210,10 @@ class FakeWeChat(XBackend):
             self.search = None
 
     def key(self, combo):
-        if combo == 'ctrl+f':
+        self.keys.append(combo)
+        if combo == 'Escape':
+            self.search = None
+        elif combo == 'ctrl+f':
             self.search = ''
         elif combo == 'ctrl+v':
             if self.search is not None:
@@ -217,11 +233,7 @@ class FakeWeChat(XBackend):
             self.scroll_off = 0
         elif combo == 'Return':
             if self.search is not None:
-                q, self.search = self.search, None
-                for t in self.order + [t for t in self.chats if t not in self.order]:
-                    if q and t.startswith(q):
-                        self._open(t)
-                        break
+                self.search = None     # as on 4.1: Enter takes the first suggestion, no chat opens
             elif self.input:
                 self.enter_count += 1
                 text, self.input = self.input, ''
@@ -244,6 +256,44 @@ class FakeWeChat(XBackend):
         else:
             self.scroll_off = max(0, self.scroll_off - clicks)
 
+    def _popup_layout(self):
+        """(window, [(row box, text, title or None)]) of the search popup, or
+        None while there is none. Like the real one (calibration 'search'):
+        a heading, a suggestion row repeating the query, a heading, then one
+        result row with an avatar for every chat whose title contains it."""
+        if not self.search or self.mode != 'main':
+            return None
+        sc = self.cal['search']
+        x0, y, w = POPUP_X, POPUP_Y, 333
+        rows = [((x0, y, x0 + w, y + sc['heading_h']), '搜索网络结果', None)]
+        y += sc['heading_h']
+        rows.append(((x0, y, x0 + w, y + sc['suggestion_h']), self.search, None))
+        y += sc['suggestion_h']
+        rows.append(((x0, y, x0 + w, y + sc['heading_h']), '联系人', None))
+        y += sc['heading_h']
+        for t in self.order + [t for t in self.chats if t not in self.order]:
+            if self.search in t:
+                rows.append(((x0, y, x0 + w, y + sc['result_h']), t, t))
+                y += sc['result_h']
+        h = max(sc['popup_min_h'], y - POPUP_Y)
+        return WindowInfo(x0, POPUP_Y, w, h), rows
+
+    def _render_popup(self, img, reg):
+        popup = self._popup_layout()
+        if not popup:
+            return
+        win, rows = popup
+        fill(img, (win.x, win.y, win.x + win.w, win.y + win.h), (250, 250, 250))
+        lines = []
+        for (x0, y0, x1, y1), text, title in rows:
+            dx = 55 if title is not None else 10
+            if title is not None:
+                fill(img, (x0 + 8, y0 + 15, x0 + 45, y0 + 52), AVATAR)
+            box = (x0 + dx, (y0 + y1) // 2 - 8, x0 + dx + 14 * max(1, len(text)), (y0 + y1) // 2 + 8)
+            self._text(img, reg, box, text)
+            lines.append((box, text, 0.97))
+        self.lines[id(img)] = lines
+
     def _open(self, title):
         self.current = title
         self.unread[title] = 0
@@ -258,11 +308,13 @@ class FakeWeChat(XBackend):
             self._render_login(img, reg)
         else:
             self._render_main(img, reg)
+            self._render_popup(img, reg)
         self.registry[id(img)] = reg
         self._frames.append(img)
         if len(self._frames) > 16:
             old = self._frames.pop(0)
             self.registry.pop(id(old), None)
+            self.lines.pop(id(old), None)
         return img
 
     def _text(self, img, reg, box, text, color=INK, conf=0.97):
@@ -313,7 +365,7 @@ class FakeWeChat(XBackend):
         self._text(img, reg, (tx0, ty0 + 12, tx0 + 16 * max(1, len(self.current)), ty1 - 12), self.current)
         self._render_chat(img, reg)
         ix0, iy0, ix1, iy1 = cal['regions']['input']
-        fill(img, (ix0, iy0, ix1, iy1), (255, 255, 255))
+        fill(img, (ix0, iy0, ix1, iy1), cal['input']['color'])
         if self.input:
             x0, y0, _, _ = cal['regions']['input_text']
             if self.emoji_pictures and EMOJI_TOKEN.search(self.input):
@@ -445,6 +497,16 @@ class FakeOcr:
             return OcrResult('', 1.0)
         conf = self.confidence if self.confidence is not None else min(h[3] for h in hits)
         return OcrResult(''.join(h[2] for h in hits), conf)
+
+    def lines(self, frame, box):
+        """Line by line, for the lines the screen recorded (the search popup)."""
+        from ocr import OcrLine
+        self.calls += 1
+        x0, y0, x1, y1 = box
+        out = [OcrLine(b, t, self.confidence if self.confidence is not None else c)
+               for b, t, c in self.screen.lines.get(id(frame), [])
+               if x0 <= (b[0] + b[2]) / 2 < x1 and y0 <= (b[1] + b[3]) / 2 < y1]
+        return sorted(out, key=lambda l: (l.box[1], l.box[0]))
 
 
 class FakeClock:

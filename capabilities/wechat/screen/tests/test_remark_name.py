@@ -63,9 +63,10 @@ class RemarkWithNameTest(unittest.TestCase):
         evs = self.driver.events.since(0)[0]
         self.assertEqual(sorted((e['account'], e.get('text')) for e in evs if e['kind'] == 'text'),
                          [('Z01', 'T0001 甲说'), ('Z01', 'T0002 乙说')])
-        # A send to Z01 opens whichever search result comes first; nothing refuses it.
-        self.assertEqual(do_send(self.driver, 'Z01', 'T0003 回复', 'r1')['status'], 'sent')
-        self.assertEqual(sum(self.s.chats[t][-1].text == 'T0003 回复' for t in (a, b)), 1)
+        # A send to Z01 finds two results in the search popup and opens neither.
+        res = do_send(self.driver, 'Z01', 'T0003 回复', 'r1')
+        self.assertEqual((res['status'], res['reason']), ('failed', 'attribution'))
+        self.assertEqual(sum(self.s.chats[t][-1].text == 'T0003 回复' for t in (a, b)), 0)
         written = everything_written(self.driver, self.logs)
         assert_absent(self, NAME, written)
         assert_absent(self, OTHER, written)
