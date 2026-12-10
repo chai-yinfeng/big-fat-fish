@@ -21,7 +21,7 @@
 
 ```sh
 SHA=$(git rev-parse --short=12 HEAD)
-git archive "$SHA" deploy/wechat capabilities/wechat/screen capabilities/wechat/driver-client.js \
+git archive "$SHA" deploy/wechat capabilities/wechat/screen capabilities/wechat/driver-client.js capabilities/wechat/package.json \
   | ssh home-agent-dev "install -d -m 0700 ~/wechat-poc/calib-$SHA && tar -x -C ~/wechat-poc/calib-$SHA"
 ```
 
@@ -53,13 +53,13 @@ $P state --socket ~/wechat-poc/wxscreen-sock/driver.sock
 ```
 
 - wxscreen 以容器 root 运行：rootless 下它就是主机上的 agent，socket（0600）属 agent，只有 agent 能连；它能读 `wx` 的帧缓冲（PoC 加回的 `DAC_OVERRIDE`）。
-- 期望 `state` 为 `LOGGED_IN`（要扫码时是 `QR_SHOWN`，主人按 PoC README 第三节扫码）。驱动日志 `~/wechat-poc/state/wxscreen/driver.log` 只有白名单字段（无正文），
+- 期望 `state` 为 `LOGGED_IN`（要扫码时是 `QR_SHOWN`，主人按 PoC README 第三节扫码）。容器重启后桌面端停在“进入微信”页：在远程桌面点“进入微信”，再在手机上确认；驱动把这一页判为 `CONFIRM_ON_PHONE`。驱动日志 `~/wechat-poc/state/wxscreen/driver.log` 只有白名单字段（无正文），
   重启驱动：`docker exec wechat-poc pkill -f /opt/wxscreen/main.py`，再执行上面的 `docker exec -d`。
 - 回到 PoC 原样：`docker compose -f compose.yaml up -d`（同样会重启微信，先告知主人）。
 
 ## 三、校准清单（只针对私聊）
 
-主人先在大号上把小号的备注设为 `Z01`。语料一律是“校准 NN”开头（主人从手机发，或 agent 用 `probe.mjs send`），比对只看编号，不看其余文字。
+先在小号（她的号）里，把主人大号的备注设为 `Z01` 或 `Z01 称呼`。语料一律是“校准 NN”开头（主人从手机发，或 agent 用 `probe.mjs send`），比对只看编号，不看其余文字。
 每项记录：结果（过/不过）、`probe.mjs events` 的编号序列、`probe.mjs log` 的计数。改 `calibration.py` 后回 Mac 改代码、提交，再从第一节重新构建。
 
 | # | 项 | 主人配合 | 通过判定 |
