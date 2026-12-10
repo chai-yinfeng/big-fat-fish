@@ -105,7 +105,12 @@ class RapidOcr(OcrEngine):
                     'ocr_engine "rapidocr" needs the optional packages in requirements-ocr.txt '
                     '(rapidocr + onnxruntime); import failed: %s' % e) from None
             # Its own log only names model files; keep it quiet anyway.
-            engine = RapidOCR(params={'Global.log_level': 'critical'})
+            # Detection at native size (shrink only past 2000 px): the default
+            # upscales the short side to 736 px, and on the real screen that
+            # found nothing in wide strips (title, input box) or in tight boxes
+            # (time lines), and took about 17x longer.
+            engine = RapidOCR(params={'Global.log_level': 'critical',
+                                      'Det.limit_type': 'max', 'Det.limit_side_len': 2000})
         self._engine = engine
 
     def read(self, frame, box):

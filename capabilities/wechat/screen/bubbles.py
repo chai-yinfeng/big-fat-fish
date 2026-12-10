@@ -242,7 +242,7 @@ def _read_block(img, b, ocr, cal, templates):
             return Item(b.side, 'voice', b.box, '', res.confidence, int(m.group(1)))
         return Item(b.side, 'text', b.box, text, res.confidence)
     if b.kind == 'system':
-        res = ocr.read(img, b.box)
+        res = ocr.read(img, inner(b.box, -bc['system_pad']))
         text = res.text.strip()
         if _TIME.match(text):
             return None

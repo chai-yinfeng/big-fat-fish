@@ -10,7 +10,7 @@ import json
 import os
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -33,10 +33,21 @@ class WindowInfo:
     y: int
     w: int
     h: int
+    wid: object = field(default=None, compare=False)   # backend's window id (move_resize)
 
 
 def _is_main(win, wc):
     return win.w >= wc['main_min_w'] and win.h >= wc['main_min_h']
+
+
+def unfilled_mains(windows, cal):
+    """Main windows that do not cover the whole screen at the origin (the
+    regions are measured on a full-screen window; without a window manager
+    WeChat comes back from a restart smaller and off the origin)."""
+    wc, sc = cal['windows'], cal['screen']
+    full = (0, 0, sc['width'], sc['height'])
+    return [w for w in windows if w.w >= wc['min_side'] and w.h >= wc['min_side']
+            and _is_main(w, wc) and (w.x, w.y, w.w, w.h) != full]
 
 
 def _is_login(win, wc):

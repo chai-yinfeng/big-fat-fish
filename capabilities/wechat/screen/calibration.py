@@ -1,11 +1,12 @@
 """All screen thresholds and coordinates in one place.
 
-EVERY value here is a guess for WeChat Linux 4.1.13.29, maximised in a
-1280x800x24 Xvfb, light theme, default font size. They are
-待第 1 阶段实测标定 (to be calibrated on the real screen in phase 1);
-nothing here has been measured yet. The synthetic tests draw their
-screens from these same numbers, so a passing test proves the logic,
-not the numbers.
+Values for WeChat Linux 4.1.13.29, its main window filling a 1280x800x24
+Xvfb at the origin, light theme, default font size. Measured on the real
+screen (2026-12-10, PoC container): regions, nav colour, list rows and
+avatar, badge search zone, chat background, both bubble colours, avatar
+and content columns, pointer rest. Everything else is still a guess,
+待第 1 阶段实测标定. The synthetic tests draw their screens from these
+same numbers, so a passing test proves the logic, not the numbers.
 
 Coordinates are full-frame pixels; a box is (x0, y0, x1, y1), half-open.
 Colours are (R, G, B).
@@ -21,38 +22,39 @@ CALIBRATION = {
         'main_min_h': 450,
         'login_max_w': 600,        # the login window (QR / confirm on phone)
         'login_max_h': 750,
+        'pointer_rest': (1100, 20),  # the pointer waits here (top bar, in no region) after clicks
     },
 
     # --- regions (dHash fingerprints and crops) ---
     'regions': {
         'nav': (0, 0, 64, 800),            # left navigation bar
-        'list': (64, 64, 310, 800),        # conversation list
-        'title_text': (330, 8, 900, 48),   # where the title text sits
-        'chat': (311, 57, 1280, 620),      # message area
-        'chat_bottom': (311, 432, 1280, 620),  # bottom third of the chat area
-        'input': (311, 621, 1280, 800),    # input box
-        'input_text': (330, 640, 1260, 770),
-        'banner': (64, 56, 310, 96),       # "network unavailable" banner above the list
+        'list': (64, 84, 313, 800),        # conversation list (rows only, below the search box)
+        'title_text': (318, 34, 1140, 83),  # where the title text sits (header icons from x 1148 on)
+        'chat': (314, 84, 1279, 653),      # message area
+        'chat_bottom': (314, 463, 1279, 653),  # bottom third of the chat area
+        'input': (314, 655, 1279, 800),    # input box
+        'input_text': (330, 660, 1260, 750),  # above the toolbar (y 753-789)
+        'banner': (64, 84, 313, 120),      # "network unavailable" banner above the list (not seen yet)
     },
 
     # --- navigation bar "template" (pixel feature until a real template exists) ---
     'nav': {
-        'color': (237, 237, 237),
+        'color': (224, 224, 224),
         'tolerance': 14,           # max |mean - color| per channel
         'min_match_fraction': 0.80,  # share of nav pixels within tolerance of color
     },
 
     # --- conversation list ---
     'list': {
-        'row_top': 64,
-        'row_height': 64,
-        'avatar': (76, 12, 116, 52),   # within a row: x0, y-offset0, x1, y-offset1
+        'row_top': 84,
+        'row_height': 68,
+        'avatar': (76, 15, 113, 52),   # within a row: x0, y-offset0, x1, y-offset1
         'row_click_x': 190,            # where to click to open a row
     },
 
     # --- unread badge (red round connected component) ---
     'badge': {
-        'search': (96, 0, 140, 34),    # within a row, around the avatar's top-right corner
+        'search': (93, 3, 137, 37),    # within a row, around the avatar's top-right corner
         'red_min_r': 200, 'red_max_g': 110, 'red_max_b': 110,
         'min_area': 60, 'max_area': 700,
         'min_aspect': 0.7, 'max_aspect': 2.6,   # "99+" badges are pills
@@ -61,16 +63,16 @@ CALIBRATION = {
 
     # --- chat bubbles ---
     'bubbles': {
-        'background': (245, 245, 245),
+        'background': (250, 250, 250),
         'bg_tolerance': 6,
-        'white': (255, 255, 255),
-        'green': (149, 236, 105),
+        'white': (238, 238, 240),      # the peer's bubble (light gray on 4.1, the name is historical)
+        'green': (157, 242, 159),
         'color_tolerance': 10,
         'bubble_min_fraction': 0.45,   # share of a block in bubble colour to call it a bubble
-        'avatar_left': (327, 367),     # x range of the peer's avatar column (excluded)
-        'avatar_right': (1224, 1264),  # x range of our avatar column (excluded)
-        'content_left': 377,           # left bubbles start here
-        'content_right': 1214,         # right bubbles end here
+        'avatar_left': (333, 372),     # x range of the peer's avatar column (excluded)
+        'avatar_right': (1217, 1256),  # x range of our avatar column (excluded)
+        'content_left': 381,           # left bubbles start here
+        'content_right': 1209,         # right bubbles end here
         'side_slack': 12,              # how close to content_left/right counts as touching
         'band_gap': 6,                 # rows of background that separate two blocks
         'min_block_h': 8,
@@ -84,6 +86,7 @@ CALIBRATION = {
         'card_min_w': 230, 'card_max_w': 300, 'card_min_h': 80,
         'card_thumb_min_fraction': 0.06,  # colourful pixels in the right 35% of a card
         'text_pad': 4,                 # crop padding inside a bubble before OCR
+        'system_pad': 4,               # margin around a centred line before OCR (none: often read as empty)
     },
 
     # --- small emoji inside a text bubble (emoji.py) ---
@@ -139,6 +142,7 @@ CALIBRATION = {
     'timing': {
         'tick': 1.0,
         'force_rescan': 30.0,          # re-look for badges even if the list did not change
+        'window_fill': 30.0,           # at most this often: move a main window that does not fill the screen
         'heartbeat': 300.0,
         'pace': 0.25,                  # base pause between X actions
         'pace_jitter': 0.15,

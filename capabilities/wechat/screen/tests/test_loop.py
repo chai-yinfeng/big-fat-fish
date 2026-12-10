@@ -131,6 +131,38 @@ class LoopTest(unittest.TestCase):
                          {'sendId': 'n1', 'status': 'failed', 'reason': 'ocr_unavailable'})
         self.assertEqual(s.enter_count, 0)
 
+    def test_main_window_is_moved_to_fill_the_screen(self):
+        small = WindowInfo(180, 70, 917, 667)
+        self.s.wins = [small]
+        self.tick()
+        self.assertEqual(self.s.moves, [(0, 0, 1280, 800)])
+        self.assertEqual(self.s.wins, [WindowInfo(0, 0, 1280, 800)])
+        self.assertEqual(self.driver.tracker.snapshot()[0], 'LOGGED_IN')
+        self.assertEqual([r['count'] for r in self.logs.evts('window_fill')], [1])
+        self.tick()                                        # filled: nothing more to do
+        self.assertEqual(len(self.s.moves), 1)
+
+    def test_window_fill_is_tried_at_most_every_30_seconds(self):
+        self.s.wins = [WindowInfo(180, 70, 917, 667)]
+        self.tick()
+        self.s.wins = [WindowInfo(180, 70, 917, 667)]      # it did not stick
+        self.clock.sleep(29)
+        self.tick()
+        self.assertEqual(len(self.s.moves), 1)
+        self.clock.sleep(2)
+        self.tick()
+        self.assertEqual(len(self.s.moves), 2)
+        self.assertEqual(len(self.logs.evts('window_fill')), 2)
+
+    def test_small_windows_are_never_moved(self):
+        self.s.wins = [WindowInfo(0, 0, 1280, 800), WindowInfo(400, 300, 400, 200)]   # a popup
+        self.tick()
+        self.s.wins, self.s.mode = [WindowInfo(500, 200, 280, 380)], 'qr'              # login window
+        self.clock.sleep(60)
+        self.tick()
+        self.assertEqual(self.s.moves, [])
+        self.assertEqual(self.logs.evts('window_fill'), [])
+
     def test_heartbeat_written(self):
         import json
         import os

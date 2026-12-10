@@ -39,12 +39,23 @@ class XBackend:
         """Mouse wheel at (x, y); direction 'up' or 'down'."""
         raise NotImplementedError
 
+    def move_resize(self, win, x, y, w, h):
+        """Move the window `win` (a WindowInfo from windows()) to (x, y) and
+        resize it to w x h."""
+        raise NotImplementedError
+
 
 class XdotoolBackend(XBackend):
-    def __init__(self, display=':99', fb_path='/dev/shm/fb/Xvfb_screen0', proc_name='wechat'):
+    """`rest`: where the pointer goes after each click and scroll. Xvfb draws
+    the pointer into the frame buffer, so left over a text box (the input box
+    after focusing it) it is read as an extra character."""
+
+    def __init__(self, display=':99', fb_path='/dev/shm/fb/Xvfb_screen0', proc_name='wechat',
+                 rest=None):
         self.env = dict(os.environ, DISPLAY=display)
         self.fb_path = fb_path
         self.proc_name = proc_name
+        self.rest = ['mousemove', str(int(rest[0])), str(int(rest[1]))] if rest else []
 
     def _run(self, args):
         try:
@@ -71,13 +82,13 @@ class XdotoolBackend(XBackend):
             vals = dict(line.split('=', 1) for line in out.decode().splitlines() if '=' in line)
             try:
                 wins.append(WindowInfo(int(vals['X']), int(vals['Y']),
-                                       int(vals['WIDTH']), int(vals['HEIGHT'])))
+                                       int(vals['WIDTH']), int(vals['HEIGHT']), wid=wid))
             except (KeyError, ValueError):
                 continue
         return wins
 
     def click(self, x, y):
-        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', '1'])
+        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', '1'] + self.rest)
 
     def key(self, combo):
         self._run(['xdotool', 'key', '--clearmodifiers', combo])
@@ -97,4 +108,11 @@ class XdotoolBackend(XBackend):
     def scroll(self, x, y, direction, clicks):
         button = '4' if direction == 'up' else '5'
         self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)),
-                   'click', '--repeat', str(int(clicks)), button])
+                   'click', '--repeat', str(int(clicks)), button] + self.rest)
+
+    def move_resize(self, win, x, y, w, h):
+        if win.wid is None:
+            return
+        wid = str(win.wid)
+        self._run(['xdotool', 'windowmove', wid, str(int(x)), str(int(y)),
+                   'windowsize', wid, str(int(w)), str(int(h))])

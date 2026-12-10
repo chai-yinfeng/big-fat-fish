@@ -149,6 +149,7 @@ class FakeWeChat(XBackend):
         self.select_all = False
         self.alive = True
         self.wins = [WindowInfo(0, 0, 1280, 800)]
+        self.moves = []              # move_resize calls: (x, y, w, h)
         self.mode = 'main'           # main | qr | confirm | banner
         self.send_outcome = 'ok'     # ok | spinner | error | vanish
         self.garble_paste = False
@@ -231,6 +232,10 @@ class FakeWeChat(XBackend):
                 if self.on_enter:
                     self.on_enter(self)
         self.select_all = False
+
+    def move_resize(self, win, x, y, w, h):
+        self.moves.append((x, y, w, h))
+        self.wins = [WindowInfo(x, y, w, h) if v == win else v for v in self.wins]
 
     def scroll(self, x, y, direction, clicks):
         n = len(self.chats.get(self.current, []))

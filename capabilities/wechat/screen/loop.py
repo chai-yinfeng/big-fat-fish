@@ -77,6 +77,7 @@ class Driver:
         self.inflight = {}
         self.inflight_lock = threading.Lock()
         self.last_scan = None
+        self.last_fill = None
         self.last_heartbeat = None
         self.last_recv = None
         self.last_send = None
@@ -135,6 +136,13 @@ class Driver:
             img = None
         alive = self.x.process_alive()
         wins = self.x.windows() if alive else []
+        if self._fill(wins):
+            self.sleep(self.cal['timing']['pace'])
+            try:
+                img = self.x.capture()
+            except (OSError, ValueError):
+                img = None
+            wins = self.x.windows()
         state = health.classify(alive, wins, img, self.cal)
         prev = self.tracker.update(state)
         if prev is not None and state in (health.QR_SHOWN, health.CONFIRM_ON_PHONE) and img is not None:
@@ -142,6 +150,23 @@ class Driver:
                                      self.clock(), self.tmpfs_check)
             self.log('shot', state=state, status='saved' if path else 'refused_not_tmpfs')
         return state, img
+
+    def _fill(self, wins):
+        """Move a main window that does not fill the screen to the origin and
+        resize it to the screen (all regions are measured that way); at most
+        once per timing.window_fill seconds. Other windows are left alone."""
+        targets = health.unfilled_mains(wins, self.cal)
+        if not targets:
+            return False
+        now = self.mono()
+        if self.last_fill is not None and now - self.last_fill < self.cal['timing']['window_fill']:
+            return False
+        self.last_fill = now
+        sc = self.cal['screen']
+        for w in targets:
+            self.x.move_resize(w, 0, 0, sc['width'], sc['height'])
+        self.log('window_fill', count=len(targets))
+        return True
 
     def tick(self):
         state, img = self._classify()
@@ -343,7 +368,8 @@ def main(argv=None):
         import fake
         driver = fake.make_driver(cfg)
     else:
-        backend = XdotoolBackend(cfg['display'], cfg['fb_path'])
+        backend = XdotoolBackend(cfg['display'], cfg['fb_path'],
+                                 rest=CALIBRATION['windows']['pointer_rest'])
         driver = Driver(cfg, backend, load_engine(cfg['ocr_engine']))
     os.makedirs(os.path.dirname(cfg['socket_path']), mode=0o700, exist_ok=True)
     srv = server.serve_in_thread(cfg['socket_path'], Api(driver), cfg['socket_mode'])
