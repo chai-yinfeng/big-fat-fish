@@ -91,7 +91,8 @@ test('per-conversation queues: one person’s slow reply never blocks another; g
   gates['qq:100:private:300'].resolve();
   await slowA; await secondA;
   assert.equal(f.bridge.active, 0);
-  assert.equal(f.sends.filter(s => s.user_id === '300').length, 2);
+  // A's first reply was held back (A said more before it went out); the second answers both.
+  assert.equal(f.sends.filter(s => s.user_id === '300').length, 1);
 });
 
 test('at the daily cap everyone gets silence and Authority is told (it tells the owner once per Beijing day); a failed report is made again', async t => {

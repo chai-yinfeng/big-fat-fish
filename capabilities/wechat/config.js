@@ -21,7 +21,13 @@ export const KEYS = Object.freeze({
   pacing: { required: false, range: 'object, keys and ranges of capabilities/qq/pacing.js', keys: Object.keys(PACING) },
   group: { required: false, range: 'object, keys and ranges of capabilities/wechat/group.js (a bad value refuses the start)' },
 });
-export const defaults = Object.freeze({ initiationPollMs: INITIATION_POLL_MS, sendHoldMs: SEND_HOLD_MS, pacing: PACING });
+/** Where this channel's pacing differs from QQ's (the rest is QQ's): the wait for a burst is longer, because the screen
+ * driver reads a burst in batches a few seconds apart (one read of a chat takes seconds), and QQ's 2.5 s / 8 s would
+ * answer the first batch alone. `pacing` in the file overrides these too. */
+export const WECHAT_PACING = Object.freeze({ burstQuietMs: 5000, burstMaxWaitMs: 15000 });
+/** The bridge's pacing: QQ's, this channel's own, then the file's. Throws on a bad value (pacing.js). */
+export const pacingOf = overrides => pacingFrom(overrides !== undefined && (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) ? overrides : { ...WECHAT_PACING, ...overrides });
+export const defaults = Object.freeze({ initiationPollMs: INITIATION_POLL_MS, sendHoldMs: SEND_HOLD_MS, pacing: pacingOf(undefined) });
 
 const fail = (code, fields) => Object.assign(new Error(code), { code, ...(fields ? { fields } : {}) });
 const plain = value => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -42,7 +48,7 @@ export function validate(raw) {
     || typeof config.operatorTokenHash !== 'string' || !/^[a-f0-9]{64}$/.test(config.operatorTokenHash)) throw fail('CONFIG_INVALID');
   if (config.initiationPollMs !== undefined && !(Number.isInteger(config.initiationPollMs) && config.initiationPollMs >= 1000 && config.initiationPollMs <= 600000)) throw fail('CONFIG_INVALID');
   if (config.sendHoldMs !== undefined && !(Number.isInteger(config.sendHoldMs) && config.sendHoldMs >= 0 && config.sendHoldMs <= 3600000)) throw fail('CONFIG_INVALID');
-  try { pacingFrom(config.pacing); groupFrom(config.group); } catch { throw fail('CONFIG_INVALID'); }
+  try { pacingOf(config.pacing); groupFrom(config.group); } catch { throw fail('CONFIG_INVALID'); }
   return { config, unknown };
 }
 

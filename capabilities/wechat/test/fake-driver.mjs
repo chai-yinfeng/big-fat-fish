@@ -10,6 +10,8 @@
 //   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
 //                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
 //                    gets the result chosen anew (nothing is typed again)
+//   driver.newerOnce(event)  the next send that asks `checkNewer` finds `event` (injected then) and answers failed /
+//                    newer_messages, nothing typed (as the driver does when the person said more before it pasted)
 //   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
 //   driver.calls      every POST /send it was asked (a repeated sendId too)
 //   driver.wake()     answers every waiting GET /events now, with what there is
@@ -17,6 +19,7 @@
 // As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
 //   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
 //   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? };
+//   POST /newer-once { event } (driver.newerOnce);
 //   POST /reset -> forgets what was typed and asked (not the results of sendIds already asked), sends `sent` again,
 //   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario); POST /wake -> answers every waiting
 //   GET /events now with what there is (a bridge being stopped need not wait out its long poll).
@@ -35,7 +38,7 @@ const answer = (res, status, value) => { res.writeHead(status, { 'content-type':
 
 /** `seq`: the last seq of an earlier life (a restarted driver continues from it). */
 export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.now() }) {
-  let state = 'LOGGED_IN', since = new Date(clock()).toISOString(), result = 'sent';
+  let state = 'LOGGED_IN', since = new Date(clock()).toISOString(), result = 'sent', newer = null;
   const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
@@ -51,6 +54,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
       events.push(next); wake(); return next;
     },
     sendResult(value) { result = value; },
+    newerOnce(event) { newer = event; },
     wake,
   };
   const server = http.createServer(async (req, res) => {
@@ -82,6 +86,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
           return answer(res, 200, first);
         }
         if (state !== 'LOGGED_IN') { const value = { sendId: request.sendId, status: 'failed', reason: 'not_logged_in' }; results.set(request.sendId, value); return answer(res, 200, value); }
+        if (request.checkNewer === true && newer) { driver.inject(newer); newer = null; const value = { sendId: request.sendId, status: 'failed', reason: 'newer_messages' }; results.set(request.sendId, value); return answer(res, 200, value); }
         const chosen = typeof result === 'function' ? result(request) : result;
         // 'hang': the driver never answers (the bridge's call ends without a result).
         if (chosen === 'hang') { results.set(request.sendId, { sendId: request.sendId, status: 'unknown' }); sent.push({ ...request, status: 'unknown' }); return; }
@@ -113,7 +118,8 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         const value = await body(req);
         if (req.method === 'POST' && req.url === '/state') { driver.setState(value.state); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/inject') return answer(res, 200, { ok: true, value: { event: driver.inject(value.event) } });
-        if (req.method === 'POST' && req.url === '/reset') { driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
+        if (req.method === 'POST' && req.url === '/reset') { driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.newerOnce(null); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
+        if (req.method === 'POST' && req.url === '/newer-once' && value.event && typeof value.event === 'object') { driver.newerOnce(value.event); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/wake') { driver.wake(); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/send-result' && ['sent', 'failed', 'unknown'].includes(value.status)) { driver.sendResult(value.reason ? { status: value.status, reason: value.reason } : value.status); return answer(res, 200, { ok: true, value: {} }); }
         answer(res, 404, { ok: false });

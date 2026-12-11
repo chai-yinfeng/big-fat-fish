@@ -12,7 +12,7 @@ import { reportCeiling } from '../../authority/src/ceilings.js';
 import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
-import { TurnQueue, pendingFileOf, morningInput } from '../channels/turns.js';
+import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -81,6 +81,8 @@ export class WeChatBridge {
     this.state.records ||= {}; this.state.sends ||= {}; if (this.state.cursor === undefined) this.state.cursor = null;
     for (const send of Object.values(this.state.sends)) if (send.status === 'sending') send.status = 'unknown';
     this.connected = false; this.driverState = null; this.admitted = new Set();
+    // Driver events being taken now (by seq): the long poll and the look before a send may both get one.
+    this.taking = new Set();
     // The serial queue per conversation, the slots and the bursts (capabilities/channels/turns.js, as on QQ).
     this.turns = new TurnQueue(this, { concurrency: CONCURRENCY, streamQueueLimit: STREAM_QUEUE_LIMIT, limits: { media: Infinity, chars: BURST_MAX_CHARS }, measure: entry => ({ chars: entry.message.chars }), pendingFile: pendingFileOf(stateFile) });
     // A restart: a message received in the last RECOVER_MS whose turn had not started sending is answered again (recover,
@@ -140,13 +142,29 @@ export class WeChatBridge {
     catch (error) { this.connected = false; throw error; }
     // The driver lost its counter: start again from its newest (what lies between is not known).
     if (answer.lastEventSeq < this.state.cursor) { this.log('wechat driver: event seq went back; reading from its newest'); this.state.cursor = answer.lastEventSeq; this.save(); return []; }
+    return this.takeEvents(answer.events);
+  }
+  /** Takes events after the cursor, in order, each once: one already taken or being taken (by the other caller) is
+   * skipped, and the cursor only moves forward. -> the turns started. */
+  async takeEvents(events) {
     const turns = [];
-    for (const raw of answer.events.filter(event => Number.isSafeInteger(event?.seq) && event.seq > this.state.cursor).sort((a, b) => a.seq - b.seq)) {
+    for (const raw of events.filter(event => Number.isSafeInteger(event?.seq) && event.seq > this.state.cursor).sort((a, b) => a.seq - b.seq)) {
+      if (raw.seq <= this.state.cursor || this.taking.has(raw.seq)) continue;
+      this.taking.add(raw.seq);
       // A turn that fails is its record's status; nobody awaits it in the process (main.mjs), so it never goes unhandled.
       try { const taken = await this.receive(raw); if (taken?.done) { taken.done.catch(() => {}); turns.push(taken.done); } } catch { this.log('wechat event: not taken'); }
-      this.state.cursor = raw.seq; this.save();
+      finally { this.taking.delete(raw.seq); }
+      if (raw.seq > this.state.cursor) { this.state.cursor = raw.seq; this.save(); }
     }
     return turns;
+  }
+  /** Before a reply goes out: the driver's events now (no wait), then whether the person said more in this conversation
+   * that no turn has taken yet. The driver not answering: what the bridge has already is all it knows. */
+  async newerWaiting(streamId) {
+    if (this.state.cursor !== null) {
+      try { const answer = await this.driver.events({ after: this.state.cursor, wait: 0 }); if (answer.lastEventSeq >= this.state.cursor) await this.takeEvents(answer.events); } catch {}
+    }
+    return this.turns.newerWaiting(streamId);
   }
   addFact(streamId, arrival, line) {
     const list = [...(this.facts.get(streamId) ?? []), { arrival, line }].slice(-MAX_FACTS);
@@ -256,18 +274,20 @@ export class WeChatBridge {
    * is never handed over again by a new attempt. The one exception is the driver's own answer `unknown` with reason
    * `in_progress` (it is still watching the bubble): the same sendId is asked again, at most IN_PROGRESS_ASKS times,
    * which the driver answers with that send's result and never sends again (DRIVER-API.md). A call without a usable
-   * answer, and any other `unknown`, stays `unknown`. -> 'sent' | 'failed' | 'unknown'. */
-  async sendOne({ account, text, sendId }) {
+   * answer, and any other `unknown`, stays `unknown`. checkNewer: the driver looks at the chat first; `newer` when the
+   * person had said more (nothing was typed: failed with reason `newer_messages`). -> 'sent' | 'failed' | 'unknown' |
+   * 'newer'. */
+  async sendOne({ account, text, sendId, checkNewer = false }) {
     if (Object.hasOwn(this.state.sends, sendId)) { this.log('wechat send: already tried; not sent again'); return 'unknown'; }
     this.state.sends[sendId] = { status: 'sending', at: this.clock(), chars: text.length }; this.save();
-    let status = 'unknown';
+    let status = 'unknown', newer = false;
     try {
-      let answer = await this.driver.send({ account, text, sendId });
-      for (let asked = 0; answer.status === 'unknown' && answer.reason === 'in_progress' && asked < IN_PROGRESS_ASKS; asked++) answer = await this.driver.send({ account, text, sendId });
-      status = answer.status;
+      let answer = await this.driver.send({ account, text, sendId, checkNewer });
+      for (let asked = 0; answer.status === 'unknown' && answer.reason === 'in_progress' && asked < IN_PROGRESS_ASKS; asked++) answer = await this.driver.send({ account, text, sendId, checkNewer });
+      status = answer.status; newer = status === 'failed' && answer.reason === 'newer_messages';
     } catch {}
     this.state.sends[sendId].status = status; this.save();
-    return status;
+    return newer ? 'newer' : status;
   }
   /** Her delivered message, observed as hers. */
   async delivered(observation, item, sendId, text) {
@@ -296,16 +316,33 @@ export class WeChatBridge {
   /** Sends the pieces of one reply in order, each its own message with its own sendId and record. Before each, the
    * pause (the first: what is left of reading and typing; the next ones: typing), then the conversation must still be
    * current and the driver logged in (waited for, at most holdMs). The first that is not `sent` ends it; nothing is
-   * sent twice. `failed` means nothing went out (unsent); anything unclear is `unknown`. -> the turn's status. */
-  async sendPieces({ cfg, stream, item, account, requestId, pieces, parts, first }) {
+   * sent twice. `failed` means nothing went out (unsent); anything unclear is `unknown`. `newer` (a private reply to
+   * the person's messages): before each, the person must not have said more meanwhile (asked here, and of the driver
+   * as it opens the chat); if they have, this one and the rest are not sent (`dropped:newer` / `partial:newer`, their
+   * parts unsent with reason `newer`) and the next turn answers. After NEWER_RETRIES such turns in a row the reply
+   * goes all the same (ceiling `wechat.newer_retries`). -> the turn's status. */
+  async sendPieces({ cfg, stream, item, account, requestId, pieces, parts, first, newer = false }) {
+    const check = newer && this.turns.newerCount(stream.streamId) < NEWER_RETRIES;
+    let capped = false;
+    const held = index => {
+      for (const part of parts.slice(index)) if (part.kind === 'text' && part.status !== 'sent') Object.assign(part, { status: 'unsent', reason: 'newer' });
+      item.status = 'processing'; this.save();
+      this.log('wechat send: the person said more first; held for the next turn');
+      return item.receipts?.length ? 'partial:newer' : 'dropped:newer';
+    };
     for (const [index, piece] of pieces.entries()) {
       if (index) await this.sleep(segmentGap(piece, this.pacing, this.random));
       else if (first) await this.sleep(first(piece));
       if (!await this.waitForLogin()) { this.log('wechat send: held too long while the driver was not logged in'); return item.receipts?.length ? 'partial' : 'held'; }
       if (!await this.current(cfg, stream, item)) return item.receipts?.length ? 'partial' : 'paused';
+      if (newer && await this.newerWaiting(stream.streamId)) {
+        if (check) return held(index);
+        if (!capped) { capped = true; reportCeiling(this.authority, this.log, 'wechat.newer_retries', { retries: this.turns.newerCount(stream.streamId), max: NEWER_RETRIES }); }
+      }
       await this.turns.renew(stream.streamId);
       item.status = 'sending'; parts[index].status = 'unknown'; this.save();
-      const sendId = sendIdOf(requestId, index), status = await this.sendOne({ account, text: piece, sendId });
+      const sendId = sendIdOf(requestId, index), status = await this.sendOne({ account, text: piece, sendId, checkNewer: check });
+      if (status === 'newer') { await this.newerWaiting(stream.streamId); return held(index); }
       if (status === 'failed') { parts[index].status = 'unsent'; return item.receipts?.length ? 'partial' : 'failed'; }
       if (status !== 'sent') return item.receipts?.length ? 'partial_unknown' : 'unknown';
       parts[index].status = 'sent';
@@ -329,7 +366,7 @@ export class WeChatBridge {
     let { item } = turn.at(-1);
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { for (const entry of turn) entry.item.status = status; this.save(); };
-    let report = null;
+    let report = null, stopped = false;
     const meant = new Map();
     try {
       end('processing');
@@ -357,7 +394,9 @@ export class WeChatBridge {
       if (!report.parts.length) report.parts = [{ kind: 'text', status: 'unsent' }];
       if (!pieces.length) return end('failed');
       const readChars = turn.reduce((n, entry) => n + entry.message.chars, 0), lastAt = Math.max(...turn.map(entry => entry.receivedAt));
-      end(await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report.parts, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) }));
+      const status = await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report.parts, newer: true, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) });
+      stopped = status.endsWith(':newer');
+      end(status);
     } catch (error) {
       const sending = item.status === 'sending';
       end(sending ? item.receipts?.length ? 'partial_unknown' : 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'budget_exhausted' : 'failed');
@@ -365,6 +404,8 @@ export class WeChatBridge {
       // The daily cap stopped this turn: Authority is told and tells the owner (the person gets silence, as before).
       if (!sending && !item.receipts?.length && error?.code === 'BUDGET_EXHAUSTED') await this.limitHit(streamId, 'budget_exhausted');
     } finally {
+      // Turns stopped for newer messages are counted per conversation (NEWER_RETRIES); any other end starts over.
+      this.turns.newerEnded(streamId, stopped);
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
     }
   }

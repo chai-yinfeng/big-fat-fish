@@ -3,7 +3,7 @@
   GET  /state                      -> {state, since, lastEventSeq, groups}
   GET  /events?after=<seq>&wait=<s> (wait <= 30, long poll)
                                    -> {events: [...], lastEventSeq}
-  POST /send {account, text, sendId} -> {sendId, status, reason?}
+  POST /send {account, text, sendId, checkNewer?} -> {sendId, status, reason?}
                                    (account 'Z01' or 'group:<name>')
   GET  /health                     -> {ok: true, version}
 
@@ -89,7 +89,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(400, {'error': 'bad_text'})
         if not isinstance(send_id, str) or not SEND_ID.match(send_id):
             return self._reply(400, {'error': 'bad_send_id'})
-        return self._reply(200, self.server.api.send(account, text, send_id))
+        check_newer = body.get('checkNewer', False)
+        if not isinstance(check_newer, bool):
+            return self._reply(400, {'error': 'bad_check_newer'})
+        return self._reply(200, self.server.api.send(account, text, send_id, check_newer))
 
 
 class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

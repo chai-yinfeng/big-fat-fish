@@ -13,7 +13,7 @@ import { splitReply } from './split.js';
 import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from './pacing.js';
 import { replySegments } from './faces.js';
 import { channel } from '../channels/index.js';
-import { TurnQueue, pendingFileOf, morningInput } from '../channels/turns.js';
+import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
 import { takeStickerMarker, stickerMarkers, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
 
 const identifier = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -941,7 +941,7 @@ export class QQBridge {
     let { observation } = said().message, { item } = said();
     const scope = { streamId: observation.streamId, memoryEpoch: item.memoryEpoch };
     const end = status => { for (const entry of turn) entry.item.status = status; this.save(); };
-    let sending = false, prepared, carry = null, report = null;
+    let sending = false, prepared, carry = null, report = null, stopped = false;
     const meant = new Map();
     try {
       end('processing');
@@ -1017,12 +1017,26 @@ export class QQBridge {
       // Nothing left to send at all: her words did not go out.
       if (!report.parts.length) report.parts = [{ kind: 'text', status: 'unsent' }];
       if (this.media && !prepared.voiceRequested) this.noteSticker(observation.streamId, Boolean(sticker));
+      // Before each message: the person must not have said more meanwhile (a message no turn has taken yet; a poke is
+      // not words). If they have, this one and the rest are not sent (`dropped:newer` / `partial:newer`, her words
+      // unsent with reason `newer`) and the next turn answers; after NEWER_RETRIES such turns in a row the reply goes
+      // all the same (ceiling `qq.newer_retries`).
+      const check = this.turns.newerCount(scope.streamId) < NEWER_RETRIES;
+      let capped = false;
       for (const [index, part] of parts.entries()) {
         // Before a text reply, what is left of reading the person's messages and typing it (since the last of them
         // arrived); before each following message, the time typing it takes.
         if (part.follows) await this.sleep(segmentGap(part.text, this.pacing, this.random));
         else if (!index && part.type === 'text' && !prepared.voiceRequested) await this.sleep(firstDelay(part.text, turn.reduce((n, entry) => n + [...entry.message.authoredText].length, 0), this.clock() - Math.max(...turn.map(entry => entry.receivedAt ?? this.clock())), this.pacing, this.random));
         if (!await this.current(cfg, observation, item)) { end(item.receipts?.length ? 'partial' : 'paused'); return; }
+        if (this.turns.newerWaiting(scope.streamId)) {
+          if (check) {
+            for (const record of parts.slice(index).map(rest => records.get(rest))) if (['text', 'voice'].includes(record?.kind) && record.status !== 'sent') Object.assign(record, { status: 'unsent', reason: 'newer' });
+            stopped = true; this.log('qq send: the person said more first; held for the next turn');
+            end(item.receipts?.length ? 'partial:newer' : 'dropped:newer'); return;
+          }
+          if (!capped) { capped = true; reportCeiling(this.authority, this.log, 'qq.newer_retries', { retries: this.turns.newerCount(scope.streamId), max: NEWER_RETRIES }); }
+        }
         await this.turns.renew(scope.streamId);
         sending = true; end('sending'); records.get(part).status = 'unknown';
         let receipt;
@@ -1052,6 +1066,8 @@ export class QQBridge {
         } catch { end('unknown'); }
       }
     } finally {
+      // Turns stopped for newer messages are counted per conversation (NEWER_RETRIES); any other end starts over.
+      this.turns.newerEnded(scope.streamId, stopped);
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, observation, item, report.requestId, report.parts, meant); }
       // The turn ended before she had the carried result: reported as failed, so it rides on a later message.
       if (carry?.item.status === 'processing') { carry.item.status = 'failed'; this.save(); }

@@ -39,12 +39,14 @@ from ocr import OcrUnavailable, UnavailableOcr, load_engine
 from sender import SendLedger, Sender, own_digest, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
+NEWER = EMIT_LEFT + ('gap',)      # what makes a checkNewer send wait (newer_messages)
 SEND_WAIT = 90.0
 
 
 class _Job:
-    def __init__(self, account, text, send_id):
+    def __init__(self, account, text, send_id, check_newer=False):
         self.account, self.text, self.send_id = account, text, send_id
+        self.check_newer = check_newer
         self.done = threading.Event()
         self.result = None
 
@@ -102,7 +104,7 @@ class Driver:
         evs, last = self.events.since(after, wait)
         return {'events': evs, 'lastEventSeq': last}
 
-    def send(self, account, text, send_id):
+    def send(self, account, text, send_id, check_newer=False):
         with self.inflight_lock:
             job = self.inflight.get(send_id)       # a duplicate of a running send waits for it
         if job is None:
@@ -116,7 +118,7 @@ class Driver:
             with self.inflight_lock:
                 job = self.inflight.get(send_id)
                 if job is None:
-                    job = self.inflight[send_id] = _Job(account, text, send_id)
+                    job = self.inflight[send_id] = _Job(account, text, send_id, check_newer)
                     self.queue.put(job)
         if job.done.wait(SEND_WAIT):
             return job.result
@@ -171,7 +173,10 @@ class Driver:
 
     def tick(self):
         state, img = self._classify()
-        self._run_sends(state)
+        if self._run_sends(state):
+            # The screen moved on while sending (chats opened, read, parked): a
+            # badge in the old frame may be one that is read already.
+            state, img = self._classify()
         # Without OCR a chat cannot be attributed, and opening it would mark
         # its messages read, so nothing is opened at all.
         if state == health.LOGGED_IN and img is not None and self.ocr_ready:
@@ -179,15 +184,19 @@ class Driver:
         self._heartbeat(state)
 
     def _run_sends(self, state):
+        """-> whether any send was taken."""
+        ran = False
         while True:
             try:
                 job = self.queue.get_nowait()
             except queue.Empty:
-                return
+                return ran
+            ran = True
             if state != health.LOGGED_IN:
                 job.result = self.sender.refuse(job.send_id, job.text, 'not_logged_in')
             else:
-                job.result, opened = self.sender.send(job.account, job.text, job.send_id)
+                newer = (lambda account=job.account: self._newer_before_send(account)) if job.check_newer else None
+                job.result, opened = self.sender.send(job.account, job.text, job.send_id, before_paste=newer)
                 self.last_send = self.clock()
                 if opened:
                     try:
@@ -237,6 +246,13 @@ class Driver:
         items = bubbles.read_items(img, self.ocr, self.cal, self.emoji, group)
         return [(self.hasher.entry(i), i) for i in items]
 
+    def _newer_before_send(self, account):
+        """checkNewer: the chat is open, nothing pasted yet. Reads it once; True
+        when that reported anything of the peer's (a message, or a gap: there
+        may be words she has not seen). Recalls and our own bubbles are not."""
+        kinds = self.read_conversation(account, None)
+        return any(k in NEWER for k in kinds)
+
     def _reread(self, account):
         """Once, just before parking: a message that came in while the chat
         was open raises no badge, so look again if the chat area changed."""
@@ -248,7 +264,8 @@ class Driver:
         self.read_conversation(account, None)
 
     def read_conversation(self, account, badge):
-        """Align what is on screen with the account's tail and emit events."""
+        """Align what is on screen with the account's tail and emit events.
+        -> the kinds of the events emitted, in order."""
         tail = self.tails.get(account)
         group = attribution.is_group(account)
         if group:
@@ -272,20 +289,23 @@ class Driver:
             self.nav.scroll_chat('down')     # back to the newest messages
         if a.baseline:
             self.log('baseline', count=len(pairs))
+        kinds = []
         if a.gap:
             self.events.append(account, 'gap', **self._group(account))
             self.log('gap', count=len(pairs) - a.start)
+            kinds.append('gap')
         visible = [p[0] for p in pairs]
         if a.recall is not None:
             # a message in the tail was recalled: the line stands in its place
-            self._emit(account, *pairs[a.recall])
+            kinds.append(self._emit(account, *pairs[a.recall]))
             self.tails.set(account, tail[:len(tail) - a.start] + visible)
         for entry, item in pairs[a.start:]:
-            self._emit(account, entry, item)
+            kinds.append(self._emit(account, entry, item))
         if a.recall is None:
             self.tails.set(account, visible if (a.gap or a.baseline or not tail) else tail + visible[a.start:])
         if len(pairs) > a.start:
             self.last_recv = self.clock()
+        return [k for k in kinds if k]
 
     def _saw_group(self, account):
         g = {'account': account, 'title': attribution.group_name(account),
@@ -318,14 +338,17 @@ class Driver:
             digest = own_digest(self.hasher, item.text) if item.kind == 'text' else entry[2]
             if not self.own.consume(account, digest):
                 self.events.append(account, 'self_sent_elsewhere', **self._group(account))
-            return
+                return 'self_sent_elsewhere'
+            return None
         if item.kind == 'recall':
             self.events.append(account, 'recall', ocrConfidence=item.conf, **self._group(account, item))
+            return 'recall'
         elif (item.side == bubbles.LEFT and item.kind == 'text'
               and (item.conf is None or item.conf < self.cal['bubbles']['text_min_conf'])):
             # Not sure it is what they wrote: never pass it on as their words.
             self.events.append(account, 'gap', **self._group(account))
             self.log('low_conf', kind=item.kind, conf=item.conf)
+            return 'gap'
         elif item.side == bubbles.LEFT and item.kind in EMIT_LEFT:
             fields = {}
             if item.kind == 'text':
@@ -335,8 +358,10 @@ class Driver:
                 if item.voice_seconds is not None:
                     fields['voiceSeconds'] = item.voice_seconds
             self.events.append(account, item.kind, **fields, **self._group(account, item))
+            return item.kind
         else:
             self.log('not_emitted', kind=item.kind)
+        return None
 
     def _heartbeat(self, state):
         now = self.mono()
@@ -378,8 +403,8 @@ class Api:
     def events(self, after, wait):
         return self.d.events_since(after, wait)
 
-    def send(self, account, text, send_id):
-        return self.d.send(account, text, send_id)
+    def send(self, account, text, send_id, check_newer=False):
+        return self.d.send(account, text, send_id, check_newer)
 
 
 def main(argv=None):

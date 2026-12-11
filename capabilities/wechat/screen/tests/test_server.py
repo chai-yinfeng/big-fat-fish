@@ -98,7 +98,8 @@ class ServerEndToEndTest(unittest.TestCase):
                     {'account': 'group:' + 'x' * 65, 'text': 'x', 'sendId': 'a'},
                     {'account': 'Z01', 'text': '  ', 'sendId': 'a'},
                     {'account': 'Z01', 'text': 'x', 'sendId': 'a b'},
-                    {'account': 'Z01', 'text': 'x' * 2001, 'sendId': 'a'}):
+                    {'account': 'Z01', 'text': 'x' * 2001, 'sendId': 'a'},
+                    {'account': 'Z01', 'text': 'x', 'sendId': 'a', 'checkNewer': 'yes'}):
             self.assertEqual(call(self.sock, 'POST', '/send', bad)[0], 400)
         # a group account is a valid request (there is no such group on this screen)
         self.assertEqual(call(self.sock, 'POST', '/send', {'account': 'group:合成群', 'text': 'x', 'sendId': 'g-1'}),

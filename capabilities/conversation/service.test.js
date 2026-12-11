@@ -875,12 +875,35 @@ test('delivery record: voice, a text fallback, an unsent or unknown reply and a 
     ['长长的回复', [sentText(58), sentText(40), { kind: 'text', status: 'unknown', chars: 50 }, { kind: 'text', status: 'unsent', chars: 20 }], '长长的回复\n[送达情况：拆成 4 条发：前 2 条已送达（约 98 字），1 条状态未知，1 条没发出]'],
     ['长长的回复', [{ kind: 'text', status: 'unknown', chars: 50 }, { kind: 'text', status: 'unsent', chars: 20 }], '长长的回复\n[送达情况：拆成 2 条发：1 条状态未知，1 条没发出]'],
     ['长长的回复[表情:开心]', [sentText(58), { kind: 'text', status: 'unsent', chars: 20 }, { kind: 'sticker', status: 'unsent', marker: '[表情:开心]' }], '长长的回复[表情包：没发出]\n[送达情况：拆成 2 条发：前 1 条已送达（约 58 字），1 条没发出]'],
+    // Held back because the person said more before it went out.
+    ['我在呢', [{ kind: 'text', status: 'unsent', chars: 3, reason: 'newer' }], '我在呢\n[送达情况：这条回复没有发出，因为发之前对方又发来了新消息]'],
+    ['长长的回复', [sentText(20), { kind: 'text', status: 'unsent', chars: 30, reason: 'newer' }, { kind: 'text', status: 'unsent', chars: 10, reason: 'newer' }], '长长的回复\n[送达情况：拆成 3 条发：前 1 条已送达（约 20 字），2 条没发出（发之前对方又发来了新消息）]'],
+    ['我在呢', [{ kind: 'voice', status: 'unsent', reason: 'newer' }], '我在呢\n[送达情况：这条的语音没有发出，因为发之前对方又发来了新消息]'],
   ];
   for (const [written, parts, shown] of cases) {
     const got = await replayed(t, written, parts);
     assert.equal(got, shown);
     for (const line of got.split('\n').slice(1)) assert.ok([...line].length <= 60, line);
   }
+});
+
+test('delivery record: a reply held back for newer messages; the next run carries the first input, her reply with why it did not go out, then only the new messages', async t => {
+  const f = await setup(t);
+  f.gateway.state.script.push(reply('收到'), reply('都看到了'));
+  await f.executor.execute(request('第一句'));
+  await deliver(f.executor, '第一句', [{ kind: 'text', status: 'unsent', chars: 2, reason: 'newer' }]);
+  await f.executor.execute(request('第二句'));
+  const [first, second] = f.gateway.state.bodies;
+  // The second request is the first one plus her reply (with the delivery line) plus the new message: nothing twice.
+  assert.equal(second.messages.length, first.messages.length + 2);
+  const roles = second.messages.map(m => m.role), shown = second.messages.map(text);
+  assert.deepEqual(roles.slice(-3), ['user', 'assistant', 'user']);
+  assert.match(shown.at(-3), /第一句/); assert.doesNotMatch(shown.at(-3), /第二句/);
+  assert.equal(shown.at(-2), '收到\n[送达情况：这条回复没有发出，因为发之前对方又发来了新消息]');
+  assert.match(shown.at(-1), /第二句/); assert.doesNotMatch(shown.at(-1), /第一句/);
+  assert.equal(shown.filter(value => /第一句/.test(value)).length, 1);
+  // A reason other than none/newer, or newer on a sent part, is refused.
+  for (const parts of [[{ kind: 'text', status: 'unsent', reason: 'later' }], [{ kind: 'text', status: 'sent', chars: 1, reason: 'newer' }]]) assert.equal(validDelivery({ parts }), false);
 });
 
 test('delivery record: a description from the channel is neutralized and cut short', async t => {

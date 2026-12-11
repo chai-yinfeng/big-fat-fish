@@ -43,7 +43,7 @@ export function validDelivery(delivery) {
     && (part.marker === undefined || typeof part.marker === 'string' && part.marker.length > 0 && part.marker.length <= MAX_DELIVERY_MARKER_CHARS)
     && (part.description === undefined || typeof part.description === 'string' && part.description.length > 0 && part.description.length <= MAX_DELIVERY_DESCRIPTION_CHARS)
     && (part.machine === undefined || part.machine === true && part.description !== undefined)
-    && (part.reason === undefined || part.reason === 'none' && part.status === 'unsent'));
+    && (part.reason === undefined || ['none', 'newer'].includes(part.reason) && part.status === 'unsent'));
 }
 
 /** Delivery report port: tells the backend what became of the reply of run `requestId` (the latest run of that

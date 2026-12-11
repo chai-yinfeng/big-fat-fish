@@ -21,17 +21,19 @@ function outcome(part, neutralize) {
  * stops at the first that fails, so the delivered ones are the first ones. */
 function words(parts) {
   const voice = parts.find(part => part.kind === 'voice'), texts = parts.filter(part => part.kind === 'text');
-  if (voice) return voice.status === 'sent' ? '这条是用语音发出的' : voice.status === 'unknown' ? '这条用语音发，发送状态未知，不确定对方有没有收到' : '这条的语音没有发出';
+  // Held back because the person said more first (the bridge looked before sending): she is told why.
+  const newer = part => part.status === 'unsent' && part.reason === 'newer', because = '，因为发之前对方又发来了新消息';
+  if (voice) return voice.status === 'sent' ? '这条是用语音发出的' : voice.status === 'unknown' ? '这条用语音发，发送状态未知，不确定对方有没有收到' : '这条的语音没有发出' + (newer(voice) ? because : '');
   if (!texts.length) return null;
   const count = status => texts.filter(part => part.status === status).length, sent = count('sent'), unknown = count('unknown'), unsent = count('unsent');
   const fallback = texts.some(part => part.fallback === 'voice') ? '语音没有合成出来，改用文字' : '';
   if (sent === texts.length) return fallback ? fallback + '发出了' : null;
   let said;
-  if (unsent === texts.length) said = '这条回复没有发出';
+  if (unsent === texts.length) said = '这条回复没有发出' + (texts.some(newer) ? because : '');
   else if (texts.length === 1) said = '这条回复的发送状态未知，不确定对方有没有收到';
   else {
     const chars = texts.filter(part => part.status === 'sent').reduce((total, part) => total === null || part.chars === undefined ? null : total + part.chars, 0);
-    said = `拆成 ${texts.length} 条发：` + [sent ? `前 ${sent} 条已送达${chars ? `（约 ${chars} 字）` : ''}` : '', unknown ? `${unknown} 条状态未知` : '', unsent ? `${unsent} 条没发出` : ''].filter(Boolean).join('，');
+    said = `拆成 ${texts.length} 条发：` + [sent ? `前 ${sent} 条已送达${chars ? `（约 ${chars} 字）` : ''}` : '', unknown ? `${unknown} 条状态未知` : '', unsent ? `${unsent} 条没发出${texts.some(newer) ? '（发之前对方又发来了新消息）' : ''}` : ''].filter(Boolean).join('，');
   }
   return fallback ? `${fallback}；${said}` : said;
 }

@@ -100,7 +100,7 @@ system、工具定义和落盘格式都不变，所以它之前和之后的请�
 `executor.js` 的 `validDelivery` / `reportDelivery`，与渠道无关）：按发送顺序每段一项，`kind`（text / voice / sticker / image /
 attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；unknown = 交了但没有回执，绝不说成已发出），可选 `chars`、
 `fallback:'voice'`（语音没做成改发的文字）、`marker`（她文字里代表这一段的原样标记）、`description`（渠道手里已有的描述，不为此调用
-任何模型；`machine:true` 表示是模型写的）、`reason:'none'`（没有可发的）。
+任何模型；`machine:true` 表示是模型写的）、`reason:'none'`（没有可发的）、`reason:'newer'`（发之前对方又发来了新消息，桥没发；重放时写“……没有发出，因为发之前对方又发来了新消息”）。
 
 - 执行器把它作为会话文件里紧跟该回合的一行（`{v:1, requestId, messages:[], delivery}`，她写的原文不改；不认识这种行的旧版本把它读成
   没有消息的回合，回退不用处理）存下，只收最新一个回合的、只收一次（否则 `DELIVERY_NOT_CURRENT`）。

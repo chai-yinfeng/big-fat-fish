@@ -54,9 +54,10 @@ export class DriverClient {
     if (!Array.isArray(value?.events) || value.events.length > 1000 || !Number.isSafeInteger(value.lastEventSeq) || value.lastEventSeq < 0) throw fail('DRIVER_RESPONSE_INVALID');
     return { events: value.events, lastEventSeq: value.lastEventSeq };
   }
-  /** -> { sendId, status, reason? }. Throws when there is no usable answer: the caller counts that as `unknown`. */
-  async send({ account, text, sendId }) {
-    const value = await this.#request('POST', '/send', { account, text, sendId }, SEND_TIMEOUT_MS);
+  /** -> { sendId, status, reason? }. Throws when there is no usable answer: the caller counts that as `unknown`.
+   * checkNewer: the driver reads the chat first and sends nothing when the person said more (`newer_messages`). */
+  async send({ account, text, sendId, checkNewer = false }) {
+    const value = await this.#request('POST', '/send', { account, text, sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS);
     if (value?.sendId !== sendId || !SEND_STATUSES.includes(value.status)) throw fail('DRIVER_RESPONSE_INVALID');
     return { sendId, status: value.status, ...(typeof value.reason === 'string' && /^[a-z_]{1,32}$/.test(value.reason) ? { reason: value.reason } : {}) };
   }

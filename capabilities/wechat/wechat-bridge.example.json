@@ -8,5 +8,5 @@
   "stateFile": "/home/companion/.local/share/companion-world-v1/wechat-data/dispatch.json",
   "initiationPollMs": 60000,
   "sendHoldMs": 900000,
-  "pacing": { "burstQuietMs": 2500 }
+  "pacing": { "burstQuietMs": 5000 }
 }

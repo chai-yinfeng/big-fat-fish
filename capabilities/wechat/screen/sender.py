@@ -118,9 +118,11 @@ class Sender:
         self.sleep = sleep
         self.templates = templates if templates is not None else emoji.Templates()
 
-    def send(self, account, text, send_id):
+    def send(self, account, text, send_id, before_paste=None):
         """Returns (result dict, opened) where opened says the chat for
-        account was opened and attributed (so the caller can read it)."""
+        account was opened and attributed (so the caller can read it).
+        before_paste (checkNewer): called once the chat is open, before
+        anything is pasted; True -> failed/newer_messages, nothing typed."""
         rec = self.ledger.get(send_id)
         if rec:
             return result_of(send_id, rec), False
@@ -130,7 +132,7 @@ class Sender:
         t0 = self.clock()
         state = {'entered': False, 'opened': False}
         try:
-            status, reason = self._attempt(account, text, digest, send_id, state)
+            status, reason = self._attempt(account, text, digest, send_id, state, before_paste)
         except OcrUnavailable:
             status, reason = (UNKNOWN, 'ocr_unavailable') if state['entered'] else (FAILED, 'ocr_unavailable')
         except Exception as e:  # never let a crash turn into a resend
@@ -157,7 +159,7 @@ class Sender:
         except Exception:
             pass
 
-    def _attempt(self, account, text, digest, send_id, st):
+    def _attempt(self, account, text, digest, send_id, st, before_paste=None):
         if self.check_state() != health.LOGGED_IN:
             return FAILED, 'not_logged_in'
         self.nav.open_account(account)
@@ -165,6 +167,8 @@ class Sender:
         if not self.nav.attribution(img, expect=account).ok:
             return FAILED, 'attribution'
         st['opened'] = True
+        if before_paste is not None and before_paste():
+            return FAILED, 'newer_messages'
 
         if self.nav.input_text(img).text.strip():
             self.nav.clear_input()

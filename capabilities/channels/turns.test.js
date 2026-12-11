@@ -104,3 +104,36 @@ test('messages not answered yet: kept privately until their turn ends; a restart
   // Asked once: a later copy of the same message is a duplicate.
   assert.equal(g.queue.resumes('fresh-queued', { status: 'queued' }), false);
 });
+
+test('newerWaiting: a message no turn has taken (gathering, or a closed burst queued behind the running turn) counts; a poke does not; the running turn\'s own does not', async t => {
+  const f = fixture(t);
+  f.host.pacing = { burstMaxMessages: 1, burstQuietMs: 0, burstMaxWaitMs: 0 };
+  const stream = 'qq:1:private:2', seen = [];
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const run = async entries => { seen.push(entries.map(entry => entry.requestId)); if (entries[0].requestId === 'r-1') { seen.push(['during', f.queue.newerWaiting(stream)]); await gate; } };
+  const first = f.queue.gather(stream, { requestId: 'r-1', arrival: 1, message: {} }, { run });
+  await settle();
+  // The running turn's own messages are taken: nothing newer.
+  assert.deepEqual(seen, [['r-1'], ['during', false]]);
+  // A poke waiting is not words.
+  const poke = f.queue.gather(stream, { requestId: 'p-1', arrival: 2, message: { poke: true } }, { run });
+  await settle();
+  assert.equal(f.queue.newerWaiting(stream), false);
+  // A message closes the poke's burst (one message a burst here): queued, not started, it counts.
+  const second = f.queue.gather(stream, { requestId: 'r-2', arrival: 3, message: {} }, { run });
+  await settle();
+  assert.equal(f.queue.newerWaiting(stream), true);
+  assert.equal(f.queue.newerWaiting('qq:1:private:9'), false);
+  release(); await Promise.all([first, poke, second]);
+  assert.equal(f.queue.newerWaiting(stream), false);
+  assert.equal(f.queue.unstarted.size, 0);
+});
+
+test('newerEnded counts turns held in a row per conversation; any other end starts over', t => {
+  const f = fixture(t);
+  f.queue.newerEnded('a', true); f.queue.newerEnded('a', true); f.queue.newerEnded('b', true);
+  assert.deepEqual([f.queue.newerCount('a'), f.queue.newerCount('b'), f.queue.newerCount('c')], [2, 1, 0]);
+  f.queue.newerEnded('a', false);
+  assert.deepEqual([f.queue.newerCount('a'), f.queue.newerCount('b')], [0, 1]);
+});

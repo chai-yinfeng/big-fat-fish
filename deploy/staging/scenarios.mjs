@@ -350,6 +350,11 @@ export const STEPS = {
   },
   /** What the driver answers the next new sends: sent, failed or unknown (it never types a sendId twice). */
   async wechatSendResult(run, _ctx, { status }) { await wechat(run, 'POST', '/send-result', { status }); },
+  /** The next send that asks the driver to look first finds `text` from `from` (read then) and types nothing
+   * (`newer_messages`), as when the person writes again just before her reply goes out. */
+  async wechatNewerOnce(run, ctx, { from, text, confidence = 0.95 }) {
+    await wechat(run, 'POST', '/newer-once', { event: { account: run.wechatCode(from), kind: 'text', text, ocrConfidence: confidence } });
+  },
   /** The sends asked of the driver towards `to` (those containing `contains`) during this scenario: waits until there
    * are `count`, then (after `afterMs`) there must be exactly `count`, every one typed with `status` when given. A send
    * whose answer was not `sent` asked again would be one more. */

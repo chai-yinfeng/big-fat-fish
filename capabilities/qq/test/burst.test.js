@@ -68,7 +68,7 @@ test('each message restarts the quiet wait, but a long burst is answered at most
   assert.equal(f.requests.length, 1); assert.equal(f.requests[0].input.evidence.length, 4);
 });
 
-test('a message arriving while a reply is being written is not added to it: it and any later ones get one next reply', async t => {
+test('a message arriving while a reply is being written is not added to it: that reply is held back, and it and any later ones get one next reply', async t => {
   const f = await fixture(t);
   let release; f.executor.reply = request => f.requests.length === 1 ? new Promise(resolve => { release = () => resolve('第一次'); }) : '第二次';
   const { done: first } = await f.say('你好'); await f.advance(2500);
@@ -83,8 +83,9 @@ test('a message arriving while a reply is being written is not added to it: it a
   assert.equal(f.requests.length, 2);
   assert.equal(f.requests[0].input.text, '你好');
   assert.equal(f.requests[1].input.text, '还有\n再问一句\n最后一句');
-  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['第一次', '第二次']);
-  assert.deepEqual(f.records().map(r => r.status), ['sent', 'sent', 'sent', 'sent']);
+  // The person said more before the first reply went out: it is not sent (README "the person said more").
+  assert.deepEqual(f.sends.map(send => send.message[0].data.text), ['第二次']);
+  assert.deepEqual(f.records().map(r => r.status), ['dropped:newer', 'sent', 'sent', 'sent']);
 });
 
 test('a burst holds at most burstMaxMessages messages; the next message begins a new burst', async t => {

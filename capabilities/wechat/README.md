@@ -42,6 +42,18 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   only reads the result).
 - While the driver is not `LOGGED_IN` nothing is sent: a ready reply waits up to `sendHoldMs` (15 min), then the turn
   ends `held` and its messages stay unsent for good.
+- Pacing is QQ's (`capabilities/qq/pacing.js`) except the wait for a burst: quiet 5 s, at most 15 s after its first
+  message (`config.js` `WECHAT_PACING`; `pacing` in `wechat-bridge.json` overrides it). The screen driver reads a burst
+  in batches a few seconds apart, and QQ's 2.5 s / 8 s answered the first batch alone.
+- Before each message of a private reply (a split reply: before each piece) the bridge takes the driver's events (no
+  wait) and looks whether the person said more that no turn has taken (`channels/turns.js` `newerWaiting`); the
+  driver looks again as it opens the chat (`/send` `checkNewer`, `newer_messages`). If so, this piece and the rest are
+  not sent: the turn ends `dropped:newer` (or `partial:newer` when pieces went out; those stay delivered), the parts
+  are reported unsent with reason `newer` (her next turn shows "……没有发出，因为发之前对方又发来了新消息" after that
+  reply), and the waiting burst becomes the next turn as usual, with only the new messages as input: the earlier ones
+  and her held reply are in the conversation already. After two such turns in a row (`NEWER_RETRIES`) the next reply
+  goes all the same and the ceiling record `wechat.newer_retries` says so. The model call of a held turn is spent as
+  any other. Groups and runs she starts herself are not held.
 
 ## Groups
 
@@ -94,7 +106,7 @@ screen shows no ids, only the title and nicknames, so:
   message's dedupe record becomes a tombstone); offline, `deploy/authority/purge-execution.mjs` stops both units, calls
   `dispatch-forget.js` `forget` and clears the WeChat executor's retired sessions.
 - The console's channels page has a card for the owner's remark code (`GET/POST /wechat`).
-- Staging replays WX1–WX4 with `test/fake-driver.mjs` as the driver.
+- Staging replays WX1–WX5 with `test/fake-driver.mjs` as the driver.
 
 - The Authority sandbox mounts `ipc/wechat-control` read-only at `/authority/wechat-control` once that directory exists
   (`ops/isolation/launch.py`), so the operator reaches the bridge's control socket.

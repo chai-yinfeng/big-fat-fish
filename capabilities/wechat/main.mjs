@@ -8,8 +8,7 @@ import { ConversationPort } from '../conversation/index.js';
 import { createConversationClient } from '../conversation/client.js';
 import { WeChatBridge, STATE_POLL_MS } from './bridge.js';
 import { DriverClient } from './driver-client.js';
-import { pacingFrom } from '../qq/pacing.js';
-import { load, defaults } from './config.js';
+import { load, defaults, pacingOf } from './config.js';
 import { groupFrom, HEARTBEAT_CHECK_MS } from './group.js';
 
 // The WeChat bridge: node capabilities/wechat/main.mjs --config <operator/wechat-bridge.json>. It holds the `wechat`
@@ -31,7 +30,7 @@ async function main() {
   const authority = new AuthorityClient(cfg.authority), port = new ConversationPort(authority);
   const driver = new DriverClient({ socketPath: cfg.driverSocket });
   const executor = createConversationClient(cfg.conversation);
-  const bridge = new WeChatBridge({ authority, port, driver, executor, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingFrom(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs, group: groupFrom(cfg.group) });
+  const bridge = new WeChatBridge({ authority, port, driver, executor, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingOf(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs, group: groupFrom(cfg.group) });
   const expected = Buffer.from(cfg.operatorTokenHash, 'hex');
   const server = http.createServer(async (req, res) => {
     const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); };

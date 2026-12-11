@@ -80,7 +80,7 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
 ## `POST /send`
 
 ```json
-{ "account": "Z01", "text": "七点吧", "sendId": "3f2a…" }
+{ "account": "Z01", "text": "七点吧", "sendId": "3f2a…", "checkNewer": true }
 ```
 
 →
@@ -107,6 +107,13 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
   The driver never retries on its own and never clicks a red mark to resend.
 - The driver sends only while `LOGGED_IN`; otherwise it answers `failed` with `reason: "not_logged_in"` without
   touching the screen.
+- `checkNewer` (optional, default `false`; the bridge sets it for a private reply to the person's messages): once the
+  chat is open and before anything is pasted, the driver reads it and aligns it as it would after a badge. If that
+  reported anything of the peer's (`text`, `image`, `voice`, `card`, `sticker`, or a `gap`: there may be words not
+  seen), those events are in `/events` first and the answer is `failed` with `reason: "newer_messages"`: nothing was
+  typed, nothing went out. It is a sure "not sent": the bridge may answer again later with a **new** `sendId` (this
+  one is spent like any other). A `recall` or a `self_sent_elsewhere` does not count. A message that arrives after
+  this look (while the text is pasted and Enter pressed) is read right after the send, as before.
 
 The bridge writes its own record (`unknown` from the moment it calls) before it calls, counts a message as delivered
 only on `sent`, and never sends again what is `unknown`.

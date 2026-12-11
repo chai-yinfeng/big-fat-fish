@@ -2661,6 +2661,29 @@
       ]
     },
     {
+      "id": "WX5",
+      "title": "wechat-newer-before-send: the person writes again just as her reply is about to go out; the driver finds it as it opens the chat and types nothing (newer_messages), the turn is held, and one reply answers both, its request carrying the first message, her held reply with why it did not go out, and the new message",
+      "model": [
+        { "match": "WX5-{run} 第一句", "reply": "MOCK-REPLY-WX5-{run} 只回了第一句" },
+        { "match": "WX5-{run} 第二句", "reply": "MOCK-REPLY-WX5-{run} 两句都看到了" }
+      ],
+      "steps": [
+        { "wechatNewerOnce": { "from": "MOCK-OWNER", "text": "WX5-{run} 第二句" } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX5-{run} 第一句" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX5-{run} 两句都看到了" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "只回了第一句", "count": 1 } },
+        { "wechatExpectSilence": { "to": "MOCK-OWNER", "afterMs": 3000 } },
+        { "expectModelCalls": { "userText": "WX5-{run} 第一句", "count": 1 } },
+        { "expectModelCalls": { "userText": "WX5-{run} 第二句", "count": 1 } },
+        { "expectPrompt": { "userText": "WX5-{run} 第二句", "contains": "因为发之前对方又发来了新消息" } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
       "id": "N1",
       "title": "her night: at bed time she stays up while a private chat is recent, then sleeps; asleep, a person's messages are kept and nothing answers them, nor a poke; woken by the operator, that conversation gets one morning turn with the newest messages as they were sent and a labelled machine summary of the earlier ones",
       "model": [

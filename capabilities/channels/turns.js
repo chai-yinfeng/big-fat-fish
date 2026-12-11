@@ -12,6 +12,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { TURN_LEASE_TTL_MS } from '../../authority/src/turns.js';
 
+/** How many turns in a row of one conversation may be stopped because the person said more before the reply went out;
+ * the next one is sent all the same (and the ceiling record `<channel>.newer_retries` says so). */
+export const NEWER_RETRIES = 2;
 /** A message received longer ago than this when the bridge starts again is not answered (its record: `interrupted`). */
 export const RECOVER_MS = 10 * 60000;
 /** Where a bridge keeps the messages it has not answered yet: beside its state file (dispatch.json ->
@@ -39,6 +42,10 @@ export class TurnQueue {
     this.bursts = new Map();
     // The lease each conversation holds while its turn runs (in memory only).
     this.leases = new Map();
+    // Bursts queued but not started yet, per conversation (a burst closed for its size leaves `bursts` at once).
+    this.unstarted = new Map();
+    // Per conversation, how many turns in a row were stopped before sending because the person said more (newer).
+    this.newerDrops = new Map();
     // The messages not answered yet, by request id: { event (the channel's raw event), receivedAt }. Private text: the
     // file is the bridge's own (0600), written whole, and an entry goes as soon as its turn has ended, whatever the end.
     this.pending = {};
@@ -104,10 +111,28 @@ export class TurnQueue {
     if (burst.queued) return;
     if (burst.timer !== null) { this.host.clearTimer(burst.timer); burst.timer = null; }
     burst.queued = true;
+    if (!this.unstarted.has(streamId)) this.unstarted.set(streamId, new Set());
+    this.unstarted.get(streamId).add(burst);
     this.enqueue(streamId, () => {
       if (this.bursts.get(streamId) === burst) this.bursts.delete(streamId);
+      this.unstarted.get(streamId)?.delete(burst); if (!this.unstarted.get(streamId)?.size) this.unstarted.delete(streamId);
       return burst.run(burst.entries.sort((a, b) => a.arrival - b.arrival));
     }, burst.gate, burst.lease ? { requestId: () => burst.entries.at(-1).requestId } : undefined).then(burst.resolve, burst.reject);
+  }
+  // ---- Before a reply goes out: has the person said more? ----
+  /** A message of the person waits in this conversation that no running turn has taken (gathering, or queued behind
+   * the running turn). A poke is not words and does not count. */
+  newerWaiting(streamId) {
+    const said = burst => burst.entries.some(entry => !entry.message?.poke);
+    const gathering = this.bursts.get(streamId);
+    return Boolean(gathering && said(gathering)) || [...(this.unstarted.get(streamId) ?? [])].some(said);
+  }
+  /** How many turns of this conversation in a row were stopped for newer messages (NEWER_RETRIES: then one goes). */
+  newerCount(streamId) { return this.newerDrops.get(streamId) ?? 0; }
+  /** A turn of this conversation ended: stopped for newer messages (counted) or any other way (the count starts over). */
+  newerEnded(streamId, stopped) {
+    if (stopped) { this.newerDrops.set(streamId, this.newerCount(streamId) + 1); while (this.newerDrops.size > 200) this.newerDrops.delete(this.newerDrops.keys().next().value); }
+    else this.newerDrops.delete(streamId);
   }
   // ---- The turn lease (authority/src/turns.js). Authority unreachable, or a fake without it: the turn runs as it
   // always did, nothing is dropped for it. ----

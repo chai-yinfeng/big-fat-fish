@@ -7,16 +7,16 @@ import unittest
 import health
 from health import WindowInfo
 from sender import SendLedger, similarity
-from tests.synth import FakeClock, left, make_driver, temp_dir
+from tests.synth import FakeClock, Msg, left, make_driver, system, temp_dir
 
 TEXT = 'T0001 收到，测试回复'
 
 
-def do_send(driver, account, text, send_id):
+def do_send(driver, account, text, send_id, check_newer=False):
     """driver.send blocks until the loop thread runs the job: call it from a
     helper thread and run one tick here, as the real main loop would."""
     out = {}
-    t = threading.Thread(target=lambda: out.update(r=driver.send(account, text, send_id)))
+    t = threading.Thread(target=lambda: out.update(r=driver.send(account, text, send_id, check_newer)))
     t.start()
     deadline = time.time() + 5
     while driver.queue.empty() and t.is_alive() and time.time() < deadline:
@@ -48,6 +48,44 @@ class SenderTest(unittest.TestCase):
         self.assertNotIn('收到', self.logs.stream.getvalue())
         rec = self.logs.evts('send')[0]
         self.assertEqual((rec['status'], rec['len']), ('sent', len(TEXT)))
+
+    def known_tail(self):
+        """Z01 read once (a sent message), so that what comes later is new."""
+        self.assertEqual(do_send(self.driver, 'Z01', '先发一条', 's0')['status'], 'sent')
+        return self.driver.events.since(0)[1]
+
+    def test_check_newer_refuses_with_newer_messages_reported_first(self):
+        seq = self.known_tail()
+        self.s.incoming('Z01 妈妈', left('又来一条'), Msg('left', 'image'))   # not read yet
+        r = do_send(self.driver, 'Z01', TEXT, 's1', check_newer=True)
+        self.assertEqual(r, {'sendId': 's1', 'status': 'failed', 'reason': 'newer_messages'})
+        self.assertEqual(self.s.enter_count, 1)                       # only 先发一条
+        self.assertNotEqual(self.s.chats['Z01 妈妈'][-1].text, TEXT)
+        evs, _ = self.driver.events.since(seq)
+        self.assertEqual([(e['kind'], e.get('text')) for e in evs], [('text', '又来一条'), ('image', None)])
+        self.assertEqual(self.s.current, self.driver.cal['park_title'])
+        # a new sendId once they are read: nothing newer, it goes
+        r = do_send(self.driver, 'Z01', TEXT, 's2', check_newer=True)
+        self.assertEqual(r['status'], 'sent')
+
+    def test_check_newer_counts_a_gap_but_not_a_recall(self):
+        seq = self.known_tail()
+        self.s.chats['Z01 妈妈'][-1] = system('你撤回了一条消息')        # our 先发一条 recalled
+        r = do_send(self.driver, 'Z01', TEXT, 's1', check_newer=True)
+        self.assertEqual(r['status'], 'sent')
+        self.assertEqual([e['kind'] for e in self.driver.events.since(seq)[0]], ['recall'])
+        seq = self.driver.events.since(0)[1]
+        self.s.chats['Z01 妈妈'] = [left('完全不同的%02d' % i) for i in range(30)]   # cannot be aligned
+        r = do_send(self.driver, 'Z01', TEXT, 's2', check_newer=True)
+        self.assertEqual(r['reason'], 'newer_messages')
+        self.assertEqual([e['kind'] for e in self.driver.events.since(seq)[0]], ['gap'])
+
+    def test_without_check_newer_it_sends_and_reads_after(self):
+        seq = self.known_tail()
+        self.s.incoming('Z01 妈妈', left('又来一条'))
+        r = do_send(self.driver, 'Z01', TEXT, 's1')
+        self.assertEqual(r['status'], 'sent')
+        self.assertEqual([e.get('text') for e in self.driver.events.since(seq)[0]], ['又来一条'])
 
     def test_unknown_is_persisted_before_enter(self):
         seen = {}
