@@ -68,7 +68,7 @@ class SenderTest(unittest.TestCase):
         r = do_send(self.driver, 'Z01', TEXT, 's2', check_newer=True)
         self.assertEqual(r['status'], 'sent')
 
-    def test_check_newer_counts_a_gap_but_not_a_recall(self):
+    def test_check_newer_counts_neither_a_gap_nor_a_recall(self):
         seq = self.known_tail()
         self.s.chats['Z01 妈妈'][-1] = system('你撤回了一条消息')        # our 先发一条 recalled
         r = do_send(self.driver, 'Z01', TEXT, 's1', check_newer=True)
@@ -76,8 +76,14 @@ class SenderTest(unittest.TestCase):
         self.assertEqual([e['kind'] for e in self.driver.events.since(seq)[0]], ['recall'])
         seq = self.driver.events.since(0)[1]
         self.s.chats['Z01 妈妈'] = [left('完全不同的%02d' % i) for i in range(30)]   # cannot be aligned
-        r = do_send(self.driver, 'Z01', TEXT, 's2', check_newer=True)
-        self.assertEqual(r['reason'], 'newer_messages')
+        r = do_send(self.driver, 'Z01', TEXT + '2', 's2', check_newer=True)
+        self.assertEqual(r['status'], 'sent')
+        self.assertEqual([e['kind'] for e in self.driver.events.since(seq)[0]], ['gap'])
+        # A low-confidence text is reported as a gap, never as their words: it does not hold the send either.
+        seq = self.driver.events.since(0)[1]
+        self.s.incoming('Z01 妈妈', Msg('left', 'text', '看不清的字', conf=0.68))
+        r = do_send(self.driver, 'Z01', TEXT + '3', 's3', check_newer=True)
+        self.assertEqual(r['status'], 'sent')
         self.assertEqual([e['kind'] for e in self.driver.events.since(seq)[0]], ['gap'])
 
     def test_without_check_newer_it_sends_and_reads_after(self):

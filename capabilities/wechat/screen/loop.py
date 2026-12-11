@@ -39,7 +39,7 @@ from ocr import OcrUnavailable, UnavailableOcr, load_engine
 from sender import SendLedger, Sender, own_digest, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
-NEWER = EMIT_LEFT + ('gap',)      # what makes a checkNewer send wait (newer_messages)
+NEWER = EMIT_LEFT                 # what makes a checkNewer send wait (newer_messages)
 SEND_WAIT = 90.0
 
 
@@ -248,8 +248,9 @@ class Driver:
 
     def _newer_before_send(self, account):
         """checkNewer: the chat is open, nothing pasted yet. Reads it once; True
-        when that reported anything of the peer's (a message, or a gap: there
-        may be words she has not seen). Recalls and our own bubbles are not."""
+        when that reported a message of the peer's. A gap (a low-confidence
+        text included) is not: no turn would follow it, and she sees it as a
+        gap in her next turn anyway. Recalls and our own bubbles are not."""
         kinds = self.read_conversation(account, None)
         return any(k in NEWER for k in kinds)
 

@@ -109,10 +109,11 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
   touching the screen.
 - `checkNewer` (optional, default `false`; the bridge sets it for a private reply to the person's messages): once the
   chat is open and before anything is pasted, the driver reads it and aligns it as it would after a badge. If that
-  reported anything of the peer's (`text`, `image`, `voice`, `card`, `sticker`, or a `gap`: there may be words not
-  seen), those events are in `/events` first and the answer is `failed` with `reason: "newer_messages"`: nothing was
-  typed, nothing went out. It is a sure "not sent": the bridge may answer again later with a **new** `sendId` (this
-  one is spent like any other). A `recall` or a `self_sent_elsewhere` does not count. A message that arrives after
+  reported a message of the peer's (`text`, `image`, `voice`, `card`, `sticker`), those events are in `/events` first
+  and the answer is `failed` with `reason: "newer_messages"`: nothing was typed, nothing went out. It is a sure "not
+  sent": the bridge may answer again later with a **new** `sendId` (this one is spent like any other). A `gap`
+  (a low-confidence text included: it is reported as a gap), a `recall` or a `self_sent_elsewhere` does not count:
+  none of them starts a turn, so the reply goes, and the gap is in her next turn as usual. A message that arrives after
   this look (while the text is pasted and Enter pressed) is read right after the send, as before.
 
 The bridge writes its own record (`unknown` from the moment it calls) before it calls, counts a message as delivered
