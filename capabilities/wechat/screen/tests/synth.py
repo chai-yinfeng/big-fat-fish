@@ -22,6 +22,7 @@ LIST_BG = (232, 232, 232)
 INK = (40, 40, 40)
 GRAY_TEXT = (150, 150, 150)
 RED = (250, 81, 81)
+VOICE_BUTTON = (237, 237, 237)     # 4.1's 转文字 button beside a peer voice
 AVATAR = (180, 180, 180)
 
 
@@ -92,8 +93,9 @@ def emoji_pattern(name):
 
 
 class Msg:
-    def __init__(self, side, kind, text='', seconds=None, status='ok', emoji=False, speaker=None):
+    def __init__(self, side, kind, text='', seconds=None, status='ok', emoji=False, speaker=None, conf=0.97):
         self.side, self.kind, self.text, self.seconds, self.status = side, kind, text, seconds, status
+        self.conf = conf       # what the OCR reports for this bubble's text
         self.emoji = emoji     # draw [名称] tokens in text as small pictures (one line)
         self.speaker = speaker  # group chats: the nickname line drawn above a left message
 
@@ -448,6 +450,20 @@ class FakeWeChat(XBackend):
                 else:
                     self._text(chat, reg, (x, y0 + 10, x + 14 * len(t), y0 + 18), t)
                     x += 14 * len(t)
+        elif m.kind == 'voice' and m.status in ('unplayed', 'played', 'bare'):
+            # 4.1's peer voice: wave icon, "N″", then (unplayed) a red dot and
+            # the 转文字 button beside the bubble ('bare': neither). OCR over
+            # the whole bubble reads the icon as characters.
+            fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
+            fill(chat, (x0 + 21, y0 + 10, x0 + 33, y0 + h - 10), (122, 122, 123))
+            reg.append((x0 + 27, y0 + h / 2.0, '))', 0.7))
+            self._text(chat, [], (x0 + 41, y0 + 12, x0 + 55, y0 + h - 12), '%d″' % m.seconds)
+            reg.append((x0 + 48, y0 + h / 2.0, '%d″' % m.seconds, 0.99))
+            if m.status == 'unplayed':
+                disc(chat, x0 + w + 14, y0 + h // 2, 3, RED)
+            if m.status != 'bare':
+                fill(chat, (x0 + w + 25, y0 + 8, x0 + w + 79, y0 + h - 8), VOICE_BUTTON)
+                reg.append((x0 + w + 52, y0 + h / 2.0, '转文字', 1.0))
         elif m.kind in ('text', 'voice'):
             colour = bc['green'] if m.side == 'right' else bc['white']
             fill(chat, (x0, y0, x0 + w, y0 + h), colour)
@@ -456,7 +472,7 @@ class FakeWeChat(XBackend):
             for i in range(lines):
                 part = text[i * 18:(i + 1) * 18]
                 self._text(chat, [], (x0 + 12, y0 + 10 + 20 * i, x0 + 12 + 14 * len(part), y0 + 18 + 20 * i), part)
-            reg.append((x0 + w / 2.0, y0 + h / 2.0, text, 0.97))
+            reg.append((x0 + w / 2.0, y0 + h / 2.0, text, m.conf))
             if m.side == 'right' and m.status in ('spinner', 'error'):
                 mx = x0 - self.cal['marker']['gap'] - 16
                 if m.status == 'error':

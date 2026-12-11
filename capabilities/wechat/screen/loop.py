@@ -301,12 +301,19 @@ class Driver:
             return
         if item.kind == 'recall':
             self.events.append(account, 'recall', ocrConfidence=item.conf, **self._group(account, item))
+        elif (item.side == bubbles.LEFT and item.kind == 'text'
+              and (item.conf is None or item.conf < self.cal['bubbles']['text_min_conf'])):
+            # Not sure it is what they wrote: never pass it on as their words.
+            self.events.append(account, 'gap', **self._group(account))
+            self.log('low_conf', kind=item.kind, conf=item.conf)
         elif item.side == bubbles.LEFT and item.kind in EMIT_LEFT:
             fields = {}
             if item.kind == 'text':
                 fields = {'text': item.text, 'ocrConfidence': item.conf}
             elif item.kind == 'voice':
-                fields = {'voiceSeconds': item.voice_seconds, 'ocrConfidence': item.conf}
+                fields = {'ocrConfidence': item.conf}
+                if item.voice_seconds is not None:
+                    fields['voiceSeconds'] = item.voice_seconds
             self.events.append(account, item.kind, **fields, **self._group(account, item))
         else:
             self.log('not_emitted', kind=item.kind)

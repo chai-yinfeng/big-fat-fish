@@ -38,6 +38,20 @@ class BubbleTest(unittest.TestCase):
         self.assertEqual(items[0].text, '嗯')
         self.assertEqual(items[1].voice_seconds, 8)
 
+    def test_voice_41_layout(self):
+        # 4.1: wave icon + N″ in the bubble, a red dot and the 转文字 button beside it
+        img = self.show(Msg('left', 'voice', seconds=9, status='unplayed'),
+                        Msg('left', 'voice', seconds=4, status='played'),
+                        Msg('left', 'voice', seconds=12, status='bare'), left('嗯'))
+        blocks = bubbles.segment(img, self.cal)
+        self.assertEqual([(b.side, b.kind) for b in blocks],
+                         [('left', 'voice'), ('left', 'voice'), ('left', 'text'), ('left', 'text')])
+        width = blocks[0].box[2] - blocks[0].box[0]
+        self.assertEqual(width, 80 + 4 * 9)      # the button is not part of the bubble
+        items = bubbles.read_items(img, FakeOcr(self.s), self.cal)
+        self.assertEqual([(i.kind, i.voice_seconds, i.text) for i in items],
+                         [('voice', 9, ''), ('voice', 4, ''), ('voice', 12, ''), ('text', None, '嗯')])
+
     def test_partial_top_block_is_dropped(self):
         msgs = [left('第%02d条' % i) for i in range(30)]
         img = self.show(*msgs)

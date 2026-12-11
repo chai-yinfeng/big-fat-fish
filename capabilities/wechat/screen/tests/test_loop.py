@@ -55,6 +55,26 @@ class LoopTest(unittest.TestCase):
         voice = [e for e in self.driver.events.since(0)[0] if e['kind'] == 'voice'][0]
         self.assertEqual(voice['voiceSeconds'], 12)
 
+    def test_voice_41_is_voice_never_text(self):
+        # the misread of 2026-12-11: a 4.1 voice read as 7 characters of text
+        self.s.incoming(MOM, left('先垫一条'))
+        self.tick()
+        self.new_events()
+        self.s.incoming(MOM, Msg('left', 'image'), Msg('left', 'voice', seconds=9, status='unplayed'))
+        self.tick()
+        self.assertEqual(self.new_events(), [('Z01', 'image', None), ('Z01', 'voice', None)])
+        voice = self.driver.events.since(0)[0][-1]
+        self.assertEqual(voice['voiceSeconds'], 9)
+
+    def test_low_confidence_peer_text_is_a_gap_not_their_words(self):
+        self.s.incoming(MOM, left('先垫一条'))
+        self.tick()
+        self.new_events()
+        self.s.incoming(MOM, Msg('left', 'text', '看不清的字', conf=0.68), left('清楚的一条'))
+        self.tick()
+        self.assertEqual(self.new_events(), [('Z01', 'gap', None), ('Z01', 'text', '清楚的一条')])
+        self.assertEqual(len(self.logs.evts('low_conf')), 1)
+
     def test_scroll_stitch_many_new_messages(self):
         self.s.incoming(MOM, left('基线'))
         self.tick()

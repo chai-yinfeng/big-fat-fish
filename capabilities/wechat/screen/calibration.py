@@ -34,7 +34,7 @@ CALIBRATION = {
         'chat_bottom': (314, 463, 1279, 653),  # bottom third of the chat area
         'input': (314, 655, 1279, 800),    # input box
         'input_text': (330, 660, 1260, 750),  # above the toolbar (y 753-789)
-        'banner': (64, 84, 313, 120),      # "network unavailable" banner above the list (not seen yet)
+        'banner': (64, 86, 313, 132),      # "network unavailable" banner on top of the list (measured y 84-134)
     },
 
     # --- navigation bar "template" (pixel feature until a real template exists) ---
@@ -86,6 +86,10 @@ CALIBRATION = {
         'card_min_w': 230, 'card_max_w': 300, 'card_min_h': 80,
         'card_thumb_min_fraction': 0.06,  # colourful pixels in the right 35% of a card
         'text_pad': 4,                 # crop padding inside a bubble before OCR
+        'run_gap': 4,                  # columns without bubble colour that end a bubble (voice: 11 to its dot)
+        'voice_beside_min_px': 20,     # foreground right of a peer bubble: a voice (dot 30 px, button 140 px)
+        'text_min_conf': 0.85,         # a peer text read below this is reported as a gap, never as their words
+        'voice_icon_w': 34,            # wave icon at a voice's start: dx 21-33 from the bubble's box
         'system_pad': 4,               # margin around a centred line before OCR (none: often read as empty)
     },
 
@@ -111,6 +115,8 @@ CALIBRATION = {
 
     # --- send status marker left of our newest bubble ---
     'marker': {
+        # measured offline: spinner and red exclamation both sit 9-29 px left of our
+        # bubble (20x20); spinner ~145 gray px, exclamation ~250 px of which ~180 red
         'gap': 6,                      # px between marker zone and bubble
         'width': 32,
         'red_min_r': 200, 'red_max_g': 110, 'red_max_b': 110,
@@ -155,7 +161,7 @@ CALIBRATION = {
 
     # --- network banner ---
     'banner': {
-        'color': (253, 236, 236),
+        'color': (238, 221, 223),      # measured offline; the list rows move down by its 50 px
         'tolerance': 8,
         'min_fraction': 0.35,
     },

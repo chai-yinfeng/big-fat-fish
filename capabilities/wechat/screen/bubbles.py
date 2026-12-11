@@ -5,7 +5,10 @@ The chat area is split into horizontal blocks separated by background rows
 position:
   green bubble               -> right, text (or voice by its "N″" text)
   white bubble               -> left text; a white box of card width with a
-                                colourful thumbnail on its right -> card
+                                colourful thumbnail on its right -> card;
+                                with something beside it on its right (4.1:
+                                the unplayed dot, the 转文字 button) -> voice,
+                                never text
   no bubble colour, gray,
   centred                    -> center system line (time / recall / other)
   no bubble colour, colourful -> image (fills its box) or sticker (small,
@@ -142,9 +145,23 @@ def _side(box, bc):
     return CENTER
 
 
+def _runs(cols, gap):
+    """Runs of column indices, a gap of at least `gap` columns ending one."""
+    out = []
+    for c in cols.tolist():
+        if out and c - out[-1][1] < gap:
+            out[-1][1] = c + 1
+        else:
+            out.append([c, c + 1])
+    return out
+
+
 def _bubble(band, fgband, x_off, y_off, cal):
     """A green or white bubble in this band, boxed by its own colour so a
-    send marker beside it is not part of the box. None if there is none."""
+    send marker beside it is not part of the box. None if there is none.
+    The box is then narrowed to its largest run of bubble-colour columns: a
+    light patch beside a bubble (4.1's 转文字 button next to a voice) is not
+    part of it."""
     bc = cal['bubbles']
     for name in ('green', 'white'):
         m = fr.near(band, bc[name], bc['color_tolerance']) & fgband
@@ -154,9 +171,18 @@ def _bubble(band, fgband, x_off, y_off, cal):
         y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
         if m[y0:y1, x0:x1].mean() < bc['bubble_min_fraction']:
             continue
+        runs = _runs(xs, bc['run_gap'])
+        if len(runs) > 1:
+            x0, x1 = max(runs, key=lambda r: int(m[:, r[0]:r[1]].sum()))
+            ys = np.nonzero(m[:, x0:x1].any(axis=1))[0]
+            y0, y1 = int(ys[0]), int(ys[-1]) + 1
         box = (x_off + x0, y_off + y0, x_off + x1, y_off + y1)
         if name == 'green':
             return Block(RIGHT, 'text', box)
+        side = _side(box, bc)
+        beside = int(fgband[:, x1 + bc['run_gap']:].sum())
+        if side == LEFT and beside >= bc['voice_beside_min_px']:
+            return Block(LEFT, 'voice', box)
         w, h = x1 - x0, y1 - y0
         if bc['card_min_w'] <= w <= bc['card_max_w'] and h >= bc['card_min_h']:
             thumb = band[y0:y1, x0 + int(w * 0.65):x1]
@@ -190,7 +216,22 @@ def _non_bubble(blk, fgb, box, cal):
 
 _VOICE = re.compile(r'^(\d{1,2})\s*(?:″|"|”|\'\')$')
 _TIME = re.compile(r'^(?:\d{1,2}:\d{2}|刚刚|昨天.*|前天.*|星期.*|周.*|\d{4}年.*|\d{1,2}月\d{1,2}日.*|\d{4}/\d{1,2}/\d{1,2}.*)$')
+_VOICE_END = re.compile(r'\d\s*(?:″|"|”|\'\')$')
 _RECALL = '撤回了一条消息'
+
+
+def _voice_seconds(img, b, ocr, cal):
+    """(seconds or None, confidence) of a voice bubble, read past the wave
+    icon at its start (left: the icon is on the left)."""
+    bc = cal['bubbles']
+    x0, y0, x1, y1 = inner(b.box, bc['text_pad'])
+    if b.side == RIGHT:
+        x1 = b.box[2] - bc['voice_icon_w']
+    else:
+        x0 = b.box[0] + bc['voice_icon_w']
+    res = ocr.read(img, (x0, y0, x1, y1))
+    m = _VOICE.match(res.text.strip())
+    return (int(m.group(1)) if m else None), res.confidence
 
 
 def inner(box, pad):
@@ -240,7 +281,15 @@ def _read_block(img, b, ocr, cal, templates):
         m = _VOICE.match(text)
         if m:
             return Item(b.side, 'voice', b.box, '', res.confidence, int(m.group(1)))
+        if _VOICE_END.search(text):
+            # A voice whose icon was read as characters: read again without it.
+            seconds, conf = _voice_seconds(img, b, ocr, cal)
+            if seconds is not None:
+                return Item(b.side, 'voice', b.box, '', conf, seconds)
         return Item(b.side, 'text', b.box, text, res.confidence)
+    if b.kind == 'voice':
+        seconds, conf = _voice_seconds(img, b, ocr, cal)
+        return Item(b.side, 'voice', b.box, '', conf, seconds)
     if b.kind == 'system':
         res = ocr.read(img, inner(b.box, -bc['system_pad']))
         text = res.text.strip()
