@@ -14,7 +14,33 @@ def R(name):
     return ('right', 'text', name)
 
 
+def RC(name):
+    return ('center', 'recall', name)
+
+
 class AlignTest(unittest.TestCase):
+    def test_recall_in_place_of_a_tail_message(self):
+        tail = [L('a'), L('b'), R('c'), L('d')]
+        a = align(tail, [L('b'), RC('r'), L('d'), L('e')])
+        self.assertEqual((a.start, a.recall, a.gap), (3, 1, False))
+        a = align(tail, [L('a'), L('b'), R('c'), RC('r')], badge=0)   # the newest one recalled
+        self.assertEqual((a.start, a.recall, a.gap), (4, 3, False))
+
+    def test_recall_not_unique_or_unsure_is_a_gap(self):
+        # 好 好 嗯 -> 好 [recall] 嗯: either the second 好 was recalled, or 嗯 was
+        # (and the screen starts one message later); which cannot be told
+        a = align([L('好'), L('好'), L('嗯')], [L('好'), RC('r'), L('嗯')])
+        self.assertEqual((a.recall, a.gap), (None, True))
+        # only the recall line overlaps: nothing else confirms the place
+        a = align([L('a'), L('b')], [RC('r'), L('x')])
+        self.assertEqual((a.recall, a.gap), (None, True))
+        # two differences: a recall and something else changed
+        a = align([L('a'), L('b'), L('c')], [L('a'), RC('r'), L('z')])
+        self.assertEqual((a.recall, a.gap), (None, True))
+        # a centred line that is not a recall does not stand in for a message
+        a = align([L('a'), L('b'), L('c')], [L('a'), ('center', 'system', 's'), L('c')])
+        self.assertEqual((a.recall, a.gap), (None, True))
+
     def test_normal_append(self):
         tail = [L('a'), L('b'), R('c')]
         a = align(tail, [L('b'), R('c'), L('d'), L('e')])

@@ -77,6 +77,7 @@ class Driver:
         self.inflight = {}
         self.inflight_lock = threading.Lock()
         self.last_scan = None
+        self.last_chat = None         # chat area of the frame read last (for _reread)
         self.last_fill = None
         self.last_heartbeat = None
         self.last_recv = None
@@ -191,6 +192,7 @@ class Driver:
                 if opened:
                     try:
                         self.read_conversation(job.account, None)
+                        self._reread(job.account)
                     except OcrUnavailable:
                         pass
                 self.nav.park()
@@ -224,13 +226,26 @@ class Driver:
                 self.log('unattributed', reason=att.reason)
             else:
                 self.read_conversation(att.account, count)
+                self._reread(att.account)
         finally:
             self.nav.park()
             self.last_scan = None     # look again on the next tick
 
     def _visible(self, group=False):
-        items = bubbles.read_items(self.x.capture(), self.ocr, self.cal, self.emoji, group)
+        img = self.x.capture()
+        self.last_chat = fr.crop(img, self.cal['regions']['chat']).copy()
+        items = bubbles.read_items(img, self.ocr, self.cal, self.emoji, group)
         return [(self.hasher.entry(i), i) for i in items]
+
+    def _reread(self, account):
+        """Once, just before parking: a message that came in while the chat
+        was open raises no badge, so look again if the chat area changed."""
+        chat = fr.crop(self.x.capture(), self.cal['regions']['chat'])
+        last = self.last_chat
+        if last is not None and chat.shape == last.shape and (chat == last).all():
+            return
+        self.log('reread')
+        self.read_conversation(account, None)
 
     def read_conversation(self, account, badge):
         """Align what is on screen with the account's tail and emit events."""
@@ -260,10 +275,15 @@ class Driver:
         if a.gap:
             self.events.append(account, 'gap', **self._group(account))
             self.log('gap', count=len(pairs) - a.start)
+        visible = [p[0] for p in pairs]
+        if a.recall is not None:
+            # a message in the tail was recalled: the line stands in its place
+            self._emit(account, *pairs[a.recall])
+            self.tails.set(account, tail[:len(tail) - a.start] + visible)
         for entry, item in pairs[a.start:]:
             self._emit(account, entry, item)
-        visible = [p[0] for p in pairs]
-        self.tails.set(account, visible if (a.gap or a.baseline or not tail) else tail + visible[a.start:])
+        if a.recall is None:
+            self.tails.set(account, visible if (a.gap or a.baseline or not tail) else tail + visible[a.start:])
         if len(pairs) > a.start:
             self.last_recv = self.clock()
 

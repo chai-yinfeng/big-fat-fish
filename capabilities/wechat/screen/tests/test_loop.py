@@ -75,6 +75,54 @@ class LoopTest(unittest.TestCase):
         self.assertEqual(self.new_events(), [('Z01', 'gap', None), ('Z01', 'text', '清楚的一条')])
         self.assertEqual(len(self.logs.evts('low_conf')), 1)
 
+    def test_message_arriving_before_park_is_read_in_the_same_round(self):
+        self.s.incoming(MOM, left('先垫一条'))
+        self.tick()
+        self.new_events()
+        first = self.driver.read_conversation
+        arrived = []
+
+        def read_then_arrive(account, badge):
+            first(account, badge)
+            if not arrived:          # comes in while the chat is still open: no badge
+                arrived.append(1)
+                self.s.incoming(MOM, left('刚到的一条'))
+        self.driver.read_conversation = read_then_arrive
+        self.s.incoming(MOM, left('第一条'))
+        self.tick()
+        self.assertEqual(self.new_events(), [('Z01', 'text', '第一条'), ('Z01', 'text', '刚到的一条')])
+        self.assertEqual(len(self.logs.evts('reread')), 1)
+        self.tick(3)
+        self.assertEqual(self.new_events(), [])
+
+    def test_no_reread_when_nothing_changed(self):
+        self.s.incoming(MOM, left('一条'))
+        self.tick()
+        self.assertEqual(self.new_events(), [('Z01', 'text', '一条')])
+        self.assertEqual(self.logs.evts('reread'), [])
+
+    def test_recalled_message_is_a_recall_not_a_gap(self):
+        self.s.incoming(MOM, left('第一条'), left('要撤回的'), left('第三条'))
+        self.tick()
+        self.new_events()
+        self.s.chats[MOM][-2] = system('"妈妈" 撤回了一条消息')
+        self.s.incoming(MOM, left('新的'))
+        self.tick()
+        self.assertEqual(self.new_events(), [('Z01', 'recall', None), ('Z01', 'text', '新的')])
+        self.s.incoming(MOM, left('再一条'))          # the tail now has the recall line
+        self.tick()
+        self.assertEqual(self.new_events(), [('Z01', 'text', '再一条')])
+
+    def test_two_recalls_at_once_are_a_gap(self):
+        self.s.incoming(MOM, left('一'), left('二'), left('三'), left('四'))
+        self.tick()
+        self.new_events()
+        self.s.chats[MOM][-3] = system('"妈妈" 撤回了一条消息')
+        self.s.chats[MOM][-2] = system('"妈妈" 撤回了一条消息')
+        self.s.incoming(MOM, left('新的'))
+        self.tick()
+        self.assertEqual([k for _, k, _ in self.new_events()][0], 'gap')
+
     def test_scroll_stitch_many_new_messages(self):
         self.s.incoming(MOM, left('基线'))
         self.tick()

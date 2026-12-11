@@ -52,6 +52,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 非文字消息（`image`、`sticker`、`card`）只报类型。`voice` 带 `voiceSeconds`，不转写。
 - `text` 是机器 OCR 的结果，属于派生内容，要附带 `ocrConfidence`；桥必须把它标注为屏幕识别，不能当成原话。
 - 对方气泡读出的置信度低于 `bubbles.text_min_conf`（0.85）时不报 `text`，改报 `gap`（日志 `low_conf`）：拿不准的字不当成对方的话。4.1 的语音气泡右边有红点或“转文字”按钮，按语音报，不按文字读。
+- 对方撤回尾巴里的一条时，屏幕上那条换成撤回行；只有一种对法时报 `recall`，否则报 `gap`。回停车会话前再看一眼聊天区，有变化就补读一次。
 - `/send` 的 `reason` 取值：`not_logged_in`、`ocr_unavailable`、`attribution`、`input_not_empty`、`readback_mismatch`、`exclamation`、`rejected`、`timeout`、`state_lost`、`interrupted_before_enter`、`in_progress`（等待超过 90 s 时返回 unknown，之后再用同一个 sendId 调用，会得到最终结果）、`error_<类型>`。
 - 参数校验：`account` 必须匹配 `^Z\d{2}$`，或是 `group:` 加 1..64 个非控制字符（NFKC 后、首尾不能是空白）；`text` 去掉首尾空白后不能为空，长度 ≤ 2000；`sendId` 必须匹配 `^[A-Za-z0-9:_.-]{1,128}$`。不合格返回 400。
 

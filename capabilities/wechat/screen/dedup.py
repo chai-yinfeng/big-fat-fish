@@ -76,6 +76,7 @@ class Alignment:
     gap: bool = False
     need_more: bool = False
     baseline: bool = False
+    recall: int = None  # index into visible of a recall line that replaced a tail entry
 
 
 def align(tail, visible, badge=None, can_scroll=False):
@@ -101,6 +102,10 @@ def align(tail, visible, badge=None, can_scroll=False):
             return Alignment(0, need_more=True)
         return Alignment(0, gap=True)
     cands = [k for k in range(min(n, m), 0, -1) if tail[n - k:] == visible[:k]]
+    if not cands:
+        r = _recalled(tail, visible)
+        if r is not None and (badge is None or new_lefts(r[0]) >= badge):
+            return Alignment(r[0], recall=r[1])
     if badge is not None:
         for k in cands:
             if new_lefts(k) == badge:
@@ -112,6 +117,23 @@ def align(tail, visible, badge=None, can_scroll=False):
     if badge is not None:
         return Alignment(from_badge(), gap=True)
     return Alignment(m, gap=True)
+
+
+def _recalled(tail, visible):
+    """(k, j) when exactly one overlap k matches with a single difference:
+    visible[j] is a recall line where the tail had a person's message (WeChat
+    puts the line in its place). At least one other entry must match; None
+    when there is no such overlap or more than one."""
+    n, m = len(tail), len(visible)
+    found = []
+    for k in range(min(n, m), 1, -1):
+        diff = [j for j in range(k) if tail[n - k + j] != visible[j]]
+        if len(diff) != 1:
+            continue
+        j = diff[0]
+        if visible[j][:2] == ('center', 'recall') and tail[n - k + j][0] in ('left', 'right'):
+            found.append((k, j))
+    return found[0] if len(found) == 1 else None
 
 
 def stitch(upper, lower, key=lambda x: x):
