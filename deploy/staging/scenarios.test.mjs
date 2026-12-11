@@ -1195,7 +1195,7 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   };
   const summary = await replay({ fresh: true, label: 'first replay' });
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '91/91 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '92/92 passed: ' + ids.map(id => id + ' PASS').join(', '));
   for (const [index, { files, fake, base, call }] of stacks.entries()) {
     // Nothing was ever typed on WeChat to a remark code outside the scenario file.
     const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
@@ -1415,6 +1415,6 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [87, 4]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [88, 4]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6', 'PT1']);
 });
