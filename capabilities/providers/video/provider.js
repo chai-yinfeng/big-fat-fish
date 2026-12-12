@@ -254,7 +254,7 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
       let frames = null;
       if (state === 'empty_unconfirmed' && describeFrame) {
         try {
-          const looked = await stills({ configNow, site, workDir, raw, info, meta, stage, cookies });
+          const looked = await stills({ configNow, site, workDir, raw, info, meta, stage, cookies, person: paidFor(scope) });
           if (looked.frames.length) { frames = looked.frames; note = mergeFrames(note, frames); }
           else log(`VIDEO_FRAMES_SKIPPED ${looked.refusal ?? 'failed'}`);
         } catch (error) {

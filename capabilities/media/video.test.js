@@ -579,6 +579,13 @@ test('no usable voice: the watch job looks at the stills itself; if the gateway 
   assert.doesNotMatch(kept.result, /画面（机器看图/);
 });
 
+test('stills looked at inside the watch job are counted under the person who shared it, as the summary and the `frames` job are', async t => {
+  const tag = 'spend:' + 'a'.repeat(16);
+  const f = fixture(t, { speech: { speechMs: 0 } });
+  await f.watch('MOCK001', owner({ spendTag: tag })); await f.settled();
+  assert.deepEqual(f.looked.map(request => request.person), [tag, tag, tag]);
+});
+
 test('forgetting the message that shared a video removes its stills job with it', async t => {
   const f = fixture(t), file = path.join(f.store.root, 'jobs.json');
   await f.watch('MOCK001', owner(), 'MOCK-event-1'); await f.settled();
