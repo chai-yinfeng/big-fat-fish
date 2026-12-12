@@ -174,7 +174,7 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   一到两次模型请求，输入主要是她自己会话的重放窗口（稳定后约 8k–15k token），不命中缓存时高峰约 ¥0.02–0.04、闲时减半，每天 6 次（默认）约
   ¥0.1–0.25；每次都跑满输出上限的最坏情况约 ¥0.7/天，到每日花费上限就停。
 - 能力用量账本（控制台“花费”页“能力用量”）：每种声明过的能力一行（聊天、后台整理、看图、表情识别、联网、语音合成、语音识别、主动开口、
-  看视频、视频摘要、视频静帧；旧版本留下的演示任务行原样保留、不再显示），各行只计数、没有每日次数上限（看视频按每天新看的视频数计，缓存
+  看视频、视频摘要、视频静帧，以及她自己看视频的三行；旧版本留下的演示任务行原样保留、不再显示），各行只计数、没有每日次数上限（看视频按每天新看的视频数计，缓存
   命中不占；视频静帧的钱记 `vision` 类）。视频摘要的钱记在 `activity` 类别，到每日花费上限停，停了笔记就不做摘要。账本只观察：钱仍以
   `spend.json` 为准，整合批次仍在 Authority。本地 TTS/ASR 由 content 服务事后上报，账本不可用不影响发语音。
 
@@ -186,7 +186,8 @@ talking; today the content service's summary of a video's machine transcript
 `stream:false`, at most 3 system/user messages and 8000 characters) but with thinking disabled and output capped
 at 1536 tokens (`ACTIVITY_MAX_TOKENS`) but its own usage row (`video-note`) and spend category (`activity`, refused at
 the cap with 429). An older release has no such route (404): the caller then files
-its note without a summary.
+its note without a summary. A request marked `x-companion-run: own` (a video she watches on her own) is counted in the
+row `video-self-note` instead; any other value of the mark changes nothing here.
 
 ## Usage ledger
 
@@ -209,7 +210,8 @@ and a ledger that cannot be written never fails or delays one.
   `cooldown`, `not_configured`, `busy`, `blocked`), `units` (chat and consolidation: reported
   `inputTokens` / `outputTokens`; speech: `chars`, `audioSeconds`), `costYuan`, `busyMs`.
 - A picture of `/v1/vision/describe` marked `purpose` is counted in its own row instead of vision's:
-  `sticker` (a first look at a sticker) or `frame` (a still of a shared video, row `video-frame`); the money stays
+  `sticker` (a first look at a sticker), `frame` (a still of a shared video, row `video-frame`) or `self-frame` (a still
+  of a video she watches on her own, row `video-self-frame`); the money stays
   in the `vision` spend category, so the cap stops them like vision. Any
   other `purpose` is 400. The mark is set by the content service; the gateway does not tell the holders of the
   inference token apart (they share it). What keeps the model from setting it is the executor's tool layer: no

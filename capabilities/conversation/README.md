@@ -128,7 +128,9 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   Authority 核对，模型不能指定；她自己开口的回合（包括任务做完的那一回合）不能用这个工具；活动返回的外部文字里的定界标记同样被
   中和。
 - 第四个工具 `companion_self` 只属于醒来的回合（见 [authority/README.md](../../authority/README.md)“醒来”）：那个回合只有它，别的
-  回合没有它，三个工具的定义和哈希不因它改变（`consistency.test.js` 把它单独登记）。
+  回合没有它，三个工具的定义和哈希不因它改变（`consistency.test.js` 把它单独登记）。它的 `activity` 除了 `search`/`read`，还有
+  `videos`（主人的待看清单：编号、标题、UP 主、分钟数，没有链接）和 `watch {pick}`（只认本次醒来里 `videos` 给过的编号）：都先问
+  Authority，`watch` 再报有没有真的开始；工作区时间里没有这两个。
 - 第五个工具 `companion_workspace` 只属于她的工作区时间（Authority 的 `context` 对她自己的会话回 `work: true` 时）：那个回合只有它，
   用另一份会话历史（`sessions.js` `workSessionId`，和醒来那份同一代，一起退役）、自己的 system（`WORK_PROMPT`）、开头
   `[工作区时间 · 这不是任何人发来的话]`，重放窗口放大到 48000 字。动作：`list`/`read`/`write`/`edit`/`delete` 在她的工作区里，`search`/`web_read`

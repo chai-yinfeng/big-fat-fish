@@ -106,6 +106,10 @@ A card on the 能力 page, after chat thinking (`authority/PROTOCOL.md` "Sticker
 
 Pictures are read one at a time after the list (`GET /stickers/image?hash=`), only for the rows on screen, and kept as `data:` URLs in page state (never in browser storage; the page's `img-src` already allows `data:`). No request of this card names a person.
 
+## Videos for her (video card)
+
+Below the video capability's state on the 能力 page (standalone only, like that card): the list the owner keeps for her to choose from (`GET /videos`, read when the page opens, after each operation, on its refresh button, and every 4 seconds while a title is being looked up). A link is pasted and added (`POST /videos/add {url}`), an entry removed (`POST /videos/remove {id}`); nothing else is sent. A refusal comes back as a fixed code, is shown in words and keeps what was typed. Each row shows title, uploader, link, length, when it was added, and one state: being looked up, not watched yet, watched (and when), or not offered to her with the reason. "Watched" is about herself only. What she watched is also listed with the pages she read on the self-knowledge card, in the wake log, and as a read-only row of the parameter panel.
+
 ## Spend page (花费)
 
 Read-only. It shows the day's spend (`GET /spend`: amount, whether the cap is reached, price window, cache hit rate) and one row per declared capability from the gateway's usage ledger (`GET /usage`): today's count (no daily limit), cost, time, refusals and failures, status (every paid row is stopped once the cap is reached). The consolidation row adds today's batches from `GET /memory/consolidation`. A row opens to its refusals by reason and its last 7 days (`GET /usage/history`, read once on first open). Rows come from the ledger, so a capability declared later appears without a page change; none is shown before it exists.
