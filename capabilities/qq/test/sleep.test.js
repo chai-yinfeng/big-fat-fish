@@ -64,6 +64,21 @@ test('asleep: a person\'s messages are kept by Authority for her morning, and no
   assert.deepEqual([f.runs.length, f.observations.map(value => value.role), f.sends.length], [1, ['user', 'assistant'], 1]);
 });
 
+test('asleep: one person\'s messages are kept in the order they arrived, even when taking the first one is slow; another person is not held up by it', async t => {
+  const f = await fixture(t);
+  f.asleep = true;
+  const health = f.bridge.authority.health;
+  let release, slowed = false;
+  const slow = new Promise(resolve => { release = resolve; });
+  f.bridge.authority.health = async () => { if (!slowed) { slowed = true; await slow; } return health(); };
+  const taken = ['MOCK 一', 'MOCK 二', 'MOCK 三'].map((text, index) => f.bridge.receive(f.message(201, 30 + index, text)));
+  await f.bridge.receive(f.message(202, 40, 'MOCK 别人'));
+  assert.deepEqual(f.kept.map(value => value.text), ['MOCK 别人']);
+  release(); await Promise.all(taken);
+  assert.deepEqual(f.kept.map(value => [value.streamId, value.text]), [[stream(202), 'MOCK 别人'], [stream(201), 'MOCK 一'], [stream(201), 'MOCK 二'], [stream(201), 'MOCK 三']]);
+  assert.equal(f.bridge.intakes.size, 0);
+});
+
 test('her morning turn: the night\'s messages as Authority kept them are the turn, each its own evidence, nothing observed again; she may answer or say nothing; only to the owner or a friend', async t => {
   const f = await fixture(t);
   f.offers.push(morning('m-1', 201));
