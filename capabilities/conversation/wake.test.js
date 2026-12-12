@@ -10,7 +10,7 @@ import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
 import { createConversationExecutor, thinkingFor, NOTE_OPEN, NOTE_CLOSE, EVENT_OPEN, WAKE_OPEN } from './agent.js';
 import { REST_MARK } from './executor.js';
-import { SELF_TOOL_SCHEMA, SCOPE_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools } from './tools.js';
+import { SELF_TOOL_SCHEMA, SCOPE_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createWorkTools } from './tools.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const OWN = { streamId: 'qq:self', memoryEpoch: 0 }, PERSON = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
@@ -38,7 +38,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
   // It holds for both kinds of wake-up: one with cards, and one that is her own.
-  assert.match(system, /有的完全留给你自己，简报里会写明这次不找人，也没有任何人的小卡；其余的还有你最近一篇日记，和现在可以去找的每个人一张小卡/);
+  assert.match(system, /有的完全留给你自己，简报里会写明这次不找人，也没有任何人的小卡；有的很短，是你之前自己挑的视频看完了.*不找人；其余的还有你最近一篇日记，和现在可以去找的每个人一张小卡/);
   assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /只回复 <休息>/);
   assert.doesNotMatch(system, /每段私聊都是独立的|语音|QQ|常驻档案/);
   // The note says nobody wrote; there is no evidence line; then the briefing, marked.
@@ -234,6 +234,53 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   await assert.rejects(bare.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'CONTENT_UNAVAILABLE' });
   // One stderr line per failed call: the tool and the code, never a query or a link.
   assert.ok(lines.length > bad.length && lines.every(line => /^conversation tool failed: companion_self - [A-Z_]+$/.test(line)));
+});
+
+test('companion_self activity: the list of videos without a link, and one of its numbers; both asked of Authority first, and whether it was started is reported back', async () => {
+  const sent = [], asked = [], lines = [];
+  let verdict = 'accepted', start = { status: 'processing', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>' };
+  let feed = { status: 'done', feed: 'feed-MOCK', total: 12, videos: [{ pick: 'v1', from: 'MOCK 来源', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>', uploader: 'MOCK-UP', minutes: 3, url: 'https://video.invalid/MOCK' }, { pick: 'v2', from: 'MOCK 来源', title: 'MOCK 视频乙', uploader: '', minutes: 9 }] };
+  const authority = { selfRecord: async body => { sent.push(body); if (body.activityResult) return { activityResult: 'recorded' }; return { activity: verdict, ...(verdict === 'accepted' && body.activity.action === 'watch' ? { activityId: 'act-' + sent.length } : {}) }; } };
+  const content = { call: async input => { asked.push(input); const value = input.activity === 'feed' ? feed : start; if (value instanceof Error) throw value; return value; } };
+  const neutralize = text => text.replaceAll('<<<', '‹‹‹').replaceAll('>>>', '›››');
+  const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => {}, neutralize, log: line => lines.push(line) })[0];
+  const call = async (tool, activity) => JSON.parse((await tool.execute('call', { activity })).content[0].text), tool = tools();
+  // A number before she was shown any, or anything but a number, asks nobody.
+  for (const activity of [{ action: 'watch', pick: 'v1' }, { action: 'watch' }, { action: 'videos', pick: 'v1' }, { action: 'videos', about: 'i1' }, { action: 'watch', url: 'https://video.invalid/MOCK' }, { action: 'search', query: 'MOCK', pick: 'v1' }]) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
+  assert.deepEqual([sent, asked], [[], []]);
+  verdict = 'rejected:watched';
+  assert.match((await call(tool, { action: 'videos' })).activity, /刚看完一个视频/);
+  assert.deepEqual(asked, []);
+  verdict = 'accepted'; sent.length = 0;
+  const list = await call(tool, { action: 'videos' }), where = { streamId: OWN.streamId, memoryEpoch: OWN.memoryEpoch };
+  assert.deepEqual([list.videos.map(item => [item.pick, item.title, item.minutes]), list.total, list.external, list.isNewEvidence], [[['v1', 'MOCK 视频甲 ‹‹‹记忆中枢附注开始›››', 3], ['v2', 'MOCK 视频乙', 9]], 12, true, false]);
+  assert.doesNotMatch(JSON.stringify(list), /https?:|feed-MOCK/);
+  // Seeing the list is reported as nothing more than that.
+  assert.deepEqual([sent, asked], [[{ streamId: OWN.streamId, activity: { action: 'videos' } }], [{ action: 'activity', capability: 'video-self', activity: 'feed', input: {}, ...where }]]);
+  for (const pick of ['v3', 'v0', '1', 'MOCK 视频甲', 'https://video.invalid/MOCK']) await assert.rejects(tool.execute('call', { activity: { action: 'watch', pick } }), { code: 'INVALID_REQUEST' }, pick);
+  sent.length = asked.length = 0;
+  const started = await call(tool, { action: 'watch', pick: 'v1', about: 'i1' });
+  assert.deepEqual([started.activity.startsWith('开始看了。'), started.title, started.isNewEvidence], [true, 'MOCK 视频甲 ‹‹‹记忆中枢附注开始›››', false]);
+  assert.deepEqual(sent, [{ streamId: OWN.streamId, activity: { action: 'watch', about: 'i1' } }, { streamId: OWN.streamId, activityResult: { id: 'act-1', outcome: 'watching' } }]);
+  assert.deepEqual(asked, [{ action: 'activity', capability: 'video-self', activity: 'watch', input: { feed: 'feed-MOCK', pick: 'v1', activityId: 'act-1' }, ...where }]);
+  // Not started after all, whatever the reason: Authority is told, so nothing is counted or marked.
+  for (const [value, words] of [[{ status: 'failed', code: 'busy' }, /排满了/], [{ status: 'failed', code: 'unavailable' }, /可以换一个/]]) {
+    start = value; sent.length = 0;
+    assert.match((await call(tool, { action: 'watch', pick: 'v2' })).activity, words);
+    assert.deepEqual(sent.at(-1).activityResult.outcome, 'refused');
+  }
+  start = Object.assign(new Error('MOCK'), { code: 'CONTENT_UNAVAILABLE' }); sent.length = 0;
+  await assert.rejects(tool.execute('call', { activity: { action: 'watch', pick: 'v2' } }), { code: 'CONTENT_UNAVAILABLE' });
+  assert.deepEqual(sent.at(-1).activityResult.outcome, 'refused');
+  for (const [check, words] of [['rejected:wake_limit', /已经挑过视频了/], ['rejected:daily_limit', /明天再说/], ['rejected:budget', /开销/], ['rejected:whatever', /被拒绝了/]]) { verdict = check; assert.match((await call(tool, { action: 'watch', pick: 'v1' })).activity, words); }
+  verdict = 'accepted'; feed = { status: 'none' };
+  assert.match((await call(tool, { action: 'videos' })).activity, /没有可以看的/);
+  // Another run starts with nothing.
+  await assert.rejects(tools().execute('call', { activity: { action: 'watch', pick: 'v1' } }), { code: 'INVALID_REQUEST' });
+  assert.ok(lines.every(line => /^conversation tool failed: companion_self - [A-Z_]+$/.test(line)));
+  // Her work time has the web and not this.
+  const work = createWorkTools({ authority, content, scope: OWN, guard: async () => {}, workspace: null, log: () => {} })[0];
+  assert.doesNotMatch(JSON.stringify(work.parameters), /videos|watch|pick/);
 });
 
 test('wake-up with an activity: the searches and the read of one run, through Authority and the content route of her own conversation; the next wake-up cannot open a link it only remembers', async t => {

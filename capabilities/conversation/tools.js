@@ -114,10 +114,12 @@ export const ACTIVITY_TOOL_SCHEMA = ACTIVITY_TOOL_DEFINITION;
 // (its limits, and its filter of the query, which leaves her space); the content service is then called under her own
 // conversation's scope, like any content call. A page is read only from a link a search of this very run returned
 // (`linkFromThisRun`): she cannot open a link from her briefing, from memory or of her own making.
+// `videos` and `watch` are the owner's list of videos (capabilities/providers/video/own.js): titles under short numbers,
+// and one of those numbers. No link is ever before her, and a number counts only in the run that showed it.
 export const SELF_MOOD_CHARS = 120, SELF_NOTE_CHARS = 400, SELF_REACH_PEOPLE = 1, SELF_REASON_CHARS = 80, SELF_QUERY_CHARS = 64, SELF_URL_CHARS = 2048;
 export const SELF_TOOL_SCHEMA = {
   name: 'companion_self',
-  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. work (in a call of its own, true) asks for time in your own workspace after this wake-up: a folder of yours where you can write and keep your own files; if it is accepted, that time comes right after, and the people on these cards are not in it. To do nothing, do not call this tool: just reply <休息>.',
+  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. It is also for watching a video from the list kept for you: videos shows what is on it, then watch starts the one you pick; it goes on after this wake-up, and when it is finished you get a short time of your own with the notes. work (in a call of its own, true) asks for time in your own workspace after this wake-up: a folder of yours where you can write and keep your own files; if it is accepted, that time comes right after, and the people on these cards are not in it. To do nothing, do not call this tool: just reply <休息>.',
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
@@ -135,11 +137,12 @@ export const SELF_TOOL_SCHEMA = {
       },
       activity: {
         type: 'object', additionalProperties: false, required: ['action'],
-        description: '你自己想查点东西时可以用：先 search，再 read 结果里的一个链接；不想就不用。',
+        description: '你自己想查点东西时可以用：先 search，再 read 结果里的一个链接；想看视频就先 videos，再 watch 里面的一个；不想就不用。',
         properties: {
-          action: { type: 'string', enum: ['search', 'read'] },
+          action: { type: 'string', enum: ['search', 'read', 'videos', 'watch'] },
           query: { type: 'string', maxLength: SELF_QUERY_CHARS, description: 'search only: what to look for, at most 64 characters. A topic of your own; nothing about any person, no name, nothing anybody said.' },
           url: { type: 'string', maxLength: SELF_URL_CHARS, description: 'read only: one link from the results of a search you made in this wake-up, copied exactly. At most one read each time you wake.' },
+          pick: { type: 'string', maxLength: 8, description: 'watch only: the number (like v1) of one video that videos showed you in this wake-up. At most one video each time you wake.' },
           about: { type: 'string', maxLength: 8, description: 'Optional: the ref in square brackets (like i1) of the line under 最近在想的事 that this is about.' },
         },
       },
@@ -155,8 +158,14 @@ const ACTIVITY_REFUSALS = {
   empty: 'query 是空的。', too_long: 'query 太长了，写短一点再试。',
   sensitive: 'query 涉及密码、证件、健康等敏感信息，不能拿去查。不要换说法重试。', unsafe_text: 'query 里有一长串数字或记忆中枢的标记，去掉以后可以再试一次。',
 };
-function activityTold(check) {
+/** The same about the owner's list of videos. */
+const VIDEO_REFUSALS = {
+  ...ACTIVITY_REFUSALS, budget: '今天的开销已经到了限度，现在不能看。不要重试。', watched: '这次醒来是刚看完一个视频，不再挑别的；以后醒来再说。不要重试。',
+  wake_limit: '这次醒来已经挑过视频了。不要重试。', daily_limit: '今天看的视频已经够多了，明天再说。不要重试。',
+};
+function activityTold(check, video = false) {
   const why = String(check).replace(/^rejected:/, '');
+  if (video) return `没有去做：${VIDEO_REFUSALS[why] ?? '被拒绝了。'}`;
   if (why.startsWith('sensitive:')) return '没有去查：query 里有不该带出去的内容（健康、钱、感情私事、账号号码、某个人的代号或名字，或别人的原话）。可以换成一个只关于话题本身的说法再试一次，或者不查。';
   return `没有去做：${ACTIVITY_REFUSALS[why] ?? '被拒绝了。'}`;
 }
@@ -178,7 +187,7 @@ function reachTold(check) {
   if (why === 'own_time') return '没有记下：这次醒来是你自己的时间，不找人；不是代号写错了，换个代号也一样。';
   if (why === 'not_candidate') return '没有记下：这个代号不在这次的小卡里，只能从这次的小卡里选人。';
   if (why === 'duplicate') return '没有记下：同一个人只用写一次。';
-  if (why === 'after_read') return '没有记下：这次醒来你读过网页以后，就不再带理由去找人了（外面的内容不带到别人那里）。这次不找。';
+  if (why === 'after_read') return '没有记下：这次醒来你读过网页以后（挑了视频看也一样），就不再带理由去找人了（外面的内容不带到别人那里）。这次不找。';
   if (why.startsWith('sensitive')) return '没有记下：理由里有不该带到对方那里的内容（健康、钱、感情私事、账号号码，或别人的原话）。可以换一个不带这些内容的理由再试一次，或者这次不找。';
   return `没有记下：${SELF_REFUSALS[why] ?? '被拒收。'}`;
 }
@@ -343,16 +352,58 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
 /** What she does on the web on her own, in a wake-up or in her work time: a search, or reading one link a search of
  * this very run returned. Checked here, asked of Authority first (its limits and its filter of the query), done under
  * her own conversation's scope (which no field of hers selects), and, for a read, reported back. `onOutside` is told
- * each time something from outside was put before her. */
-function webActivity({ authority, content, scope, guard, neutralize = text => text, onOutside = () => {} }) {
+ * each time something from outside was put before her. `videos`: the owner's list of videos is hers to choose from as
+ * well (a wake-up only). */
+function webActivity({ authority, content, scope, guard, neutralize = text => text, onOutside = () => {}, videos = false }) {
   // The links this run's searches returned to her: the only ones a read of this run may open.
   const found = new Set();
+  // The list of videos shown last in this run: the content service's name for it (never shown to her) and its numbers.
+  let shown = null;
   const outside = value => typeof value === 'string' ? neutralize(value) : Array.isArray(value) ? value.map(outside) : isObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'url' ? item : outside(item)])) : value;
+  const own = (activity, input, signal) => content.call({ action: 'activity', capability: 'video-self', activity, input, streamId: scope.streamId, memoryEpoch: scope.memoryEpoch }, { signal });
+  const reserve = async asked => {
+    const reserved = await authority.selfRecord({ streamId: scope.streamId, activity: asked });
+    if (!isObject(reserved) || typeof reserved.activity !== 'string') throw fail('SELF_RESPONSE_INVALID');
+    return reserved;
+  };
+  /** What is on the owner's list, then one of its numbers. Both are asked of Authority first; whether the video was
+   * started is reported back, and what comes of it is taken in by Authority when it has been watched. */
+  async function video(args, about, signal) {
+    if (args.action === 'videos') closed(args, ['action'], ['action'], 'activity（videos）');
+    else {
+      closed(args, ['action', 'pick', 'about'], ['action', 'pick'], 'activity（watch）');
+      if (!shown?.picks.has(args.pick)) throw invalid('activity.pick 必须是这次醒来里 videos 列出来的一个编号（如 v1）；先 videos，再 watch');
+    }
+    if (!content) throw fail('CONTENT_UNAVAILABLE');
+    await guard();
+    const reserved = await reserve({ action: args.action, ...about });
+    if (reserved.activity !== 'accepted') return { activity: activityTold(reserved.activity, true) };
+    if (args.action === 'videos') {
+      const value = await own('feed', {}, signal);
+      if (value?.status !== 'done' || !Array.isArray(value.videos)) return { activity: '清单里现在没有可以看的。' };
+      const list = boundedContent(outside({ videos: value.videos.map(({ pick, from, title, uploader, minutes }) => ({ pick, from, title, uploader, minutes })), total: value.total, external: true, derived: true }));
+      shown = { feed: value.feed, picks: new Set(value.videos.map(item => item.pick)) };
+      return list;
+    }
+    if (typeof reserved.activityId !== 'string') throw fail('SELF_RESPONSE_INVALID');
+    const report = outcome => authority.selfRecord({ streamId: scope.streamId, activityResult: { id: reserved.activityId, outcome } });
+    let started;
+    try { started = await own('watch', { feed: shown.feed, pick: args.pick, activityId: reserved.activityId }, signal); }
+    catch (error) { await report('refused'); throw error; }
+    if (started?.status !== 'processing') {
+      await report('refused');
+      return { activity: started?.code === 'busy' ? '没有开始看：现在手上的事排满了，以后醒来再说。不要重试。' : '没有开始看：这个现在看不了。可以换一个，也可以算了。' };
+    }
+    onOutside();
+    await report('watching');
+    return { activity: '开始看了。要看一阵子，这次不用等；看完以后你会有一次很短的醒来，到时候能看到记下的笔记。', ...outside({ title: String(started.title ?? '') }), isNewEvidence: false, isVerbatimUserText: false };
+  }
   async function activity(args, signal) {
-    closed(args, ['action', 'query', 'url', 'about'], ['action'], 'activity');
-    if (!['search', 'read'].includes(args.action)) throw invalid('activity.action 必须是 search 或 read');
+    closed(args, ['action', 'query', 'url', 'about', ...(videos ? ['pick'] : [])], ['action'], 'activity');
+    if (!['search', 'read', ...(videos ? ['videos', 'watch'] : [])].includes(args.action)) throw invalid(`activity.action 必须是 ${videos ? 'search、read、videos 或 watch' : 'search 或 read'}`);
     if (args.about !== undefined && (typeof args.about !== 'string' || !/^i\d{1,2}$/.test(args.about))) throw invalid('activity.about 是简报里方括号中的编号（如 i1），可以不填');
     const about = args.about === undefined ? {} : { about: args.about };
+    if (args.action === 'videos' || args.action === 'watch') return video(args, about, signal);
     if (args.action === 'search') {
       closed(args, ['action', 'query', 'about'], ['action', 'query'], 'activity（search）');
       if (typeof args.query !== 'string' || !args.query.trim() || [...args.query].length > SELF_QUERY_CHARS) throw invalid(`activity.query 必须是 1–${SELF_QUERY_CHARS} 个字符的文字`);
@@ -363,8 +414,7 @@ function webActivity({ authority, content, scope, guard, neutralize = text => te
     if (!content) throw fail('CONTENT_UNAVAILABLE');
     await guard();
     const asked = args.action === 'search' ? { action: 'search', query: args.query.trim(), ...about } : { action: 'read', url: args.url, ...about };
-    const reserved = await authority.selfRecord({ streamId: scope.streamId, activity: asked });
-    if (!isObject(reserved) || typeof reserved.activity !== 'string') throw fail('SELF_RESPONSE_INVALID');
+    const reserved = await reserve(asked);
     if (reserved.activity !== 'accepted') return { activity: activityTold(reserved.activity) };
     if (args.action === 'search') {
       const value = boundedContent(outside(await content.call({ action: 'search', query: asked.query, streamId: scope.streamId, memoryEpoch: scope.memoryEpoch }, { signal })));
@@ -392,13 +442,13 @@ function workTold(check) {
 
 /** The tool of her private wake-up, in place of the three above.
  * @param authority AuthorityClient bound to this channel's capability credential
- * @param content   ContentClient for the same credential (optional; without it she cannot search or read)
+ * @param content   ContentClient for the same credential (optional; without it she cannot search, read or watch)
  * @param scope     {streamId, memoryEpoch} of her own conversation, from the trusted execution request
  * @param guard     re-checks Authority pause/entity/epoch before anything is written or looked up
  * @param neutralize the executor's replacement of memory-hub note delimiters, applied to the outside text a search or
  *                  a read returns */
 export function createSelfTools({ authority, content, scope, guard, neutralize = text => text, log = line => process.stderr.write(line + '\n') }) {
-  const { activity } = webActivity({ authority, content, scope, guard, neutralize });
+  const { activity } = webActivity({ authority, content, scope, guard, neutralize, videos: true });
   async function run(args, signal) {
     const keys = ['mood', 'note', 'reach'];
     closed(args, [...keys, 'activity', 'work'], []);
