@@ -426,7 +426,7 @@ sourceRevision、productVersion、每个文件的 sha256 和可执行文件列�
    companion-deploy 把包复制到 root 目录后校验 .sha256、安全解包（拒绝绝对路径、
    `..`、链接、设备文件和 setuid/setgid）、逐文件核对 manifest，再用 root 自己的
    origin 镜像（/var/lib/companion-deploy/mirror.git，URL 写死在脚本里）确认该提交
-   在 main 上。显示版本、提交、标题和日期后要求输入 y。随后：安装只读
+   在 main 上。显示版本、提交、标题、日期和包的 sha256（对 root 目录里实际解包的那份副本计算）后要求输入 y；sha256 必须与 Agent 给的值一致才输入 y。随后：安装只读
    release（属主 companion）→ 以 companion 身份运行新包预检（失败则删除该包并拒绝，服务不动）→
    停 companion-* 单元 → 快照旧 unit 并安装新 unit →
    daemon-reload → 原子切换 current → 启动 → 健康检查（全部单元无 failed、
