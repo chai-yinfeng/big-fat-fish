@@ -808,14 +808,16 @@ test('carried event: a background result rides on a real message of the person, 
 const PINNED_NEUTRAL_SYSTEM_SHA256 = '651a58da72c1601e8e1c36be1a39eb4e55bf47af2c13545e8adc2f40caa1e9c8';
 // The two tool hashes below changed once more, deliberately: companion_scope's propose gained the type intent.note
 // (its `type` enum, the `due` payload field and the payload description). Owner-approved on 11-14 (design §3.2).
-const PINNED_SYSTEM_SHA256 = '2df6033d2df3068853c885677867df3dcde8b0b49ffe06bd9776bacc33c0cb3c', PINNED_TOOLS_SHA256 = '1cd26c123dcde2006a87327e98fa2423ebd500ef5c5fc33bb93c58a9bc406171';
+const PINNED_SYSTEM_SHA256 = '2df6033d2df3068853c885677867df3dcde8b0b49ffe06bd9776bacc33c0cb3c', PINNED_TOOLS_SHA256 = '4fcf626cc5690f84ee2aadfcb8bf1573db8a7e56482e78dd0214e80600675bcc';
 // With companion_activity (the first tool added since): the two earlier definitions are still the pinned bytes above,
 // and the third follows them. PINNED_ALL_TOOLS_SHA256 is the three together, to be changed only on purpose.
 // Both tool hashes changed once more, deliberately (owner-approved): companion_content's `url` description gained the
 // read-a-link and say-it-honestly-when-it-fails sentences.
 // Both changed once more, deliberately (owner-approved 11-24): companion_content's read gained the optional `page` field
 // and its description the sentence on reading a long page in pages.
-const PINNED_ALL_TOOLS_SHA256 = 'de579f08a722633d82ccc3fb061facbf2e1df115402be0db449f8b5e5fc0b9b6';
+// Both changed once more, deliberately (owner-approved 12-12): companion_scope's description of intent.note names the
+// three kinds of intent there are and what is none.
+const PINNED_ALL_TOOLS_SHA256 = '57b9eda9df6b98e7322bf31b2aa1cf1c8641d696f142b868e54e30be059574db';
 test('the cached prefix is pinned: the base prompt and the two earlier tool definitions are byte-for-byte what they were before background jobs, the third tool follows them, in every kind of run', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('一'), reply('二'), reply('三'), reply('四'));

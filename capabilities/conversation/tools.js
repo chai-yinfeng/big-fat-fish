@@ -79,7 +79,7 @@ export const SCOPE_TOOL_SCHEMA = {
           key: { type: 'string' }, value: { type: 'string' }, summary: { type: 'string' }, text: { type: 'string' }, due: { type: 'string' },
           kind: { type: 'string', enum: ['gratitude', 'support', 'repair', 'boundary', 'outer', 'inner'] },
         },
-        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; learning.note: text,quote; self.note: text,quote,kind; intent.note: text,quote,due? — something small you want to remember to do for this person later, due an optional Beijing date YYYY-MM-DD. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
+        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; learning.note: text,quote; self.note: text,quote,kind; intent.note: text,quote,due? — only something they explicitly asked you to remember or do, something you promised them in this chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip; due is then required); never daily routine, today\'s plans or a general “ask how it is going”, and most chats have none. due is a Beijing date YYYY-MM-DD, left out when there is none. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
       },
     }, required: ['action'],
   },

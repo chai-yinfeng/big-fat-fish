@@ -96,7 +96,12 @@ test('one batch per run: commit the answer, report an unusable one, hand back a 
 });
 
 test('intents: the same call gives at most two, said by their purpose; the open ones are in the input; malformed ones and unreal dates are dropped', () => {
-  assert.match(CONSOLIDATION_PROMPT, /intents：我想之后记得为这个人做的一件小事/);
+  // Three kinds and no other; what does not count is named, and none at all is the ordinary answer.
+  const said = CONSOLIDATION_PROMPT.slice(CONSOLIDATION_PROMPT.indexOf('\nintents：'));
+  assert.match(said, /只记三类：对方明确托我记住或去做的事；我在聊天里答应过对方的事；对方说到的、有确定日期、对对方很要紧的事（考试、面试、手术、出远门这一类），这一类必须写 due/);
+  assert.match(said, /不算打算的：日常作息和当天的安排，吃饭、睡觉、上班这类事，“问问今天怎么样”“问问进展”这类泛泛的关心/);
+  assert.match(said, /大多数聊天没有打算，给空数组是正常的/);
+  assert.doesNotMatch(said, /一件小事|面试的结果/);
   assert.match(CONSOLIDATION_PROMPT, /恰好有 summary、feeling、facts、intents 四个键/);
   const [, user] = consolidationMessages(task({ knownIntents: ['MOCK-已有的打算'] }));
   assert.deepEqual(JSON.parse(user.content).knownIntents, ['MOCK-已有的打算']);
