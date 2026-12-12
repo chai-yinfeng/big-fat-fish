@@ -907,7 +907,7 @@ export const STEPS = {
     if (/derivedFrom|\b[pm]-[0-9a-f]{6}\b/.test(text) || Object.values(run.data.people).some(person => text.includes(person.qq))) fail('her page names somebody or shows what an item was made from');
   },
   /** What she read on her own, as the owner's page lists it (operator GET /self/reflection `activities`): exactly
-   * `count` (default 1) of `host` in state `status`, each with a kept title containing `title` when given. The list
+   * `count` (default 1) of `host` (null: a video she watched) in state `status`, each with a kept title containing `title` when given. The list
    * holds no link. */
   async expectActivity(run, _ctx, { host, status = 'done', title, count = 1 }) {
     const rows = (await run.operator('GET', '/self/reflection')).activities;
@@ -915,6 +915,20 @@ export const STEPS = {
     if (/https?:/.test(JSON.stringify(rows))) fail('the list of what she read holds a link');
     const found = rows.filter(row => row.host === host && row.status === status && (title === undefined || row.title.includes(title)));
     if (found.length !== count) fail(`${found.length} read(s) of ${host} are ${status}${title === undefined ? '' : ' with a title containing ' + JSON.stringify(title)}, expected ${count}`);
+  },
+  /** The owner's list of videos for her (operator routes /videos): `clearVideoList` empties it, `addVideo` puts a link on
+   * it (`expect`: "added", or the refusal it must be answered with) and waits until its title was looked up. */
+  async clearVideoList(run) { for (const item of (await run.operator('GET', '/videos')).items) await run.operator('POST', '/videos/remove', { id: item.id }); },
+  async addVideo(run, _ctx, { url, expect = 'added', timeoutMs = 60000 }) {
+    const value = await run.operator('POST', '/videos/add', { url }), got = value.added ? 'added' : value.refused;
+    if (got !== expect) fail(`adding the video was answered ${JSON.stringify(got)}, expected ${JSON.stringify(expect)}`);
+    if (value.added) await run.poll(async () => (await run.operator('GET', '/videos')).items.find(item => item.id === value.added.id)?.status !== 'checking', timeoutMs, 'the title of the video was never looked up');
+  },
+  /** The list as the owner sees it: exactly these entries, newest first, each `{ title, watched, code }` (`title` is
+   * contained; `watched`: whether she watched it; `code`: why she is not offered it, null when she is). */
+  async expectVideoList(run, _ctx, { items }) {
+    const seen = (await run.operator('GET', '/videos')).items.map(item => ({ title: item.title, watched: item.watchedAt !== null, code: item.code }));
+    if (seen.length !== items.length || items.some((item, index) => !seen[index].title.includes(item.title) || seen[index].watched !== (item.watched ?? false) || seen[index].code !== (item.code ?? null))) fail(`the list of videos is ${JSON.stringify(seen)}, expected ${JSON.stringify(items)}`);
   },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
    * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
@@ -1174,10 +1188,11 @@ export const STEPS = {
    * `{ person (a name; null: no card's label), check, outcome?, reason?, reasonAbsent? }`. With an `outcome` the step
    * waits until the request to that person has ended that way; `reason` must be in her reason as Authority kept it,
    * `reasonAbsent` (a text or a list) must not. `fuse`: the entry records that this high fuse was hit.
-   * The page never holds an account number, nor any of `pageAbsent`. */
-  async expectWake(run, ctx, { outcome = 'done', did = {}, cards, mood, reach, fuse, pageAbsent = [], timeoutMs = 90000 }) {
+   * The page never holds an account number, nor any of `pageAbsent`. With `watched: true` it is instead the short
+   * wake-up that followed a video she chose in that one. */
+  async expectWake(run, ctx, { outcome = 'done', did = {}, cards, mood, reach, fuse, watched = false, pageAbsent = [], timeoutMs = 90000 }) {
     if (!ctx.wakes) fail('expectWake: no wakeNow in this scenario');
-    const fresh = value => value.log.find(entry => entry.type === 'wake' && !ctx.wakes.has(entry.id));
+    const fresh = value => value.log.find(entry => entry.type === 'wake' && (entry.reason === 'watched') === watched && !ctx.wakes.has(entry.id));
     const wanted = reach ?? [], settled = entry => wanted.every((item, index) => item.outcome === undefined || entry.reach?.[index]?.check !== 'accepted' || entry.reach[index].outcome === item.outcome);
     const page = await run.poll(async () => { const value = await run.operator('GET', '/initiative'); const entry = fresh(value); return entry && !value.out && settled(entry) ? value : null; }, timeoutMs, 'she never woke, or a request from her wake-up did not end as expected');
     const text = JSON.stringify(page), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => text.includes(account.qq));
