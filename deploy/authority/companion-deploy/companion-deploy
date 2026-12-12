@@ -669,8 +669,9 @@ class Deployer:
                 if new_schema != old_schema:
                     raise DeployError('authority database schema %d -> %d needs a separate manual migration; refusing' % (old_schema, new_schema))
 
-            self.system.say('Current release: %s\nNew release:     %s\n  version %s\n  commit  %s\n  subject %s\n  date    %s\n  files   %d' % (
-                active or 'none (first install; services will not be started)', top, version, revision, subject, date, len(manifest['files'])))
+            self.system.say('Current release: %s\nNew release:     %s\n  version %s\n  commit  %s\n  subject %s\n  date    %s\n  files   %d\n  sha256  %s' % (
+                active or 'none (first install; services will not be started)', top, version, revision, subject, date, len(manifest['files']),
+                sha256_file(local)))
             if not self.system.confirm('Deploy and restart companion services? [y/N] ' if active else 'Install the first release without starting services? [y/N] '):
                 self.log('deploy-declined', release=top, revision=revision)
                 raise DeployError('declined')

@@ -257,6 +257,7 @@ class DeployTests(Fixture):
         self.system.answer = False
         with self.assertRaisesRegex(cd.DeployError, 'declined'):
             self.deployer.deploy(tarball)
+        self.assertIn('sha256  ' + hashlib.sha256(tarball.read_bytes()).hexdigest(), '\n'.join(self.system.said))
         self.assertFalse((self.config.releases / name).exists())
         self.assertEqual(self.units(), self.legacy_units)
 
@@ -663,6 +664,7 @@ class FreshHostTests(Fixture):
         self.system.answer = False
         with self.assertRaisesRegex(cd.DeployError, 'declined'):
             self.deployer.deploy(tarball)
+        self.assertIn('sha256  ' + hashlib.sha256(tarball.read_bytes()).hexdigest(), '\n'.join(self.system.said))
         self.assertFalse((self.config.releases / name).exists())
         self.assertFalse((self.config.releases / 'current').is_symlink())
         self.assertEqual(self.units(), {})

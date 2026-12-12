@@ -114,6 +114,8 @@ export class QQBridge {
     // QQ is back (recover); any other queued one is interrupted; what was being sent is unknown, never sent again.
     this.turns.restart(this.state.records);
     this.arrivals = 0;
+    // Per person, the last private event in the order of arrival not yet handed on (`intake`).
+    this.intakes = new Map();
     // Per conversation, in memory only (a restart forgets both): whether each of her latest replies carried a sticker
     // (for the frequency line), and the last picture received (what "收下这个" refers to).
     this.recentStickers = new Map(); this.lastPicture = new Map();
@@ -212,6 +214,25 @@ export class QQBridge {
     if (!poke && event?.post_type === 'message' && event.message_type === 'group') return cfg && this.connected && this.selfId === cfg.expectedSelfId ? this.receiveGroup(event, cfg, arrival, recovered) : undefined;
     if (!cfg || !this.connected || this.selfId !== cfg.expectedSelfId || !poke && (event?.post_type !== 'message' || event.message_type !== 'private' || event.anonymous)) return;
     const uid = String(event.user_id), owner = uid === cfg.allowedCallerUID;
+    // QQ events reach here one by one but are taken concurrently: one person's are handed on in the order they arrived
+    // (everything above is synchronous). Each waits until the one before it was kept for her morning, gathered into a
+    // turn or dropped, never for a turn to end. Authority keeps the night's messages in the order it gets them.
+    const intake = this.intake(uid);
+    try { if (intake.before) await intake.before; return await this.receivePrivate(event, { cfg, uid, owner, poke, arrival, recovered, handed: intake.done }); }
+    finally { intake.done(); }
+  }
+  /** One person's place in the order of arrival (`receive`): `before` settles once the event ahead of this one was
+   * handed on; call `done` once this one is (more than once is harmless). */
+  intake(uid) {
+    const before = this.intakes.get(uid) ?? null;
+    let done; const mine = new Promise(resolve => { done = resolve; });
+    this.intakes.set(uid, mine);
+    void mine.then(() => { if (this.intakes.get(uid) === mine) this.intakes.delete(uid); });
+    return { before, done };
+  }
+  /** A private message or poke of `uid`, its turn in the order of arrival (`receive`). `handed`: call once it is
+   * gathered into a turn (the next of this person's may then go ahead); any other end is called by `receive`. */
+  async receivePrivate(event, { cfg, uid, owner, poke, arrival, recovered, handed }) {
     // Others: bot friends only. A temporary session opened from a group (`sub_type: 'group'`) is still not taken:
     // it would admit somebody who is not a friend.
     if (!owner && (!poke && event.sub_type !== undefined && event.sub_type !== 'friend' || !identifier(uid) || !await this.isFriend(uid))) return;
@@ -245,7 +266,9 @@ export class QQBridge {
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
       if (message.replyTo) message.quote = await this.quoteOf(message.replyTo, uid);
-      return await this.turns.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) });
+      const gathered = this.turns.gather(observation.streamId, { cfg, message, requestId, item, userId: uid, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) });
+      handed();
+      return await gathered;
     } finally { this.turns.forget(requestId); }
   }
   /** Is she asleep now (authority/src/initiations.js "Her night")? An Authority without it, or not answering: awake. */
