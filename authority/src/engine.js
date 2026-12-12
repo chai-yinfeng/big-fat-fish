@@ -833,8 +833,9 @@ export class Authority extends PortraitDomain {
     group=flag!==undefined&&groupScope(this.store,capabilityId,input.streamId)!==null;
     if(flag&&!group)fail('FORBIDDEN','This group is not enabled',403);
     // `windowFromAt`: when the oldest run the executor still replays for this conversation began. Dialogue
-    // before it has left the window and may be consolidated; a digest of this person is only read back when the
-    // dialogue it covers ended before it (without it no digest is returned: the original may still be replayed).
+    // before it has left the window and may be consolidated; a digest of this conversation is only read back when the
+    // dialogue it covers ended before it (without it no digest is returned: the original may still be replayed). A
+    // digest of another private conversation of the same person is not held back by it: it is not replayed here.
     // An enabled group reports its window the same way, for its own group digests.
     const windowFromAt=input.windowFromAt!==undefined&&(scope.audience==='private'||group)&&registered.policy==='conversation.v1'?Math.min(input.windowFromAt,this.now()):undefined;
     if(windowFromAt!==undefined){
@@ -851,7 +852,7 @@ export class Authority extends PortraitDomain {
     const exclude=input.exclude??[];
     if(!Array.isArray(exclude)||exclude.length>MAX_CONTEXT_EXCLUDE)fail('VALIDATION_ERROR','exclude must be a bounded list of memory IDs');
     exclude.forEach(identifier);
-    // Continuation: this person's newest digests of dialogue outside the window, for the run's note. Outside
+    // Continuation: this person's newest digests of dialogue this conversation does not replay, for the run's note. Outside
     // `budgetChars` and the retrieval cap; what it shows is not retrieved as well.
     // Her feeling in a digest is shown only to the card it was written under (cards.js).
     const continuation=renderContinuation(this.continuationEntries(scope,registered.policy,windowFromAt,exclude),CONTINUATION_CHARS,this.currentCardId(e.id));

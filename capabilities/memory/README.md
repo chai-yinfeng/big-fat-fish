@@ -74,8 +74,9 @@ A sixth task of the same worker (`portrait.js`), run after the reflection in the
   对不上的照常入库并标记 `evidence.quoteVerbatim:false`，控制台记忆页标出并可查看来源原话。
 - 摘要只读回给本人的私聊，经 context（接续块和附注里的检索，见 [capabilities/conversation/README.md](../conversation/README.md)“摘要读回”；
   `feeling` 只在接续块和记忆工具里，它出自只含这一个人一段私聊的那次后台整理调用）和记忆工具（search、read、recall 带上本回合的
-  `windowFromAt` 时，只返回 id、摘要、感受和北京日期，同样要求覆盖的对话早于窗口起点）：别人的私聊、共享会话和其它 policy 的 capability
-  拿不到，档案对任何人都不返回摘要，也不能授权公开；忘记它覆盖的任何一句原话会连它一起删除。
+  `windowFromAt` 时，只返回 id、摘要、感受和北京日期，同样要求覆盖的对话早于窗口起点）。窗口起点只限制当前会话
+  自己的摘要；同一个人另一个私聊（例如 QQ 之外的微信）的摘要不受它限制，当前会话并不重放那边的原话（摘要里没有记会话的，仍按时间处理）。
+  别人的私聊、共享会话和其它 policy 的 capability 拿不到，档案对任何人都不返回摘要，也不能授权公开；忘记它覆盖的任何一句原话会连它一起删除。
 - 每会话每天 2 批；全实体每天 200 批是故障保险（平时由每会话的批数和每日花费上限先管住），网关到每日花费上限时暂停且游标不动。
 
 ### 私密日记（`authority/src/diary.js`，不改表结构）

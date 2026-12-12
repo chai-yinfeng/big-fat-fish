@@ -35,6 +35,11 @@ const GROUP_MEMBER=`EXISTS (SELECT 1 FROM group_members g
   JOIN conversation_flags f ON f.capability_id=g.capability_id AND f.stream_id=g.stream_id AND f.enabled=1
   JOIN streams s ON s.capability_id=g.capability_id AND s.stream_id=g.stream_id AND s.audience='shared' AND s.person_id=m.person_id
   WHERE g.left_at IS NULL AND g.joined_at<=json_extract(m.body,'$.fromAt'))`;
+/** Whether the dialogue a person's own digest `m` covers is out of the way of the conversation that asks: it ended before
+ * that conversation's replay window began (first `?`), or it was said in another conversation of the same person (second
+ * `?`: the stream asking), which this one does not replay. The window belongs to one conversation, so it holds back that
+ * conversation's digests only. A digest that does not name its conversation is held to the time. */
+const NOT_REPLAYED="(json_extract(m.body,'$.toAt')<? OR json_extract(m.body,'$.streamId')<>?)";
 /** Nothing owned by the reserved person `person:self` (her own items, self-items.js) is read outside her own
  * conversation. Such a row is private and nobody else's, so the rules below leave it out already; this states it. */
 const NOT_SELF=`COALESCE(m.person_id,'')<>'${SELF_PERSON}'`;
@@ -120,8 +125,9 @@ export class MemoryDomain {
   }
   /** What a conversation may read. Machine digests (kind 'digest') are, like 'inner' notes, in no search,
    * read, recall or profile. `digestsBefore` (context(), and the memory tools given `windowFromAt`) lets the person's
-   * own private conversation retrieve that person's digests whose dialogue ended before that time, i.e. has left the
-   * replay window. Her intents (kind 'intent') are private to their person like any person's item, and only while
+   * own private conversation retrieve that person's digests whose dialogue this conversation does not replay: its own
+   * digests only when their dialogue ended before that time, i.e. has left the replay window; those of the same
+   * person's other private conversations (another channel) whatever their time (NOT_REPLAYED). Her intents (kind 'intent') are private to their person like any person's item, and only while
    * open: a settled or lapsed one is in no conversation.
    * A shared conversation reads public material only, nothing of any person. An enabled group (the callers give
    * `digestsBefore` to a shared conversation only when it is one) also reads its own group digests whose dialogue has
@@ -167,8 +173,8 @@ export class MemoryDomain {
       // Without the group tables (a migration list of a test or a drill) there is no group and no such clause.
       const member=this.store.groups?` OR (${GROUP_DIGEST} AND m.visibility='private' AND ${GROUP_MEMBER})`:'',own=this.store.groups?[scope.personId]:[];
       return{
-        sql:`${NOT_SELF} AND COALESCE(m.kind,'')<>'inner' AND (COALESCE(m.kind,'')<>'digest' OR (m.person_id=? AND m.visibility='private' AND json_extract(m.body,'$.toAt')<?)${member}) AND (m.visibility='public' OR m.person_id=?${member}) AND `+OPEN_INTENT_SQL,
-        args:[scope.personId,digestsBefore,...own,scope.personId,...own,this.now()]
+        sql:`${NOT_SELF} AND COALESCE(m.kind,'')<>'inner' AND (COALESCE(m.kind,'')<>'digest' OR (m.person_id=? AND m.visibility='private' AND ${NOT_REPLAYED})${member}) AND (m.visibility='public' OR m.person_id=?${member}) AND `+OPEN_INTENT_SQL,
+        args:[scope.personId,digestsBefore,scope.streamId,...own,scope.personId,...own,this.now()]
       };
     }
     return{
@@ -204,7 +210,8 @@ export class MemoryDomain {
     });
   }
   /** The continuation of a private conversation: the newest digests (at most CONTINUATION_ITEMS) of the
-   * person it is with whose dialogue ended before `before` (the start of the replay window), newest
+   * person it is with whose dialogue it does not replay: its own that ended before `before` (the start of the replay
+   * window), and those of the same person's other private conversations whatever their time (NOT_REPLAYED), newest
    * first, minus the ones in `exclude`. Nobody else's conversation, and no shared one, gets any. An enabled group
    * (the caller gives `before` to a shared conversation only when it is one) gets its own newest group digests the
    * same way; a member's private conversation gets group digests by retrieval only, never here. */
@@ -215,8 +222,8 @@ export class MemoryDomain {
     cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
     return this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.entity_id=? AND m.kind='digest' AND m.collection='experiences'
       AND COALESCE(json_extract(m.body,'$.scope.kind'),'person')=?
-      AND m.status='active' AND m.visibility='private' AND m.person_id=? AND json_extract(m.body,'$.toAt')<? AND (m.pinned=1 OR m.created_world_at>=?)
-      ORDER BY json_extract(m.body,'$.toAt') DESC,m.revision DESC LIMIT ?`).all(e.id,group?'group':'person',scope.personId,before,cutoff,CONTINUATION_ITEMS)
+      AND m.status='active' AND m.visibility='private' AND m.person_id=? AND ${NOT_REPLAYED} AND (m.pinned=1 OR m.created_world_at>=?)
+      ORDER BY json_extract(m.body,'$.toAt') DESC,m.revision DESC LIMIT ?`).all(e.id,group?'group':'person',scope.personId,before,scope.streamId,cutoff,CONTINUATION_ITEMS)
       .filter(row=>!exclude.includes(row.id)).map(row=>this.store.memory(row));
   }
   /** The facts of the person this private conversation is with, for their standing profile: pinned
@@ -234,8 +241,8 @@ export class MemoryDomain {
     });
   }
   /** The memory tools' `windowFromAt` (when the oldest run the executor replays began): in the person's own private
-   * conversation.v1 chat, their digests of dialogue that ended before it (capped at now) may be returned; otherwise,
-   * or without it, none. It does not change the window Authority keeps for consolidation (context() reports that).
+   * conversation.v1 chat, their digests of dialogue that ended before it (capped at now), and those of their other
+   * private conversations whatever their time, may be returned; otherwise, or without it, none. It does not change the window Authority keeps for consolidation (context() reports that).
    * An enabled group is treated the same way for its own group digests (no tool is offered in a group run yet, but
    * these endpoints answer the channel's credential all the same). */
   toolDigestsBefore(scope,policy,windowFromAt,capabilityId){

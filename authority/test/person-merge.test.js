@@ -155,6 +155,10 @@ test('after a merge she keeps talking; undo gives back what came from B\'s forme
   // A new fact said in B's former conversation (now A's), and a digest of it; a fact said on QQ; an appraisal on each.
   const bNew = sayB('我换工作去 MOCK-杭州 了', 'fact.report', { key: 'MOCK-城市', value: 'MOCK-杭州' });
   const bDigest = digest(A, 'mock', mock.stream('MOCK-B'), [bNew], '聊到换工作');
+  // A digest keeps the conversation it is of: A's QQ conversation, which never replays the other one, reads it whatever
+  // its own window is, until the undo makes the two somebody else again; the conversation itself keeps to its window.
+  const reads = (capabilityId, streamId) => a.memoryRead(capabilityId, { streamId, id: bDigest, windowFromAt: 1 }).item?.summary;
+  assert.deepEqual([reads('qq', qq.stream(A_UID)), reads('mock', mock.stream('MOCK-B'))], ['聊到换工作', undefined]);
   sayA('我开始学 MOCK-吉他', 'fact.report', { key: 'MOCK-乐器', value: 'MOCK-吉他' });
   sayB('谢谢', 'appraisal.record', { kind: 'gratitude' });
   sayA('谢谢你', 'appraisal.record', { kind: 'support' });
@@ -165,7 +169,7 @@ test('after a merge she keeps talking; undo gives back what came from B\'s forme
   const undone = a.undoPersonMerge({ id });
   assert.equal(undone.returned, 3, 'the new city, its digest and the appraisal from the mock conversation');
   assert.equal(item(hangzhou).person_id, B); assert.equal(JSON.parse(item(hangzhou).body).personId, B);
-  assert.equal(item(bDigest).person_id, B);
+  assert.equal(item(bDigest).person_id, B); assert.equal(reads('qq', qq.stream(A_UID)), undefined);
   assert.equal(item(factId(A, 'MOCK-乐器')[0]).person_id, A);
   // A's old city was replaced by one that went back to B: it is A's active city again. B's own old city stays replaced.
   assert.deepEqual(factId(A, 'MOCK-城市').map(id => JSON.parse(item(id).body).value), ['MOCK-北京']);
