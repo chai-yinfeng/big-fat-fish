@@ -547,6 +547,9 @@ export function WorldConsole({ t, standalone = false }) {
       { id: 'wake', toggle: wake ? wake.wake.enabled : null, save: next => write('/initiative/settings', { wake: { enabled: next } }, loadWake) },
       { id: 'wakeCount', value: Number.isInteger(wake?.wake?.count) ? String(wake.wake.count) : null, input: { type: 'number', min: 1, max: wake?.wake?.maxCount ?? 12, step: 1 },
         save: value => write('/initiative/settings', () => ({ wake: { count: number(value, 1, wake.wake.maxCount ?? 12) } }), loadWake) },
+      // How many of those are her own time (an Authority before it sends none: unknown).
+      { id: 'wakeOwnCount', value: Number.isInteger(wake?.wake?.ownCount) ? String(wake.wake.ownCount) : null, input: { type: 'number', min: 0, max: wake?.wake?.count ?? 12, step: 1 },
+        save: value => write('/initiative/settings', () => ({ wake: { ownCount: number(value, 0, wake.wake.count) } }), loadWake) },
       { id: 'wakeWindow', value: typeof wake?.wake?.from === 'string' ? `${wake.wake.from}–${wake.wake.to}` : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: wakeWindow(value) }), loadWake) },
       { id: 'reach', toggle: reach ? reach.enabled : null, save: next => write('/initiative/settings', { reach: { enabled: next } }, loadWake) },
       { id: 'recentMinutes', value: Number.isInteger(reach?.recentMinutes) ? `${reach.recentMinutes} ${t('wake.minutes')}` : null, input: { type: 'number', min: 0, max: 1440, step: 1 },
@@ -1309,7 +1312,8 @@ export function WorldConsole({ t, standalone = false }) {
         .concat(['search', 'read', 'activityRefused', 'wrote'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`))
         // She asked for her work time (accepted, or why not).
         .concat(typeof entry.did?.work === 'string' ? [`${t('wake.did.work')}${entry.did.work === 'accepted' ? '' : `（${named(`wake.workRefused.${tail(entry.did.work)}`, tail(entry.did.work))}）`}`] : []).join('、') || '—';
-    const input = entry => Number.isInteger(entry.counts?.cards) ? `${entry.counts.cards}${Object.keys(entry.counts.excluded ?? {}).length ? `（${t('wake.leftOut')} ${Object.entries(entry.counts.excluded).map(([reason, count]) => `${named(`wake.excluded.${reason}`, reason)} ×${count}`).join('、')}）` : ''}` : '—';
+    // (In her own time there are no cards to count.)
+    const input = entry => !entry.ownTime && Number.isInteger(entry.counts?.cards) ? `${entry.counts.cards}${Object.keys(entry.counts.excluded ?? {}).length ? `（${t('wake.leftOut')} ${Object.entries(entry.counts.excluded).map(([reason, count]) => `${named(`wake.excluded.${reason}`, reason)} ×${count}`).join('、')}）` : ''}` : '—';
     // One person she named: the label, what the checks said (and why not), her reason as it was kept, what became of the request.
     const reached = (item, index) => {
       const why = String(item.check ?? '').replace(/^rejected:/, '');
@@ -1358,7 +1362,7 @@ export function WorldConsole({ t, standalone = false }) {
             // conversations somebody wrote in meanwhile.
             : entry.type === 'sleep' ? h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.fellAt ?? entry.sleepAt)), h('td', { colSpan: 4 },
               `${t('wake.sleep.logged')}：${Number.isFinite(entry.fellAt) ? `${time(entry.fellAt)} → ${time(entry.endedAt)}` : t('wake.sleep.noSleep')}（${named(`wake.sleep.ended.${entry.ended}`, entry.ended)}）${entry.postponed ? t('wake.sleep.postponed') : ''} · ${t('wake.sleep.streams')} ${entry.streams ?? 0}`))
-            : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason)), h('td', null, input(entry)), h('td', null, did(entry)),
+            : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason), entry.ownTime ? ` · ${t('wake.ownTime')}` : ''), h('td', null, input(entry)), h('td', null, did(entry)),
                 // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
                 // (Her work time names nobody: there is no card in it.)
                 h('td', null, entry.type === 'work' ? '—' : !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),

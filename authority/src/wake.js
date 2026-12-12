@@ -8,6 +8,10 @@
 // digests of that person's dialogue. Somebody she may not reach out to gets no card. This is the same footing as her
 // private diary: she sees several people's material in her own private space only. The run's conversation is bound to
 // the reserved person `person:self`, who is nobody, so the ordinary visibility rule gives it no person's memory.
+// Some of a day's scheduled wake-ups are her own time (`ownCount` of them, drawn with the day's times): the briefing then
+// holds nothing of anybody (no card, no diary, no count of reach-outs) but her mood, her notes, what she has been
+// thinking about, how she sees herself and the titles of the pages she read lately, and `reach` is refused (`own_time`).
+// The others, one the operator asked for and her work time (work.js) are what they were.
 // What leaves that space is checked by Authority, never by her: a label must be one of this wake-up's cards, the
 // forced rules and the high fuses apply, and the reason passes the filter below or the whole entry is dropped.
 // Storage (no schema change): the metadata keys 'initiative' (settings, schedule, moods, notes, per-person switches and
@@ -17,6 +21,7 @@ import { SENSITIVE } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
+import { renderReads } from './work.js';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export { SELF_PERSON };
@@ -117,17 +122,29 @@ export function wakePlan(midnight, { count, from, to }, random) {
   const part = (to - from) * MINUTE / count;
   return Array.from({ length: count }, (_, index) => midnight + from * MINUTE + Math.floor((index + random()) * part));
 }
+/** How many of `count` wake-ups a day are her own time when the operator has not said: two thirds, rounded. */
+export const defaultOwnCount = count => Math.round(count * 2 / 3);
+/** A day's plan with the times that are her own time marked (`own`, `ownCount` of its `times`, drawn at random). Marks
+ * that are there and fit are kept, so is everything else of the plan: one stored by a release before the marks gets
+ * them for the times it has, and no time is drawn again. */
+export function withOwnTimes(plan, ownCount, random) {
+  const times = Array.isArray(plan.times) ? plan.times : [], wanted = Math.min(ownCount, times.length);
+  if (Array.isArray(plan.own) && plan.own.length === wanted && plan.own.every(time => times.includes(time))) return plan;
+  const left = [...times], own = [];
+  while (own.length < wanted) own.push(left.splice(Math.floor(random() * left.length), 1)[0]);
+  return { ...plan, own: own.sort((a, b) => a - b) };
+}
 /** The next scheduled wake-up: the first time later than `after` (the last one scheduled) that is not more than
- * `WAKE.lateMs` past at `now`, from the day's plan. `plan` is the stored `{ day, key, times }`: a day's times are drawn
+ * `WAKE.lateMs` past at `now`, from the day's plan. `plan` is the stored `{ day, key, times, own }`: a day's times, and which are her own time, are drawn
  * once and kept (a restart does not draw them again), and drawn afresh for a new day or new settings (`key`).
  * `{ at, plan }`: when it is due, and the plan of its day to store. One that was missed is not made up for. */
 export function nextWake(now, settings, plan, after, random) {
   const key = `${settings.count}/${settings.from}/${settings.to}`;
   for (let day = 0; ; day++) {
     const midnight = beijingMidnight(now) + day * DAY, name = beijingDay(midnight);
-    const times = plan?.day === name && plan.key === key && Array.isArray(plan.times) && plan.times.every(Number.isSafeInteger) ? plan.times : wakePlan(midnight, settings, random);
-    const at = times.find(time => time > (after ?? -Infinity) && time + WAKE.lateMs >= now);
-    if (at !== undefined) return { at, plan: { day: name, key, times } };
+    const drawn = plan?.day === name && plan.key === key && Array.isArray(plan.times) && plan.times.every(Number.isSafeInteger) ? plan : { day: name, key, times: wakePlan(midnight, settings, random) };
+    const at = drawn.times.find(time => time > (after ?? -Infinity) && time + WAKE.lateMs >= now);
+    if (at !== undefined) return { at, plan: withOwnTimes(drawn, settings.ownCount, random) };
   }
 }
 
@@ -243,17 +260,20 @@ export function renderCard(card, now) {
  * After those, when there are any (all of the same card, all her own): `essays` [{ text, at }], her newest notes;
  * `items` [{ ref, kind, text, sourceType, at }], what she has been thinking about, each under a short ref of this
  * wake-up; `doc`, how she sees herself; `doneToday`, how many pages she read on her own today (said only once she
- * has). Facts and her own earlier words: nothing here asks her to do anything. */
-export function renderBriefing({ now, reason, diary, mood, cards, reachedToday, essays = [], items = [], doc = null, doneToday = 0 }) {
+ * has). Facts and her own earlier words: nothing here asks her to do anything.
+ * `ownTime`: the wake-up is her own time. Then it says so, and nothing of `diary`, `cards` and `reachedToday` is in it;
+ * `reads` [{ host, title, at }], the pages she read on her own lately, is in it then only. */
+export function renderBriefing({ now, reason, diary = null, mood, cards = [], reachedToday = 0, essays = [], items = [], doc = null, doneToday = 0, ownTime = false, reads = [] }) {
   const days = at => `${Math.max(0, Math.floor((now - at) / DAY))} 天前`;
   return [
     `现在是 ${beijingClock(now)}（北京时间）。这次醒来是因为：${REASON_WORDS[reason] ?? REASON_WORDS.schedule}。`,
-    diary ? `你最近一篇日记（${diary.day}）：${JSON.stringify(diary.text)}` : '你还没有写过日记。',
+    ownTime ? '这是你自己的时间，这次不找人。' : diary ? `你最近一篇日记（${diary.day}）：${JSON.stringify(diary.text)}` : '你还没有写过日记。',
     mood ? `你上次写下的心情（${ago(now - mood.at)}前）：${JSON.stringify(mood.text)}` : '你还没有写过心情。',
-    `今天你已经主动找过 ${reachedToday} 个人。`,
-    cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，方括号里是这个人的代号；卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。',
+    ...(ownTime ? [] : [`今天你已经主动找过 ${reachedToday} 个人。`,
+    cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，方括号里是这个人的代号；卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。']),
     ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
     ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
+    ...(ownTime ? renderReads(reads, now) : []),
     ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
     ...(doneToday > 0 ? [`今天你自己做过 ${doneToday} 件事。这只是事实，不是要求。`] : []),
   ].join('\n');

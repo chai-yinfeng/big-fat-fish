@@ -175,6 +175,7 @@ const SELF_REFUSALS = {
 function reachTold(check) {
   if (check === 'accepted') return '记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会，理由会带过去；到时候说不说仍然由你决定。';
   const why = String(check).replace(/^rejected:/, '');
+  if (why === 'own_time') return '没有记下：这次醒来是你自己的时间，不找人；不是代号写错了，换个代号也一样。';
   if (why === 'not_candidate') return '没有记下：这个代号不在这次的小卡里，只能从这次的小卡里选人。';
   if (why === 'duplicate') return '没有记下：同一个人只用写一次。';
   if (why === 'after_read') return '没有记下：这次醒来你读过网页以后，就不再带理由去找人了（外面的内容不带到别人那里）。这次不找。';
