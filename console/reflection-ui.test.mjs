@@ -216,6 +216,11 @@ test('what she read on her own: listed on her card with the host and what was ke
   const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), t = key => zh[key] || key;
   const tables = h.nodes(h.section(h.render(t), zh['selfPanel.title'])).filter(node => node.type === 'table'), rows = tables.at(-1).children[1].children.map(row => row.children.slice(1).map(cell => squeezed(h.textOf(cell))));
   assert.deepEqual(rows, [['example.com', 'MOCK 海的颜色 MOCK 海为什么是蓝的', '读完', '删除'], ['example.org', '没有留下内容', '没有回报读完', '删除']]);
+  // A video she chose herself: named as one, with how it ended.
+  const seen = states.selfView;
+  states.selfView = reflection({ activities: [['done'], ['started'], ['failed', 'unavailable']].map(([status, code], n) => ({ id: 'v' + n, at: AT, kind: 'video', host: null, title: 'MOCK 视频', excerpt: '', status, ...(code ? { code } : {}), cardId: 'card:default' })) });
+  assert.deepEqual(h.nodes(h.section(h.render(t), zh['selfPanel.title'])).filter(node => node.type === 'table').at(-1).children[1].children.map(row => [row.children[1], row.children[3]].map(cell => squeezed(h.textOf(cell)))), [['视频', '看完'], ['视频', '正在看'], ['视频', '没看成 视频打不开（可能已删除）']]);
+  states.selfView = seen;
   assert.doesNotMatch(JSON.stringify(h.render()), /https?:/);
   assert.equal(validReflection(reflection({ activities: [{ id: 'a1', at: 'x', status: 'done' }] })), false);
   // An Authority before this sends no list: no heading at all; an empty list says so.
@@ -227,7 +232,7 @@ test('what she read on her own: listed on her card with the host and what was ke
   states.tab = 'initiative';
   states.wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 1, moods: [], notes: [],
     log: [{ id: 'w-1', type: 'wake', at: AT, endedAt: AT + 4000, reason: 'schedule', outcome: 'done', counts: { cards: 0, excluded: {} }, did: { search: 2, read: 1, activityRefused: 1, mood: 'accepted', rested: false }, reach: [], fuses: [] }] };
-  assert.ok(squeezed(h.textOf(h.section(h.render(t), zh['wake.log']))).includes('写了心情、查了 2、读了 1、查或读被拒 1'));
+  assert.ok(squeezed(h.textOf(h.section(h.render(t), zh['wake.log']))).includes('写了心情、查了 2、读了 1、查、读或看被拒 1'));
   for (const locale of ['zh', 'en']) {
     const flat = h.flattenDictionary(JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8')));
     for (const key of ['wake.did.search', 'wake.did.read', 'wake.did.activityRefused', 'selfPanel.activities', 'selfPanel.noActivities', 'selfPanel.nothingKept', 'selfPanel.activityStatus.started', 'selfPanel.activityStatus.done', ...['time', 'host', 'kept', 'status'].map(key => `selfPanel.activityColumns.${key}`)]) assert.equal(typeof flat[key], 'string', `${locale} ${key}`);

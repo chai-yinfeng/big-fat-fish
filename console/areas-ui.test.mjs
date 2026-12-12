@@ -10,7 +10,7 @@ const spend = { day: '2026-12-06', timezone: 'Asia/Shanghai', spentYuan: 1.2, re
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 3, notes: 1, experiences: 2, pending: 4, memory: { facts: 7, digests: 5, essays: 4, diary: 3, selfDoc: 1, selfNotes: 2 } },
   channels: [{ id: 'qq', name: 'QQ', enabled: true, boundStreams: 2, status: 'ready' }, { id: 'wechat', name: '微信', enabled: true, boundStreams: 0, status: 'waiting_login' }], bindings: [],
   model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'verified' }, spend, conversation: { chatThinking: false, zestMessages: 10 } };
-const wake = { wake: { enabled: true, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, sleep: { sleepAt: '01:00', wakeAt: '07:00', asleep: false, night: null }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, perWake: 1, people: [] }, followup: { enabled: false, today: 0 },
+const wake = { wake: { enabled: true, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, sleep: { sleepAt: '01:00', wakeAt: '07:00', asleep: false, night: null }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, perWake: 1, people: [] }, followup: { enabled: false, today: 0 },
   fuse: null, nextAt: null, lastWakeAt: null, out: null, wokeToday: 0, moods: [], notes: [], log: [] };
 const consolidation = { entityId: 'entity:test', day: '2026-12-06', calls: 3, limits: { perDay: 200, perStreamPerDay: 2 }, paused: null, streams: [], staleDigestIds: [] };
 const settled = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -83,7 +83,7 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   });
   const panel = () => h.nodes(h.render()).find(node => node.type === 'details' && node.props.className === 'bff-card bff-fold');
   assert.equal(panel().props.open, undefined, 'folded by default');
-  const fixed = ['reachPerWake', 'activityPerDay', 'consolidationPerDay', 'consolidationPerStream'];
+  const fixed = ['reachPerWake', 'activityPerDay', 'videosPerDay', 'consolidationPerDay', 'consolidationPerStream'];
   const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeCount', 'wakeOwnCount', 'wakeWindow', 'reach', 'recentMinutes', 'fuse_per_day', 'zestMessages', 'followup', 'sleepWindow', ...fixed];
   const rows = () => h.nodes(panel()).filter(node => node.props.className === 'bff-param');
   assert.deepEqual(rows().map(row => h.textOf(h.nodes(row).find(node => node.type === 'strong'))), ids.map(id => `params.${id}.label`));
@@ -104,7 +104,7 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   assert.ok(h.textOf(rows()[3]).includes('6') && h.textOf(rows()[4]).includes('4') && h.textOf(rows()[5]).includes('09:00–23:00') && h.textOf(rows()[7]).includes('30 wake.minutes') && h.textOf(rows()[8]).includes('20'));
   // The fixed ones: their value, marked read-only, nothing to type into or save.
   const shown = rows().slice(-fixed.length);
-  assert.deepEqual(shown.map(row => h.textOf(h.nodes(row).find(node => node.props.className === 'bff-mono'))), ['1', '50', '200', '2']);
+  assert.deepEqual(shown.map(row => h.textOf(h.nodes(row).find(node => node.props.className === 'bff-mono'))), ['1', '50', '12', '200', '2']);
   assert.ok(shown.every(row => h.textOf(row).includes('params.readonly') && !h.nodes(row).some(node => ['input', 'button', 'form'].includes(node.type))));
   // Opened again: nothing is read twice.
   panel().props.onToggle({ currentTarget: { open: true } }); await settled();

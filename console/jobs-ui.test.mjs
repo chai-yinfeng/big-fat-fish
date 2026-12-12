@@ -101,7 +101,7 @@ test('job strings exist in both locales for every state, refusal and ending the 
     assert.deepEqual(Object.keys(jobs.columns), ['time', 'job', 'status', 'notice', 'result', 'action'], locale);
     assert.deepEqual(Object.keys(jobs.status), ['queued', 'running', 'done', 'failed', 'expired', 'cancelled', 'rejected'], locale);
     assert.deepEqual(Object.keys(jobs.code), ['busy', 'daily_limit', 'timeout', 'deadline', 'interrupted', 'failed'], locale);
-    assert.deepEqual(Object.keys(jobs.notice), ['none', 'pending', 'carry', 'issued', 'sent', 'partial', 'unknown', 'declined', 'carried', 'expired', 'dropped', 'closed'], locale);
+    assert.deepEqual(Object.keys(jobs.notice), ['taken', 'none', 'pending', 'carry', 'issued', 'sent', 'partial', 'unknown', 'declined', 'carried', 'expired', 'dropped', 'closed'], locale);
     assert.deepEqual(Object.keys(jobs.reason), ['paused', 'expired', 'quiet_hours', 'budget', 'person_spoke', 'stale', 'failed', 'target', 'epoch', 'forgotten', 'unsupported'], locale);
     assert.equal(quotaPanel.rows.demo, undefined);
   }
