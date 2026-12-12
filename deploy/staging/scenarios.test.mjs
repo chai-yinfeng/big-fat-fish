@@ -1415,6 +1415,6 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [88, 4]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [88, 6]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2']);
 });
