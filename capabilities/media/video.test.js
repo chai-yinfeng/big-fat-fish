@@ -13,6 +13,10 @@ import { createVideoProvider, VIDEO } from '../providers/video/provider.js';
 import { NOTE, NOTE_HEAD, FRAMES_HEAD, FRAME_QUESTION, plain, clockText, tooLittleSpeech, sectionsOf, pagesOf, summaryRequests, mergeRequest, parseSummary, renderNote, mergeFrames, framesText } from '../providers/video/note.js';
 import { LIMITS, SUBTITLES, COOKIES, cookieState, copyCookies, cookieArgs, subtitleArgs, subtitleFile, parseSrt, loadVideoConfig, matchSite, metadataArgs, downloadArgs, videoDownloadArgs, convertArgs, sceneArgs, grabArgs, childCommand, runChild, refusalCode, metadataOf, audioFormat, videoFormat } from '../providers/video/source.js';
 import { PICK, sceneCuts, candidateTimes, averageHash, hashDistance } from '../providers/video/frames.js';
+import { OWN, UNSAFE_TITLE } from '../providers/video/own.js';
+import { UNSAFE_DIGEST } from '../../authority/src/consolidation.js';
+import { createContentServer } from './server.mjs';
+import { createContentVideosClient } from '../../authority/src/content-control.js';
 import { MOCK_SITE } from '../../deploy/staging/fake-ytdlp.mjs';
 
 // Only the MOCK site and made-up hosts appear here: nothing of a real site belongs in this repository.
@@ -55,7 +59,7 @@ function fixture(t, { configure = true, limits, speech = {}, summarize, describe
     },
   };
   f.provider = createVideoProvider({
-    configFile: f.configFile, cookieFile: f.cookieFile, cacheRoot: f.cacheRoot, workRoot: f.workRoot, store: f.store, speech: f.speech, jobs: () => f.jobs, log: line => f.logs.push(line), spawn,
+    configFile: f.configFile, cookieFile: f.cookieFile, ownFile: path.join(f.store.root, 'video-own.json'), cacheRoot: f.cacheRoot, workRoot: f.workRoot, store: f.store, speech: f.speech, jobs: () => f.jobs, log: line => f.logs.push(line), spawn,
     summarize: async request => { f.asked.push(request); if (summarize) return summarize(request); return { content: SUMMARY }; },
     describeFrame: async request => { f.looked.push(request); if (describeFrame) return describeFrame(request, f.looked.length); return { description: `MOCK-画面${f.looked.length}` }; },
   });
@@ -409,7 +413,7 @@ test('the work directory goes however the job ends, leftovers go at start, and c
   f.provider.sweep({ start: true }); assert.deepEqual(f.work(), ['unrelated']);
   // Cache expiry (its own clock here).
   const store = new ArtifactStore({ root: path.join(f.root, 'media-2'), clock: () => now });
-  const timed = createVideoProvider({ configFile: f.configFile, cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech: f.speech, summarize: async () => ({ content: SUMMARY }), jobs: () => jobs, clock: () => now, log: () => {} });
+  const timed = createVideoProvider({ configFile: f.configFile, ownFile: path.join(store.root, 'video-own.json'), cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech: f.speech, summarize: async () => ({ content: SUMMARY }), jobs: () => jobs, clock: () => now, log: () => {} });
   const jobs = createJobs({ file: path.join(store.root, 'jobs.json'), runners: { video: timed.runner }, worldStatus: async () => ({ paused: false, revision: 3 }), worldCheckMs: 10, usage: { reserve: async () => {}, record: async () => {} } });
   t.after(() => jobs.close());
   const call = () => timed.call(owner(), { activity: 'watch', input: { url: LINK('MOCK001') }, sourceEventId: 'MOCK-event-1' });
@@ -743,4 +747,80 @@ test('the cookies\' state for the console: last success and possibly expired, ca
   for (const bad of [() => { throw new Error('x'); }, () => ({ configured: 'yes', cookie: renewed }), () => ({ configured: true, cookie: { state: 'other' } })]) assert.equal((await operator(bad).call({ action: 'status' })).video, null);
   // Without the video provider (an older wiring) the view is as it was.
   assert.equal('video' in await operator(null).call({ action: 'status' }), false);
+});
+
+test('the list of videos for her: a link is checked at once, its title and length are asked for once in the background, and what stops it is said, not retried', async t => {
+  const f = fixture(t, { limits: { maxDurationSeconds: 600 } }), own = f.provider.own;
+  const ask = (action, input = {}) => own.operator({ action, ...input }), list = () => ask('list').items;
+  const read = async () => { await until(() => list().every(item => item.status !== 'checking'), 'metadata'); return list(); };
+  assert.deepEqual(ask('list'), { configured: true, limits: { items: 200, maxDurationSeconds: 600 }, items: [] });
+  const { added } = ask('add', { url: ` ${LINK('MOCK001')} ` });
+  assert.deepEqual([added.status, added.url, added.source, added.title, added.code, added.watchedAt], ['checking', LINK('MOCK001'), 'list', '', null, null]);
+  const [item] = await read();
+  assert.deepEqual({ ...item, id: undefined, addedAt: undefined }, { id: undefined, addedAt: undefined, source: 'list', url: LINK('MOCK001'), title: 'MOCK 视频 MOCK001', uploader: 'MOCK-UP', durationMs: 95000, status: 'ready', code: null, watchedAt: null });
+  assert.equal(fs.statSync(path.join(f.store.root, 'video-own.json')).mode & 0o777, 0o600);
+  // The same video again, by either form of its link: nothing new.
+  assert.deepEqual([ask('add', { url: LINK('MOCK001') }), ask('add', { url: LINK('MOCK001') + '?p=1' })], [{ refused: 'duplicate' }, { refused: 'duplicate' }]);
+  ask('add', { url: 'https://video.mock.invalid/s/MOCK001' });
+  assert.deepEqual((await read()).map(row => [row.status, row.code]), [['failed', 'duplicate'], ['ready', null]]);
+  // Refused from the link alone: nothing is asked of any site.
+  const before = f.spawned.length;
+  for (const url of ['https://other.mock.invalid/v/MOCK001', 'MOCK', '']) assert.deepEqual(ask('add', { url }), { refused: 'unsupported_link' });
+  assert.equal(f.spawned.length, before);
+  // Too long for her is said with its length; a video that cannot be read is said to be that, and asked once only.
+  ask('add', { url: LINK('MOCKBIG') }); ask('add', { url: LINK('MOCKGONE') });
+  assert.deepEqual((await read()).slice(0, 2).map(row => [row.status, row.code, row.durationMs]), [['failed', 'unavailable', null], ['failed', 'too_long', 86400000]]);
+  const asked = f.spawned.length; await new Promise(resolve => setTimeout(resolve, 50)); assert.equal(f.spawned.length, asked);
+  // Added again by the owner: asked again, the same entry.
+  ask('add', { url: LINK('MOCKGONE') }); await read();
+  assert.deepEqual([f.spawned.length, list().length], [asked + 1, 4]);
+  assert.deepEqual([ask('remove', { id: item.id }), ask('remove', { id: item.id }), list().length], [{ removed: item.id }, { refused: 'unknown' }, 3]);
+  for (const bad of [{ action: 'add' }, { action: 'list', url: 'x' }, { action: 'clear' }, { action: 'add', url: LINK('MOCK002'), title: 'x' }, null]) assert.throws(() => own.operator(bad), { code: 'MEDIA_INPUT_INVALID' });
+  // Nothing of it enters the shared cache, files a note or takes a slot of the ledger; the work directories are gone.
+  assert.deepEqual([f.cache(), f.store.records(), f.reserved, f.list(), f.work()], [[], [], [], [], []]);
+});
+
+test('the list of videos for her: full and blocked are refusals, a blocked site is not asked again, and unconfigured says so', async t => {
+  const f = fixture(t), own = f.provider.own, add = id => own.operator({ action: 'add', url: LINK(id) }), list = () => own.operator({ action: 'list' }).items;
+  add('MOCKBLOCKED'); await until(() => list()[0].status === 'failed');
+  assert.equal(list()[0].code, 'blocked');
+  const asked = f.spawned.length;
+  assert.deepEqual(add('MOCK001'), { refused: 'blocked' }); assert.equal(f.spawned.length, asked);
+  fs.rmSync(path.join(f.cacheRoot, fs.readdirSync(f.cacheRoot).find(name => name.startsWith('blocked-'))));
+  add('MOCK001'); await until(() => list()[0].status === 'ready');
+  fs.rmSync(f.configFile);
+  assert.deepEqual([add('MOCK002'), list()[0].code, own.operator({ action: 'list' }).configured], [{ refused: 'not_configured' }, 'not_configured', false]);
+  const full = fixture(t), file = path.join(full.store.root, 'full.json');
+  fs.writeFileSync(file, JSON.stringify({ schema: 1, seen: [], items: Array.from({ length: OWN.items }, (_, n) => ({ id: 'own:' + n, source: 'list', url: LINK('MOCKF' + n), key: 'MOCK:MOCKF' + n, title: 'x', uploader: '', durationMs: 1000, addedAt: n, status: 'ready', code: null })) }));
+  const packed = createVideoProvider({ configFile: full.configFile, ownFile: file, cacheRoot: full.cacheRoot, workRoot: full.workRoot, store: full.store, speech: full.speech, summarize: async () => ({}), jobs: () => full.jobs }).own;
+  assert.deepEqual(packed.operator({ action: 'add', url: LINK('MOCK001') }), { refused: 'full' });
+  assert.equal(packed.operator({ action: 'list' }).items.length, OWN.items);
+});
+
+test('the list of videos for her over a restart: kept, an entry being asked about is said to be interrupted, an unreadable file is set aside', async t => {
+  const f = fixture(t), file = path.join(f.store.root, 'kept.json');
+  const start = () => createVideoProvider({ configFile: f.configFile, ownFile: file, cacheRoot: f.cacheRoot, workRoot: f.workRoot, store: f.store, speech: f.speech, summarize: async () => ({}), jobs: () => f.jobs, log: line => f.logs.push(line) }).own;
+  const first = start(), list = own => own.operator({ action: 'list' }).items.map(item => [item.url, item.status, item.code]);
+  first.operator({ action: 'add', url: LINK('MOCKSLOW') }); first.operator({ action: 'add', url: LINK('MOCK001') });
+  await first.close();
+  const second = start(); second.start();
+  await until(() => list(second)[0][1] === 'ready');
+  assert.deepEqual(list(second), [[LINK('MOCK001'), 'ready', null], [LINK('MOCKSLOW'), 'failed', 'interrupted']]);
+  fs.writeFileSync(file, '{broken');
+  assert.deepEqual([list(start()), fs.existsSync(file + '.invalid'), f.logs.at(-1).startsWith('VIDEO_OWN_INVALID')], [[], true, true]);
+  assert.equal(String(UNSAFE_TITLE), String(UNSAFE_DIGEST));
+});
+
+test('the control socket: /videos answers Authority\'s credential only, works while the world is paused, and refuses what is not a request of the list', async t => {
+  const f = fixture(t), dir = f.root, tokenFile = path.join(dir, 'control.token'), socketPath = path.join(dir, 'content.sock');
+  fs.writeFileSync(tokenFile, 'synthetic-content-control-credential-MOCK', { mode: 0o600 });
+  const server = createContentServer({ socketPath, tokenFile, service: {}, worldStatus: async () => ({ paused: true, revision: 1 }), videosCall: input => f.provider.own.operator(input) });
+  await server.start(); t.after(() => server.close());
+  const call = createContentVideosClient({ socketPath, tokenFile });
+  assert.equal((await call({ action: 'add', url: LINK('MOCK001') })).added.status, 'checking');
+  assert.equal((await call({ action: 'list' })).items.length, 1);
+  await assert.rejects(call({ action: 'feed' }), { code: 'INVALID_REQUEST', statusCode: 400 });
+  fs.writeFileSync(tokenFile, 'another-synthetic-credential-of-enough-length');
+  await assert.rejects(call({ action: 'list' }), { code: 'UNAVAILABLE' });
+  await f.provider.own.close();
 });

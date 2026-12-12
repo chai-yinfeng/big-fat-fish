@@ -25,6 +25,9 @@ function contentRequest({ socketPath, tokenFile }, route, payload, { signal, tim
             if (route === '/stickers' && res.statusCode === 400) {
               reject(Object.assign(new Error('Sticker library request refused'), { code: 'INVALID_REQUEST', statusCode: 400 })); return;
             }
+            if (route === '/videos' && res.statusCode === 400) {
+              reject(Object.assign(new Error('Video list request refused'), { code: 'INVALID_REQUEST', statusCode: 400 })); return;
+            }
             // The gateway's spend cap stopped vision/web: the channel may stay silent instead of apologizing.
             if (route === '/content' && res.statusCode === 429 && envelope?.error?.code === 'CONTENT_SPEND_RESTRICTED') {
               reject(Object.assign(new Error('Content capability stopped by the spend cap'), { code: 'SPEND_RESTRICTED', statusCode: 429 })); return;
@@ -58,4 +61,8 @@ export function createContentForgetClient(config) {
 /** Her sticker library as the owner manages it on the console (the content service's `/stickers`). */
 export function createContentStickersClient(config) {
   return input => contentRequest(config, '/stickers', input, { timeoutMs: 90000 });
+}
+/** The owner's list of videos for her to choose from (the content service's `/videos`). */
+export function createContentVideosClient(config) {
+  return input => contentRequest(config, '/videos', input, { timeoutMs: 10000 });
 }

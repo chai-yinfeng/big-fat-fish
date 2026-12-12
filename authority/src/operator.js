@@ -27,7 +27,7 @@ function untagged(value) {
 }
 
 /** Human control plane. Its socket/token are never mounted to the model worker. */
-export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
+export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentJobs, contentStickers, contentVideos, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
   if (!path.isAbsolute(socketPath) || !/^[a-f0-9]{64}$/.test(tokenHash) || !Array.isArray(origins)) throw new Error('Invalid operator configuration');
   if (personaInboxDir !== undefined && (typeof personaInboxDir !== 'string' || !path.isAbsolute(personaInboxDir))) throw new Error('Invalid operator configuration');
   const expected = Buffer.from(tokenHash, 'hex');
@@ -220,6 +220,12 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         if (req.url !== '/stickers' && ([...url.searchParams.keys()].some(key => key !== 'hash') || !/^[a-f0-9]{64}$/.test(url.searchParams.get('hash') ?? ''))) throw Object.assign(new Error('Invalid sticker request'), { statusCode: 400, code: 'INVALID_REQUEST' });
         respond(200, { ok: true, value: await contentStickers(req.url === '/stickers' ? { action: 'list' } : { action: 'image', hash: url.searchParams.get('hash') }) }); return;
       }
+      // The videos the owner put on the list for her to choose from (the content service keeps it), and whether she has
+      // watched each on her own. Nothing anybody shared is in it.
+      if (req.method === 'GET' && req.url === '/videos') {
+        if (!contentVideos) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
+        respond(200, { ok: true, value: await contentVideos({ action: 'list' }) }); return;
+      }
       if (req.method === 'GET' && req.url === '/spend') {
         if (!modelControl) throw Object.assign(new Error('Model unavailable'), { statusCode: 503 });
         respond(200, { ok: true, value: untagged(await modelControl('/spend', undefined, req.headers.authorization)) }); return;
@@ -279,6 +285,12 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         if (!contentStickers) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
         const [action, fields] = stickerActions[req.url];
         respond(200, { ok: true, value: await contentStickers({ ...object(body, fields), action }) }); return;
+      }
+      const videoActions = { '/videos/add': ['add', ['url']], '/videos/remove': ['remove', ['id']] };
+      if (Object.hasOwn(videoActions, req.url)) {
+        if (!contentVideos) throw Object.assign(new Error('Content runtime unavailable'), { statusCode: 503 });
+        const [action, fields] = videoActions[req.url];
+        respond(200, { ok: true, value: await contentVideos({ ...object(body, fields), action }) }); return;
       }
       const memoryActions = {
         '/entities': 'createEntity', '/memory/forget-preview': 'forgetPreview', '/memory/forget': 'forgetApply',

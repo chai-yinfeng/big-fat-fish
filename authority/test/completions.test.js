@@ -289,3 +289,23 @@ test('transport: Authority asks the content service with its own control credent
   await bare.start(); t.after(() => bare.close());
   assert.equal((await call('bare.sock', tokens.operator, 'GET', '/jobs')).status, 503);
 });
+
+test('operator: the list of videos for her is passed on to the content service as asked, with the operator token only', async t => {
+  const { root, a } = fixture(t), asked = [], hash = value => createHash('sha256').update(value).digest('hex'), token = 'o'.repeat(40);
+  const contentVideos = async input => { asked.push(input); return { MOCK: input.action }; };
+  const start = async (name, extra) => { const server = createOperatorServer({ authority: a, socketPath: path.join(root, name), tokenHash: hash(token), origins: [], ...extra }); await server.start(); t.after(() => server.close()); };
+  await start('op.sock', { contentVideos }); await start('bare.sock', {});
+  const call = (socket, method, route, body, bearer = token) => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: path.join(root, socket), path: route, method, headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); });
+    req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
+  });
+  // No pause is needed, and the link goes nowhere else.
+  assert.deepEqual((await call('op.sock', 'GET', '/videos')).value, { MOCK: 'list' });
+  assert.deepEqual((await call('op.sock', 'POST', '/videos/add', { url: 'https://video.mock.invalid/v/MOCK001' })).value, { MOCK: 'add' });
+  assert.deepEqual((await call('op.sock', 'POST', '/videos/remove', { id: 'own:MOCK' })).value, { MOCK: 'remove' });
+  assert.deepEqual(asked, [{ action: 'list' }, { url: 'https://video.mock.invalid/v/MOCK001', action: 'add' }, { id: 'own:MOCK', action: 'remove' }]);
+  for (const [route, body] of [['/videos/add', { url: 'x', action: 'list' }], ['/videos/remove', { url: 'x' }]]) assert.equal((await call('op.sock', 'POST', route, body)).status, 400);
+  assert.equal((await call('op.sock', 'GET', '/videos', undefined, 'q'.repeat(40))).status, 401);
+  assert.equal((await call('bare.sock', 'GET', '/videos')).status, 503);
+  assert.equal(asked.length, 3);
+});

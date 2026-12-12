@@ -18,6 +18,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { NOTE, TIMED, tooLittleSpeech, sectionsOf, pagesOf, summaryRequests, mergeRequest, parseSummary, renderNote, mergeFrames, framesText, FRAME_QUESTION } from './note.js';
 import { fail, LIMITS, loadVideoConfig, matchSite, videoKey, metadataArgs, subtitleArgs, cookieArgs, cookieState, copyCookies, subtitleFile, parseSrt, SUBTITLES, downloadArgs, videoDownloadArgs, convertArgs, sceneArgs, grabArgs, childCommand, runChild, refusalCode, metadataOf, audioFormat, videoFormat } from './source.js';
 import { sceneCuts, candidateTimes, averageHash, nearlySame } from './frames.js';
+import { createOwnVideos } from './own.js';
 
 export const VIDEO = Object.freeze({
   /** Stage limits (the waits before a slice do not count; the job's overall deadline does). */
@@ -54,8 +55,9 @@ const small = (file, max) => { try { const stat = fs.lstatSync(file); return sta
  * stills). `jobs()`: the background jobs (resolved late: they are created with this provider's runners). `workRoot`
  * must be inside one of the speech runner's input roots. `cookieFile` (optional): the operator's cookies
  * (operator/secrets/video-cookies.txt); while it is usable each job works with its own copy (./source.js copyCookies).
+ * `ownFile`: the owner's list of videos for her to choose from (./own.js).
  */
-export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoot, store, speech, summarize, describeFrame, jobs, spawn, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
+export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot, workRoot, store, speech, summarize, describeFrame, jobs, spawn, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
   for (const directory of [cacheRoot, workRoot]) {
     if (!path.isAbsolute(directory)) throw fail('VIDEO_CONFIG');
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -197,6 +199,23 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
       return null;
     }
   }
+
+  /** What a link leads to, asked of the site once (its metadata, nothing is downloaded). -> `{ key, meta }`. */
+  async function probe(url, signal) {
+    const configNow = config(), matched = configNow && matchSite(configNow, url);
+    if (!matched) throw fail(configNow ? 'unsupported_link' : 'not_configured');
+    if (blocked(matched.site)) throw fail('blocked');
+    const workDir = fs.mkdtempSync(path.join(workRoot, WORK_PREFIX));
+    try {
+      const raw = await yt(configNow, matched.site, workDir, metadataArgs(url), { signal, stdoutBytes: LIMITS.jsonBytes, cookies: jobCookies(workDir) });
+      let info; try { info = JSON.parse(raw); } catch { throw fail('failed'); }
+      const meta = metadataOf(info), key = matched.key ?? (meta.id ? videoKey(matched.site.id, meta.id) : null);
+      if (!key) throw fail('failed');
+      return { key, meta };
+    } finally { removeWork(workDir); }
+  }
+  const blocked = site => fs.existsSync(blockedFile(site.id));
+  const own = createOwnVideos({ file: ownFile, config, probe, blocked, clock, log });
 
   /** Who a job's paid calls are counted under, when its scope says (jobs.js). */
   const paidFor = scope => scope?.spendTag ? { person: scope.spendTag } : {};
@@ -347,6 +366,8 @@ export function createVideoProvider({ configFile, cookieFile, cacheRoot, workRoo
   }
 
   return {
+    /** The owner's list of videos for her (./own.js). */
+    own,
     /** The background job (capabilities/media/jobs.js). */
     runner: {
       title: '看视频', action: 'watch', priority: 'yielding', deadlineMs: VIDEO.deadlineMs,

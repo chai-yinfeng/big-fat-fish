@@ -25,7 +25,7 @@ async function bodyOf(req, limit = 13 * 1024 * 1024) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw failure('CONTENT_REQUEST_INVALID');
   return value;
 }
-export function createContentServer({ socketPath, tokenFile, service, worldStatus, operatorCall, jobsCall, stickersCall, forgetCall }) {
+export function createContentServer({ socketPath, tokenFile, service, worldStatus, operatorCall, jobsCall, stickersCall, videosCall, forgetCall }) {
   if (!path.isAbsolute(socketPath) || !path.isAbsolute(tokenFile)) throw failure('CONTENT_CONFIG');
   const digest = value => createHash('sha256').update(value).digest();
   const credential = digest(fs.readFileSync(tokenFile, 'utf8').trim()), active = new Set();
@@ -38,7 +38,7 @@ export function createContentServer({ socketPath, tokenFile, service, worldStatu
     try {
       const match = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(req.headers.authorization || '');
       if (!match || !timingSafeEqual(credential, digest(match[1]))) { send(401, { ok: false, error: { code: 'CONTENT_AUTH_REQUIRED' } }); return; }
-      if (req.method !== 'POST' || !['/content', '/operator', '/jobs', '/stickers', '/forget'].includes(req.url) || req.headers['content-type']?.split(';')[0] !== 'application/json') throw failure('CONTENT_REQUEST_INVALID');
+      if (req.method !== 'POST' || !['/content', '/operator', '/jobs', '/stickers', '/videos', '/forget'].includes(req.url) || req.headers['content-type']?.split(';')[0] !== 'application/json') throw failure('CONTENT_REQUEST_INVALID');
       // Forgetting (forget.js `forgetLive`): Authority hands over one cleanup job; again this socket's one credential.
       // Only while the world is paused and only when nothing else is in flight here: no request of any kind (`busy`)
       // and no background job (`forgetCall` refuses while one runs). The forgetting itself is one synchronous step,
@@ -66,6 +66,15 @@ export function createContentServer({ socketPath, tokenFile, service, worldStatu
         let value;
         try { value = await stickersCall(await bodyOf(req, 3 * 1024 * 1024)); }
         catch (error) { if (error instanceof SyntaxError || ['MEDIA_INPUT_INVALID', 'MEDIA_STICKER_UNKNOWN', 'MEDIA_STICKER_LIBRARY_FULL', 'MEDIA_IMAGE_FORMAT', 'CONTENT_REQUEST_INVALID', 'CONTENT_REQUEST_LIMIT'].includes(error?.code)) { send(400, { ok: false, error: { code: error instanceof SyntaxError ? 'CONTENT_REQUEST_INVALID' : error.code } }); return; } throw error; }
+        send(200, { ok: true, value }); return;
+      }
+      // The owner's list of videos for her to choose from (providers/video/own.js `operator`), as `/stickers`: Authority's
+      // one credential, its operator port only, no pause needed.
+      if (req.url === '/videos') {
+        if (typeof videosCall !== 'function') throw failure('CONTENT_VIDEOS_UNAVAILABLE');
+        let value;
+        try { value = videosCall(await bodyOf(req, 65536)); }
+        catch (error) { if (error instanceof SyntaxError || ['MEDIA_INPUT_INVALID', 'CONTENT_REQUEST_INVALID', 'CONTENT_REQUEST_LIMIT'].includes(error?.code)) { send(400, { ok: false, error: { code: error instanceof SyntaxError ? 'CONTENT_REQUEST_INVALID' : error.code } }); return; } throw error; }
         send(200, { ok: true, value }); return;
       }
       const body = await bodyOf(req, isOperator ? 3 * 1024 * 1024 : 13 * 1024 * 1024);

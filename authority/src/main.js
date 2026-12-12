@@ -5,7 +5,7 @@ import { Authority } from './engine.js';
 import { createAuthorityServer } from './server.js';
 import { createOperatorServer } from './operator.js';
 import { createModelControlClient } from './model-control.js';
-import { createContentControlClient, createContentOperatorClient, createContentJobsClient, createContentStickersClient, createContentForgetClient } from './content-control.js';
+import { createContentControlClient, createContentOperatorClient, createContentJobsClient, createContentStickersClient, createContentVideosClient, createContentForgetClient } from './content-control.js';
 import { fileURLToPath } from 'node:url';
 import { load as loadConfig } from './config.js';
 
@@ -40,7 +40,7 @@ try {
   for (const actor of config.actors) authority.bindActor(actor);
   for (const stream of config.streams) authority.bindStream(stream);
   app = createAuthorityServer({ authority, socketPath: config.socketPath, credentials: config.credentials, ...(config.content ? { contentControl: createContentControlClient(config.content), contentJobs: createContentJobsClient(config.content), contentForget: createContentForgetClient(config.content) } : {}), onFatal: () => { process.stderr.write('Authority reviewer failed; pending work remains durable.\n'); void stop(1); } });
-  operator = createOperatorServer({ authority, ...config.operator, assetsDir: fileURLToPath(new URL('../../console-web/', import.meta.url)), ...(config.content ? { contentOperator: createContentOperatorClient(config.content), contentJobs: createContentJobsClient(config.content), contentStickers: createContentStickersClient(config.content) } : {}), modelControl: config.operator.modelSocketPath ? createModelControlClient(config.operator.modelSocketPath) : undefined, qqControl: config.operator.qqSocketPath ? createModelControlClient(config.operator.qqSocketPath, ['/qq', '/qq/identity', '/qq/people', '/qq/groups', '/qq/groups/check', '/qq/groups/refresh']) : undefined, wechatControl: config.operator.wechatSocketPath ? createModelControlClient(config.operator.wechatSocketPath, ['/wechat', '/wechat/people', '/wechat/groups', '/wechat/groups/check', '/wechat/groups/refresh']) : undefined, onResume: () => app.wakeReviewer(), onForget: () => { void app.wakeCleanup(); } });
+  operator = createOperatorServer({ authority, ...config.operator, assetsDir: fileURLToPath(new URL('../../console-web/', import.meta.url)), ...(config.content ? { contentOperator: createContentOperatorClient(config.content), contentJobs: createContentJobsClient(config.content), contentStickers: createContentStickersClient(config.content), contentVideos: createContentVideosClient(config.content) } : {}), modelControl: config.operator.modelSocketPath ? createModelControlClient(config.operator.modelSocketPath) : undefined, qqControl: config.operator.qqSocketPath ? createModelControlClient(config.operator.qqSocketPath, ['/qq', '/qq/identity', '/qq/people', '/qq/groups', '/qq/groups/check', '/qq/groups/refresh']) : undefined, wechatControl: config.operator.wechatSocketPath ? createModelControlClient(config.operator.wechatSocketPath, ['/wechat', '/wechat/people', '/wechat/groups', '/wechat/groups/check', '/wechat/groups/refresh']) : undefined, onResume: () => app.wakeReviewer(), onForget: () => { void app.wakeCleanup(); } });
   for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { void stop(0); });
   await app.start();
   await operator.start();
