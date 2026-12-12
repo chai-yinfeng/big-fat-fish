@@ -18,6 +18,7 @@ export const MODULES = Object.freeze({
   'content.json': 'capabilities/media/config.js',
   'memory-worker.json': 'capabilities/memory/config.js',
   'model-gateway.json': 'model-gateway/config.mjs',
+  'providers/video-feeds.json': 'capabilities/providers/video/feeds-config.js',
   'providers/video.json': 'capabilities/providers/video/config.js',
   'qq-bridge.json': 'capabilities/qq/config.js',
   'wechat-bridge.json': 'capabilities/wechat/config.js',

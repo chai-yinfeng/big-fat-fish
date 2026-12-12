@@ -2009,6 +2009,10 @@ export function WorldConsole({ t, standalone = false }) {
       : item.code ? h(React.Fragment, null, badge(t(key('withheld')), 'warn'), h('span', { className: 'bff-small bff-muted' }, ` ${named('code', item.code)}`)) : badge(t(key('ready')));
     return h(React.Fragment, null, h('div', { className: 'bff-row' }, h('h3', null, t(key('title'))), button('refresh', () => run(() => loadVideos()), { className: 'bff-ghost bff-sm', icon: 'refresh' })), text(key('hint')),
       !videos ? text(key('unavailable')) : h(React.Fragment, null,
+        videos.feed && h('div', { className: 'bff-stack-sm' }, h('p', null, `${t(key('feed.title'))} `, badge(named('feed.state', videos.feed.code), videos.feed.code === 'ok' ? 'ok' : videos.feed.code === 'waiting' ? undefined : 'warn'),
+          h('span', { className: 'bff-small bff-muted' }, [videos.feed.triedAt === null ? null : `${t(key('feed.tried'))} ${time(videos.feed.triedAt)}`, videos.feed.gotAt === null ? null : `${t(key('feed.got'))} ${time(videos.feed.gotAt)}`,
+            ['ok', 'format'].includes(videos.feed.code) ? `${t(key('feed.total'))} ${videos.feed.total} · ${t(key('feed.skipped'))} ${videos.feed.skipped}` : null].filter(Boolean).map(part => ` · ${part}`).join(''))),
+          h('p', { className: 'bff-small bff-muted' }, t(key('feed.hint')))),
         h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); void act('/videos/add', { url: videoLink.trim() }, 'adding'); } },
           h('label', null, h('span', null, t(key('link'))), h('input', { type: 'text', value: videoLink, maxLength: 2048, disabled: busy, autoComplete: 'off', spellCheck: false, onChange: event => setVideoLink(event.target.value) })),
           h('div', { className: 'bff-actions' }, h('button', { type: 'submit', className: 'bff-sm', disabled: busy || !videoLink.trim() }, t(key('add'))))),

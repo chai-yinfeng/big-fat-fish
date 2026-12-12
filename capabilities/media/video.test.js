@@ -15,6 +15,8 @@ import { NOTE, NOTE_HEAD, FRAMES_HEAD, FRAME_QUESTION, plain, clockText, tooLitt
 import { LIMITS, SUBTITLES, COOKIES, cookieState, copyCookies, cookieArgs, subtitleArgs, subtitleFile, parseSrt, loadVideoConfig, matchSite, metadataArgs, downloadArgs, videoDownloadArgs, convertArgs, sceneArgs, grabArgs, childCommand, runChild, refusalCode, metadataOf, audioFormat, videoFormat } from '../providers/video/source.js';
 import { PICK, sceneCuts, candidateTimes, averageHash, hashDistance } from '../providers/video/frames.js';
 import { OWN, UNSAFE_TITLE } from '../providers/video/own.js';
+import { FEED, CURL, feedArgs, durationOf, readFeed } from '../providers/video/feeds.js';
+import { load as loadFeedsConfig, validate as validateFeeds } from '../providers/video/feeds-config.js';
 import { UNSAFE_DIGEST } from '../../authority/src/consolidation.js';
 import { createContentServer } from './server.mjs';
 import { createContentVideosClient } from '../../authority/src/content-control.js';
@@ -31,7 +33,20 @@ const fakeFfmpeg = fileURLToPath(new URL('../../deploy/staging/fake-ffmpeg.mjs',
 // A made-up cookie jar: nothing of any real account.
 const COOKIE_JAR = '# Netscape HTTP Cookie File\n.video.mock.invalid\tTRUE\t/\tTRUE\t0\tMOCK_SESSION\tMOCK-COOKIE-VALUE\n';
 
-function fixture(t, { configure = true, limits, speech = {}, summarize, describeFrame } = {}) {
+// The stand-in for curl: needs the job's own copy of the (made-up) cookies, prints the file named as its first argument.
+const FAKE_CURL = `import fs from 'node:fs';
+const [answer, ...args] = process.argv.slice(2), jar = args[args.indexOf('--cookie') + 1];
+if (!fs.readFileSync(jar, 'utf8').startsWith('# Netscape HTTP Cookie File')) process.exit(26);
+const text = fs.readFileSync(answer, 'utf8');
+if (text.startsWith('EXIT')) process.exit(Number(text.slice(4, 6)));
+if (text.startsWith('WAIT')) setTimeout(() => {}, 60000); else process.stdout.write(text);
+`;
+/** operator/providers/video-feeds.json for the MOCK site, whose answers look like nobody's. */
+const FEEDS = { schemaVersion: 1, site: 'MOCK', url: 'https://feed.mock.invalid/newest?kind=video', link: 'https://video.mock.invalid/v/{id}', items: 'mock.list', fields: { id: 'deep.number', title: 'deep.name', uploader: 'by.name', duration: 'deep.length' }, code: 'result', okCodes: [0], loginCodes: [-1], blockedCodes: [-2, -3], blockedHttp: [412] };
+const posted = (id, change = {}) => ({ deep: { number: id, name: 'MOCK 新发 ' + id, length: '01:35', ...change }, by: { name: 'MOCK-关注' } });
+const page = (...list) => ({ result: 0, mock: { list } });
+
+function fixture(t, { configure = true, limits, speech = {}, summarize, describeFrame, clock } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-video-')));
   t.after(() => { assert.ok(root.startsWith(fs.realpathSync(os.tmpdir()) + path.sep + 'fish-video-')); fs.rmSync(root, { recursive: true }); });
   const f = { root, world: { paused: false, revision: 3 }, reserved: [], reported: [], heard: [], asked: [], logs: [] };
@@ -48,6 +63,12 @@ function fixture(t, { configure = true, limits, speech = {}, summarize, describe
     f.spawned.push({ args, cookie, cwd: options.cwd });
     return nodeSpawn(command, args, options);
   };
+  // What the accounts she follows posted: absent unless a test configures it (`f.follow`); the stand-in curl prints `f.answer`.
+  f.feedsFile = path.join(root, 'operator/providers/video-feeds.json'); f.answerFile = path.join(root, 'answer.txt');
+  const fakeCurl = path.join(root, 'fake-curl.mjs'); fs.writeFileSync(fakeCurl, FAKE_CURL); f.curl = [process.execPath, fakeCurl, f.answerFile];
+  f.follow = (change = {}) => { fs.writeFileSync(f.feedsFile, JSON.stringify({ ...FEEDS, ...change }), { mode: 0o600 }); if (!fs.existsSync(f.cookieFile)) f.cookies(); };
+  f.answer = (body, http = 200) => fs.writeFileSync(f.answerFile, (typeof body === 'string' ? body : JSON.stringify(body)) + '\n' + http);
+  f.curled = () => f.spawned.filter(child => child.args.includes(fakeCurl));
   f.store = new ArtifactStore({ root: path.join(root, 'media-data') });
   f.cacheRoot = path.join(f.store.root, 'video-cache'); f.workRoot = path.join(f.store.root, 'video-work');
   f.speech = {
@@ -60,7 +81,7 @@ function fixture(t, { configure = true, limits, speech = {}, summarize, describe
     },
   };
   f.provider = createVideoProvider({
-    configFile: f.configFile, cookieFile: f.cookieFile, ownFile: path.join(f.store.root, 'video-own.json'), cacheRoot: f.cacheRoot, workRoot: f.workRoot, store: f.store, speech: f.speech, jobs: () => f.jobs, log: line => f.logs.push(line), spawn,
+    configFile: f.configFile, cookieFile: f.cookieFile, ownFile: path.join(f.store.root, 'video-own.json'), feedsFile: f.feedsFile, curl: f.curl, ...(clock ? { clock } : {}), cacheRoot: f.cacheRoot, workRoot: f.workRoot, store: f.store, speech: f.speech, jobs: () => f.jobs, log: line => f.logs.push(line), spawn,
     summarize: async request => { f.asked.push(request); if (summarize) return summarize(request); return { content: SUMMARY }; },
     describeFrame: async request => { f.looked.push(request); if (describeFrame) return describeFrame(request, f.looked.length); return { description: `MOCK-画面${f.looked.length}` }; },
   });
@@ -754,7 +775,7 @@ test('the list of videos for her: a link is checked at once, its title and lengt
   const f = fixture(t, { limits: { maxDurationSeconds: 600 } }), own = f.provider.own;
   const ask = (action, input = {}) => own.operator({ action, ...input }), list = () => ask('list').items;
   const read = async () => { await until(() => list().every(item => item.status !== 'checking'), 'metadata'); return list(); };
-  assert.deepEqual(ask('list'), { configured: true, limits: { items: 200, maxDurationSeconds: 600 }, items: [] });
+  assert.deepEqual(ask('list'), { configured: true, limits: { items: 200, maxDurationSeconds: 600 }, items: [], feed: null });
   const { added } = ask('add', { url: ` ${LINK('MOCK001')} ` });
   assert.deepEqual([added.status, added.url, added.source, added.title, added.code, added.watchedAt], ['checking', LINK('MOCK001'), 'list', '', null, null]);
   const [item] = await read();
@@ -917,4 +938,119 @@ test('her own note: without the line about a conversation\'s tool; what is kept 
   assert.equal(excerptOf(renderNote({ meta, source: 'asr', engine: 'm', sections, summary: null, pages: 3 }), 300), 'MOCK 第一句。');
   assert.equal(excerptOf(renderNote({ meta, source: 'unavailable', sections }), 300), 'MOCK 简介');
   assert.equal(excerptOf(renderNote({ meta: { ...meta, description: '' }, source: 'unavailable', sections }), 300), '');
+});
+
+test('her feed\'s operator file: every key is checked, an unknown one is refused by the preflight and ignored at run time, and the file must be private', t => {
+  const f = fixture(t);
+  assert.equal(loadFeedsConfig(f.feedsFile), null);
+  f.follow({ extra: 1, fields: { ...FEEDS.fields, cover: 'x' } });
+  const warned = [];
+  assert.deepEqual(loadFeedsConfig(f.feedsFile, { warn: line => warned.push(line) }), FEEDS);
+  assert.deepEqual(warned, ['providers/video-feeds.json: ignoring unknown keys extra, fields.cover']);
+  assert.throws(() => loadFeedsConfig(f.feedsFile, { strict: true }), { code: 'CONFIG_UNKNOWN_KEY', fields: ['extra', 'fields.cover'] });
+  const { code, ...missing } = FEEDS, { title, ...fields } = FEEDS.fields;
+  for (const bad of [null, [], missing, { ...FEEDS, schemaVersion: 2 }, { ...FEEDS, site: '' }, { ...FEEDS, url: 'http://feed.mock.invalid/' }, { ...FEEDS, url: 'https://a:b@feed.mock.invalid/' }, { ...FEEDS, url: 'https://feed.mock.invalid/ x' },
+    { ...FEEDS, link: 'https://video.mock.invalid/v/' }, { ...FEEDS, link: 'https://video.mock.invalid/{id}/{id}' }, { ...FEEDS, items: 'a..b' }, { ...FEEDS, fields }, { ...FEEDS, fields: { ...FEEDS.fields, id: 'a b' } },
+    { ...FEEDS, okCodes: [] }, { ...FEEDS, loginCodes: ['-1'] }, { ...FEEDS, blockedCodes: 3 }, { ...FEEDS, blockedHttp: [200] }]) assert.throws(() => validateFeeds(bad), { code: 'VIDEO_FEEDS_CONFIG' }, JSON.stringify(bad));
+  fs.chmodSync(f.feedsFile, 0o644);
+  assert.throws(() => loadFeedsConfig(f.feedsFile), { code: 'VIDEO_FEEDS_CONFIG' });
+});
+
+test('the one request: curl as itself, https only, no redirect, bounded, the address last; an answer is read by the operator\'s paths', t => {
+  const f = fixture(t), config = loadVideoConfig(f.configFile), args = feedArgs(FEEDS.url);
+  assert.deepEqual(CURL, ['/usr/bin/curl']);
+  assert.deepEqual(args, ['-q', '--silent', '--globoff', '--proto', '=https', '--max-redirs', '0', '--connect-timeout', '10', '--max-time', '20', '--max-filesize', '2097152', '--cookie', 'cookies.txt', '--write-out', '\\n%{http_code}', '--url', FEEDS.url]);
+  assert.deepEqual(['01:35', '1:01:35', '125:00', 95, 95.4, '00:00', 0, -1, '95', '1:75', '', null, undefined, NaN].map(durationOf), [95000, 3695000, 7500000, 95000, 95400, null, null, null, null, null, null, null, null, null]);
+  const read = (body, http = 200) => { const { items, http: _, said, ...rest } = readFeed(FEEDS, config, (typeof body === 'string' ? body : JSON.stringify(body)) + '\n' + http); return rest; };
+  assert.deepEqual(readFeed(FEEDS, config, JSON.stringify(page(posted('MOCK1'))) + '\n200'), { code: 'ok', http: 200, said: 0, total: 1, skipped: 0, items: [{ key: 'MOCK:MOCK1', url: LINK('MOCK1'), title: 'MOCK 新发 MOCK1', uploader: 'MOCK-关注', durationMs: 95000 }] });
+  // An entry that lacks a field, or whose number makes no link of the site, is skipped whole and counted.
+  assert.deepEqual(read(page(posted('MOCK1'), posted('MOCK2', { name: '' }), posted('MOCK3', { length: null }), posted('no_such-form'), posted('../x'), {}, null, 7, { deep: posted('MOCK4').deep })), { code: 'ok', total: 9, skipped: 8 });
+  // None left of some is not an empty page; an empty page is one.
+  assert.deepEqual([read(page({}, posted('MOCK2', { name: 3 }))), read(page())], [{ code: 'format', total: 2, skipped: 2 }, { code: 'ok', total: 0, skipped: 0 }]);
+  for (const [body, http, code] of [[{ result: -1 }, 200, 'login_required'], [{ result: -2 }, 200, 'blocked'], [{ result: -3 }, 500, 'blocked'], ['<html>', 412, 'blocked'], [{ result: -1 }, 401, 'login_required'], [page(posted('MOCK1')), 302, 'failed'], ['', 502, 'failed'],
+    [{ result: 5 }, 200, 'failed'], ['<html>', 200, 'format'], [{ result: 0 }, 200, 'format'], [{ result: 0, mock: { list: {} } }, 200, 'format'], [{ mock: { list: [posted('MOCK1')] } }, 200, 'format'], ['null', 200, 'format']]) assert.deepEqual(read(body, http), { code }, `${JSON.stringify(body)} ${http}`);
+});
+
+test('what the accounts she follows posted comes after the owner\'s list: asked for when she asks, once an hour, without a link, and each video once', async t => {
+  let now = Date.now(); const f = fixture(t, { speech: { speechMs: 0 }, limits: { maxDurationSeconds: 600 }, clock: () => now }), own = hers(f), status = () => f.provider.own.operator({ action: 'list' }).feed;
+  f.follow(); f.answer(page(posted('MOCK001'), posted('MOCK101'), posted('MOCK102', { length: '11:00' }), posted('MOCK103', { name: 'MOCK 13800000000' }), posted('MOCK104'), {}));
+  await listed(f, 'MOCK001', 'MOCK002');
+  // Nothing is asked for before she asks; until then it counts as one.
+  assert.deepEqual([status(), f.provider.own.open, f.curled().length], [{ code: 'waiting', triedAt: null, gotAt: null, total: 0, skipped: 0 }, 3, 0]);
+  const feed = await own.feed();
+  // MOCK001 is on both and stays the owner's; too long and a title with a long number are not offered.
+  assert.deepEqual([feed.total, feed.videos.map(video => video.from)], [4, ['主人放进清单的', '主人放进清单的', '你关注的人新发的', '你关注的人新发的']]);
+  assert.deepEqual(feed.videos.slice(2), [{ pick: 'v3', from: '你关注的人新发的', title: 'MOCK 新发 MOCK101', uploader: 'MOCK-关注', minutes: 2 }, { pick: 'v4', from: '你关注的人新发的', title: 'MOCK 新发 MOCK104', uploader: 'MOCK-关注', minutes: 2 }]);
+  assert.doesNotMatch(JSON.stringify(feed), /https?:|mock\.invalid/);
+  assert.deepEqual([status(), f.curled().map(child => child.cookie), f.provider.own.open], [{ code: 'ok', triedAt: now, gotAt: now, total: 6, skipped: 1 }, [0o600], 4]);
+  const file = path.join(f.store.root, 'video-feed.json');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8') + f.logs.join(), /MOCK_SESSION|feed\.mock\.invalid/);
+  // She watches one of them like any other; watched, it is not offered again.
+  assert.equal((await own.watch(feed.feed, 'v3')).status, 'processing');
+  assert.equal((await f.settled()).status, 'done');
+  assert.deepEqual([(await own.feed()).total, f.curled().length, f.work()], [3, 1, []]);
+  now += FEED.everyMs; f.answer(page(posted('MOCK105')));
+  assert.deepEqual([(await own.feed()).videos.at(-1).title, f.curled().length], ['MOCK 新发 MOCK105', 2]);
+});
+
+test('a feed video that could not be watched is not offered again; a full list leaves room for what was posted lately', async t => {
+  const f = fixture(t), own = hers(f);
+  f.follow(); f.answer(page(...['MOCKHUGE1', 'MOCK102', 'MOCK103', 'MOCK104', 'MOCK105', 'MOCK106'].map(id => posted(id))));
+  const feed = await own.feed();
+  assert.equal(feed.total, 6);
+  await own.watch(feed.feed, 'v1');
+  assert.equal((await f.settled()).failureCode, 'too_large');
+  assert.deepEqual((await own.feed()).videos.map(video => video.title.slice(-7)), ['MOCK102', 'MOCK103', 'MOCK104', 'MOCK105', 'MOCK106']);
+  await listed(f, ...Array.from({ length: 12 }, (_, n) => 'MOCK2' + n));
+  const both = await own.feed();
+  assert.deepEqual([both.total, both.videos.map(video => video.from === '主人放进清单的')], [17, [...Array(6).fill(true), ...Array(4).fill(false)]]);
+});
+
+test('the feed\'s failures: signed out waits for other cookies, refused stays stopped until it is cleared, an unreadable page is said to be one, and the last good page serves for a day', async t => {
+  let now = Date.now(); const f = fixture(t, { clock: () => now }), own = hers(f), code = () => f.provider.own.operator({ action: 'list' }).feed.code;
+  const asks = async (body, http) => { if (body) f.answer(body, http); const before = f.curled().length, feed = await own.feed(); return [code(), feed.total ?? 0, f.curled().length - before]; };
+  f.follow();
+  assert.deepEqual(await asks(page(posted('MOCK101'))), ['ok', 1, 1]);
+  now += FEED.everyMs;
+  assert.deepEqual(await asks({ result: 0, mock: { list: [{}, {}] } }), ['format', 1, 1]);
+  assert.equal(f.provider.own.operator({ action: 'list' }).feed.skipped, 2);
+  // A failure is not asked again within the hour either.
+  assert.deepEqual(await asks(), ['format', 1, 0]);
+  now += FEED.everyMs;
+  assert.deepEqual(await asks('EXIT28'), ['timeout', 1, 1]);
+  now += FEED.everyMs;
+  assert.deepEqual(await asks({ result: -1 }), ['login_required', 1, 1]);
+  now += FEED.everyMs * 5;
+  assert.deepEqual(await asks(page(posted('MOCK102'))), ['login_required', 1, 0]);
+  // Videos other people share and the owner's list go on.
+  await listed(f, 'MOCK001'); assert.equal((await own.feed()).total, 2);
+  fs.utimesSync(f.cookieFile, new Date(now), new Date(now));
+  assert.equal(code(), 'waiting');
+  assert.deepEqual(await asks(), ['ok', 2, 1]);
+  now += FEED.everyMs;
+  assert.deepEqual(await asks('<html>', 412), ['blocked', 1, 1]);
+  now += FEED.staleMs; fs.utimesSync(f.cookieFile, new Date(now), new Date(now));
+  assert.deepEqual([await asks(page(posted('MOCK103'))), f.provider.own.open], [['blocked', 1, 0], 1]);
+  assert.ok(f.logs.includes('VIDEO_FEED blocked http=412: stopped until the operator clears it.'));
+  fs.rmSync(path.join(f.cacheRoot, 'blocked-feed.json'));
+  assert.deepEqual(await asks(), ['ok', 2, 1]);
+  // A day after the last good page there is nothing left of it.
+  now += FEED.staleMs;
+  assert.deepEqual(await asks({ result: 9 }), ['failed', 1, 1]);
+});
+
+test('the feed is off, and only the feed, while its file, its site or the cookies are not usable; nothing is asked for', async t => {
+  const f = fixture(t), own = hers(f), code = () => f.provider.own.operator({ action: 'list' }).feed?.code ?? null;
+  await listed(f, 'MOCK001'); f.answer(page(posted('MOCK101')));
+  const only = async expected => assert.deepEqual([code(), (await own.feed()).total, f.provider.own.open, f.curled().length], [expected, 1, 1, 0]);
+  await only(null);
+  f.follow(); fs.rmSync(f.cookieFile); await only('no_cookies');
+  f.cookies(undefined, 0o644); await only('no_cookies');
+  fs.chmodSync(f.cookieFile, 0o600); f.follow({ site: 'OTHER' }); await only('site_unknown');
+  f.follow({ url: 'http://feed.mock.invalid/' }); await only('invalid');
+  assert.equal(f.logs.filter(line => line.startsWith('VIDEO_FEEDS_CONFIG_INVALID')).length, 1);
+  // The site itself refused something before: nothing more is asked of it.
+  f.follow(); fs.writeFileSync(path.join(f.cacheRoot, 'blocked-' + createHash('sha256').update('MOCK').digest('hex').slice(0, 16) + '.json'), '{}');
+  assert.deepEqual([code(), (await own.feed()).status, f.curled().length], ['blocked', 'none', 0]);
 });

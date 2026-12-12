@@ -86,12 +86,14 @@ export function validJobs(value) {
     && (job.failureCode === null || typeof job.failureCode === 'string') && (job.result === null || typeof job.result === 'string') && typeof job.notice?.state === 'string');
 }
 /** GET /videos: the owner's list of videos for her. An entry is being looked up (`checking`), ready or failed; `code` says
- * why she is not offered it, `watchedAt` when she watched it. */
+ * why she is not offered it, `watchedAt` when she watched it. `feed` (null when it is not configured): how the last request
+ * for what the accounts she follows posted ended, and how many entries it could and could not read. */
 export function validVideos(value) {
   const number = item => item === null || Number.isFinite(item);
   return typeof value?.configured === 'boolean' && Number.isInteger(value.limits?.items) && number(value.limits.maxDurationSeconds) && Array.isArray(value.items)
     && value.items.every(item => typeof item?.id === 'string' && ['url', 'title', 'uploader', 'source'].every(key => typeof item[key] === 'string') && ['checking', 'ready', 'failed'].includes(item.status)
-      && (item.code === null || typeof item.code === 'string') && number(item.durationMs) && number(item.watchedAt) && Number.isFinite(item.addedAt));
+      && (item.code === null || typeof item.code === 'string') && number(item.durationMs) && number(item.watchedAt) && Number.isFinite(item.addedAt))
+    && (value.feed === null || typeof value.feed?.code === 'string' && number(value.feed.triedAt) && number(value.feed.gotAt) && Number.isInteger(value.feed.total) && Number.isInteger(value.feed.skipped));
 }
 /** How telling the person about a finished job stands, as two label keys: `state` (none, pending, carry, issued, or
  * for a closed one its outcome: sent, partial, unknown, declined, carried, expired, dropped) and a `reason` code. */

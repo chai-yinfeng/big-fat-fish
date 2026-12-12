@@ -76,6 +76,8 @@ const CHECKS = [
   // keys refused). Absent: watching videos is off, which the runtime tolerates. The label has no '/' (companion-deploy's
   // line format); the file is operator/providers/video.json.
   { label: 'video.json', file: 'providers/video.json', required: false, check: async file => (await load('capabilities/providers/video/config.js')).load(file, { strict: true }) },
+  // capabilities/providers/video/feeds-config.js load, likewise. Absent: she has the owner's list only.
+  { label: 'video-feeds.json', file: 'providers/video-feeds.json', required: false, check: async file => (await load('capabilities/providers/video/feeds-config.js')).load(file, { strict: true }) },
   // capabilities/speech/config.js loadSpeechConfig; absent until prepare-speech, which the runtime tolerates.
   { label: 'speech.json', required: false, check: async file => (await load('capabilities/speech/config.js')).loadSpeechConfig(file) },
   { label: 'speech-models.json', required: false, check: async file => {

@@ -6,7 +6,8 @@
 
 本目录只有“调用 yt-dlp 的通用视频来源”：`manifest.js`（声明）、`provider.js`（任务、缓存、对模型的四个动作）、
 `config.js`（`operator/providers/video.json` 的键与校验，预检也用它；未知键运行时忽略、预检拒绝）、`source.js`（链接规则、命令行模板、沙盒、子进程）、`note.js`（分段、分页、摘要请求、笔记文本）、
-`frames.js`（选静帧：切点、最长镜头、近重复）、`own.js`（她自己看的：待看清单和她看过什么，见下面“她自己看”；声明在
+`frames.js`（选静帧：切点、最长镜头、近重复）、`own.js`（她自己看的：待看清单和她看过什么）、`feeds.js`
+和 `feeds-config.js`（关注动态和它的配置 `operator/providers/video-feeds.json`；都见下面“她自己看”；声明在
 `../video-self`、`../video-self-note`、`../video-self-frame`）。
 **任何具体站点的东西都不在仓库里**：链接规则、要跳过的媒体主机、“被拦截/要登录/已删除”在 yt-dlp 输出里的样子，
 全部由主人写在数据根的 `operator/providers/video.json`。测试和 staging 只用 `MOCK` 站点和假域名
@@ -88,13 +89,42 @@ Authority 核对它确实是这段对话里的一条观察后才放行。
 - 一条是 `{id,source,url,title,uploader,durationMs,addedAt,status:'checking'|'ready'|'failed',code,watchedAt}`。`watchedAt` 只查她自己的
   记录（同一个文件的 `seen`，最近 2000 个视频号），不查公共缓存；所以列表和她的工具都不会说某个视频别人分享过。
 - 她只在自己的私下时间里、经 `companion_self` 的 `activity` 用到它（内容动作 `activity`，`capability:'video-self'`，只认 `person:self` 的
-  私聊作用域）：`feed` 随机给最多 10 条没看过的 `{pick:'v1',from,title,uploader,minutes}`，**没有链接**；`watch {feed,pick,activityId}` 按
+  私聊作用域）：`feed` 给最多 10 条没看过的 `{pick:'v1',from,title,uploader,minutes}`，**没有链接**：主人清单里的
+  在前（放不下时随机抽），关注动态在后（有的话至少留 4 个位置，新的在前），按视频号去重、以主人清单为准；`watch {feed,pick,activityId}` 按
   编号找回那一条。编号只在给出它的那份清单里有效（1 小时）。标题或 UP 主名命中敏感词、定界标记或 7 位以上连续数字的不给她看（`title`）。
 - 看是单独的后台任务 `video-self`：同一条看视频流程、同一份公共缓存；排在所有别人的任务后面，也不占别人的排队名额。已经在跑的
   不会被后来的任务打断。做完的笔记不建笔记引用，不告诉任何人，随 `POST /jobs {action:'pending'}` 的 `own` 交给 Authority。看不成的记下代码，
   主人重新加入前不再给她；被拦截、暂停、取消、重启不算视频的问题。
 - 账本分行：`video-self`（次数）、`video-self-note`（摘要，钱记 `activity`）、`video-self-frame`（静帧，钱记 `vision`）。
 - 清单是主人放的、看过的记录是她自己的，都不属于任何人，“忘记”不动它们；她会话里的任务记录照常随忘记清理。
+
+### 关注动态（可选）
+
+她关注的账号新发的视频，来源是主人在 `operator/providers/video-feeds.json` 里写的**一个**网址；没有这个文件就没有这个来源。用系统的
+`/usr/bin/curl` 在同一个沙盒里带 Cookie 副本请求：curl 用自己的默认身份，不加 User-Agent、不加签名、只许 https、不跟随跳转、20 秒、
+2 MiB。只在她要清单时取，最多一小时一次（失败也算一次），只取第一页，不轮询。存 `media-data/video-feed.json`（0600）：视频号、链接、标题、
+UP 主、时长和次数，不存原始响应；日志只有固定代码、HTTP 状态和返回码。失败时用 24 小时内最后一次成功的那一页。
+
+| 控制台状态（`GET /videos` 的 `feed.code`） | 意思 |
+| --- | --- |
+| `ok` / `waiting` | 正常 / 用现在这份配置和 Cookie 还没取过 |
+| `login_required` | 返回码在 `loginCodes` 里：只停这个来源，换了 Cookie 文件（或改了配置）才再取 |
+| `blocked` | 返回码在 `blockedCodes` 里或 HTTP 状态在 `blockedHttp` 里：记 `media-data/video-cache/blocked-feed.json`，立刻停用（旧的一页也不给），主人看过后手工删除才恢复。`video.json` 里那个站点自己被拦截时也是它，那要删站点的 `blocked-*.json` |
+| `format` | 读不出列表，或一条能用的都没有；缺字段、链接不匹配站点规则的条目整条跳过并计数（`skipped`/`total`） |
+| `failed` / `timeout` | 其他返回码、HTTP 状态或网络错误 / 超时 |
+| `no_cookies` / `invalid` / `site_unknown` / `not_configured` | 没有可用的 Cookie / 配置写错 / `site` 不在 `video.json` 里 / 看视频本身没配置 |
+
+每个键都必填（示例是假站点）；点号路径逐层取字段；`link` 里的 `{id}` 换成视频号后必须匹配 `video.json` 里 `site` 那个站点的 `patterns`（带 `id` 组）；
+`duration` 可以是秒数或 `分:秒`、`时:分:秒`：
+
+```json
+{
+  "schemaVersion": 1, "site": "MOCK",
+  "url": "https://feed.mock.invalid/newest?kind=video", "link": "https://video.mock.invalid/v/{id}",
+  "items": "data.list", "fields": { "id": "video.number", "title": "video.name", "uploader": "by.name", "duration": "video.length" },
+  "code": "code", "okCodes": [0], "loginCodes": [1], "blockedCodes": [2], "blockedHttp": [412]
+}
+```
 
 ## Cookie 与平台字幕
 

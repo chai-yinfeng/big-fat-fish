@@ -65,12 +65,14 @@ test('the video card on the runtime page shows configured or not, the cookies\' 
 
 const AT = Date.UTC(2026, 11, 12, 4, 0, 0);
 const item = (id, change = {}) => ({ id: 'own:' + id, source: 'list', url: 'https://video.mock.invalid/v/' + id, title: 'MOCK 视频 ' + id, uploader: 'MOCK-UP', durationMs: 95000, addedAt: AT, status: 'ready', code: null, watchedAt: null, ...change });
-const listing = (...items) => ({ configured: true, limits: { items: 200, maxDurationSeconds: 3600 }, items });
+const listing = (...items) => ({ configured: true, limits: { items: 200, maxDurationSeconds: 3600 }, items, feed: null });
+const feed = (code, change = {}) => ({ code, triedAt: AT, gotAt: AT, total: 20, skipped: 3, ...change });
 
 test('GET /videos is checked, and its routes are read and write as declared', async () => {
   assert.equal(validVideos(listing(item('MOCK1'), item('MOCK2', { status: 'checking', title: '', uploader: '', durationMs: null }), item('MOCK3', { status: 'failed', code: 'unavailable' }))), true);
   assert.equal(validVideos({ ...listing(), limits: { items: 200, maxDurationSeconds: null }, configured: false }), true);
-  for (const bad of [null, {}, { ...listing(), items: null }, listing(item('x', { status: 'other' })), listing(item('x', { code: 3 })), listing(item('x', { watchedAt: 'yesterday' })), listing(item('x', { url: undefined }))]) assert.equal(validVideos(bad), false, JSON.stringify(bad));
+  assert.equal(validVideos({ ...listing(), feed: feed('waiting', { triedAt: null, gotAt: null }) }), true);
+  for (const bad of [null, {}, { ...listing(), feed: undefined }, { ...listing(), feed: feed(3) }, { ...listing(), feed: feed('ok', { total: null }) }, { ...listing(), items: null }, listing(item('x', { status: 'other' })), listing(item('x', { code: 3 })), listing(item('x', { watchedAt: 'yesterday' })), listing(item('x', { url: undefined }))]) assert.equal(validVideos(bad), false, JSON.stringify(bad));
   const asked = [], location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' }, fetchImpl = async (url, options) => { asked.push(`${options.method} ${new URL(url).pathname}`); return { ok: true, status: 200, json: async () => ({ ok: true, value: {} }) }; };
   await operatorRequest({ location, token: 'x', path: '/videos', fetchImpl });
   await operatorRequest({ location, token: 'x', path: '/videos/add', payload: { url: 'MOCK' }, fetchImpl });
@@ -117,6 +119,13 @@ test('the list of videos for her: a pasted link is added, what each entry is lik
   answer = { removed: 'own:MOCK1' }; view = listing(...view.items.slice(0, -1)); calls.length = 0;
   nodes(card()).filter(node => node.type === 'button' && textOf(node).includes(zh['videoPanel.list.remove'])).at(-1).props.onClick(); await settled();
   assert.deepEqual([calls, rows().length], [[['POST', '/videos/remove', { id: 'own:MOCK1' }], ['GET', '/videos', undefined]], 5]);
+  // What the accounts she follows posted: nothing while it is not configured, else how the last request ended, in words.
+  assert.ok(!textOf(card()).includes(zh['videoPanel.list.feed.title']));
+  for (const code of ['ok', 'waiting', 'login_required', 'blocked', 'format', 'failed', 'timeout', 'no_cookies', 'invalid', 'site_unknown', 'not_configured']) {
+    states.videos = { ...listing(), feed: feed(code) };
+    assert.ok(textOf(card()).includes(zh[`videoPanel.list.feed.state.${code}`]), code);
+    assert.equal(textOf(card()).includes('取到 20 · 缺字段跳过 3'), ['ok', 'format'].includes(code), code);
+  }
   states.videos = listing();
   assert.ok(textOf(card()).includes(zh['videoPanel.list.empty']));
   const en = flattenDictionary(JSON.parse(await readFile(new URL('./locale/en.json', import.meta.url), 'utf8')));

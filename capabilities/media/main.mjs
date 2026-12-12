@@ -37,7 +37,7 @@ try {
   // may read. No new key in content.json, for the same reason as above. The operator's cookies, when there are any,
   // are operator/secrets/video-cookies.txt beside it (each job copies them into its work directory). The list of videos
   // the owner keeps for her to choose from is video-own.json beside the job records.
-  const video = createVideoProvider({ configFile: path.join(path.dirname(file), 'providers/video.json'), cookieFile: path.join(path.dirname(file), 'secrets/video-cookies.txt'), ownFile: path.join(store.root, 'video-own.json'), cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech, summarize: gateway.summarize, describeFrame: gateway.describeFrame, jobs: () => jobs });
+  const video = createVideoProvider({ configFile: path.join(path.dirname(file), 'providers/video.json'), cookieFile: path.join(path.dirname(file), 'secrets/video-cookies.txt'), ownFile: path.join(store.root, 'video-own.json'), feedsFile: path.join(path.dirname(file), 'providers/video-feeds.json'), cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech, summarize: gateway.summarize, describeFrame: gateway.describeFrame, jobs: () => jobs });
   video.sweep({ start: true });
   jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner, 'video-self': video.own.runner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
   const { summarize: _summarize, describeFrame: _describeFrame, ...ports } = gateway;

@@ -1,4 +1,5 @@
-// Videos for herself: the list the owner keeps on the console for her to choose from, and what she has watched of it.
+// Videos for herself: the list the owner keeps on the console for her to choose from, what the accounts she follows
+// posted lately (./feeds.js, when the operator configured it), and what she has watched of both.
 // Owner's data and her own record only: nothing here reads the public cache or what anybody shared, and nothing of it
 // is shown to anybody she talks to. One JSON file in the data root (mode 0600, atomic write); it belongs to no
 // conversation, so a forget does not touch it.
@@ -28,12 +29,16 @@ export const OWN = Object.freeze({
   metadataMs: 60000, titleChars: 120, uploaderChars: 40,
   /** Entries one answer to `feed` holds, how long its numbers are good for, and how many answers are remembered. */
   choices: 10, feedMs: 3600000, feeds: 8,
+  /** Of those, how many the accounts she follows get when the owner's list alone would fill the answer. */
+  followed: 4,
+  /** Videos that are not on the owner's list and could not be watched: the newest so many. */
+  missed: 200,
   excerptChars: 300,
 });
 /** A title or uploader that could pass for a memory-hub note or carries an account-like number: the same pattern as
  * Authority's UNSAFE_DIGEST (capabilities/media/video.test.js holds the two together). */
 export const UNSAFE_TITLE = /[<＜]{3,}|[>＞]{3,}|记忆中枢附注|\d{7,}/u;
-const SELF = 'person:self', SOURCES = { list: '主人放进清单的' };
+const SELF = 'person:self', SOURCES = { list: '主人放进清单的', feed: '你关注的人新发的' };
 const derived = value => ({ ...value, derived: true, isNewEvidence: false, isVerbatimUserText: false });
 const refused = code => derived({ status: 'failed', code });
 // What ends a job without saying anything about the video: it may be chosen again later.
@@ -44,23 +49,23 @@ const withheld = item => [item.title, item.uploader].some(value => SENSITIVE.tes
  * `file`: the list's file. `config()`: the operator's video configuration or null. `probe(url, signal)` ->
  * `{ key, meta }`, or rejects with a fixed code. `blocked(site)`: is that site stopped until the operator clears it?
  * `listen({ input, signal, stage, scope })` -> the cached entry of a watched video (provider.js). `jobs()`: the
- * background jobs. `deadlineMs`: of one watching job.
+ * background jobs. `deadlineMs`: of one watching job. `feed`: what the accounts she follows posted (./feeds.js createFeed).
  */
-export function createOwnVideos({ file, config, probe, blocked, listen, jobs, deadlineMs, random = Math.random, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
+export function createOwnVideos({ file, config, probe, blocked, listen, jobs, feed, deadlineMs, random = Math.random, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
   if (!path.isAbsolute(file)) throw fail('VIDEO_CONFIG');
-  let state = { schema: 1, items: [], seen: [] }, working = false, current = null, closed = false;
+  let state = { schema: 1, items: [], seen: [], missed: [] }, working = false, current = null, closed = false;
   const save = () => { const temporary = `${file}.tmp`; fs.writeFileSync(temporary, JSON.stringify(state) + '\n', { mode: 0o600 }); fs.renameSync(temporary, file); };
   if (fs.existsSync(file)) {
     try {
       const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (stored?.schema !== 1 || !Array.isArray(stored.items) || !Array.isArray(stored.seen)) throw fail('VIDEO_OWN_STATE');
-      state = { schema: 1, items: stored.items, seen: stored.seen };
+      state = { schema: 1, items: stored.items, seen: stored.seen, missed: Array.isArray(stored.missed) ? stored.missed : [] };
     } catch { fs.renameSync(file, file + '.invalid'); log('VIDEO_OWN_INVALID the list of videos for her was unreadable and set aside; starting with an empty one.'); }
     // Asked about when the last process ended: said to the owner, not asked again (a link that ends the service would
     // end it at every start).
     for (const item of state.items) if (item.status === 'checking' && item.asked) Object.assign(item, { status: 'failed', code: 'interrupted' });
   }
-  // The answers to `feed` her conversation was given lately: id -> { at, ids } (the number v1 is ids[0]). In memory only.
+  // The answers to `feed` her conversation was given lately: id -> { at, keys } (the number v1 is keys[0]). In memory only.
   const feeds = new Map();
   const watchedAt = key => (key && state.seen.findLast(entry => entry.key === key)?.at) ?? null;
   /** Why an entry is not offered to her as things stand now (the operator's file may have changed since), or null. */
@@ -79,6 +84,11 @@ export function createOwnVideos({ file, config, probe, blocked, listen, jobs, de
   function open() {
     const configNow = config(), busy = new Set(jobs().keys('video-self'));
     return configNow ? state.items.filter(item => item.status === 'ready' && refusal(item, configNow) === null && watchedAt(item.key) === null && !busy.has(item.key)) : [];
+  }
+  /** What the accounts she follows posted that she may choose from now; the owner's list answers for a video that is on both. */
+  function followed() {
+    const configNow = config(), busy = new Set(jobs().keys('video-self')), listed = new Set(state.items.map(item => item.key)), missed = new Set(state.missed);
+    return configNow ? feed.items().map(item => ({ ...item, source: 'feed', status: 'ready' })).filter(item => !listed.has(item.key) && !missed.has(item.key) && refusal(item, configNow) === null && watchedAt(item.key) === null && !busy.has(item.key)) : [];
   }
   const shown = (item, configNow) => ({ id: item.id, source: item.source, url: item.url, title: item.title, uploader: item.uploader, durationMs: item.durationMs, addedAt: item.addedAt, status: item.status, code: refusal(item, configNow), watchedAt: watchedAt(item.key) });
 
@@ -119,7 +129,7 @@ export function createOwnVideos({ file, config, probe, blocked, listen, jobs, de
       const configNow = config();
       if (input.action === 'list') {
         only();
-        return { configured: Boolean(configNow), limits: { items: OWN.items, maxDurationSeconds: configNow?.limits.maxDurationSeconds ?? null }, items: state.items.map(item => shown(item, configNow)).reverse() };
+        return { configured: Boolean(configNow), limits: { items: OWN.items, maxDurationSeconds: configNow?.limits.maxDurationSeconds ?? null }, items: state.items.map(item => shown(item, configNow)).reverse(), feed: feed.status() };
       }
       if (input.action === 'add') {
         only('url');
@@ -152,8 +162,9 @@ export function createOwnVideos({ file, config, probe, blocked, listen, jobs, de
       }
       throw fail('MEDIA_INPUT_INVALID');
     },
-    /** How many entries she could choose from now (Authority's briefing says that there are some, or nothing). */
-    get open() { return open().length; },
+    /** How many entries she could choose from now (Authority's briefing says that there are some, or nothing). What the
+     * accounts she follows posted is only asked for when she asks: until then it counts as one. */
+    get open() { return open().length + Math.max(followed().length, feed.due ? 1 : 0); },
     /** The background job (capabilities/media/jobs.js): registered by `watch` below and by nothing else. */
     runner: {
       title: '她自己看视频', action: 'watch', priority: 'yielding', deadlineMs, behind: true,
@@ -173,7 +184,10 @@ export function createOwnVideos({ file, config, probe, blocked, listen, jobs, de
         } catch (error) {
           // A video that could not be watched is not offered to her again until the owner adds it again.
           const code = signal.aborted ? signal.reason?.code : error?.code, known = /^[a-z_]{1,32}$/.test(code ?? '') ? code : 'failed';
-          if (!NOT_THE_VIDEO.includes(known)) mark(item => { item.failed = known; });
+          if (!NOT_THE_VIDEO.includes(known)) {
+            if (!state.items.some(item => item.key === input.key)) state.missed = [...state.missed.filter(key => key !== input.key), input.key].slice(-OWN.missed);
+            mark(item => { item.failed = known; });
+          }
           throw error;
         }
       },
@@ -191,28 +205,31 @@ export function createOwnVideos({ file, config, probe, blocked, listen, jobs, de
       if (activity === 'feed') {
         if (Object.keys(input).length) throw fail('MEDIA_INPUT_INVALID');
         if (!config()) return refused('not_configured');
-        const left = open(), total = left.length, chosen = [];
-        // Drawn at random when there are more than one answer holds, so an old entry is not always behind the new ones.
-        while (left.length && chosen.length < OWN.choices) chosen.push(left.splice(Math.floor(random() * left.length), 1)[0]);
+        await feed.refresh();
+        const left = open(), posted = followed(), total = left.length + posted.length, chosen = [], room = OWN.choices - Math.min(posted.length, OWN.followed);
+        // The owner's come first, drawn at random when there are more than fit, so an old entry is not always behind the
+        // new ones; then the newest of the accounts she follows.
+        while (left.length && chosen.length < room) chosen.push(left.splice(Math.floor(random() * left.length), 1)[0]);
+        chosen.push(...posted.slice(0, OWN.choices - chosen.length));
         if (!total) return derived({ status: 'none' });
         const id = randomUUID();
-        feeds.set(id, { at: now, ids: chosen.map(item => item.id) });
+        feeds.set(id, { at: now, keys: chosen.map(item => item.key) });
         while (feeds.size > OWN.feeds) feeds.delete(feeds.keys().next().value);
         return derived({ status: 'done', feed: id, total, videos: chosen.map((item, index) => ({ pick: `v${index + 1}`, from: SOURCES[item.source] ?? '', title: item.title, uploader: item.uploader, minutes: Math.max(1, Math.round(item.durationMs / 60000)) })) });
       }
       if (activity !== 'watch') throw fail('MEDIA_ACTION_DENIED');
       if (Object.keys(input).sort().join() !== 'activityId,feed,pick' || Object.values(input).some(value => typeof value !== 'string' || !value || value.length > 64)) throw fail('MEDIA_INPUT_INVALID');
-      const number = /^v([1-9]\d?)$/.exec(input.pick)?.[1], id = number && feeds.get(input.feed)?.ids[number - 1];
-      if (!id) return refused('no_such_pick');
+      const number = /^v([1-9]\d?)$/.exec(input.pick)?.[1], key = number && feeds.get(input.feed)?.keys[number - 1];
+      if (!key) return refused('no_such_pick');
       // As things stand now: the owner may have removed it, or it is being watched already.
-      const item = open().find(entry => entry.id === id);
+      const item = [...open(), ...followed()].find(entry => entry.key === key);
       if (!item) return refused('unavailable');
       const job = await jobs().register(scope, { capability: 'video-self', input: { url: item.url, key: item.key, title: item.title, activityId: input.activityId } });
       if (job.status === 'rejected') return refused(job.failureCode);
       return job.duplicate ? refused('unavailable') : derived({ status: 'processing', title: item.title });
     },
     async close() {
-      closed = true; current?.abort(fail('closing'));
+      closed = true; current?.abort(fail('closing')); feed.close();
       while (working) await new Promise(resolve => setTimeout(resolve, 5));
     },
   };

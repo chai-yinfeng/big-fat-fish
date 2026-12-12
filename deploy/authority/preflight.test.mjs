@@ -418,6 +418,17 @@ test('providers/video.json is optional and now checked: an unknown key, a value 
   assert.deepEqual(await run(), [['video.json VIDEO_CONFIG'], false]);
 });
 
+test('providers/video-feeds.json is optional; an unknown key or a value out of range refuses the deploy', async t => {
+  const w = world(t), file = path.join(w.base, 'operator/providers/video-feeds.json');
+  const write = value => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 }); };
+  const good = { schemaVersion: 1, site: 'MOCK', url: 'https://feed.mock.invalid/', link: 'https://video.mock.invalid/v/{id}', items: 'list', fields: { id: 'id', title: 'title', uploader: 'by', duration: 'length' }, code: 'code', okCodes: [0], loginCodes: [1], blockedCodes: [2], blockedHttp: [412] };
+  const run = async () => { const result = await preflight({ base: w.base, release: w.release }); return [codes(result.failures), result.checked.includes('video-feeds.json')]; };
+  assert.deepEqual(await run(), [[], false]);
+  write(good); assert.deepEqual(await run(), [[], true]);
+  write({ ...good, cookies: '/x' }); assert.deepEqual(await run(), [['video-feeds.json CONFIG_UNKNOWN_KEY cookies'], false]);
+  write({ ...good, blockedHttp: [200] }); assert.deepEqual(await run(), [['video-feeds.json VIDEO_FEEDS_CONFIG'], false]);
+});
+
 // Config schema modules of step 6c (authority/src/config.js, capabilities/memory/config.js, capabilities/media/config.js).
 test('authority.json: an unknown key, a value out of range or a missing required key refuses the deploy', async t => {
   const w = world(t);
@@ -466,7 +477,7 @@ test('ops/config-keys.mjs prints only key names and the version, including every
   const printed = JSON.parse(out.stdout);
   assert.deepEqual(Object.keys(printed), ['version', 'files']);
   assert.equal(printed.version, JSON.parse(fs.readFileSync(path.join(here, '../../package.json'), 'utf8')).version);
-  assert.deepEqual(Object.keys(printed.files), ['authority.json', 'content.json', 'memory-worker.json', 'model-gateway.json', 'providers/video.json', 'qq-bridge.json', 'wechat-bridge.json']);
+  assert.deepEqual(Object.keys(printed.files), ['authority.json', 'content.json', 'memory-worker.json', 'model-gateway.json', 'providers/video-feeds.json', 'providers/video.json', 'qq-bridge.json', 'wechat-bridge.json']);
   assert.ok(Object.values(printed.files).every(keys => keys.length && keys.every(key => /^[A-Za-z0-9.]+$/.test(key))));
   // deploy/staging/staging-agent.py writes these (or asks first).
   for (const [label, key] of [['memory-worker.json', 'tickMs'], ['memory-worker.json', 'consolidationDeferMs'], ['qq-bridge.json', 'onebotPort'], ['qq-bridge.json', 'initiationPollMs'], ['qq-bridge.json', 'pacing'], ['content.json', 'allowRawSmallPng'], ['authority.json', 'operator']]) assert.ok(printed.files[label].includes(key), `${label} ${key}`);
