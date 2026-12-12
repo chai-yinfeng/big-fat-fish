@@ -26,7 +26,7 @@ test('ledger: one row per declared capability; outcomes, denials by reason, unit
   const open = async () => { const ledger = createUsageLedger({ directory, capabilities: CAPABILITIES, external: () => counters, clock: () => Date.parse('2026-11-12T04:00:00Z') }); await ledger.start(); return ledger; };
   let ledger = await open();
   let status = await ledger.status();
-  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame']]);
+  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
   assert.deepEqual(rowsOf(status).chat, { id: 'chat', title: '聊天', kind: 'paid', unit: 'requests', used: 0, calls: 0, ok: 0, failed: 0, denied: {}, units: {}, busyMs: 0, costYuan: 0, spendCategory: 'conversation' });
   await ledger.record('chat', { outcome: 'ok', busyMs: 1200, costMicros: 2500 });
   await ledger.record('chat', { outcome: 'failed', busyMs: 300 });
@@ -139,9 +139,9 @@ test('ledger: an unreadable, foreign or future-shaped file never stops it; it st
   assert.equal(rowsOf(await (await open()).status()).chat.calls, 0);
 });
 
-function request(socketPath, route, body, token, method = 'POST') {
+function request(socketPath, route, body, token, method = 'POST', headers = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.request({ socketPath, path: route, method, agent: false, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } }, res => {
+    const req = http.request({ socketPath, path: route, method, agent: false, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json', ...headers } }, res => {
       const chunks = [];
       res.on('data', chunk => chunks.push(chunk)); res.on('error', reject);
       res.on('end', () => { const text = Buffer.concat(chunks).toString(); resolve({ status: res.statusCode, text, json: () => JSON.parse(text) }); });
@@ -186,7 +186,7 @@ test('gateway: every exit lands in its row, and the rows add up to what the spen
   assert.deepEqual(Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, [row.used, row.calls, row.ok, row.failed, row.denied]])), {
     chat: [2, 2, 2, 0, {}], consolidation: [1, 1, 1, 0, {}], vision: [1, 1, 1, 0, {}], sticker: [0, 0, 0, 0, {}], web: [1, 1, 1, 0, {}], 'speech-tts': [0, 0, 0, 0, {}], 'speech-asr': [0, 0, 0, 0, {}], proactive: [0, 0, 0, 0, {}], 'group-chat': [0, 0, 0, 0, {}],
     // Watching a video: the local row has a daily count and no money; the summary's request is the paid row.
-    video: [0, 0, 0, 0, {}], 'video-note': [1, 1, 1, 0, {}], 'video-frame': [0, 0, 0, 0, {}],
+    video: [0, 0, 0, 0, {}], 'video-note': [1, 1, 1, 0, {}], 'video-frame': [0, 0, 0, 0, {}], 'video-self': [0, 0, 0, 0, {}], 'video-self-note': [0, 0, 0, 0, {}], 'video-self-frame': [0, 0, 0, 0, {}],
   });
   // No row carries a limit or a stop tier any more.
   assert.ok(Object.values(rows).every(row => !('limit' in row) && !('limitDefault' in row) && !('stopTier' in row)));
@@ -280,6 +280,18 @@ test('gateway: a still of a video takes a slot of the video-frame row, not visio
   assert.deepEqual([refused.status, refused.json().error.code, f.calls.length], [429, 'SPEND_RESTRICTED', calls]);
   rows = await f.usage(seen => seen['video-frame'].denied.spend_tier === 1);
   assert.deepEqual([rows['video-frame'].denied, rows['video-frame'].used, rows['video-frame'].calls], [{ spend_tier: 1 }, 20, 20]);
+});
+
+test('gateway: what she watches on her own is counted in rows of its own, the summary and the stills; the money stays in activity and vision', async t => {
+  const f = await gateway(t), marked = value => request(path.join(f.directory, 'infer.sock'), '/v1/activity/completions', { model: 'deepseek', messages: [{ role: 'user', content: 'MOCK synthetic transcript' }], stream: false }, infer, 'POST', { 'x-companion-run': value });
+  // Only that one value of the mark, and only on this route.
+  assert.deepEqual([(await marked('own')).status, (await marked('initiated')).status, (await f.activity()).status], [200, 200, 200]);
+  assert.equal((await f.inference('/v1/vision/describe', { imageBase64: PNG, mime: 'image/png', purpose: 'self-frame' })).status, 200);
+  const rows = await f.usage(seen => seen['video-note'].ok === 2 && seen['video-self-note'].ok === 1 && seen['video-self-frame'].ok === 1);
+  assert.deepEqual([rows['video-note'].calls, rows['video-self-note'].calls, rows['video-self-frame'].calls], [2, 1, 1]);
+  assert.deepEqual([rows['video-self-note'].spendCategory, rows['video-self-frame'].spendCategory, rows['video-self-frame'].used, rows['video-frame'].used, rows.vision.used], ['activity', 'vision', 1, 0, 0]);
+  const { byTier } = (await f.control('/spend')).json().value;
+  assert.ok(byTier.activity > 0 && byTier.vision === rows['video-self-frame'].costYuan);
 });
 
 test('gateway: operator reads /usage and history; there is no daily limit to change', async t => {

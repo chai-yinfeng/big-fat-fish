@@ -130,7 +130,7 @@ export function renderNote({ meta, source, engine, sections = [], summary = null
     meta.description ? `简介：${plain(meta.description, spoken ? 80 : 400)}` : ''].filter(Boolean);
   if (!spoken) return head.join('\n').slice(0, NOTE.chars);
   const foot = pages ? `全文共 ${pages} 页，可以用 companion_activity（video / page）按页读。` : '';
-  head.push(summary ? `整体摘要：${plain(summary.overall, 220)}` : '（这段转写还没有做摘要，下面是各段开头的节选）', '分段：');
+  head.push(summary ? `${WHOLE}${plain(summary.overall, 220)}` : '（这段转写还没有做摘要，下面是各段开头的节选）', '分段：');
   const shown = sections.map((section, index) => ({ section, index })).filter(item => item.section.text);
   const room = NOTE.chars - head.join('\n').length - foot.length - 2;
   // Every section gets the same share of what is left; when that share is too small, the later ones are only counted.
@@ -142,6 +142,17 @@ export function renderNote({ meta, source, engine, sections = [], summary = null
   });
   if (count < shown.length) lines[lines.length - 1] = plain(lines.at(-1), each - 14) + `（后面还有 ${shown.length - count} 段）`;
   return [...head, ...lines, foot].filter(Boolean).join('\n').slice(0, NOTE.chars);
+}
+
+const PAGES_LINE = /^全文共 \d+ 页，/, WHOLE = '整体摘要：';
+/** The note for herself (she watched it on her own): the same, without the line about reading the transcript page by
+ * page, which is a tool of a conversation with somebody. */
+export const ownNote = note => note.split('\n').filter(line => !PAGES_LINE.test(line)).join('\n');
+/** What is kept of a note in a few words, at most `max` characters: its overall summary, else its first timed line,
+ * else the uploader's description, else nothing. Machine-made from outside content like the note. */
+export function excerptOf(note, max) {
+  const lines = note.split('\n'), after = (start, text = lines.find(line => line.startsWith(start))) => text?.slice(start.length) ?? '';
+  return plain(after(WHOLE) || (lines.find(line => /^\[[\d:]+–/.test(line)) ?? '').replace(/^\[[^\]]*\]\s*/, '') || after('简介：'), max);
 }
 
 // Stills: a few frames of the video, each described by the vision model. Machine-made from external content like

@@ -309,3 +309,23 @@ test('a job runs with the spend tag of the scope that registered it, and the tag
   assert.deepEqual(seen, [tag, undefined]);
   assert.doesNotMatch(fs.readFileSync(f.file, 'utf8'), new RegExp(tag));
 });
+
+test('a `behind` job is what nobody waits for: it starts after every other queued job, takes nobody\'s place in the queue, and its result is handed over with the untold list', async t => {
+  const order = [], gate = deferred();
+  const runner = name => ({ title: 'MOCK', action: 'wait', priority: 'timely', deadlineMs: 60000, input: raw => raw, dedupe: input => input.key, run: async ({ input }) => { order.push(input.key); if (input.key === 'first') await gate.promise; return { text: `MOCK-${name}`, excerpt: 'MOCK-摘录' }; } });
+  const f = fixture(t, { runners: { demo: runner('demo'), own: { ...runner('own'), behind: true, handover: job => ({ key: job.input.key, note: job.result?.text ?? null, excerpt: job.result?.excerpt ?? null }) } } });
+  const add = (capability, key, who) => f.jobs.register(scope(who), { capability, input: { key } });
+  await add('demo', 'first', 'A0'); await until(() => order.length === 1);
+  await add('own', 'mine', 'SELF');
+  // She is behind: none of the seven others is refused for her, and none is told it has to wait for her.
+  for (let n = 1; n <= 7; n++) assert.equal((await add('demo', 'k' + n, 'A' + n)).status, 'queued');
+  assert.equal((await add('demo', 'k8', 'A8')).failureCode, 'busy');
+  assert.deepEqual([f.jobs.waiting, f.jobs.recent(scope('A1'), 'demo').ahead, f.jobs.recent(scope('SELF'), 'own').ahead, f.jobs.keys('own')], [8, 1, 8, ['mine']]);
+  // The other way round a full queue refuses her.
+  assert.equal((await add('own', 'mine2', 'SELF')).failureCode, 'busy');
+  gate.resolve(); await until(() => f.pending().length === 9);
+  assert.deepEqual(order, ['first', 'k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'mine']);
+  const rows = f.pending();
+  assert.deepEqual(rows.filter(row => row.own).map(row => [row.capability, row.own]), [['own', { key: 'mine', note: 'MOCK-own', excerpt: 'MOCK-摘录' }]]);
+  assert.ok(!JSON.stringify(rows.filter(row => row.capability === 'demo')).includes('MOCK-demo'));
+});

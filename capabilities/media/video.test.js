@@ -4,13 +4,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createHash } from 'node:crypto';
 import { spawn as nodeSpawn } from 'node:child_process';
 import { createJobs, forgetJobs } from './jobs.js';
 import { createContentOperator } from './operator.js';
 import { ArtifactStore } from './artifacts.js';
 import { MediaService } from './service.js';
 import { createVideoProvider, VIDEO } from '../providers/video/provider.js';
-import { NOTE, NOTE_HEAD, FRAMES_HEAD, FRAME_QUESTION, plain, clockText, tooLittleSpeech, sectionsOf, pagesOf, summaryRequests, mergeRequest, parseSummary, renderNote, mergeFrames, framesText } from '../providers/video/note.js';
+import { NOTE, NOTE_HEAD, FRAMES_HEAD, FRAME_QUESTION, plain, clockText, tooLittleSpeech, sectionsOf, pagesOf, summaryRequests, mergeRequest, parseSummary, renderNote, mergeFrames, framesText, ownNote, excerptOf } from '../providers/video/note.js';
 import { LIMITS, SUBTITLES, COOKIES, cookieState, copyCookies, cookieArgs, subtitleArgs, subtitleFile, parseSrt, loadVideoConfig, matchSite, metadataArgs, downloadArgs, videoDownloadArgs, convertArgs, sceneArgs, grabArgs, childCommand, runChild, refusalCode, metadataOf, audioFormat, videoFormat } from '../providers/video/source.js';
 import { PICK, sceneCuts, candidateTimes, averageHash, hashDistance } from '../providers/video/frames.js';
 import { OWN, UNSAFE_TITLE } from '../providers/video/own.js';
@@ -64,7 +65,7 @@ function fixture(t, { configure = true, limits, speech = {}, summarize, describe
     describeFrame: async request => { f.looked.push(request); if (describeFrame) return describeFrame(request, f.looked.length); return { description: `MOCK-画面${f.looked.length}` }; },
   });
   f.jobs = createJobs({
-    file: path.join(f.store.root, 'jobs.json'), runners: { video: f.provider.runner, 'video-frames': f.provider.framesRunner }, worldStatus: async () => ({ ...f.world }), worldCheckMs: 10,
+    file: path.join(f.store.root, 'jobs.json'), runners: { video: f.provider.runner, 'video-frames': f.provider.framesRunner, 'video-self': f.provider.own.runner }, worldStatus: async () => ({ ...f.world }), worldCheckMs: 10,
     usage: { reserve: async capability => { f.reserved.push(capability); }, record: async body => { f.reported.push(body); } },
   });
   t.after(() => f.jobs.close());
@@ -823,4 +824,97 @@ test('the control socket: /videos answers Authority\'s credential only, works wh
   fs.writeFileSync(tokenFile, 'another-synthetic-credential-of-enough-length');
   await assert.rejects(call({ action: 'list' }), { code: 'UNAVAILABLE' });
   await f.provider.own.close();
+});
+
+// Her own conversation: bound to the reserved person, who is nobody.
+const herself = (extra = {}) => owner({ streamId: 'qq:self', personId: 'person:self', ...extra });
+async function listed(f, ...ids) {
+  for (const id of ids) f.provider.own.operator({ action: 'add', url: LINK(id) });
+  await until(() => f.provider.own.operator({ action: 'list' }).items.every(item => item.status !== 'checking'), 'metadata');
+}
+const hers = f => ({ feed: (scope = herself()) => f.provider.own.call(scope, { activity: 'feed' }), watch: (feed, pick, activityId = 'MOCK-activity', scope = herself()) => f.provider.own.call(scope, { activity: 'watch', input: { feed, pick, activityId } }) });
+
+test('she chooses for herself: a list without links, one number starts a job of her own, and its note is handed to Authority and filed nowhere', async t => {
+  const f = fixture(t, { speech: { speechMs: 0 } }), own = hers(f);
+  assert.deepEqual([await own.feed(), f.provider.own.open], [{ status: 'none', derived: true, isNewEvidence: false, isVerbatimUserText: false }, 0]);
+  await listed(f, 'MOCK001', 'MOCK002', 'MOCKBIG', 'MOCK13800000000');
+  const feed = await own.feed();
+  // Not the one that is too long, nor the one whose title carries a long number; never a link, a site or an address.
+  assert.deepEqual([feed.status, feed.total, feed.derived, f.provider.own.open], ['done', 2, true, 2]);
+  assert.deepEqual(feed.videos.map(video => ({ ...video, title: undefined })), ['v1', 'v2'].map(pick => ({ pick, from: '主人放进清单的', title: undefined, uploader: 'MOCK-UP', minutes: 2 })));
+  assert.deepEqual(feed.videos.map(video => video.title).sort(), ['MOCK 视频 MOCK001', 'MOCK 视频 MOCK002']);
+  assert.doesNotMatch(JSON.stringify(feed), /https?:|mock\.invalid|own:/);
+  assert.deepEqual(f.provider.own.operator({ action: 'list' }).items.map(item => item.code), ['title', 'too_long', null, null]);
+  const pick = feed.videos.find(video => video.title.endsWith('MOCK001')).pick;
+  const started = await own.watch(feed.feed, pick);
+  assert.deepEqual([started.status, started.title], ['processing', 'MOCK 视频 MOCK001']);
+  // Being watched: not offered, and not startable a second time.
+  assert.deepEqual([(await own.feed()).total, (await own.watch(feed.feed, pick)).code], [1, 'unavailable']);
+  const job = await f.settled();
+  assert.deepEqual([job.capability, job.status, job.scope.personId], ['video-self', 'done', 'person:self']);
+  const [row] = f.jobs.control({ action: 'pending' }).jobs;
+  assert.deepEqual([row.own.activityId, row.own.title], ['MOCK-activity', 'MOCK 视频 MOCK001']);
+  assert.ok(row.own.note.startsWith(NOTE_HEAD) && row.own.note.length <= NOTE.chars && row.own.excerpt.length > 0 && row.own.excerpt.length <= 300);
+  assert.doesNotMatch(row.own.note, /companion_activity/);
+  assert.equal(row.own.source, undefined);
+  // Nothing is filed under any message; the paid calls are marked as her own; the slot is her own row's.
+  assert.deepEqual([f.store.records(), f.reserved, f.looked.map(request => [request.own, request.person])], [[], ['video-self'], [[true, undefined], [true, undefined], [true, undefined]]]);
+  // Watched: the owner sees when, and she is not offered it again, even when it is put back on the list.
+  const item = f.provider.own.operator({ action: 'list' }).items.find(entry => entry.url === LINK('MOCK001'));
+  assert.ok(Number.isSafeInteger(item.watchedAt));
+  f.provider.own.operator({ action: 'remove', id: item.id }); await listed(f, 'MOCK001');
+  assert.deepEqual([(await own.feed()).videos.map(video => video.title)], [['MOCK 视频 MOCK002']]);
+});
+
+test('what she watches and what others share do not tell of each other: she is not told a video was seen before, and her tool has no way to a link', async t => {
+  const f = fixture(t), own = hers(f), friend = owner({ personId: 'person:MOCK-friend', streamId: 'qq:999900000001:private:999900000003' });
+  await f.watch('MOCK001', friend); await f.settled();
+  await listed(f, 'MOCK001');
+  // Shared and cached: on her list like any other, started like any other, nothing says that it was seen.
+  assert.equal(f.provider.own.operator({ action: 'list' }).items[0].watchedAt, null);
+  const feed = await own.feed(), started = await own.watch(feed.feed, 'v1');
+  assert.deepEqual(started, { status: 'processing', title: 'MOCK 视频 MOCK001', derived: true, isNewEvidence: false, isVerbatimUserText: false });
+  await until(() => f.jobs.control({ action: 'pending' }).jobs.length === 2);
+  assert.equal(f.asked.length, 1, 'the summary made for the share serves her too');
+  assert.match(f.jobs.control({ action: 'pending' }).jobs.find(job => job.own).own.excerpt, /^MOCK-整体摘要/);
+  // Her own conversation has no link to give, and nobody else has her list.
+  for (const activity of ['watch', 'status', 'page', 'frames']) assert.equal((await f.provider.call(herself(), { activity, input: activity === 'watch' ? { url: LINK('MOCK002') } : {}, sourceEventId: 'MOCK-event-1' })).code, 'not_allowed', activity);
+  for (const scope of [owner(), friend, herself({ audience: 'shared' })]) assert.deepEqual([(await own.feed(scope)).code, (await own.watch(feed.feed, 'v1', 'x', scope)).code], ['not_allowed', 'not_allowed']);
+  await assert.rejects(f.provider.own.call(herself(), { activity: 'watch', input: { url: LINK('MOCK002') } }), { code: 'MEDIA_INPUT_INVALID' });
+  await assert.rejects(f.provider.own.call(herself(), { activity: 'page' }), { code: 'MEDIA_ACTION_DENIED' });
+});
+
+test('a number she was not given, one whose list is too old or whose video the owner took away starts nothing', async t => {
+  const f = fixture(t), own = hers(f);
+  await listed(f, 'MOCK001', 'MOCK002');
+  const feed = await own.feed();
+  for (const [id, pick] of [[feed.feed, 'v3'], [feed.feed, 'v0'], [feed.feed, '1'], [feed.feed, LINK('MOCK001')], ['another', 'v1']]) assert.equal((await own.watch(id, pick.slice(0, 64))).code, 'no_such_pick', pick);
+  for (const item of f.provider.own.operator({ action: 'list' }).items) f.provider.own.operator({ action: 'remove', id: item.id });
+  assert.deepEqual([(await own.watch(feed.feed, 'v1')).code, f.list(), f.reserved], ['unavailable', [], []]);
+});
+
+test('a video of her list that cannot be watched is not offered again until the owner adds it again; a blocked site hides its videos until it is cleared', async t => {
+  const f = fixture(t), own = hers(f), list = () => f.provider.own.operator({ action: 'list' }).items;
+  await listed(f, 'MOCKHUGE1', 'MOCK002');
+  const feed = await own.feed();
+  await own.watch(feed.feed, feed.videos.find(video => video.title.endsWith('MOCKHUGE1')).pick);
+  assert.deepEqual([(await f.settled()).failureCode, f.jobs.control({ action: 'pending' }).jobs[0].own.note], ['too_large', null]);
+  assert.deepEqual([list().map(item => [item.code, item.watchedAt]), (await own.feed()).total], [[[null, null], ['too_large', null]], 1]);
+  await listed(f, 'MOCKHUGE1');
+  assert.equal((await own.feed()).total, 2);
+  const blocked = path.join(f.cacheRoot, 'blocked-' + createHash('sha256').update('MOCK').digest('hex').slice(0, 16) + '.json');
+  fs.writeFileSync(blocked, '{}');
+  assert.deepEqual([(await own.feed()).status, f.provider.own.open, list().map(item => item.code)], ['none', 0, ['blocked', 'blocked']]);
+  fs.rmSync(blocked);
+  assert.equal((await own.feed()).total, 2);
+});
+
+test('her own note: without the line about a conversation\'s tool; what is kept of it in a few words is the summary, else the first line heard, else the description', () => {
+  const sections = [{ startMs: 0, endMs: 60000, title: '', text: 'MOCK 第一句。' }], meta = { title: 'MOCK', uploader: '', durationMs: 60000, uploadDate: '', tags: [], description: 'MOCK 简介' };
+  const full = renderNote({ meta, source: 'asr', engine: 'm', sections, summary: { overall: 'MOCK-摘要', sections: [] }, pages: 3 });
+  assert.equal(ownNote(full), full.split('\n').slice(0, -1).join('\n'));
+  assert.deepEqual([excerptOf(full, 300), excerptOf(full, 4)], ['MOCK-摘要', 'MOC…']);
+  assert.equal(excerptOf(renderNote({ meta, source: 'asr', engine: 'm', sections, summary: null, pages: 3 }), 300), 'MOCK 第一句。');
+  assert.equal(excerptOf(renderNote({ meta, source: 'unavailable', sections }), 300), 'MOCK 简介');
+  assert.equal(excerptOf(renderNote({ meta: { ...meta, description: '' }, source: 'unavailable', sections }), 300), '');
 });

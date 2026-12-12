@@ -42,6 +42,7 @@ const WORK_PREFIX = 'video-job-';
 const derived = value => ({ ...value, derived: true, isNewEvidence: false, isVerbatimUserText: false });
 const refused = code => derived({ status: 'failed', code });
 const source = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
+const SELF = 'person:self';
 const JPEG = Buffer.from([255, 216, 255]);
 /** A regular file in the work directory of at most `max` bytes, or null. */
 const small = (file, max) => { try { const stat = fs.lstatSync(file); return stat.isFile() && stat.size <= max ? fs.readFileSync(file) : null; } catch { return null; } };
@@ -215,19 +216,27 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
     } finally { removeWork(workDir); }
   }
   const blocked = site => fs.existsSync(blockedFile(site.id));
-  const own = createOwnVideos({ file: ownFile, config, probe, blocked, clock, log });
+  const own = createOwnVideos({ file: ownFile, config, probe, blocked, listen, jobs, deadlineMs: VIDEO.deadlineMs, clock, log });
 
-  /** Who a job's paid calls are counted under, when its scope says (jobs.js). */
-  const paidFor = scope => scope?.spendTag ? { person: scope.spendTag } : {};
+  /** Who a job's paid calls are counted under, when its scope says (jobs.js); what she watches on her own is counted in
+   * ledger rows of its own (`own`). */
+  const paidFor = scope => scope?.personId === SELF ? { own: true } : scope?.spendTag ? { person: scope.spendTag } : {};
 
+  /** The `watch` job: the video somebody shared, filed under the message that shared it. */
   async function watch({ input, signal, stage, scope, source: asked }) {
+    if (!source(asked?.sourceEventId)) throw fail('failed');
+    const entry = await listen({ input, signal, stage, scope });
+    fileNote(scope, asked.sourceEventId, entry, input.url);
+    return { text: entry.note };
+  }
+  /** Watches the video a link leads to, or finds it in the cache. -> its cache entry. */
+  async function listen({ input, signal, stage, scope }) {
     const configNow = config(), matched = configNow && matchSite(configNow, input.url);
     if (!matched) throw fail('not_configured');
     const { site } = matched;
-    if (!source(asked?.sourceEventId)) throw fail('failed');
     // Somebody else's share of the same video may have finished while this one waited.
     const ready = matched.key && cached(matched.key);
-    if (ready) { fileNote(scope, asked.sourceEventId, ready, input.url); return { text: ready.note }; }
+    if (ready) return ready;
     const workDir = fs.mkdtempSync(path.join(workRoot, WORK_PREFIX));
     try {
       const cookies = jobCookies(workDir);
@@ -237,7 +246,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
       if (!key) throw fail('failed');
       // The link did not carry the video's number: only now is it known whether this video is already in the cache.
       const known = cached(key);
-      if (known) { fileNote(scope, asked.sourceEventId, known, input.url); return { text: known.note }; }
+      if (known) return known;
       if (meta.durationMs > configNow.limits.maxDurationSeconds * 1000) throw fail('too_long');
       let heard = null, state = 'unavailable';
       // The platform's subtitles first, when there are cookies to ask with; without them (or any) the audio is listened to.
@@ -273,7 +282,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
       let frames = null;
       if (state === 'empty_unconfirmed' && describeFrame) {
         try {
-          const looked = await stills({ configNow, site, workDir, raw, info, meta, stage, cookies, person: paidFor(scope) });
+          const looked = await stills({ configNow, site, workDir, raw, info, meta, stage, cookies, paid: paidFor(scope) });
           if (looked.frames.length) { frames = looked.frames; note = mergeFrames(note, frames); }
           else log(`VIDEO_FRAMES_SKIPPED ${looked.refusal ?? 'failed'}`);
         } catch (error) {
@@ -283,8 +292,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
       }
       const now = clock(), entry = { schema: 1, key, site: site.id, fetchedAt: now, expiresAt: now + (state === 'unavailable' ? VIDEO.unheardTtlMs : VIDEO.cacheTtlMs), meta: described, source: state, engine: state === 'asr' ? heard.engine : null, summarized: Boolean(summary), note, pages, ...(frames ? { frames } : {}) };
       writeJson(cacheFile(key), entry);
-      fileNote(scope, asked.sourceEventId, entry, input.url);
-      return { text: note };
+      return entry;
     } finally { removeWork(workDir); }
   }
   /**
@@ -292,7 +300,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
    * in time order (empty when none could be looked at; `refusal` then says why: `spend_tier`).
    * At most `framesPerVideo` are looked at; they are cached with the video, so that is all one video ever costs.
    */
-  async function stills({ configNow, site, workDir, raw, info, meta, stage, cookies = false, person }) {
+  async function stills({ configNow, site, workDir, raw, info, meta, stage, cookies = false, paid = {} }) {
     const format = videoFormat(info, site), wanted = configNow.limits.framesPerVideo;
     if (!format) throw fail('unavailable');
     fs.writeFileSync(path.join(workDir, 'info.json'), raw, { mode: 0o600 });
@@ -322,7 +330,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
     await stage('look', VIDEO.lookMs, async step => {
       for (const still of kept.sort((a, b) => a.atMs - b.atMs)) {
         try {
-          const answer = await step.slice(signal => describeFrame({ imageBase64: still.image.toString('base64'), mime: 'image/jpeg', question: FRAME_QUESTION, signal, ...person }));
+          const answer = await step.slice(signal => describeFrame({ imageBase64: still.image.toString('base64'), mime: 'image/jpeg', question: FRAME_QUESTION, signal, ...paid }));
           if (typeof answer?.description === 'string' && answer.description.trim()) frames.push({ atMs: still.atMs, text: answer.description.trim().slice(0, 400) });
         } catch (error) {
           if (error?.code === 'timeout') throw error;
@@ -352,7 +360,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
       const meta = metadataOf(info);
       // The link must still be the same video the note is about.
       if ((matched.key ?? (meta.id ? videoKey(matched.site.id, meta.id) : null)) !== input.key) throw fail('failed');
-      const looked = await stills({ configNow, site: matched.site, workDir, raw, info, meta, stage, cookies, person: paidFor(scope) });
+      const looked = await stills({ configNow, site: matched.site, workDir, raw, info, meta, stage, cookies, paid: paidFor(scope) });
       if (!looked.frames.length) throw fail(looked.refusal ?? 'failed');
       signal.throwIfAborted();
       const current = cached(input.key) ?? entry, next = { ...current, frames: looked.frames, note: mergeFrames(current.note, looked.frames) };
@@ -403,7 +411,8 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, cacheRoot
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail('MEDIA_INPUT_INVALID');
       // Anyone Authority admitted may share a video, each in their own private conversation (the scope Authority bound
       // to this request names the person; who that is makes no difference here). Nothing else is a place for it.
-      if (typeof scope.personId !== 'string' || !scope.personId || scope.audience !== 'private') return refused('not_allowed');
+      // Her own conversation is nobody's: what she watches there goes through ./own.js, never by a link.
+      if (typeof scope.personId !== 'string' || !scope.personId || scope.personId === SELF || scope.audience !== 'private') return refused('not_allowed');
       if (activity === 'status') {
         if (Object.keys(input).length) throw fail('MEDIA_INPUT_INVALID');
         const job = jobs().recent(scope, 'video');

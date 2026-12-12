@@ -32,7 +32,8 @@ const ERRORS = {
 /** Request header naming the person a chat or capability call is made for, by the opaque tag Authority gave the caller
  * (what their spend is counted under, spend.mjs). Absent or not a tag: nobody in particular. */
 export const PERSON_HEADER = 'x-companion-person';
-/** Request header by which the conversation executor marks the chat completions of an initiated run. */
+/** Request header by which the conversation executor marks the chat completions of an initiated run, and the content
+ * service the summary of a video she watches on her own (`own`). */
 export const INITIATED_HEADER = 'x-companion-run';
 /** A picture's `purpose` -> the ledger row it is counted in instead of vision's (its money stays `vision`'s). */
 const PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.vision });
@@ -219,7 +220,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
   /** Counts one call of `kind` for the day (never refused for the count). */
   async function reserve(kind) {
     // A first look at a sticker, or a still of a video: a slot of its own ledger row, not one of vision's daily count.
-    if (kind === 'sticker' || kind === 'video-frame') {
+    if (kind === 'sticker' || kind === 'video-frame' || kind === 'video-self-frame') {
       if ((await world()).paused) throw failure('WORLD_PAUSED');
       await ledger.take(kind);
       return;
@@ -480,7 +481,8 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     // A turn in a group conversation (marked the same way) is `group` work: its own usage row and spend category.
     // Any other value of the header is ordinary chat. All of them stop only at the daily cap.
     const group = !maintenance && req.headers[INITIATED_HEADER] === 'group';
-    await metered(activity ? 'video-note' : maintenance ? 'consolidation' : proactive ? 'proactive' : group ? 'group-chat' : 'chat', note => completion(req, res, maintenance, note, proactive ? 'proactive' : group ? 'group' : 'conversation', activity));
+    // The summary of a video she watches on her own (the content service marks it) has a row of its own, the same money.
+    await metered(activity ? req.headers[INITIATED_HEADER] === 'own' ? 'video-self-note' : 'video-note' : maintenance ? 'consolidation' : proactive ? 'proactive' : group ? 'group-chat' : 'chat', note => completion(req, res, maintenance, note, proactive ? 'proactive' : group ? 'group' : 'conversation', activity));
   }
   /** A provider adapter's operation (model-gateway/providers.mjs): submit it, ask how it is doing, fetch a result file. */
   async function provider(req, res) {

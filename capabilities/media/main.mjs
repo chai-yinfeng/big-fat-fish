@@ -39,13 +39,15 @@ try {
   // the owner keeps for her to choose from is video-own.json beside the job records.
   const video = createVideoProvider({ configFile: path.join(path.dirname(file), 'providers/video.json'), cookieFile: path.join(path.dirname(file), 'secrets/video-cookies.txt'), ownFile: path.join(store.root, 'video-own.json'), cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech, summarize: gateway.summarize, describeFrame: gateway.describeFrame, jobs: () => jobs });
   video.sweep({ start: true });
-  jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
+  jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner, 'video-self': video.own.runner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
   const { summarize: _summarize, describeFrame: _describeFrame, ...ports } = gateway;
-  const media = new MediaService({ store, speech, ...ports, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video } });
+  const media = new MediaService({ store, speech, ...ports, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video, 'video-self': video.own } });
   // Every request somebody is waiting for goes through the gate, so a yielding background job lets it go first.
   const service = { call: (scope, input) => jobs.gate.timely(() => media.call(scope, input)) };
   const operator = createContentOperator({ speechConfigFile: cfg.speechConfigFile, worldStatus, speechFactory: () => speech, videoStatus: () => video.status() });
-  server = createContentServer({ ...cfg.control, service, worldStatus, operatorCall: (input, options) => input?.action === 'test' ? jobs.gate.timely(() => operator.call(input, options)) : operator.call(input, options), jobsCall: input => jobs.control(input), stickersCall: input => jobs.gate.timely(() => media.stickersCall(input)), videosCall: input => video.own.operator(input),
+  server = createContentServer({ ...cfg.control, service, worldStatus, operatorCall: (input, options) => input?.action === 'test' ? jobs.gate.timely(() => operator.call(input, options)) : operator.call(input, options), 
+    // With the untold list, how many videos she could choose from herself now (her wake-up's briefing says whether there are any).
+    jobsCall: input => input?.action === 'pending' ? { ...jobs.control(input), ownVideos: video.own.open } : jobs.control(input), stickersCall: input => jobs.gate.timely(() => media.stickersCall(input)), videosCall: input => video.own.operator(input),
     // Forgetting, asked by Authority while the world is paused (forget.js `forgetLive`): this process's own stores. A
     // reply attachment still waiting to be picked up is dropped too. `startedAt` says which process confirmed.
     forgetCall: plan => { const counts = forgetLive(plan, { store, stickers: media.stickers, jobs, workRoot: media.workRoot }); media.replies.clear(); return { ...counts, startedAt }; } });

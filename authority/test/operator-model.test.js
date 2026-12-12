@@ -51,7 +51,7 @@ test('operator proxies the gateway usage ledger: today and history, like /spend;
   const call = (route, body, bearer = token) => send('op.sock', route, body, bearer);
   const usage = await call('/usage');
   assert.equal(usage.status, 200);
-  assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame']]);
+  assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
   assert.equal((await call('/usage', undefined, 'x'.repeat(48))).status, 401);
   // Daily count limits are gone: the route is unknown, and no row carries a limit.
   assert.equal((await call('/usage/limits', { limits: { vision: 3 } })).status, 404);

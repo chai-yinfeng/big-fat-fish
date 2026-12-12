@@ -60,18 +60,19 @@ export function capabilityGateway({ socketPath, tokenFile }) {
     reserveUsage: body => unixJson({ socketPath, tokenFile, route: '/v1/usage/reserve', body, maxBytes: 4096, timeoutMs: 5000 }),
     // One bounded completion for an activity's own model work (no tools, thinking off; the `activity` spend category).
     summarize: activityCompletion({ socketPath, tokenFile }),
-    // A still of a shared video, looked at by the vision model: marked `purpose: 'frame'`, so it takes a slot of the
-    // `video-frame` row instead of vision's. Only the video provider calls it; nothing a model sends reaches `purpose`.
-    describeFrame: ({ imageBase64, mime, question, signal, person }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal, headers: forPerson(person) }) };
+    // A still of a video, looked at by the vision model: marked `purpose: 'frame'`, so it takes a slot of the
+    // `video-frame` row instead of vision's (`self-frame`, the `video-self-frame` row, for one she watches on her own). Only the video provider calls it; nothing a model sends reaches `purpose`.
+    describeFrame: ({ imageBase64, mime, question, signal, person, own }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: own ? 'self-frame' : 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal, headers: forPerson(person) }) };
 }
-/** `({ messages, maxTokens, signal }) -> { content }` through the gateway's /v1/activity/completions. Rejects with
+/** `({ messages, maxTokens, signal, person, own }) -> { content }` through the gateway's /v1/activity/completions (`own`:
+ * marked as a video she watches on her own, its own ledger row). Rejects with
  * CONTENT_SPEND_RESTRICTED when the daily cap refused it (no provider call was made), else CONTENT_OPERATION_UNAVAILABLE. */
 export function activityCompletion({ socketPath, tokenFile }) {
-  return ({ messages, maxTokens, signal, person }) => new Promise((resolve, reject) => {
+  return ({ messages, maxTokens, signal, person, own }) => new Promise((resolve, reject) => {
     let token;
     try { token = fs.readFileSync(tokenFile, 'utf8').trim(); } catch { reject(fail('CONTENT_CREDENTIAL_UNAVAILABLE')); return; }
     const body = JSON.stringify({ model: 'deepseek', messages, max_tokens: maxTokens, stream: false });
-    const request = http.request({ socketPath, path: '/v1/activity/completions', method: 'POST', agent: false, signal, headers: { ...forPerson(person), authorization: 'Bearer ' + token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, response => {
+    const request = http.request({ socketPath, path: '/v1/activity/completions', method: 'POST', agent: false, signal, headers: { ...forPerson(person), ...(own ? { 'x-companion-run': 'own' } : {}), authorization: 'Bearer ' + token, 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, response => {
       let size = 0; const chunks = [];
       response.on('data', chunk => { size += chunk.length; if (size > 65536) response.destroy(fail('CONTENT_RESPONSE_LIMIT')); else chunks.push(chunk); });
       response.on('error', () => reject(fail('CONTENT_OPERATION_UNAVAILABLE')));

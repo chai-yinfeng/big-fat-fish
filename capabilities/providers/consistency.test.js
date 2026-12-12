@@ -224,9 +224,14 @@ test('content service (media/service.js, main.mjs, video/provider.js): what is d
   assert.throws(() => checkContentActions([...CONTENT_ACTIONS, { action: 'jobStart' }]), /declared but operator only: jobStart\./);
   // The providers behind the `activity` action, and the activities each one answers.
   const main = source('capabilities/media/main.mjs');
-  assert.deepEqual(keysOf(found(main, /activities: \{ ([^}]*) \}/, 'main.mjs activities')), ACTIVITIES.map(item => item.capability));
+  const provided = CONTENT_ACTIONS.find(row => row.action === 'activity').uses;
+  assert.deepEqual(keysOf(found(main, /activities: \{ ([^}]*) \}/, 'main.mjs activities')), [...new Set(provided.map(use => use.capability))]);
   const provider = source('capabilities/providers/video/provider.js');
   assert.deepEqual(sorted(new Set([...provider.matchAll(/activity [!=]== '(\w+)'/g)].map(match => match[1]))), sorted(ACTIVITIES.find(item => item.capability === 'video').actions));
+  // Her own (video-self): the same held for its provider; no model tool of a conversation offers it.
+  const own = source('capabilities/providers/video/own.js');
+  assert.deepEqual(sorted(new Set([...own.matchAll(/activity [!=]== '(\w+)'/g)].map(match => match[1]))), sorted(provided.filter(use => use.capability === 'video-self').map(use => use.name)));
+  assert.ok(!ACTIVITIES.some(item => item.capability === 'video-self') && !MODEL_ACTIONS.some(item => item.capability.startsWith('video-self')));
   // Job kinds: a declared capability each, or the `job` an action of one names (the stills job of `video`).
   const runners = keysOf(found(main, /runners: \{ ([^}]*) \}/, 'main.mjs runners'));
   const named = DECLARATIONS.flatMap(item => item.actions.filter(action => action.job).map(action => action.job));
@@ -239,7 +244,7 @@ test('model gateway (server.mjs): purposes are read from the derived tables; no 
   assert.deepEqual(Object.keys(GATEWAY_PURPOSES), ['vision']);
   assert.doesNotMatch(server, /web: 20|vision: 12|web: 40|vision: 30|budgets/, 'no daily count limit left');
   // The values the gateway had written by hand before it read the tables: the same, so nothing it decides changes.
-  assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame' });
+  assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame', 'self-frame': 'video-self-frame' });
   // Every row the gateway counts itself is named in it as a literal.
   for (const item of CAPABILITIES.filter(item => item.meter.source === 'gateway')) assert.ok(server.includes(`'${item.id}'`), `${item.id}: counted by the gateway`);
 });

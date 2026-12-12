@@ -81,7 +81,10 @@ export function createGate() {
  * and `step.progress(percent)`. It fails with a fixed lowercase code (`fail('no_speech')`); anything else is `failed`.
  * `usage`: `{ reserve(capability), record(body) }`, the gateway's usage ledger (a slot of the day before the job
  * exists; how it ended afterwards). A runner with `ledger: false` takes no slot and reports nothing: what it costs is
- * counted elsewhere (a video's stills, one gateway slot each). `worldStatus()` -> `{ paused, revision }`.
+ * counted elsewhere (a video's stills, one gateway slot each). A runner with `behind: true` does what nobody is waiting
+ * for: its jobs start only when no other is queued, and take no place in the queue from one somebody asked for (one
+ * that is running already is not interrupted). A runner's `handover(job)` is what Authority is given of a finished job
+ * with the untold list (`own`), for a job that is told to nobody; no other job's result is ever in that list. `worldStatus()` -> `{ paused, revision }`.
  */
 export function createJobs({ file, runners, gate = createGate(), worldStatus, usage, clock = Date.now, worldCheckMs = JOBS.worldCheckMs }) {
   if (!path.isAbsolute(file)) throw fail('MEDIA_JOB_CONFIG');
@@ -95,6 +98,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     const temporary = file + '.tmp'; fs.writeFileSync(temporary, JSON.stringify(state) + '\n', { mode: 0o600 }); fs.renameSync(temporary, file);
   };
   const report = body => { try { Promise.resolve(usage.record(body)).catch(() => {}); } catch {} };
+  const behind = job => runners[job.capability]?.behind === true;
   const metered = capability => runners[capability]?.ledger !== false;
   const pause = ms => new Promise(resolve => { const wake = () => { clearTimeout(timer); sleepers.delete(wake); resolve(); }, timer = setTimeout(wake, ms); sleepers.add(wake); });
   const world = async () => { try { const value = await worldStatus(); return typeof value?.paused === 'boolean' && Number.isSafeInteger(value.revision) ? value : null; } catch { return null; } };
@@ -141,6 +145,8 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
   }
   const find = id => state.jobs.find(job => job.id === id);
   const active = () => state.jobs.filter(job => ['queued', 'running'].includes(job.status));
+  // What is done before a queued job: the running one, and those queued earlier (or, for a job nobody waits for, any other).
+  const ahead = job => active().filter(entry => entry !== job && (entry.status === 'running' || (behind(entry) === behind(job) ? state.jobs.indexOf(entry) < state.jobs.indexOf(job) : behind(job)))).length;
   const brief = job => ({ id: job.id, capability: job.capability, status: job.status, failureCode: job.failureCode });
 
   /** One stage of a running job. The time limit covers the slices only, not the waits before them. */
@@ -178,7 +184,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       const result = await runner.run({ input: job.input, signal: controller.signal, scope: { ...job.scope, ...(spendTags.has(job.id) ? { spendTag: spendTags.get(job.id) } : {}) }, source: { ...job.source }, stage: (name, timeoutMs, body) => stage(job, controller, name, timeoutMs, body) });
       controller.signal.throwIfAborted();
       if (!text(result?.text, JOBS.resultChars)) throw fail('failed');
-      settle(job, 'done', { result: { text: result.text }, worldRevision: (await world())?.revision ?? null });
+      settle(job, 'done', { result: { text: result.text, ...(text(result.excerpt, 300) ? { excerpt: result.excerpt } : {}) }, worldRevision: (await world())?.revision ?? null });
     } catch (error) {
       const reason = controller.signal.aborted ? controller.signal.reason?.code : null;
       // Closing: the record stays `running`, which the next start reads as interrupted.
@@ -190,14 +196,15 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       else settle(job, 'failed', { failureCode: CODE.test(error?.code ?? '') ? error.code : 'failed', worldRevision: (await world())?.revision ?? null });
     } finally { clearTimeout(deadline); clearInterval(watch); current = null; save(); }
   }
-  /** The one worker: heavy jobs run one at a time, first come first served, never while the world is paused. */
+  /** The one worker: heavy jobs run one at a time, first come first served (after all others, those of a `behind`
+   * runner), never while the world is paused. */
   async function work() {
     if (working || closed) return;
     working = true;
     try {
       while (!closed) {
         sweep();
-        const job = state.jobs.find(entry => entry.status === 'queued');
+        const queued = state.jobs.filter(entry => entry.status === 'queued'), job = queued.find(entry => !behind(entry)) ?? queued[0];
         if (!job) return;
         const now = await world();
         if (closed) return;
@@ -231,7 +238,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
           result: null, failureCode: null, notice: { state: 'none', at: now },
         };
         const reject = code => { settle(job, 'rejected', { failureCode: code }); state.jobs.push(job); save(); return brief(job); };
-        const waiting = active();
+        const waiting = runner.behind === true ? active() : active().filter(entry => !behind(entry));
         if (waiting.length >= JOBS.queued || waiting.filter(entry => entry.scope.entityId === owner.entityId && entry.scope.personId === owner.personId).length >= JOBS.perPerson) {
           if (metered(capability)) report({ capability, outcome: 'denied', reason: 'busy' });
           return reject('busy');
@@ -259,10 +266,12 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     /** How the newest job of one capability in this very conversation stands (no result, no input), or null. */
     recent(scope, capability) {
       const owner = scopeOf(scope), job = state.jobs.findLast(entry => entry.capability === capability && sameScope(entry.scope, owner));
-      return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? active().indexOf(job) : 0, createdAt: job.createdAt, endedAt: job.endedAt } : null;
+      return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? ahead(job) : 0, createdAt: job.createdAt, endedAt: job.endedAt } : null;
     },
     /** Jobs waiting or running, all people together (for an estimate of the wait). */
-    get waiting() { return active().length; },
+    get waiting() { return active().filter(job => job.status === 'running' || !behind(job)).length; },
+    /** What the jobs of one capability that wait or run are about (their `dedupe` keys). */
+    keys: capability => active().filter(job => job.capability === capability).map(job => job.dedupeKey),
     /** Control socket only (Authority). */
     control(input) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw fail('MEDIA_JOB_REQUEST');
@@ -270,8 +279,8 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       sweep();
       if (input.action === 'pending') {
         only();
-        // Finished and not yet told: who registered it and where, never the result itself.
-        return { jobs: state.jobs.filter(job => FINISHED.includes(job.status) && ['pending', 'carry'].includes(job.notice.state)).map(job => ({ id: job.id, capability: job.capability, status: job.status, failureCode: job.failureCode, scope: job.scope, source: job.source, endedAt: job.endedAt, worldRevision: job.doneWorldRevision ?? null, expiresAt: job.expiresAt, notice: job.notice.state })) };
+        // Finished and not yet told: who registered it and where, never the result itself (but see `handover`).
+        return { jobs: state.jobs.filter(job => FINISHED.includes(job.status) && ['pending', 'carry'].includes(job.notice.state)).map(job => ({ id: job.id, capability: job.capability, status: job.status, failureCode: job.failureCode, scope: job.scope, source: job.source, endedAt: job.endedAt, worldRevision: job.doneWorldRevision ?? null, expiresAt: job.expiresAt, notice: job.notice.state, ...(typeof runners[job.capability]?.handover === 'function' ? { own: runners[job.capability].handover(job) } : {}) })) };
       }
       if (input.action === 'list') {
         only();
