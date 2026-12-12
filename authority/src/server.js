@@ -132,8 +132,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
   // control credential; the content service never calls here. Unreachable means none this round.
   const untoldJobs = async grant => {
     // Any conversation channel may ask; Authority then hands each only the jobs of its own conversations.
-    if (!contentJobs || !authority.conversationChannel(grant.capabilityId)) return [];
-    try { const value = await contentJobs({ action: 'pending' }); return Array.isArray(value?.jobs) ? value.jobs : []; } catch { return []; }
+    if (!contentJobs || !authority.conversationChannel(grant.capabilityId)) return { jobs: [], ownVideos: 0 };
+    try { const value = await contentJobs({ action: 'pending' }); return { jobs: Array.isArray(value?.jobs) ? value.jobs : [], ownVideos: Number.isSafeInteger(value?.ownVideos) ? value.ownVideos : 0 }; } catch { return { jobs: [], ownVideos: 0 }; }
   };
   // What Authority decided about those jobs goes back before the caller hears of it. A report that fails is made
   // again when the job is next listed; Authority's own record already forbids a second telling.
@@ -267,8 +267,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         // Forgetting: a channel's bridge or executor takes its part of a pending cleanup job and confirms it.
         else if (route === '/v1/cleanup/next') value = authority.cleanupNext(grant.capabilityId, body);
         else if (route === '/v1/cleanup/ack') value = authority.cleanupAck(grant.capabilityId, body);
-        else if (route === '/v1/initiations/next') { value = authority.initiationNext(grant.capabilityId, body, await untoldJobs(grant)); await reportJobs(); }
-        else if (route === '/v1/initiations/carry') { value = authority.initiationCarry(grant.capabilityId, body, await untoldJobs(grant)); await reportJobs(); }
+        else if (route === '/v1/initiations/next') { const { jobs, ownVideos } = await untoldJobs(grant); value = authority.initiationNext(grant.capabilityId, body, jobs, { ownVideos }); await reportJobs(); }
+        else if (route === '/v1/initiations/carry') { value = authority.initiationCarry(grant.capabilityId, body, (await untoldJobs(grant)).jobs); await reportJobs(); }
         else if (route === '/v1/initiations/ack') { value = authority.initiationAck(grant.capabilityId, body); await reportJobs(); }
         // A spend limit stopped a turn in a conversation of this channel: one entry and one notice for the owner a day.
         else if (route === '/v1/limits/hit') value = authority.limitsHit(grant.capabilityId, body);

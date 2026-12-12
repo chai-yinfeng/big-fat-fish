@@ -18,6 +18,8 @@ export const CEILINGS = Object.freeze({
     'context.profile', 'context.profile_pinned', 'context.portrait', 'context.continuation', 'context.window_gap',
     'portrait.input', 'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents',
     'diary.input', 'reflection.input', 'wake.thoughts', 'wake.essays', 'wake.card_digests',
+    // Videos she starts on her own: a wake-up's one, the day's fault guard.
+    'wake.videos', 'wake.videos_day',
     'morning.line', 'morning.summary_input', 'morning.summary',
   ]),
   // Met by the memory worker (capabilities/memory).

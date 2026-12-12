@@ -58,7 +58,7 @@ test('off until the operator turns it on: nothing is scheduled or handed out, a 
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
   const shown = view();
   assert.deepEqual([shown.wake, shown.reach.enabled, shown.reach.recentMinutes, shown.reach.perWake, shown.reach.fuses, shown.fuse, shown.nextAt, shown.log, shown.moods, shown.notes],
-    [{ enabled: false, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, false, 30, 1, { per_day: 20 }, null, null, [], [], []]);
+    [{ enabled: false, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, false, 30, 1, { per_day: 20 }, null, null, [], [], []]);
   assert.deepEqual(shown.reach.people.map(item => [item.person, item.owner, item.enabled]), [[label(OWNER), true, true], ...[A, B].map(uid => [label(uid), false, false]).sort((x, y) => x[0] < y[0] ? -1 : 1)]);
   assert.doesNotMatch(JSON.stringify(shown), IDENTIFYING);
   assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: 'off' });
@@ -737,7 +737,7 @@ test('what the release before this stored is read or ignored: its tier, its day 
   put('initiative', old); put('initiative.log', [entry]);
   // The switch stays as it was; the count and window are the default (neither `perDay` nor the fixed times of day
   // `minutes` is read); the old schedule (no day's plan) is replaced from now on; reaching out is off.
-  assert.deepEqual([view().wake, view().reach.enabled, view().wokeToday, view().moods[0].text, view().log[0].id], [{ enabled: true, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, false, 1, 'MOCK 旧心情', 'w-old']);
+  assert.deepEqual([view().wake, view().reach.enabled, view().wokeToday, view().moods[0].text, view().log[0].id], [{ enabled: true, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, false, 1, 'MOCK 旧心情', 'w-old']);
   clock.now += 15 * MINUTE;
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
   assert.equal(view().nextAt, MIDNIGHT + 17 * HOUR + 10 * MINUTE);
@@ -779,7 +779,7 @@ test('routes: the executor writes through /v1/self with its channel credential a
   const out = (await call('api.sock', tokens.qq, 'POST', '/v1/initiations/next', {})).value.initiation;
   assert.deepEqual([out.kind, out.streamId, out.light, typeof out.event], ['proactive', stream(A), true, 'string']);
   const shown = (await call('op.sock', tokens.operator, 'GET', '/initiative')).value;
-  assert.deepEqual([shown.wake, shown.moods.map(mood => mood.text), shown.log.map(entry => [entry.type, entry.outcome ?? entry.counts])], [{ enabled: true, count: 1, ownCount: 1, from: '09:00', to: '10:00', maxCount: 12, activityPerDay: 50 }, ['MOCK 还行'], [['wake', 'done'], ['skip', { busy: 1 }]]]);
+  assert.deepEqual([shown.wake, shown.moods.map(mood => mood.text), shown.log.map(entry => [entry.type, entry.outcome ?? entry.counts])], [{ enabled: true, count: 1, ownCount: 1, from: '09:00', to: '10:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, ['MOCK 还行'], [['wake', 'done'], ['skip', { busy: 1 }]]]);
   // The mood is on no other operator listing and in no capability answer.
   assert.doesNotMatch(JSON.stringify([(await call('op.sock', tokens.operator, 'GET', '/initiative/log')).value, (await call('op.sock', tokens.operator, 'GET', '/world')).value, (await call('api.sock', tokens.qq, 'POST', '/v1/context', { streamId: stream(OWNER), query: '还行' })).value]), /MOCK 还行/);
 });
