@@ -314,6 +314,13 @@ test('scripted model: a portrait request is answered by a `portrait` rule, "@tex
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-观鸟' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });
 
+test('scripted model: "@text" in an activity\'s `pick` is the number of the video whose title holds it, as a tool result of this turn lists it', () => {
+  const script = [{ match: '私下时间', self: [{ activity: { action: 'videos' } }, { activity: { action: 'watch', pick: 'v7' } }, { activity: { action: 'watch', pick: '@MOCK 乙' } }, { activity: { action: 'watch', pick: '@没有的' } }], reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
+  const listed = JSON.stringify({ status: 'done', videos: [{ pick: 'v1', title: 'MOCK 甲', minutes: 2 }, { pick: 'v2', title: 'MOCK 乙', minutes: 2 }] }), answers = [listed, '{"status":"failed"}', '{"status":"processing"}'];
+  const plan = results => planReply({ stream: true, tools: own, messages: [{ role: 'system', content: system }, user('[私下时间 · 这不是任何人发来的话] MOCK'), ...answers.slice(0, results).flatMap(content => [{ role: 'assistant', tool_calls: [] }, { role: 'tool', content }])] }, script).call.arguments.activity;
+  assert.deepEqual([0, 1, 2, 3].map(plan), [{ action: 'videos' }, { action: 'watch', pick: 'v7' }, { action: 'watch', pick: 'v2' }, { action: 'watch', pick: '@没有的' }]);
+});
+
 test('scripted model: a list under `self` is one companion_self call after another, then the reply; "@text" in an activity\'s `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {
   const calls = [{ activity: { action: 'search', query: 'MOCK-自查 星光', about: '@讲星光的文章' } }, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, { mood: 'MOCK 读完了' }];
   const script = [{ match: '私下时间', self: calls, reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];

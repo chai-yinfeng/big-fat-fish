@@ -114,12 +114,12 @@ export const ACTIVITY_TOOL_SCHEMA = ACTIVITY_TOOL_DEFINITION;
 // (its limits, and its filter of the query, which leaves her space); the content service is then called under her own
 // conversation's scope, like any content call. A page is read only from a link a search of this very run returned
 // (`linkFromThisRun`): she cannot open a link from her briefing, from memory or of her own making.
-// `videos` and `watch` are the owner's list of videos (capabilities/providers/video/own.js): titles under short numbers,
+// `videos` and `watch` are what the accounts she follows posted (capabilities/providers/video/own.js): titles under short numbers,
 // and one of those numbers. No link is ever before her, and a number counts only in the run that showed it.
 export const SELF_MOOD_CHARS = 120, SELF_NOTE_CHARS = 400, SELF_REACH_PEOPLE = 1, SELF_REASON_CHARS = 80, SELF_QUERY_CHARS = 64, SELF_URL_CHARS = 2048;
 export const SELF_TOOL_SCHEMA = {
   name: 'companion_self',
-  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. It is also for watching a video from the list kept for you: videos shows what is on it, then watch starts the one you pick; it goes on after this wake-up, and when it is finished you get a short time of your own with the notes. work (in a call of its own, true) asks for time in your own workspace after this wake-up: a folder of yours where you can write and keep your own files; if it is accepted, that time comes right after, and the people on these cards are not in it. To do nothing, do not call this tool: just reply <休息>.',
+  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. It is also for watching a video: videos shows what the accounts you follow posted lately, then watch starts the one you pick; it goes on after this wake-up, and when it is finished you get a short time of your own with the notes. work (in a call of its own, true) asks for time in your own workspace after this wake-up: a folder of yours where you can write and keep your own files; if it is accepted, that time comes right after, and the people on these cards are not in it. To do nothing, do not call this tool: just reply <休息>.',
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
@@ -158,7 +158,7 @@ const ACTIVITY_REFUSALS = {
   empty: 'query 是空的。', too_long: 'query 太长了，写短一点再试。',
   sensitive: 'query 涉及密码、证件、健康等敏感信息，不能拿去查。不要换说法重试。', unsafe_text: 'query 里有一长串数字或记忆中枢的标记，去掉以后可以再试一次。',
 };
-/** The same about the owner's list of videos. */
+/** The same about videos. */
 const VIDEO_REFUSALS = {
   ...ACTIVITY_REFUSALS, budget: '今天的开销已经到了限度，现在不能看。不要重试。', watched: '这次醒来是刚看完一个视频，不再挑别的；以后醒来再说。不要重试。',
   wake_limit: '这次醒来已经挑过视频了。不要重试。', daily_limit: '今天看的视频已经够多了，明天再说。不要重试。',
@@ -352,12 +352,12 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
 /** What she does on the web on her own, in a wake-up or in her work time: a search, or reading one link a search of
  * this very run returned. Checked here, asked of Authority first (its limits and its filter of the query), done under
  * her own conversation's scope (which no field of hers selects), and, for a read, reported back. `onOutside` is told
- * each time something from outside was put before her. `videos`: the owner's list of videos is hers to choose from as
- * well (a wake-up only). */
+ * each time something from outside was put before her. `videos`: she may choose a video to watch as well (a wake-up
+ * only). */
 function webActivity({ authority, content, scope, guard, neutralize = text => text, onOutside = () => {}, videos = false }) {
   // The links this run's searches returned to her: the only ones a read of this run may open.
   const found = new Set();
-  // The list of videos shown last in this run: the content service's name for it (never shown to her) and its numbers.
+  // The videos shown last in this run: the content service's name for it (never shown to her) and its numbers.
   let shown = null;
   const outside = value => typeof value === 'string' ? neutralize(value) : Array.isArray(value) ? value.map(outside) : isObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, key === 'url' ? item : outside(item)])) : value;
   const own = (activity, input, signal) => content.call({ action: 'activity', capability: 'video-self', activity, input, streamId: scope.streamId, memoryEpoch: scope.memoryEpoch }, { signal });
@@ -366,7 +366,7 @@ function webActivity({ authority, content, scope, guard, neutralize = text => te
     if (!isObject(reserved) || typeof reserved.activity !== 'string') throw fail('SELF_RESPONSE_INVALID');
     return reserved;
   };
-  /** What is on the owner's list, then one of its numbers. Both are asked of Authority first; whether the video was
+  /** What the accounts she follows posted, then one of its numbers. Both are asked of Authority first; whether the video was
    * started is reported back, and what comes of it is taken in by Authority when it has been watched. */
   async function video(args, about, signal) {
     if (args.action === 'videos') closed(args, ['action'], ['action'], 'activity（videos）');
@@ -380,8 +380,8 @@ function webActivity({ authority, content, scope, guard, neutralize = text => te
     if (reserved.activity !== 'accepted') return { activity: activityTold(reserved.activity, true) };
     if (args.action === 'videos') {
       const value = await own('feed', {}, signal);
-      if (value?.status !== 'done' || !Array.isArray(value.videos)) return { activity: '清单里现在没有可以看的。' };
-      const list = boundedContent(outside({ videos: value.videos.map(({ pick, from, title, uploader, minutes }) => ({ pick, from, title, uploader, minutes })), total: value.total, external: true, derived: true }));
+      if (value?.status !== 'done' || !Array.isArray(value.videos)) return { activity: '现在没有可以看的视频。' };
+      const list = boundedContent(outside({ videos: value.videos.map(({ pick, title, uploader, minutes }) => ({ pick, title, uploader, minutes })), total: value.total, external: true, derived: true }));
       shown = { feed: value.feed, picks: new Set(value.videos.map(item => item.pick)) };
       return list;
     }

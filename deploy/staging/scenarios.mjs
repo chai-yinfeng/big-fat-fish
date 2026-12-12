@@ -916,20 +916,6 @@ export const STEPS = {
     const found = rows.filter(row => row.host === host && row.status === status && (title === undefined || row.title.includes(title)));
     if (found.length !== count) fail(`${found.length} read(s) of ${host} are ${status}${title === undefined ? '' : ' with a title containing ' + JSON.stringify(title)}, expected ${count}`);
   },
-  /** The owner's list of videos for her (operator routes /videos): `clearVideoList` empties it, `addVideo` puts a link on
-   * it (`expect`: "added", or the refusal it must be answered with) and waits until its title was looked up. */
-  async clearVideoList(run) { for (const item of (await run.operator('GET', '/videos')).items) await run.operator('POST', '/videos/remove', { id: item.id }); },
-  async addVideo(run, _ctx, { url, expect = 'added', timeoutMs = 60000 }) {
-    const value = await run.operator('POST', '/videos/add', { url }), got = value.added ? 'added' : value.refused;
-    if (got !== expect) fail(`adding the video was answered ${JSON.stringify(got)}, expected ${JSON.stringify(expect)}`);
-    if (value.added) await run.poll(async () => (await run.operator('GET', '/videos')).items.find(item => item.id === value.added.id)?.status !== 'checking', timeoutMs, 'the title of the video was never looked up');
-  },
-  /** The list as the owner sees it: exactly these entries, newest first, each `{ title, watched, code }` (`title` is
-   * contained; `watched`: whether she watched it; `code`: why she is not offered it, null when she is). */
-  async expectVideoList(run, _ctx, { items }) {
-    const seen = (await run.operator('GET', '/videos')).items.map(item => ({ title: item.title, watched: item.watchedAt !== null, code: item.code }));
-    if (seen.length !== items.length || items.some((item, index) => !seen[index].title.includes(item.title) || seen[index].watched !== (item.watched ?? false) || seen[index].code !== (item.code ?? null))) fail(`the list of videos is ${JSON.stringify(seen)}, expected ${JSON.stringify(items)}`);
-  },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
    * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
   async expectDiary(run, _ctx, { contains, timeoutMs = 90000 }) {

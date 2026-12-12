@@ -418,7 +418,7 @@ test('providers/video.json is optional and now checked: an unknown key, a value 
   assert.deepEqual(await run(), [['video.json VIDEO_CONFIG'], false]);
 });
 
-test('providers/video-feeds.json is optional; an unknown key or a value out of range refuses the deploy', async t => {
+test('providers/video-feeds.json is optional; an unknown key, a value out of range, or another program than the system\'s curl for a real address refuses the deploy', async t => {
   const w = world(t), file = path.join(w.base, 'operator/providers/video-feeds.json');
   const write = value => { fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 }); fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 }); };
   const good = { schemaVersion: 1, site: 'MOCK', url: 'https://feed.mock.invalid/', link: 'https://video.mock.invalid/v/{id}', items: 'list', fields: { id: 'id', title: 'title', uploader: 'by', duration: 'length' }, code: 'code', okCodes: [0], loginCodes: [1], blockedCodes: [2], blockedHttp: [412] };
@@ -427,6 +427,9 @@ test('providers/video-feeds.json is optional; an unknown key or a value out of r
   write(good); assert.deepEqual(await run(), [[], true]);
   write({ ...good, cookies: '/x' }); assert.deepEqual(await run(), [['video-feeds.json CONFIG_UNKNOWN_KEY cookies'], false]);
   write({ ...good, blockedHttp: [200] }); assert.deepEqual(await run(), [['video-feeds.json VIDEO_FEEDS_CONFIG'], false]);
+  // `curl` names a stand-in, as staging does: only while both addresses are on .invalid hosts.
+  write({ ...good, curl: [process.execPath] }); assert.deepEqual(await run(), [[], true]);
+  write({ ...good, curl: [process.execPath], url: 'https://feed.mock.example/' }); assert.deepEqual(await run(), [['video-feeds.json VIDEO_FEEDS_CONFIG'], false]);
 });
 
 // Config schema modules of step 6c (authority/src/config.js, capabilities/memory/config.js, capabilities/media/config.js).

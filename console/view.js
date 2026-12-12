@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validVideos, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -248,9 +248,6 @@ export function WorldConsole({ t, standalone = false }) {
   const [diaryPick, setDiaryPick] = useState(null);
   // The parameter panel: each row's value as typed (by row name; absent: unchanged).
   const [paramDraft, setParamDraft] = useState({});
-  // The owner's list of videos for her (null: not read, or the content service has none) and the link being typed.
-  const [videos, setVideos] = useState(null);
-  const [videoLink, setVideoLink] = useState('');
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -428,32 +425,20 @@ export function WorldConsole({ t, standalone = false }) {
     if (!mounted.current || generation.current !== current) return;
     setGroups(validGroups(value) ? value : null); setGroupConfirm(null); setGroupNames(null);
   }
-  // The owner's list of videos for her. While the title of one is being looked up the list is read again every few
-  // seconds, without holding the page busy.
-  async function loadVideos(credential = token) {
-    const current = generation.current, value = await request('/videos', undefined, credential).catch(caught => { if (caught.code === 'authorization_required') throw caught; return null; });
-    if (!mounted.current || generation.current !== current) return;
-    setVideos(validVideos(value) ? value : null);
-  }
   async function loadRuntime(credential = token) {
     const current = generation.current, value = await request('/runtime', undefined, credential);
     if (!validRuntime(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
     if (!mounted.current || generation.current !== current) return;
     setRuntimeInfo(value); setSpeechDraft(value.speech.status === 'ready' ? { numThreads: value.speech.numThreads, maxTextChars: value.speech.maxTextChars } : null);
   }
-  useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (tab === 'runtime') await loadStickers(token); if (standalone && tab === 'runtime') { await loadRuntime(token); await loadVideos(token); } }); }, [token]);
+  useEffect(() => { if (token) void run(async () => { await load(token); if (tab === 'runtime') await loadProviders(token); if (tab === 'runtime') await loadStickers(token); if (standalone && tab === 'runtime') await loadRuntime(token); }); }, [token]);
   useEffect(() => { if (token && tab === 'channels') void run(async () => { await loadQQ(token); await loadGroups(token); await loadWeChat(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'initiative') void run(async () => { await loadWake(token); await loadInitiations(token); }); }, [token, tab]);
   useEffect(() => { if (token && tab === 'background') void run(() => loadJobs(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'persona') void run(async () => loadInbox(await loadCards(token), token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'quota') void run(() => loadQuota(token)); }, [token, tab]);
-  useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); await loadStickers(token); if (standalone) { await loadRuntime(token); await loadVideos(token); } }); }, [tab]);
-  useEffect(() => {
-    if (!token || tab !== 'runtime' || !videos?.items.some(item => item.status === 'checking')) return undefined;
-    const timer = setTimeout(() => { void loadVideos().catch(() => {}); }, 4000);
-    return () => clearTimeout(timer);
-  }, [token, tab, videos]);
+  useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); await loadStickers(token); if (standalone) await loadRuntime(token); }); }, [tab]);
   // Shell effects: theme attribute, toast lifetime, scroll reset, global shortcuts.
   useEffect(() => {
     try {
@@ -1751,7 +1736,7 @@ export function WorldConsole({ t, standalone = false }) {
               h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
               h('td', { className: 'bff-mono' }, row.kind === 'video' ? t('selfPanel.activityStatus.video') : String(row.host ?? '—')),
               h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
-              h('td', null, badge(row.kind === 'video' ? t(`selfPanel.activityStatus.${{ done: 'watched', started: 'watching' }[row.status] ?? 'failed'}`) : named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn'), row.code ? h('span', { className: 'bff-small bff-muted' }, ` ${named(`videoPanel.list.code.${row.code}`, row.code)}`) : null),
+              h('td', null, badge(row.kind === 'video' ? t(`selfPanel.activityStatus.${{ done: 'watched', started: 'watching' }[row.status] ?? 'failed'}`) : named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn'), row.code ? h('span', { className: 'bff-small bff-muted' }, ` ${named(`videoPanel.code.${row.code}`, row.code)}`) : null),
               h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.kind === 'video' ? t('selfPanel.activityStatus.video') : row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))) : null));
     // Her essays: the moods and notes she wrote when she woke, one list newest first (stored apart, shown together),
     // each with the persona card it was written under. Read from GET /initiative; each removed one by one.
@@ -1980,51 +1965,24 @@ export function WorldConsole({ t, standalone = false }) {
       videoCard(),
       h('section', { className: 'bff-card' }, cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('image')), h('h2', null, t('speechPanel.imageTitle')))), text(runtimeInfo ? 'speechPanel.imageUnavailable' : 'speechPanel.pending')));
   }
-  // Watching videos: whether the capability is configured, and the operator's cookies by their state and times only
-  // (the content service never sends anything of the cookies themselves).
+  // Watching videos: whether the capability is configured, the operator's cookies by their state and times only (the
+  // content service never sends anything of the cookies themselves), and how the last request for what the accounts she
+  // follows posted ended (her own videos; nothing while that is not configured).
   function videoCard() {
     const video = runtimeInfo?.video, head = cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('video')), h('h2', null, t('videoPanel.title'))));
     if (!video) return h('section', { className: 'bff-card' }, head, text(runtimeInfo ? 'videoPanel.unavailable' : 'speechPanel.pending'));
-    const cookie = video.cookie, tone = { configured: 'ok', none: '', unsafe: 'danger', invalid: 'danger' }[cookie.state];
+    const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
+    const { cookie, feed } = video, tone = { configured: 'ok', none: '', unsafe: 'danger', invalid: 'danger' }[cookie.state];
     return h('section', { className: 'bff-card' }, head, text('videoPanel.hint'),
       h('dl', { className: 'bff-kv' }, ...[
         ['capability', badge(t(video.configured ? 'videoPanel.configured' : 'videoPanel.notConfigured'), video.configured ? 'ok' : 'warn')],
         ['cookie', h('span', { className: 'bff-row' }, badge(t(`videoPanel.cookieState.${cookie.state}`), tone), cookie.state === 'configured' && cookie.suspectedExpired ? badge(t('videoPanel.suspectedExpired'), 'warn') : null)],
         ['lastSuccess', cookie.lastSuccessAt ? time(cookie.lastSuccessAt) : '—'],
       ].map(([key, value]) => h('div', { key }, h('dt', null, t(`videoPanel.${key}`)), h('dd', null, value)))),
-      text('videoPanel.cookieHint'), videoList());
-  }
-  // The list she chooses from in her own time: a link is added or removed here, the rest is only shown.
-  function videoList() {
-    const key = name => `videoPanel.list.${name}`, named = (group, code) => { const label = t(key(`${group}.${code}`)); return label === key(`${group}.${code}`) ? code : label; };
-    const minutes = ms => Number.isFinite(ms) ? `${Math.max(1, Math.round(ms / 60000))} ${t(key('minutes'))}` : '—';
-    const act = (path, payload, done) => run(async () => {
-      const value = await request(path, payload);
-      await loadVideos();
-      if (value?.refused) { setError(named('refused', value.refused)); return; }
-      if (path === '/videos/add') setVideoLink('');
-      setNotice(t(key(done)));
-    });
-    const state = item => item.status === 'checking' ? badge(t(key('checking')), 'warn') : item.watchedAt !== null ? badge(`${t(key('watched'))} · ${time(item.watchedAt)}`, 'ok')
-      : item.code ? h(React.Fragment, null, badge(t(key('withheld')), 'warn'), h('span', { className: 'bff-small bff-muted' }, ` ${named('code', item.code)}`)) : badge(t(key('ready')));
-    return h(React.Fragment, null, h('div', { className: 'bff-row' }, h('h3', null, t(key('title'))), button('refresh', () => run(() => loadVideos()), { className: 'bff-ghost bff-sm', icon: 'refresh' })), text(key('hint')),
-      !videos ? text(key('unavailable')) : h(React.Fragment, null,
-        videos.feed && h('div', { className: 'bff-stack-sm' }, h('p', null, `${t(key('feed.title'))} `, badge(named('feed.state', videos.feed.code), videos.feed.code === 'ok' ? 'ok' : videos.feed.code === 'waiting' ? undefined : 'warn'),
-          h('span', { className: 'bff-small bff-muted' }, [videos.feed.triedAt === null ? null : `${t(key('feed.tried'))} ${time(videos.feed.triedAt)}`, videos.feed.gotAt === null ? null : `${t(key('feed.got'))} ${time(videos.feed.gotAt)}`,
-            ['ok', 'format'].includes(videos.feed.code) ? `${t(key('feed.total'))} ${videos.feed.total} · ${t(key('feed.skipped'))} ${videos.feed.skipped}` : null].filter(Boolean).map(part => ` · ${part}`).join(''))),
-          h('p', { className: 'bff-small bff-muted' }, t(key('feed.hint')))),
-        h('form', { className: 'bff-stack-sm', onSubmit: event => { event.preventDefault(); void act('/videos/add', { url: videoLink.trim() }, 'adding'); } },
-          h('label', null, h('span', null, t(key('link'))), h('input', { type: 'text', value: videoLink, maxLength: 2048, disabled: busy, autoComplete: 'off', spellCheck: false, onChange: event => setVideoLink(event.target.value) })),
-          h('div', { className: 'bff-actions' }, h('button', { type: 'submit', className: 'bff-sm', disabled: busy || !videoLink.trim() }, t(key('add'))))),
-        h('p', { className: 'bff-small bff-muted' }, `${videos.items.length} / ${videos.limits.items} ${t(key('count'))}${videos.limits.maxDurationSeconds === null ? '' : ` · ${t(key('max'))} ${minutes(videos.limits.maxDurationSeconds * 1000)}`}`),
-        !videos.items.length ? text(key('empty')) : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
-          h('thead', null, h('tr', null, ...['title', 'minutes', 'added', 'state', 'action'].map(column => h('th', { key: column, scope: 'col' }, t(key(`columns.${column}`)))))),
-          h('tbody', null, ...videos.items.map(item => h('tr', { key: item.id },
-            h('td', null, item.title ? h(React.Fragment, null, h('strong', null, item.title), item.uploader ? ` · ${item.uploader}` : '', h('br')) : null, h('code', { className: 'bff-small bff-subtle' }, item.url)),
-            h('td', { style: { whiteSpace: 'nowrap' } }, minutes(item.durationMs)),
-            h('td', { style: { whiteSpace: 'nowrap' } }, time(item.addedAt)),
-            h('td', null, state(item)),
-            h('td', null, button(key('remove'), () => act('/videos/remove', { id: item.id }, 'removed'), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))));
+      text('videoPanel.cookieHint'), feed && h('p', null, `${t('videoPanel.feed.title')} `, badge(named(`videoPanel.feed.state.${feed.code}`, feed.code), { ok: 'ok', waiting: '' }[feed.code] ?? 'warn'),
+        h('span', { className: 'bff-small bff-muted' }, [feed.triedAt && `${t('videoPanel.feed.tried')} ${time(feed.triedAt)}`, feed.gotAt && `${t('videoPanel.feed.got')} ${time(feed.gotAt)}`,
+          ['ok', 'format'].includes(feed.code) && `${t('videoPanel.feed.total')} ${feed.total} · ${t('videoPanel.feed.skipped')} ${feed.skipped}`].filter(Boolean).map(part => ` · ${part}`).join(''))),
+      feed && text('videoPanel.feed.hint'));
   }
   function runtime() {
     return h(React.Fragment, null,

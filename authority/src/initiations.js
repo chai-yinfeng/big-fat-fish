@@ -56,7 +56,7 @@
 // that they could not be summarized). One request per conversation, so a person who wrote on two channels gets two
 // turns, each in its own conversation, one after the other under the person's turn lease. If the person writes again
 // before it went out, it rides on that turn instead (`initiationCarry` with `night`), never both.
-// What she does on her own that outlives its wake-up: a video she chose from the owner's list (selfRecord `activity`
+// What she does on her own that outlives its wake-up: a video she chose (selfRecord `activity`
 // `watch`) is watched by a background job of the content service registered in her own conversation. Such a job is told
 // to nobody: it is in no person's inbox and never a completion. When it is listed as finished, Authority takes it in
 // (`#takeOwn`): title and excerpt go into the activity record it was started under, and its note waits
@@ -308,8 +308,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** A conversation channel's credential only. Authority picks: the caller can name no conversation, person or
-   * request, and is only handed requests of its own channel. At most one request is out per channel. `jobs` is what the content service lists as finished and untold, and
-   * `ownVideos` how many videos she could choose from herself (the
+   * request, and is only handed requests of its own channel. At most one request is out per channel. `jobs` is what the
+   * content service lists as finished and untold, and `ownVideos` how many videos she could choose from herself (the
    * transport asks it with Authority's own control credential; the caller of this route supplies nothing). */
   initiationNext(capabilityId, input = {}, jobs = [], { ownVideos = 0 } = {}) {
     // `busy`: the caller has turns queued or running. It only ever holds back her own wake-up. `merge`: the caller can

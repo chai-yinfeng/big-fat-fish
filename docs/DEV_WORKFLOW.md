@@ -317,7 +317,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 | B | B1 | 连发两条只回一次：两条都记下，模型一个回合按顺序读到两句（回放与 staging 把 `qq-bridge.json` 的 `pacing` 调短：等 0.5 秒、拆条不停） |
 | QT、PK | QT1、PK1 | 引用：被引用的话以“[引用 …]”一行放在对方这句前面（对方自己的话经 `get_msg` 取回，里面伪造的附注定界符被中和；她自己的话取自桥已送达的记录）；戳一戳：单独一下是一个她可以 `<不说>` 的回合，戳完紧接着说话合成一个回合（戳一戳是一行渠道事实）。QT1 另有两回合检查输出防护：模型回复里夹带的附注块、编造的后台事件段落不会发到对方，只有这些的回复什么都不发。本机回放栈把 `pacing.pokeCooldownMs` 设为 0（现在本机每段之前也重启桥，留着它无害）；staging 每次回放前都重启桥，不需要 |
 | MOCK | MOCK-1–MOCK-4 | 第二个渠道：准入与对话、同一个人两个渠道共用记忆而窗口分开、“对我试一次”发到主人最近说话的渠道、回执不可靠时不重发 |
-| OV（第 2 段） | OV1、OV2 | 她自己看视频：OV1 清单为空时简报不提；主人加入一个别人分享过的视频，清单和她的工具都不说；她按编号挑、编造的编号被拒、看完只有她自己一次短醒来、没人收到消息、自省留下看法、看过的不再给；OV2 看到一半时忘记一条消息，她的会话和任务一起退役，结果不回来 |
+| OV（第 2 段） | OV1、OV2 | 她自己看视频（来源是假的关注动态）：OV1 她要了才看到编号和标题，没有链接，太长的不给；按编号挑、编造的编号被拒、看完只有她自己一次短醒来、没人收到消息、自省留下看法、看过的不再给；OV2 看到一半时忘记一条消息，她的会话和任务一起退役，结果不回来 |
 | F | F1、F2 | 忘记之后服务在线清理：F1 忘记一条带图和视频笔记的消息，内容服务（图、笔记、任务记录）、QQ 桥（收发记录）、执行器（旧代次会话）各自确认，确认都来自忘记之前就在运行的进程（没有重启），全部确认后才能恢复世界；F2 第二渠道的执行器不在线时任务保持待清理、控制台看得到差谁、世界拒绝恢复，执行器回来后自己补做并确认 |
 | WX | WX1–WX5 | 微信（第一阶段只有主人私聊；`fake-driver.mjs` 当屏幕驱动，WeChat 未准备或 Authority 连不到桥的控制 socket 时整组 SKIP）：WX1 暂停时经 operator `POST /wechat` 绑定主人备注码，屏幕读到的一句由微信执行器回到主人的微信会话，请求里有微信的 system 段和“屏幕识别”渠道事实，QQ 上什么都不发；WX2 驱动回 `unknown` 的回复只输入一次、不重发、不再调模型，下一回合带“发送状态未知”，回 `sent` 的照常一次；WX3 主人同时在 QQ 和微信说话，两个桥经 Authority 的回合租约一个接一个（`expectSerialTurns`，假模型规则 `delayMs` 拉长回合），各自回到原会话，请求里没有另一边的原话；WX4 忘记一条微信消息，微信桥（那条消息的去重记录）和微信执行器（旧会话）各自确认后才能恢复，之后的回合里没有那条事实；WX5 主人在回复发出前又说了一句，驱动打开会话时读到它、不输入（`newer_messages`），这一回合不发，两句只回一条，第二次请求里有第一句、她没发出的回复和“因为发之前对方又发来了新消息” |
 | W | W1–W6 | 她的私下时间与主动找人：W1 “能醒”关着时“现在醒一次”只被计数；打开后醒一次，“能找人”关着所以一张小卡都没有，她点名的人被拒（不是候选），模型请求只带 `companion_self` 一个工具、没有任何人的账号和原话，她写的心情别人之后的回合读不到，没有消息发出。W2 选中甲并发出：小卡上有甲、乙（主人开关关着所以没有），理由里乙的标签被换成“另一个人”，甲的私聊里那一回合带着理由和甲自己的打算、没有乙的任何东西，送达后打算了结。W3 涉及健康的理由整条被拒，哪里都不留，没有消息发出。W4 开关关着的人不出小卡（连标签都没有），点名他被拒。W5 保险命中：这次被拒、主人收到一次固定提醒、别人什么都没收到、当天再点“现在醒一次”被挡。W6 一个人的事合成一个回合：主人托她看的视频还没看完时她醒来点名主人，视频在醒来期间看完，她的理由和视频笔记在主人私聊的同一个回合里（理由在前），只发一次，视频不再单独开口（排在 W5 之前，W5 会留下当天的保险） |
@@ -338,6 +338,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 - 后台任务：演示任务和它的 J 场景已删，回放里的后台任务只有 V 场景的看视频；回放前删掉 `media-data/jobs.json`。做完后告诉谁、上限挡住时随下一条消息带上、排队上限、时序竞争、重启恢复、超时、取消和“及时请求先于后台任务”由 `capabilities/media/jobs.test.js`、`authority/test/completions.test.js`、`capabilities/qq/test/completion.test.js` 覆盖；staging 没有语音模型，“语音回复抢占后台任务”不回放。
 - K 场景与看图：staging 没有图片运行时（sharp）。Q1/Q2 的看图和搜索由运行器用 `gatewayCall` 直接打到网关的 inference socket；表情包场景要走 QQ 这条路，所以回放期间 staging agent 在 `content.json` 写入 `allowRawSmallPng: true`（不超过 512×512 的 PNG 原样送去看图），回放结束（`finally`）立刻删掉（旧版本不认这个键，随后的回退会用到同一份配置）；生产的配置生成不写它。假 OneBot 发的图是由种子生成的 1×1 PNG，种子带 `{run}`。回放前删掉 `media-data/describe-cache.json` 和 `media-data/stickers/`。
 - V 场景：`fake-ytdlp.mjs` 冒充 yt-dlp（只认 MOCK 站点的假域名，不联网，无状态；特殊编号模拟被拦截、要登录、已删除、不应答等；编号里带 `SLOWISH` 的晚 4 秒应答，保证登记任务的那一回合先结束；带 `LATER` 的晚 12 秒，W6 用它让任务在随后那次醒来期间结束）。回放期间 staging agent 写入 `operator/providers/video.json`（站点条目取自 `fake-ytdlp.mjs --mock-site`，子进程照生产的方式放进 bubblewrap：只读挂 node 运行时和 tools 目录），回放结束（`finally`）删掉，回放前清掉 `media-data/video-cache/`。staging 没有语音模型，所以不下载、不转码、不摘要，笔记只有标题和简介；下载、切片、时间偏移、人声太少丢弃、摘要、被拦截后停用、忘记时清任务由 `capabilities/media/video.test.js` 与 `deploy/authority/purge-execution.test.mjs` 覆盖。视频编号带 `{run}`，每次回放都是新视频。
+- OV 场景：`fake-curl.mjs` 冒充取关注动态的 curl（不联网；核对固定的命令行和工作目录里 0600 的假 Cookie 副本，回一页 MOCK 视频，视频号带当时的时钟，所以复跑时总是没看过的）。回放期间 staging agent 另写 `operator/providers/video-feeds.json`（内容取自 `fake-curl.mjs --mock-feed`，加上 `curl` 键；只给有这个功能的 release），回放后删除；每段回放前清掉她看过的记录和上次取到的那一页。`curl` 键只在两个地址都是 `.invalid` 域名时合法，别的地址带了它预检就拒绝，所以生产只会用 `/usr/bin/curl`。回放期间所有醒来的简报都会多一句“你关注的人最近发了些视频”。
 - MOCK 场景：`fake-channel.mjs` 是只存在于 staging 的测试渠道 MOCK 的桥（纯文字、回执不可靠），用自己的 Authority 凭据（capability `mock`）和它自己启动的一个 release 对话执行器；staging 在回放前把 `mock` 的 capability、凭据和 `operator.allowTestChannels` 写进 staging 的 `authority.json`（没有这个开关 Authority 和部署预检都拒绝测试渠道；旧 release 不认识这个字段、照常启动）。涉及主人的 MOCK 场景在 `finally` 里让主人回到 QQ 说一句，之后的回放仍以 QQ 为最近渠道。
 - WX 场景：`capabilities/wechat/test/fake-driver.mjs` 作为 staging 工具上传，回放每段开始时在单元启动之前起在 `wechat-bridge.json` 的 `driverSocket` 上，
   `--seq` 取桥 `dispatch.json` 的 `cursor`（真驱动的事件号跨重启递增），控制 socket 是 `scenario/wechat.sock`（`--wechat-control`，每个场景开头 `/reset`）。
@@ -368,7 +369,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `providerKey`、`providerJob`、
   `pause`、`poke`、`expectInitiation`、`loseReceipts`、`expectLostSends`、`expectModelCalls`、
   `noteMessages`、`expectMessages`、`expectInitiatedPrefix`、
-  `clearVideoList`、`addVideo`、`expectVideoList`（operator `/videos`，主人给她的待看清单；`expectWake` 带 `watched: true` 时看的是看完后那次短醒来）、
+  `expectWake` 带 `watched: true` 时看的是她自己挑的视频看完后那次短醒来、
   `expectJob`（必须带 `capability`，看该能力最新的一个任务）、`noteCompletions`、`expectCompletions`、
   `expectSticker`（operator `/stickers` 里描述含某段文字的那张表情包的级别和发过的人数，或 `absent`）、`stickerDecide`（主人在控制台的决定：`approve` / `reject` / `disable`），
   第二渠道用 `mockFriends`、`mockSay`、`mockExpectReply`、`mockExpectSilence`、`mockExpectSentCount`、`mockLoseReceipts`、

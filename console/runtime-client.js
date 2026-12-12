@@ -3,10 +3,12 @@ const VOICE_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const validProfile = p => VOICE_ID.test(p?.id) && typeof p.label === 'string' && typeof p.engine === 'string' && typeof p.referenceLanguage === 'string'
   && ['private', 'public'].includes(p.usageScope) && ['useReferenceText', 'auditioned', 'hasReference'].every(k => typeof p[k] === 'boolean');
 export const SPEECH_UNAVAILABLE = ['not_configured', 'config_schema_outdated', 'config_invalid'];
-/** The video capability's state (absent from an older content service): configured or not, the cookies' state and times. */
+/** The video capability's state (absent from an older content service): configured or not, the cookies' state and times,
+ * and how the last request for her own videos ended (`feed`: null when that is not configured). */
 export const COOKIE_STATES = ['none', 'configured', 'unsafe', 'invalid'];
 const validVideo = video => video === undefined || video === null || typeof video?.configured === 'boolean' && COOKIE_STATES.includes(video.cookie?.state)
-  && (video.cookie.lastSuccessAt === null || Number.isSafeInteger(video.cookie.lastSuccessAt)) && typeof video.cookie.suspectedExpired === 'boolean';
+  && (video.cookie.lastSuccessAt === null || Number.isSafeInteger(video.cookie.lastSuccessAt)) && typeof video.cookie.suspectedExpired === 'boolean'
+  && (video.feed == null || typeof video.feed.code === 'string' && ['triedAt', 'gotAt'].every(key => video.feed[key] === null || Number.isSafeInteger(video.feed[key])) && ['total', 'skipped'].every(key => Number.isSafeInteger(video.feed[key])));
 export function validRuntime(value) {
   if (!validVideo(value?.video)) return false;
   const s = value?.speech, v = value?.voices;

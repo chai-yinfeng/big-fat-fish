@@ -695,20 +695,39 @@ def video_scenario_config(site, node, tools, runtime):
             'sandbox': {'kind': 'bwrap', 'bwrap': '/usr/bin/bwrap', 'readOnly': [str(runtime), str(tools)]}, 'sites': [site]}
 
 
+def video_scenario_feed(feed, node, tools):
+    """operator/providers/video-feeds.json for scenario replay: the MOCK feed, answered by tools/fake-curl.mjs. A release
+    accepts another program than the system's curl only for addresses on .invalid hosts, as these are."""
+    return {**feed, 'curl': [str(node), str(tools / 'fake-curl.mjs')]}
+
+
 def scenario_video_config(release, replaying):
     """Written while scenarios replay, for a release that has the video capability; removed afterwards (production
     never has a MOCK site; an older release does not read the file). Returns whether it is in place."""
-    target = BASE / 'operator/providers/video.json'
+    target, feeds = BASE / 'operator/providers/video.json', BASE / 'operator/providers/video-feeds.json'
     if not replaying or not (release / 'capabilities/providers/video/provider.js').is_file():
         target.unlink(missing_ok=True)
+        feeds.unlink(missing_ok=True)
         scenario_video_cookies(False)
         return False
-    listed = subprocess.run([str(NODE), str(TOOLS / 'fake-ytdlp.mjs'), '--mock-site'], env={'PATH': '/usr/bin:/bin', 'HOME': str(ROOT), 'LANG': 'C.UTF-8'},
-                            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=True)
+
+    def printed(tool, flag):
+        listed = subprocess.run([str(NODE), str(TOOLS / tool), flag], env={'PATH': '/usr/bin:/bin', 'HOME': str(ROOT), 'LANG': 'C.UTF-8'},
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=True)
+        return json.loads(listed.stdout)
+
+    def written(file, value):
+        fd = os.open(file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w') as handle:
+            handle.write(json.dumps(value) + '\n')
+
     target.parent.mkdir(mode=0o700, exist_ok=True)
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, 'w') as handle:
-        handle.write(json.dumps(video_scenario_config(json.loads(listed.stdout), NODE, TOOLS, ROOT / '.local/opt/companion')) + '\n')
+    written(target, video_scenario_config(printed('fake-ytdlp.mjs', '--mock-site'), NODE, TOOLS, ROOT / '.local/opt/companion'))
+    # Her own videos, for a release that has them.
+    if (release / 'capabilities/providers/video/feeds.js').is_file():
+        written(feeds, video_scenario_feed(printed('fake-curl.mjs', '--mock-feed'), NODE, TOOLS))
+    else:
+        feeds.unlink(missing_ok=True)
     scenario_video_cookies(True)
     return True
 
@@ -822,6 +841,9 @@ def reset_replay(base):
     # Videos an earlier replay watched (their notes, and a site marked blocked): every replay starts without them.
     if (base / 'media-data/video-cache').is_dir() and not (base / 'media-data/video-cache').is_symlink():
         shutil.rmtree(base / 'media-data/video-cache')
+    # What she watched on her own, and the page she last chose from.
+    for label in ('video-own.json', 'video-feed.json'):
+        (base / 'media-data' / label).unlink(missing_ok=True)
     dispatch = Path(json.loads((base / 'operator/qq-bridge.json').read_text())['stateFile'])
     if dispatch.exists():
         state = json.loads(dispatch.read_text())

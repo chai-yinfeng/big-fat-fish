@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 UNITS = HERE.parent / 'authority/isolation/units'
@@ -504,6 +505,30 @@ class InitiationReplayTests(unittest.TestCase):
         self.assertIn("        scenario_video_config(release, False)\n        stop_fake_channel()\n", source)
         self.assertIn("'deploy/staging/fake-ytdlp.mjs': 'fake-ytdlp.mjs'", (HERE / 'run.mjs').read_text())
         self.assertIn("'deploy/staging/fake-ffmpeg.mjs': 'fake-ffmpeg.mjs'", (HERE / 'run.mjs').read_text())
+
+    def test_the_feed_file_is_written_for_a_release_that_has_it_and_names_only_invalid_hosts(self):
+        self.assertIn("'deploy/staging/fake-curl.mjs': 'fake-curl.mjs'", (HERE / 'run.mjs').read_text())
+        printed = {'--mock-site': {'id': 'MOCK', 'patterns': ['^https://video\\.mock\\.invalid/v/x$']}, '--mock-feed': {'url': 'https://feed.video.mock.invalid/newest', 'link': 'https://video.mock.invalid/v/{id}'}}
+        with tempfile.TemporaryDirectory() as temporary:
+            base, release = Path(temporary) / 'base', Path(temporary) / 'release'
+            (base / 'operator').mkdir(mode=0o700, parents=True)
+            code = release / 'capabilities/providers/video'
+            code.mkdir(parents=True)
+            (code / 'provider.js').touch()
+            saved = sa.BASE
+            sa.BASE = base
+            self.addCleanup(setattr, sa, 'BASE', saved)
+            target = base / 'operator/providers/video-feeds.json'
+            with mock.patch.object(sa.subprocess, 'run', lambda command, **_: mock.Mock(stdout=json.dumps(printed[command[-1]]))):
+                # A release from before her own videos: no file it does not know.
+                self.assertTrue(sa.scenario_video_config(release, True))
+                self.assertFalse(target.exists())
+                (code / 'feeds.js').touch()
+                self.assertTrue(sa.scenario_video_config(release, True))
+            self.assertEqual((json.loads(target.read_text()), target.stat().st_mode & 0o777), ({**printed['--mock-feed'], 'curl': [str(sa.NODE), str(sa.TOOLS / 'fake-curl.mjs')]}, 0o600))
+            # Gone after the replay, with the rest.
+            sa.scenario_video_config(release, False)
+            self.assertFalse(target.exists() or (base / 'operator/providers/video.json').exists() or (base / 'operator/secrets/video-cookies.txt').exists())
 
     def test_the_made_up_cookie_jar_is_private_while_replaying_and_only_it_is_removed_afterwards(self):
         # The same text as fake-ytdlp.mjs MOCK_COOKIES (what the local replay writes).

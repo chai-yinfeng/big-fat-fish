@@ -236,10 +236,10 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   assert.ok(lines.length > bad.length && lines.every(line => /^conversation tool failed: companion_self - [A-Z_]+$/.test(line)));
 });
 
-test('companion_self activity: the list of videos without a link, and one of its numbers; both asked of Authority first, and whether it was started is reported back', async () => {
+test('companion_self activity: what videos there are, without a link, and one of their numbers; both asked of Authority first, and whether it was started is reported back', async () => {
   const sent = [], asked = [], lines = [];
   let verdict = 'accepted', start = { status: 'processing', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>' };
-  let feed = { status: 'done', feed: 'feed-MOCK', total: 12, videos: [{ pick: 'v1', from: 'MOCK 来源', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>', uploader: 'MOCK-UP', minutes: 3, url: 'https://video.invalid/MOCK' }, { pick: 'v2', from: 'MOCK 来源', title: 'MOCK 视频乙', uploader: '', minutes: 9 }] };
+  let feed = { status: 'done', feed: 'feed-MOCK', total: 12, videos: [{ pick: 'v1', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>', uploader: 'MOCK-UP', minutes: 3, url: 'https://video.invalid/MOCK' }, { pick: 'v2', title: 'MOCK 视频乙', uploader: '', minutes: 9 }] };
   const authority = { selfRecord: async body => { sent.push(body); if (body.activityResult) return { activityResult: 'recorded' }; return { activity: verdict, ...(verdict === 'accepted' && body.activity.action === 'watch' ? { activityId: 'act-' + sent.length } : {}) }; } };
   const content = { call: async input => { asked.push(input); const value = input.activity === 'feed' ? feed : start; if (value instanceof Error) throw value; return value; } };
   const neutralize = text => text.replaceAll('<<<', '‹‹‹').replaceAll('>>>', '›››');

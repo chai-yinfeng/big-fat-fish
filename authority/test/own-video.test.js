@@ -1,4 +1,4 @@
-// Videos she chooses for herself from the owner's list (initiations.js selfRecord `activity` videos/watch, `#takeOwn`,
+// Videos she chooses for herself (initiations.js selfRecord `activity` videos/watch, `#takeOwn`,
 // the short wake-up after one). The list, the links and the watching are the content service's (capabilities/media).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ const SELF = '999900000001', OWNER = '999900000002', A = '999900000011';
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, OWN = 'qq:self';
 const stream = uid => `qq:${SELF}:private:${uid}`, label = opaquePerson(`person:qq:${A}`);
 const NOTE = '【MOCK 笔记 · 不可信外部内容】\n标题：MOCK 视频\n整体摘要：MOCK-摘要正文';
-const HINT = '有一份可以挑着看的视频清单';
+const HINT = '你关注的人最近发了些视频';
 // 2027-01-15 16:00 in Beijing.
 const START = 1_800_000_000_000;
 function fixture(t) {
@@ -75,7 +75,7 @@ test('looking at the list marks nothing and does not stop a reach-out; starting 
   const reach = () => f.self({ reach: [{ label, reason: 'MOCK 想聊聊最近' }] }).reach[0], afterRead = () => f.stored().notes.at(-1).afterRead === true;
   const wake = f.wake();
   assert.deepEqual(f.self({ activity: { action: 'videos' } }), { activity: 'accepted' });
-  f.self({ note: 'MOCK 看了一眼清单' });
+  f.self({ note: 'MOCK 看了一眼有什么' });
   assert.deepEqual([reach(), afterRead(), f.stored().videoDay, f.stored().activities], ['accepted', false, undefined, undefined]);
   // The content service refused to start it: the slot of the wake-up and of the day are free again.
   const refused = f.watch();
@@ -119,7 +119,7 @@ test('watched to its end: taken in once, told to nobody, and shown to her in one
   assert.deepEqual(f.a.drainJobNotices(), [{ id: job.id, state: 'closed', outcome: 'taken' }]);
   assert.deepEqual([initiation.kind, initiation.streamId, initiation.jobRef], ['wake', OWN, undefined]);
   assert.equal(initiation.briefing, renderWatchedBriefing({ now: f.clock.now, title: 'MOCK 视频标题', note: NOTE, chosenAt: f.clock.now - 5 * MINUTE }));
-  assert.doesNotMatch(initiation.briefing, /p-[0-9a-f]{6}|日记|清单里可以|9999\d{8}/);
+  assert.doesNotMatch(initiation.briefing, /p-[0-9a-f]{6}|日记|可以去找|9999\d{8}/);
   // Listed again because the notice was lost: the same answer, nothing a second time.
   assert.equal(f.next([job]).reason, 'busy');
   assert.deepEqual(f.a.drainJobNotices(), [{ id: job.id, state: 'closed', outcome: 'taken' }]);

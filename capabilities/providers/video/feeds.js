@@ -1,9 +1,9 @@
-// What the accounts she follows posted lately, as the second source of videos for herself (./own.js; the first is the
-// owner's list). One page of one address the operator names (operator/providers/video-feeds.json, ./feeds-config.js),
-// asked for with the operator's cookies by the system's curl, in the same sandbox as yt-dlp. Curl speaks as itself:
-// no browser's name, no signature, no redirect followed. A refusal stops the source until the operator clears it.
+// What the accounts she follows posted lately: where her own videos come from (./own.js). One page of one address the
+// operator names (operator/providers/video-feeds.json, ./feeds-config.js), asked for with the operator's cookies by the
+// system's curl, in the same sandbox as yt-dlp. Curl speaks as itself: no browser's name, no signature, no redirect
+// followed. A refusal stops the source until the operator clears it.
 //
-// It is asked only when she asks for her list, at most once an hour, the first page only. What was read is kept in
+// It is asked only when she asks what there is, at most once an hour, the first page only. What was read is kept in
 // one file (mode 0600, atomic write): number, title, uploader and length of each video, nothing of the raw answer. After
 // a failure the last page that could be read serves for a day.
 import fs from 'node:fs';
@@ -14,6 +14,7 @@ import { fail, matchSite, COOKIES, childCommand, runChild } from './source.js';
 import { load } from './feeds-config.js';
 
 export const FEED = Object.freeze({ everyMs: 3600000, staleMs: 86400000, timeoutMs: 25000, answerBytes: 2 * 1024 * 1024, entries: 50, titleChars: 120, uploaderChars: 40 });
+/** The one program that asks a real address (./feeds-config.js `curl`: a stand-in only for a .invalid one). */
 export const CURL = Object.freeze(['/usr/bin/curl']);
 /** The one command line (`-q` first: no curlrc). The last line of the output is the HTTP status. */
 export const feedArgs = url => ['-q', '--silent', '--globoff', '--proto', '=https', '--max-redirs', '0', '--connect-timeout', '10', '--max-time', '20', '--max-filesize', String(FEED.answerBytes), '--cookie', COOKIES.name, '--write-out', '\\n%{http_code}', '--url', url];
@@ -58,12 +59,12 @@ export function readFeed(feed, config, stdout) {
 }
 
 /**
- * `configFile`: operator/providers/video-feeds.json (absent or not given: the source is off). `file`: what was read last. `blockedFile`: there while the source is
- * stopped (the operator removes it). `config()`: the video configuration or null. `siteBlocked(site)`: is that
- * site itself stopped? `cookies()` -> `{ state, stamp }` (`stamp` changes with the file). `work(run)`: runs
+ * `configFile`: operator/providers/video-feeds.json (absent or not given: the source is off). `file`: what was read
+ * last. `blockedFile`: there while the source is stopped (the operator removes it). `config()`: the video configuration
+ * or null. `siteBlocked(site)`: is that site itself stopped? `cookies()` -> `{ state, stamp }` (`stamp` changes with the file). `work(run)`: runs
  * `run(workDir, copied)` in a work directory of its own with a copy of the cookies, removed afterwards.
  */
-export function createFeed({ configFile, file, blockedFile, config, siteBlocked, cookies, work, writeJson, curl = CURL, spawn, clock, log }) {
+export function createFeed({ configFile, file, blockedFile, config, siteBlocked, cookies, work, writeJson, spawn, clock, log }) {
   let complained = false, warned = false, asking = null, current = null;
   let state = { schema: 1, triedAt: null, code: null, basis: null, gotAt: null, total: 0, skipped: 0, items: [] };
   try { const stored = JSON.parse(fs.readFileSync(file, 'utf8')); if (stored?.schema === 1 && Array.isArray(stored.items)) state = { ...state, ...stored }; } catch {}
@@ -94,7 +95,7 @@ export function createFeed({ configFile, file, blockedFile, config, siteBlocked,
     try {
       result = await work(async (workDir, copied) => {
         if (!copied) return { code: 'no_cookies' };
-        const { code, stdout } = await runChild(childCommand(configNow, { workDir, network: true }, [...curl, ...feedArgs(feed.url)]), { signal: controller.signal, stdoutBytes: FEED.answerBytes + 16, spawn });
+        const { code, stdout } = await runChild(childCommand(configNow, { workDir, network: true }, [...(feed.curl ?? CURL), ...feedArgs(feed.url)]), { signal: controller.signal, stdoutBytes: FEED.answerBytes + 16, spawn });
         return code === 0 ? readFeed(feed, configNow, stdout) : { code: code === 28 ? 'timeout' : 'failed' };
       });
     } catch (error) {
@@ -118,7 +119,7 @@ export function createFeed({ configFile, file, blockedFile, config, siteBlocked,
     },
     /** The last page that could be read, at most a day old; nothing while the source is off or stopped. */
     items() { const { code } = standing(); return ['off', 'invalid', 'not_configured', 'site_unknown', 'blocked'].includes(code) || state.gotAt === null || clock() - state.gotAt >= FEED.staleMs ? [] : state.items; },
-    /** Would asking for the list now ask the source too? */
+    /** Would asking what there is now ask the source? */
     get due() { return due(standing()); },
     /** For the owner's console: null without a configuration, else `{ code, triedAt, gotAt, total, skipped }`. `code`: how the
      * last request ended, why none is made, or `waiting` (none yet with this file and these cookies). */

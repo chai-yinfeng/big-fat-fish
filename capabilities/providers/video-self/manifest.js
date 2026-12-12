@@ -1,8 +1,8 @@
 // Declaration only (see ../index.js): data, no behaviour. The implementation is ../video/own.js, run by the content service.
 export default {
   id: 'video-self', title: '自己看视频',
-  // A video she chose herself, in her own private time, from the list the owner keeps on the console: `feed` is what she
-  // may choose from (titles and lengths, no link), `watch` names one of its numbers and starts the background job. Not
+  // A video she chose herself, in her own private time, among what the accounts she follows posted: `feed` is what
+  // she may choose from (titles and lengths, no link), `watch` names one of its numbers and starts the background job. Not
   // offered through a tool of a conversation with anybody: her own tool (companion_self `activity`,
   // capabilities/conversation/tools.js) reaches them, and only inside her own conversation (person:self).
   actions: [
@@ -15,10 +15,10 @@ export default {
   credentials: [],
   visibility: 'private',
   outputs: [{ type: 'note', derived: 'machine-note' }],
-  runtime: { process: 'companion-content', subprocess: true, network: 'operator-listed video sites', sandbox: 'bwrap' },
-  // Which sites, and how long a video may be, are `video`'s file.
-  operatorConfig: null,
-  config: null,
-  // The list itself and the numbers of the videos she watched are the owner's data and her own record, of no person.
-  forget: { owner: 'companion-content', what: 'the job records of her own conversation; the list of videos is not part of any conversation' },
+  runtime: { process: 'companion-content', subprocess: true, network: 'operator-listed video sites and one feed address', sandbox: 'bwrap' },
+  // Where the videos come from; absent: she has none. Which sites, and how long a video may be, are `video`'s file.
+  operatorConfig: 'operator/providers/video-feeds.json',
+  config: { file: 'operator/providers/video-feeds.json', module: 'capabilities/providers/video/feeds-config.js', load: 'load' },
+  // What was posted and the numbers of the videos she watched are of no person.
+  forget: { owner: 'companion-content', what: 'the job records of her own conversation; what she watched is not part of any conversation' },
 };

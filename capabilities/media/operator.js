@@ -17,12 +17,15 @@ const shortText = (value, max) => typeof value === 'string' && value.trim() !== 
 
 const COOKIE_STATES = ['none', 'configured', 'unsafe', 'invalid'];
 /** The video capability's state for the console (`videoStatus` of the video provider), checked field by field:
- * configured or not, and the cookies' state and times. Never anything of the cookies themselves. */
+ * configured or not, the cookies' state and times, and how the last request for her own videos ended (`feed`, null when
+ * that is not configured). Never anything of the cookies or of a video. */
 function videoView(videoStatus) {
   try {
     const value = videoStatus(), cookie = value?.cookie;
     if (typeof value?.configured !== 'boolean' || !COOKIE_STATES.includes(cookie?.state)) return null;
-    return { configured: value.configured, cookie: { state: cookie.state, lastSuccessAt: Number.isSafeInteger(cookie.lastSuccessAt) ? cookie.lastSuccessAt : null, suspectedExpired: cookie.suspectedExpired === true } };
+    const time = at => Number.isSafeInteger(at) ? at : null, feed = value.feed;
+    return { configured: value.configured, cookie: { state: cookie.state, lastSuccessAt: time(cookie.lastSuccessAt), suspectedExpired: cookie.suspectedExpired === true },
+      feed: typeof feed?.code === 'string' && /^[a-z_]{1,32}$/.test(feed.code) ? { code: feed.code, triedAt: time(feed.triedAt), gotAt: time(feed.gotAt), total: time(feed.total) ?? 0, skipped: time(feed.skipped) ?? 0 } : null };
   } catch { return null; }
 }
 

@@ -18,6 +18,7 @@ import { Runner, STEPS, awayWindow, nightWindow, validateScenarios, scenarioSegm
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
+import { MOCK_FEED } from './fake-curl.mjs';
 
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const shipped = () => JSON.parse(fs.readFileSync(new URL('./scenarios.json', import.meta.url), 'utf8'));
@@ -696,6 +697,8 @@ async function stack(t) {
   // this machine). With no speech model no audio is downloaded or converted; ffmpeg only finds the cuts and takes stills.
   fs.mkdirSync(path.join(base, 'operator/providers'), { mode: 0o700 });
   write('operator/providers/video.json', { schemaVersion: 1, ytdlp: [process.execPath, path.join(project, 'deploy/staging/fake-ytdlp.mjs')], ffmpeg: [process.execPath, path.join(project, 'deploy/staging/fake-ffmpeg.mjs')], sandbox: { kind: 'none' }, sites: [MOCK_SITE] });
+  // Her own videos: a page of the MOCK feed, by the stand-in for curl.
+  write('operator/providers/video-feeds.json', { ...MOCK_FEED, curl: [process.execPath, path.join(project, 'deploy/staging/fake-curl.mjs')] });
   // A made-up cookie jar where the operator's would be (staging writes the same): every video job copies it and asks
   // the stand-in for subtitles first.
   fs.mkdirSync(path.join(base, 'operator/secrets'), { mode: 0o700 });

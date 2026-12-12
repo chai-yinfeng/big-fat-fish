@@ -57,10 +57,10 @@ const small = (file, max) => { try { const stat = fs.lstatSync(file); return sta
  * stills). `jobs()`: the background jobs (resolved late: they are created with this provider's runners). `workRoot`
  * must be inside one of the speech runner's input roots. `cookieFile` (optional): the operator's cookies
  * (operator/secrets/video-cookies.txt); while it is usable each job works with its own copy (./source.js copyCookies).
- * `ownFile`: the owner's list of videos for her to choose from (./own.js). `feedsFile`: operator/providers/video-feeds.json,
- * where what the accounts she follows posted is asked for (./feeds.js); what was read is kept beside `ownFile`.
+ * `ownFile`: what she watched on her own (./own.js). `feedsFile`: operator/providers/video-feeds.json, where what the
+ * accounts she follows posted is asked for (./feeds.js); what was read is kept beside `ownFile`.
  */
-export function createVideoProvider({ configFile, cookieFile, ownFile, feedsFile, cacheRoot, workRoot, store, speech, summarize, describeFrame, jobs, spawn, curl, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
+export function createVideoProvider({ configFile, cookieFile, ownFile, feedsFile, cacheRoot, workRoot, store, speech, summarize, describeFrame, jobs, spawn, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
   for (const directory of [cacheRoot, workRoot]) {
     if (!path.isAbsolute(directory)) throw fail('VIDEO_CONFIG');
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -203,27 +203,12 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, feedsFile
     }
   }
 
-  /** What a link leads to, asked of the site once (its metadata, nothing is downloaded). -> `{ key, meta }`. */
-  async function probe(url, signal) {
-    const configNow = config(), matched = configNow && matchSite(configNow, url);
-    if (!matched) throw fail(configNow ? 'unsupported_link' : 'not_configured');
-    if (blocked(matched.site)) throw fail('blocked');
-    const workDir = fs.mkdtempSync(path.join(workRoot, WORK_PREFIX));
-    try {
-      const raw = await yt(configNow, matched.site, workDir, metadataArgs(url), { signal, stdoutBytes: LIMITS.jsonBytes, cookies: jobCookies(workDir) });
-      let info; try { info = JSON.parse(raw); } catch { throw fail('failed'); }
-      const meta = metadataOf(info), key = matched.key ?? (meta.id ? videoKey(matched.site.id, meta.id) : null);
-      if (!key) throw fail('failed');
-      return { key, meta };
-    } finally { removeWork(workDir); }
-  }
-  const blocked = site => fs.existsSync(blockedFile(site.id));
   const feed = createFeed({
-    configFile: feedsFile, file: path.join(path.dirname(ownFile), 'video-feed.json'), blockedFile: path.join(cacheRoot, 'blocked-feed.json'), config, siteBlocked: blocked, writeJson, curl, spawn, clock, log,
+    configFile: feedsFile, file: path.join(path.dirname(ownFile), 'video-feed.json'), blockedFile: path.join(cacheRoot, 'blocked-feed.json'), config, siteBlocked: site => fs.existsSync(blockedFile(site.id)), writeJson, spawn, clock, log,
     cookies: () => { const state = cookieFile ? cookieState(cookieFile) : 'none'; return { state, stamp: state === 'configured' ? fs.lstatSync(cookieFile).mtimeMs : null }; },
     work: async run => { const workDir = fs.mkdtempSync(path.join(workRoot, WORK_PREFIX)); try { return await run(workDir, jobCookies(workDir)); } finally { removeWork(workDir); } },
   });
-  const own = createOwnVideos({ file: ownFile, config, probe, blocked, listen, jobs, feed, deadlineMs: VIDEO.deadlineMs, clock, log });
+  const own = createOwnVideos({ file: ownFile, config, feed, listen, jobs, deadlineMs: VIDEO.deadlineMs, clock, log });
 
   /** Who a job's paid calls are counted under, when its scope says (jobs.js); what she watches on her own is counted in
    * ledger rows of its own (`own`). */
@@ -381,7 +366,7 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, feedsFile
   }
 
   return {
-    /** The owner's list of videos for her (./own.js). */
+    /** What she watches on her own (./own.js). */
     own,
     /** The background job (capabilities/media/jobs.js). */
     runner: {
@@ -469,11 +454,12 @@ export function createVideoProvider({ configFile, cookieFile, ownFile, feedsFile
     /**
      * For the operator's console: whether the capability is configured, and the cookies' state (never their content):
      * `cookie.state` 'none' | 'configured' | 'unsafe' | 'invalid', `lastSuccessAt` (ms or null) and `suspectedExpired`
-     * (the latest sign from a run with them was "signed out").
+     * (the latest sign from a run with them was "signed out"). `feed`: how the source of her own videos stands (./feeds.js
+     * `status`), null when it is not configured.
      */
     status() {
       const { lastSuccessAt, suspectedAt } = cookieRecord();
-      return { configured: Boolean(config()), cookie: { state: cookieFile ? cookieState(cookieFile) : 'none', lastSuccessAt, suspectedExpired: suspectedAt !== null && suspectedAt >= (lastSuccessAt ?? 0) } };
+      return { configured: Boolean(config()), cookie: { state: cookieFile ? cookieState(cookieFile) : 'none', lastSuccessAt, suspectedExpired: suspectedAt !== null && suspectedAt >= (lastSuccessAt ?? 0) }, feed: feed.status() };
     },
     /** Housekeeping: cache entries past their seven days go; with `start`, so does every leftover work directory. */
     sweep({ start = false } = {}) {

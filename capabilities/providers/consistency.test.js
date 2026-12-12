@@ -136,7 +136,7 @@ test('companion_self: the private wake-up\'s own tool, apart from the three tool
   // A person is named by the opaque label of a card and a reason, at most two of them, and by nothing else.
   const { reach } = parameters.properties;
   assert.deepEqual([reach.type, reach.maxItems, reach.items.additionalProperties, reach.items.required, Object.keys(reach.items.properties), reach.items.properties.reason.maxLength], ['array', SELF_TOOL.reach.people, false, SELF_TOOL.reach.fields, SELF_TOOL.reach.fields, SELF_TOOL.reach.reason]);
-  // What she does on her own: a web search or one read, the owner's list of videos or one number of it, and nothing
+  // What she does on her own: a web search or one read, the videos she may choose from or one number of them, and nothing
   // else; a read takes a link and no page, source or scope, a video no link at all.
   const { activity } = parameters.properties;
   assert.deepEqual([activity.type, activity.additionalProperties, activity.required, Object.keys(activity.properties), activity.properties.action.enum, activity.properties.query.maxLength, activity.properties.url.maxLength, activity.properties.pick.maxLength],
@@ -272,7 +272,7 @@ test('console (view.js, locale): the spend card lists the categories the gateway
 });
 
 test('configuration and forgetting: each declared loader exists, and the owners are the processes the purge knows', async () => {
-  assert.deepEqual(CONFIGS.map(row => [row.file, row.capabilities]), [['operator/speech.json', ['speech-tts', 'speech-asr']], ['operator/providers/video.json', ['video']]]);
+  assert.deepEqual(CONFIGS.map(row => [row.file, row.capabilities]), [['operator/speech.json', ['speech-tts', 'speech-asr']], ['operator/providers/video.json', ['video']], ['operator/providers/video-feeds.json', ['video-self']]]);
   for (const row of CONFIGS) assert.equal(typeof (await import(new URL(`../../${row.module}`, import.meta.url)))[row.load], 'function', row.file);
   // Every declaration says who forgets for it, or that nothing is kept.
   assert.deepEqual(DECLARATIONS.filter(item => item.forget === null).map(item => item.id), []);

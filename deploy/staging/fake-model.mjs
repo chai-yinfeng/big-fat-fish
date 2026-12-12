@@ -19,7 +19,8 @@
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
 // that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
 // call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
-// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text.
+// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text,
+// and `pick: "@text"` for the number (v1, v2, ...) of the video whose title contains it in a tool result of this turn.
 // `workspace` does the same with companion_workspace (only when the request offers it, i.e. in her work time): one
 // call or a list of them, each after the result of the one before, then `reply`.
 // Each logged request also records `tools` (the names of the tools it offered), `notes` (the memory-hub note of every user message, oldest first),
@@ -187,7 +188,11 @@ export function planReply(body, rules = []) {
   if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: rule.content } };
   const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self], answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
   if (base.stream && answered < selfCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_self')) {
-    const args = selfCalls[answered], about = args.activity?.about;
+    const args = selfCalls[answered], about = args.activity?.about, pick = args.activity?.pick;
+    if (typeof pick === 'string' && pick.startsWith('@')) {
+      const shown = [...messages.slice(last + 1).filter(message => message?.role === 'tool').map(message => textOf(message.content)).join('\n').matchAll(/"pick":"(v\d+)","title":"([^"]*)"/g)].find(([, , title]) => title.includes(pick.slice(1)));
+      return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: { ...args, activity: { ...args.activity, pick: shown?.[1] ?? pick } } } };
+    }
     // "@text": the ref of the briefing line that holds it ("- [i2] ...text..."); one that is nowhere stays as written.
     const ref = typeof about === 'string' && about.startsWith('@') ? /^- \[(i\d+)\] /.exec(userText.split('\n').find(line => /^- \[i\d+\] /.test(line) && line.includes(about.slice(1))) ?? '')?.[1] ?? about : about;
     return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: about === undefined ? args : { ...args, activity: { ...args.activity, about: ref } } } };

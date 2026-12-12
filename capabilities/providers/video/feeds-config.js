@@ -20,6 +20,7 @@ export const KEYS = Object.freeze({
   loginCodes: { required: true, range: '1..8 integers: not signed in', since: '0.10.0' },
   blockedCodes: { required: true, range: '1..8 integers: refused', since: '0.10.0' },
   blockedHttp: { required: true, range: '1..8 HTTP statuses 400..599: refused', since: '0.10.0' },
+  curl: { required: false, range: '[absolute executable, ...fixed arguments], at most 8 strings; a stand-in, only while `url` and `link` are both on a .invalid host', since: '0.10.0' },
 });
 
 const fail = (code, fields) => Object.assign(new Error(code), { code, ...(fields ? { fields } : {}) });
@@ -32,6 +33,11 @@ function address(value) {
   try { const url = new URL(value); return !url.username && !url.password; } catch { return false; }
 }
 
+// What stands in for curl in staging and tests. Names under .invalid never lead anywhere (RFC 2606), so a file with a
+// real address can only be asked for by the system's curl: with any other program it is not a valid file.
+const standIn = c => Array.isArray(c.curl) && c.curl.length >= 1 && c.curl.length <= 8 && c.curl.every(item => typeof item === 'string' && item && item.length <= 1024 && !item.includes('\0')) && path.isAbsolute(c.curl[0])
+  && [c.url, c.link].every(value => new URL(value).hostname.endsWith('.invalid'));
+
 /** -> { config, unknown: [field] }; throws VIDEO_FEEDS_CONFIG. */
 export function validate(c) {
   if (!plainObject(c)) throw fail('VIDEO_FEEDS_CONFIG');
@@ -41,8 +47,9 @@ export function validate(c) {
   if (c.schemaVersion !== 1 || typeof c.site !== 'string' || !/^[A-Za-z0-9_-]{1,32}$/.test(c.site) || !address(c.url)
     || !address(c.link) || c.link.split('{id}').length !== 2 || !dotted(c.items) || !dotted(c.code)
     || !plainObject(c.fields) || !FIELDS.every(key => dotted(c.fields[key]))
-    || !['okCodes', 'loginCodes', 'blockedCodes'].every(key => integers(c[key], -code, code)) || !integers(c.blockedHttp, 400, 599)) throw fail('VIDEO_FEEDS_CONFIG');
-  return { config: { ...Object.fromEntries(Object.keys(KEYS).map(key => [key, c[key]])), fields: Object.fromEntries(FIELDS.map(key => [key, c.fields[key]])) }, unknown };
+    || !['okCodes', 'loginCodes', 'blockedCodes'].every(key => integers(c[key], -code, code)) || !integers(c.blockedHttp, 400, 599)
+    || c.curl !== undefined && !standIn(c)) throw fail('VIDEO_FEEDS_CONFIG');
+  return { config: { ...Object.fromEntries(Object.keys(KEYS).filter(key => c[key] !== undefined).map(key => [key, c[key]])), fields: Object.fromEntries(FIELDS.map(key => [key, c.fields[key]])) }, unknown };
 }
 
 /** The checked config, or null when the operator has not written the file. Same demands on the file and same `strict`
