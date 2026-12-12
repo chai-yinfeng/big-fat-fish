@@ -1,5 +1,7 @@
 // Her intents ("打算"): a short to-do she leaves herself about one person, optionally with a Beijing date
-// ("明天问问面试怎么样"). Stored like any reviewed memory (no schema change): a memory_items row, collection 'notes',
+// ("把答应的书单发给对方"): something they asked of her, something she promised them, or something that matters a lot to
+// them on a fixed date. Only the two prompts say so (capabilities/memory/consolidation.js, the tool companion_scope);
+// nothing here judges the kind. Stored like any reviewed memory (no schema change): a memory_items row, collection 'notes',
 // kind 'intent', owned by that person and private. The body carries `dueDate` (Beijing YYYY-MM-DD or null),
 // `state` ('open' | 'done' | 'expired') and `expiresAt` (ms), fixed when it is written. Nothing here sends a message.
 

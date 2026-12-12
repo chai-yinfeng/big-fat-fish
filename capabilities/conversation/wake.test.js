@@ -37,6 +37,8 @@ test('wake-up: her own system text and session, the briefing where a message wou
   assert.equal(JSON.stringify(body.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
+  // It holds for both kinds of wake-up: one with cards, and one that is her own.
+  assert.match(system, /有的完全留给你自己，简报里会写明这次不找人，也没有任何人的小卡；其余的还有你最近一篇日记，和现在可以去找的每个人一张小卡/);
   assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /只回复 <休息>/);
   assert.doesNotMatch(system, /每段私聊都是独立的|语音|QQ|常驻档案/);
   // The note says nobody wrote; there is no evidence line; then the briefing, marked.
@@ -150,7 +152,7 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   // Nobody this time is a choice too; every refusal has its own words.
   answer = body => ({ reach: body.reach.map(() => 'accepted') });
   assert.deepEqual(await call({ reach: [] }), { reach: '这次不找人。' });
-  for (const [check, words] of Object.entries({ 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:after_read': /读过网页以后/, 'rejected:sensitive:quote': /不该带到对方那里/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
+  for (const [check, words] of Object.entries({ 'rejected:own_time': /这次醒来是你自己的时间，不找人/, 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:after_read': /读过网页以后/, 'rejected:sensitive:quote': /不该带到对方那里/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
     answer = () => ({ reach: [check] });
     assert.match((await call({ reach: [one] })).reach[0], words);
   }

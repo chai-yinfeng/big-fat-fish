@@ -83,6 +83,11 @@ test('the initiative page: waking (switch, count and window), its log with whom 
     ['有打算到期（旧版本）', '—', '—', '旧版本记录（当时只演算、不发送）'],
     ['没醒成或保险命中: 安静时段 ×2、保险：全局每小时次数（旧版本） ×1'],
   ]);
+  // Her own time is told apart: no cards to count, and why somebody she named all the same was refused.
+  states.wake = view({ log: [entry('w-own', { ownTime: true, counts: { cards: 0, excluded: {}, diary: false, mood: true, reads: 1 }, did: { note: 'accepted', reach: 1, rested: false }, reach: [{ person: 'p-3d4e5f', check: 'rejected:own_time' }] })] });
+  assert.equal(validWake(states.wake), true);
+  assert.deepEqual(cells(h.nodes(read('wake.log')).find(node => node.type === 'table')).map(row => row.slice(1)), [['到点 · 自己的时间', '—', '写了随笔、点名人数 1', 'p-3d4e5f ： 没通过（这次是她自己的时间，不找人）']]);
+  states.wake = view();
   // Each person's inbox: an Authority before it sends none (unavailable); empty; then what waits and the rule it waits on.
   assert.ok(squeezed(h.textOf(read('wake.inbox.title'))).includes(zh['wake.unavailable']));
   states.wake = view({ inbox: [] });

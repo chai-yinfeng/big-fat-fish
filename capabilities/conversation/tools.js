@@ -79,7 +79,7 @@ export const SCOPE_TOOL_SCHEMA = {
           key: { type: 'string' }, value: { type: 'string' }, summary: { type: 'string' }, text: { type: 'string' }, due: { type: 'string' },
           kind: { type: 'string', enum: ['gratitude', 'support', 'repair', 'boundary', 'outer', 'inner'] },
         },
-        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; learning.note: text,quote; self.note: text,quote,kind; intent.note: text,quote,due? — something small you want to remember to do for this person later, due an optional Beijing date YYYY-MM-DD. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
+        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; learning.note: text,quote; self.note: text,quote,kind; intent.note: text,quote,due? — only something they explicitly asked you to remember or do, something you promised them in this chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip; due is then required); never daily routine, today\'s plans or a general “ask how it is going”, and most chats have none. due is a Beijing date YYYY-MM-DD, left out when there is none. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
       },
     }, required: ['action'],
   },
@@ -175,6 +175,7 @@ const SELF_REFUSALS = {
 function reachTold(check) {
   if (check === 'accepted') return '记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会，理由会带过去；到时候说不说仍然由你决定。';
   const why = String(check).replace(/^rejected:/, '');
+  if (why === 'own_time') return '没有记下：这次醒来是你自己的时间，不找人；不是代号写错了，换个代号也一样。';
   if (why === 'not_candidate') return '没有记下：这个代号不在这次的小卡里，只能从这次的小卡里选人。';
   if (why === 'duplicate') return '没有记下：同一个人只用写一次。';
   if (why === 'after_read') return '没有记下：这次醒来你读过网页以后，就不再带理由去找人了（外面的内容不带到别人那里）。这次不找。';

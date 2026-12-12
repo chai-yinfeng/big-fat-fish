@@ -66,7 +66,7 @@ import { SENSITIVE } from './policies.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
-import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, cardOrder, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withoutLabels } from './wake.js';
+import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, cardOrder, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withOwnTimes, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
 /** The most the operator may set a high fuse to. */
@@ -461,8 +461,9 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** Operator only; any of (there are no quiet hours to set: `quietHours` is refused like any unknown key):
-   * - `wake:{enabled?,count?,from?,to?,sleepAt?,wakeAt?}`: her private wake-up (off until the operator turns it on), how
-   *   many times a Beijing day (1..12) and the window of the day the times are drawn in (`'HH:MM'`, `from` before `to`);
+   * - `wake:{enabled?,count?,ownCount?,from?,to?,sleepAt?,wakeAt?}`: her private wake-up (off until the operator turns it
+   *   on), how many times a Beijing day (1..12), how many of those are her own time (0..count; two thirds until set; a
+   *   smaller `count` takes it down with it) and the window of the day the times are drawn in (`'HH:MM'`, `from` before `to`);
    *   the two centres of her night (`'HH:MM'`, the evening one and the morning one; wake.js SLEEP: between them at
    *   least 2 and at most 12 hours). New centres apply from the next night that has not begun (tonight's, unless she
    *   is asleep already).
@@ -477,13 +478,15 @@ export class InitiationDomain extends OpenDiaryDomain {
     const minuteOf = value => { const match = typeof value === 'string' ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value) : null; if (!match) fail('VALIDATION_ERROR', 'Times are HH:MM'); return Number(match[1]) * 60 + Number(match[2]); };
     let plan = null, night = null;
     if (input.wake !== undefined) {
-      closed(input.wake, ['enabled', 'count', 'from', 'to', 'sleepAt', 'wakeAt'], []);
+      closed(input.wake, ['enabled', 'count', 'ownCount', 'from', 'to', 'sleepAt', 'wakeAt'], []);
       if (input.wake.enabled !== undefined && typeof input.wake.enabled !== 'boolean') fail('VALIDATION_ERROR', 'enabled must be boolean');
       if (input.wake.count !== undefined && !(Number.isInteger(input.wake.count) && input.wake.count >= 1 && input.wake.count <= WAKE.maxCount)) fail('VALIDATION_ERROR', 'count is out of range');
-      if (['count', 'from', 'to'].some(key => input.wake[key] !== undefined)) {
+      if (['count', 'ownCount', 'from', 'to'].some(key => input.wake[key] !== undefined)) {
         const stored = this.#wakeSettings(this.#initiative());
         plan = { count: input.wake.count ?? stored.count, from: input.wake.from === undefined ? stored.from : minuteOf(input.wake.from), to: input.wake.to === undefined ? stored.to : minuteOf(input.wake.to) };
         if (plan.to - plan.from < plan.count) fail('VALIDATION_ERROR', 'from must come before to');
+        const { ownCount } = input.wake;
+        if (ownCount !== undefined && !(Number.isInteger(ownCount) && ownCount >= 0 && ownCount <= plan.count)) fail('VALIDATION_ERROR', 'ownCount is out of range');
       }
       if (['sleepAt', 'wakeAt'].some(key => input.wake[key] !== undefined)) {
         const stored = this.#sleepSettings(this.#initiative());
@@ -503,8 +506,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       const now = this.now();
       const own = this.#initiative();
       if (input.wake) {
-        const { enabled, count, from, to } = this.#wakeSettings(own), stored = own.wake?.sleepAt === undefined ? {} : this.#sleepSettings(own);
-        own.wake = { enabled: input.wake.enabled ?? enabled, ...(plan ?? { count, from, to }), ...(night ?? stored) };
+        const { enabled, count, from, to } = this.#wakeSettings(own), ownCount = input.wake.ownCount ?? own.wake?.ownCount, stored = own.wake?.sleepAt === undefined ? {} : this.#sleepSettings(own);
+        own.wake = { enabled: input.wake.enabled ?? enabled, ...(plan ?? { count, from, to }), ...(Number.isInteger(ownCount) ? { ownCount: Math.min(ownCount, plan?.count ?? count) } : {}), ...(night ?? stored) };
         // New times: drawn afresh and scheduled from now on (a time of today that has passed is not made up for).
         if (plan) { delete own.nextAt; delete own.plan; own.slotAt = now; }
         // A new night: drawn again for the next night that has not begun; a night she is asleep in now stays as it is.
@@ -529,7 +532,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (input.wake || reach || input.followup) this.#saveInitiative(own);
       const wake = this.#wakeSettings(own);
       return {
-        ...(input.wake ? { wake: { enabled: wake.enabled, count: wake.count, from: clock(wake.from), to: clock(wake.to) } } : {}), ...(night ? { sleep: this.#sleepClock(own) } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
+        ...(input.wake ? { wake: { enabled: wake.enabled, count: wake.count, ownCount: wake.ownCount, from: clock(wake.from), to: clock(wake.to) } } : {}), ...(night ? { sleep: this.#sleepClock(own) } : {}), ...(reach ? { reach: this.#reachView(own, now) } : {}),
         ...(input.followup ? { followup: { enabled: own.followup.enabled } } : {}),
       };
     });
@@ -770,10 +773,11 @@ export class InitiationDomain extends OpenDiaryDomain {
   #saveWakeLog(log) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative.log',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(log.slice(-WAKE.log))); }
   /** The switch, how many times a day and the window they are drawn in (minutes of the Beijing day). What an earlier
    * release stored (`perDay`; `minutes`, fixed times of day) is ignored: without a valid count and window the defaults
-   * apply. */
+   * apply. `ownCount`: how many of the times are her own time, the operator's number or two thirds. */
   #wakeSettings(own) {
-    const { count, from, to } = own.wake ?? {}, valid = Number.isInteger(count) && count >= 1 && count <= WAKE.maxCount && validMinute(from) && validMinute(to) && to - from >= count;
-    return { enabled: own.wake?.enabled === true, ...(valid ? { count, from, to } : { count: WAKE.count, from: WAKE.from, to: WAKE.to }) };
+    const { count, from, to, ownCount } = own.wake ?? {}, valid = Number.isInteger(count) && count >= 1 && count <= WAKE.maxCount && validMinute(from) && validMinute(to) && to - from >= count;
+    const day = valid ? { count, from, to } : { count: WAKE.count, from: WAKE.from, to: WAKE.to };
+    return { enabled: own.wake?.enabled === true, ...day, ownCount: Number.isInteger(ownCount) && ownCount >= 0 ? Math.min(ownCount, day.count) : defaultOwnCount(day.count) };
   }
   /** Reaching out: the switch (off until the operator turns it on), how recent a chat keeps a person out, the fuse.
    * Of the stored fuses only the ones wake.js knows are read: an earlier release's other three are ignored. */
@@ -1062,6 +1066,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const schedule = () => { const next = nextWake(now, settings, own.plan, own.slotAt, random); own.nextAt = next.at; own.slotAt = next.at; own.plan = next.plan; };
     // A schedule without its plan is one of a release before this one (fixed times of day): it is replaced from now on.
     if (!own.plan) { delete own.nextAt; own.slotAt = now; }
+    // One of a release before her own time keeps its times; which of them are hers is drawn now.
+    else own.plan = withOwnTimes(own.plan, settings.ownCount, random);
     if (!Number.isSafeInteger(own.nextAt) || !Number.isSafeInteger(own.slotAt)) schedule();
     // Nobody asked while it was due (the bridge was down, or busy all along): an hour past its time it is missed.
     if (now > own.slotAt + WAKE.lateMs) { this.#skip(log, 'missed', now); schedule(); }
@@ -1082,9 +1088,12 @@ export class InitiationDomain extends OpenDiaryDomain {
       this.adminAudit('stream.bind', { capabilityId, streamId, personId: SELF_PERSON, audience: 'private', entityId });
     }
     const entity = this.entity(entityId), cardId = this.currentCardId(entityId), midnight = beijingMidnight(now);
+    // Her own time, when the time that is due was drawn as such: nothing of anybody is put before her (no card, and no
+    // diary, which is mostly about people), and nobody can be named. One the operator asked for never is.
+    const ownTime = !manual && own.plan.own.includes(own.slotAt);
     // Her diary and her mood are subjective memory: only what was written under the persona card now current is read back.
-    const diary = this.latestPrivateDiary(entityId, cardId), mood = (own.moods ?? []).findLast(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId) ?? null;
-    const { cards, excluded, digestsCut } = this.#cards(own, entityId, now);
+    const diary = ownTime ? null : this.latestPrivateDiary(entityId, cardId), mood = (own.moods ?? []).findLast(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId) ?? null;
+    const { cards, excluded, digestsCut } = ownTime ? { cards: [], excluded: {}, digestsCut: 0 } : this.#cards(own, entityId, now);
     if (digestsCut) this.ceilingHit('wake.card_digests', { digests: digestsCut, max: REACH.digestChars });
     const reachedToday = Object.values(own.reach?.people ?? {}).filter(record => (record.ats ?? []).some(at => at >= midnight)).length;
     // Her own, of the same card: her newest notes; what she has been thinking about (live `wonder` and open `want`,
@@ -1105,11 +1114,12 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     if (thinking.length > thoughts.length) this.ceilingHit('wake.thoughts', { left: thinking.length - thoughts.length, kept: thoughts.length });
     const selfDoc = this.currentSelfDoc(entityId, cardId);
+    const reads = ownTime ? this.#recentReads(own, cardId).filter(read => read.title).map(({ host, title, at }) => ({ host, title, at })) : [];
     // `candidates` (label -> person) stays here: it is what `reach` is held against, and it is never shown or logged.
     // `shownIds`: what this briefing showed her that can be forgotten (her diary, the digests and intents of the cards):
     // IDs only. Whatever she writes in this wake-up was written after reading those (`forgetInitiative` below).
-    own.out = { id: randomUUID(), capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason,
-      counts: { cards: cards.length, excluded, diary: !!diary, mood: !!mood }, candidates: Object.fromEntries(cards.map(card => [card.label, card.personId])), did: {},
+    own.out = { id: randomUUID(), capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason, ...(ownTime ? { ownTime: true } : {}),
+      counts: { cards: cards.length, excluded, diary: !!diary, mood: !!mood, ...(ownTime ? { reads: reads.length } : {}) }, candidates: Object.fromEntries(cards.map(card => [card.label, card.personId])), did: {},
       shownIds: [...new Set([...(diary ? [diary.id] : []), ...cards.flatMap(card => card.ids), ...thoughts.map(item => item.id), ...(selfDoc ? [selfDoc.id] : [])])],
       // The short refs of "what she has been thinking about" in this briefing -> the item each stands for (never shown).
       itemRefs: Object.fromEntries(thoughts.map(item => [item.ref, item.id])) };
@@ -1118,7 +1128,11 @@ export class InitiationDomain extends OpenDiaryDomain {
     if (own.workspaceClear) own.out.workspaceClear = true;
     return done({ id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, ...(own.workspaceClear ? { workspaceClear: true } : {}),
       briefing: renderBriefing({ now, reason, diary: diary && { day: diary.day, text: diary.text }, mood: mood && { text: mood.text, at: mood.at }, cards: cards.map(card => card.text), reachedToday,
-        essays, items: thoughts.map(({ id, ...shown }) => shown), doc: selfDoc?.text ?? null, doneToday: own.activityDay?.day === beijingDay(now) ? own.activityDay.count : 0 }) });
+        essays, items: thoughts.map(({ id, ...shown }) => shown), doc: selfDoc?.text ?? null, doneToday: own.activityDay?.day === beijingDay(now) ? own.activityDay.count : 0, ownTime, reads }) });
+  }
+  /** The newest pages she read on her own to the end, under this persona card, of which anything was kept; newest first. */
+  #recentReads(own, cardId) {
+    return (own.activities ?? []).filter(item => item.status === 'done' && (item.cardId ?? DEFAULT_CARD_ID) === cardId && (item.title || item.excerpt)).slice(-WORK.reads).reverse();
   }
   /** A wake-up ends: one log entry. After one that ran, each person she named and Authority accepted is held against
    * the forced rules and the fuses once more, and a request to that person is registered (`state.items`; the caller
@@ -1134,7 +1148,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     // A wake-up that ran and in which she asked for her work time: it is handed out next (`#workNext`).
     if (out.work === 'accepted' && outcome === 'done') own.workNext = { wakeId: out.id, at: now };
     const reach = (out.reach ?? []).map(({ personId, ...shown }) => shown);
-    const entry = { id: out.id, type: 'wake', at: out.issuedAt, endedAt: now, reason: out.reason, outcome, counts: out.counts, did: { ...out.did, rested: outcome === 'done' && !Object.keys(out.did).length }, reach, fuses: [], ...(unreported ? { unreported: true } : {}),
+    const entry = { id: out.id, type: 'wake', at: out.issuedAt, endedAt: now, reason: out.reason, ...(out.ownTime ? { ownTime: true } : {}), outcome, counts: out.counts, did: { ...out.did, rested: outcome === 'done' && !Object.keys(out.did).length }, reach, fuses: [], ...(unreported ? { unreported: true } : {}),
       // A wake-up handed out by a release before this one has none.
       ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}) };
     for (const [index, item] of (out.reach ?? []).entries()) {
@@ -1176,7 +1190,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     if (thinking.length > items.length) this.ceilingHit('wake.thoughts', { left: thinking.length - items.length, kept: items.length });
     const selfDoc = this.currentSelfDoc(entityId, cardId);
-    const reads = (own.activities ?? []).filter(item => item.status === 'done' && (item.cardId ?? DEFAULT_CARD_ID) === cardId && (item.title || item.excerpt)).slice(-WORK.reads).reverse();
+    const reads = this.#recentReads(own, cardId);
     own.out = { id: randomUUID(), kind: 'work', capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason: 'work', wakeId: asked.wakeId,
       counts: { items: items.length, reads: reads.length }, candidates: {}, did: {},
       shownIds: [...new Set([...items.map(item => item.id), ...(selfDoc ? [selfDoc.id] : [])])], itemRefs: Object.fromEntries(items.map(item => [item.ref, item.id])) };
@@ -1219,7 +1233,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    * by the operator's page and her next briefing (the mood) only. Each is kept with an ID of its own and with what
    * this wake-up's briefing showed (`shownIds`, IDs only), so a forget of any of that removes it.
    * `reach`: at most two `{label,reason}`. Each is checked here and now, and she is told `accepted` or
-   * `rejected:<reason>`: the label must be one of this wake-up's cards (`not_candidate`; twice the same, `duplicate`);
+   * `rejected:<reason>`: in a wake-up that is her own time every entry is refused (`own_time`); the label must be one of this wake-up's cards (`not_candidate`; twice the same, `duplicate`);
    * once a page was read in this wake-up (its `activityResult` came), every reason is refused (`after_read`);
    * in the reason the person's own label becomes "对方" and any other label "另一个人"; then the reason must pass
    * `refusedReason` (the sensitive lexicon and the categories of wake.js) and may not repeat a run of words any
@@ -1313,6 +1327,8 @@ export class InitiationDomain extends OpenDiaryDomain {
         out.reach = input.reach.map(({ label, reason }) => {
           // A label that is not a candidate is logged as given only when it has the shape of one.
           const person = /^p-[0-9a-f]{6}$/.test(label) ? label : null, personId = Object.hasOwn(candidates, label) ? candidates[label] : null;
+          // Her own time: nobody at all, whatever the label (one she remembers from an earlier wake-up is a real one).
+          if (out.ownTime) return { person, check: 'rejected:own_time' };
           if (!personId) return { person, check: 'rejected:not_candidate' };
           if (seen.has(label)) return { person, check: 'rejected:duplicate' };
           seen.add(label);
@@ -1521,7 +1537,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     return {
       // Besides the settings, fixed values shown read-only: the most times a day, and the fault guard on what she reads
       // on her own a day.
-      wake: { enabled: settings.enabled, count: settings.count, from: clock(settings.from), to: clock(settings.to), maxCount: WAKE.maxCount, activityPerDay: ACTIVITY.perDay },
+      wake: { enabled: settings.enabled, count: settings.count, ownCount: settings.ownCount, from: clock(settings.from), to: clock(settings.to), maxCount: WAKE.maxCount, activityPerDay: ACTIVITY.perDay },
       // Her night: the two centres, and the night as stored (nothing is drawn or settled here), the next or the
       // current one, and whether she is asleep now.
       sleep: { ...this.#sleepClock(own), ...this.#sleepView(own, now) },

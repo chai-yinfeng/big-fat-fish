@@ -191,6 +191,51 @@ test('memory tools: the person\'s own private chat finds their digests by search
   }
 });
 
+test('two private conversations of one person: the window of the one only holds back its own digests, not those of the other', t => {
+  const f = fixture(t), { a, clock, say, rollOut, next, commit } = f, other = 'mock:private:MOCK-A';
+  a.registerCapability({ id: 'mock', policy: 'conversation.v1' });
+  a.bindActor({ capabilityId: 'mock', externalActorId: 'mock:user:MOCK-A', personId: person(A) });
+  a.bindStream({ capabilityId: 'mock', streamId: other, personId: person(A), audience: 'private' });
+  const own = digested(f, A, '我周末去了MOCK-海边', { summary: 'MOCK-这边的摘要：对方说起周末去了海边。', feeling: '' });
+  // The QQ conversation still replays everything from before its own dialogue on; the other one ends later than that.
+  const windowFromAt = own.toAt;
+  clock.now += HOUR;
+  const line = (text, she) => a.observe('mock', { eventId: `m-${text}`, streamId: other, actorId: she ? 'mock:model' : 'mock:user:MOCK-A', role: she ? 'assistant' : 'user', text, at: clock.now });
+  line('我在那边说了MOCK-搬家的事'); line('MOCK-REPLY 好', true);
+  clock.now += 1000; a.context('mock', { streamId: other, query: 'MOCK', windowFromAt: clock.now });
+  const there = commit(answer(next().task.taskId, { digest: { summary: 'MOCK-那边的摘要：对方说起搬家。', feeling: 'MOCK-那边的感受' } })).digestId;
+  const here = { streamId: stream(A), windowFromAt }, query = 'MOCK 摘要 对方 说起 搬家 海边';
+  const reads = (capabilityId, scope) => {
+    const ids = items => items.filter(item => item.kind === 'digest').map(item => item.id).sort();
+    return {
+      continued: a.context(capabilityId, { ...scope, query: 'MOCK-无关' }).continuationIds,
+      search: ids(a.memorySearch(capabilityId, { ...scope, query }).items),
+      read: [own.id, there].filter(id => a.memoryRead(capabilityId, { ...scope, id }).item).sort(),
+      recall: ids(a.memoryRecall(capabilityId, { ...scope, fromAt: 0, toAt: 2_000_000_000_000 }).items),
+    };
+  };
+  // Here: the other conversation's digest by all four ways; this conversation's own is still replayed, so by none.
+  assert.deepEqual(reads('qq', here), { continued: [there], search: [there], read: [there], recall: [there] });
+  // Retrieval into the note keeps the same rule: the other conversation's third newest is found by the query, this one's own is not.
+  const bounded = (id, change) => a.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify(change(JSON.parse(a.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id).body))), id);
+  const row = a.store.db.prepare('SELECT * FROM memory_items WHERE id=?').get(there), columns = Object.keys(row);
+  for (const n of [1, 2]) a.store.db.prepare(`INSERT INTO memory_items(${columns}) VALUES(${columns.map(() => '?')})`).run(...columns.map(name => name === 'id' ? `MOCK-newer-${n}` : name === 'body' ? JSON.stringify({ ...JSON.parse(row.body), id: `MOCK-newer-${n}`, toAt: clock.now + n }) : row[name]));
+  const context = a.context('qq', { ...here, query: '搬家 海边' });
+  assert.deepEqual(context.continuationIds, ['MOCK-newer-1', 'MOCK-newer-2']);
+  assert.deepEqual(context.memoryIds, [there]);
+  a.store.db.prepare("DELETE FROM memory_items WHERE id LIKE 'MOCK-newer-%'").run();
+  // Without a reported window, as before: none, of either conversation.
+  assert.deepEqual(reads('qq', { streamId: stream(A) }), { continued: [], search: [], read: [], recall: [] });
+  // The other side sees this one's the same way, while its own is held back by its own window.
+  assert.deepEqual(reads('mock', { streamId: other, windowFromAt: 1 }), { continued: [own.id], search: [own.id], read: [own.id], recall: [own.id] });
+  // Nobody else's conversation is any wider.
+  for (const uid of [B, OWNER]) assert.deepEqual(reads('qq', { streamId: stream(uid), windowFromAt: clock.now }), { continued: [], search: [], read: [], recall: [] });
+  // A digest that does not say which conversation it is of keeps the time rule.
+  bounded(there, ({ streamId, ...body }) => body);
+  assert.deepEqual(reads('qq', here), { continued: [], search: [], read: [], recall: [] });
+  assert.deepEqual(reads('qq', { ...here, windowFromAt: clock.now }).continued, [own.id, there]);
+});
+
 test('read-back bounds: the two newest digests continue, older ones are retrieved by the query as machine text (summary only) within the retrieval cap', t => {
   const f = fixture(t), { a, clock } = f;
   // 01:00 Beijing on 2027-01-16 is still 2027-01-15 in UTC: a digest is dated by the Beijing day.

@@ -250,7 +250,7 @@ test('her morning turn goes out alone to a bridge that can merge: a finished job
 test('the centres of her night are set with the wake-up settings: 2 to 12 hours apart; a night she is asleep in stays as it is', t => {
   const { a, clock } = fixture(t);
   for (const wake of [{ sleepAt: '01:00', wakeAt: '02:00' }, { sleepAt: '20:00', wakeAt: '09:00' }, { sleepAt: '1:00' }, { wakeAt: '24:00' }]) assert.throws(() => a.initiationSettings({ wake }), { code: 'VALIDATION_ERROR' }, JSON.stringify(wake));
-  assert.deepEqual(a.initiationSettings({ wake: { sleepAt: '23:30', wakeAt: '07:30' } }), { wake: { enabled: false, count: 6, from: '09:00', to: '23:00' }, sleep: { sleepAt: '23:30', wakeAt: '07:30' } });
+  assert.deepEqual(a.initiationSettings({ wake: { sleepAt: '23:30', wakeAt: '07:30' } }), { wake: { enabled: false, count: 6, ownCount: 4, from: '09:00', to: '23:00' }, sleep: { sleepAt: '23:30', wakeAt: '07:30' } });
   // Other wake-up settings keep them.
   a.initiationSettings({ wake: { enabled: true, count: 2 } });
   assert.deepEqual([a.initiativeView().sleep.sleepAt, a.initiativeView().sleep.wakeAt], ['23:30', '07:30']);

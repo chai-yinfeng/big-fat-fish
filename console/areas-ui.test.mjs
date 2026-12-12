@@ -10,7 +10,7 @@ const spend = { day: '2026-12-06', timezone: 'Asia/Shanghai', spentYuan: 1.2, re
 const world = { world: { paused: false, revision: 1 }, persona: { revision: 1, value: {} }, counts: { facts: 3, notes: 1, experiences: 2, pending: 4, memory: { facts: 7, digests: 5, essays: 4, diary: 3, selfDoc: 1, selfNotes: 2 } },
   channels: [{ id: 'qq', name: 'QQ', enabled: true, boundStreams: 2, status: 'ready' }, { id: 'wechat', name: '微信', enabled: true, boundStreams: 0, status: 'waiting_login' }], bindings: [],
   model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'verified' }, spend, conversation: { chatThinking: false, zestMessages: 10 } };
-const wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, sleep: { sleepAt: '01:00', wakeAt: '07:00', asleep: false, night: null }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, perWake: 1, people: [] }, followup: { enabled: false, today: 0 },
+const wake = { wake: { enabled: true, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50 }, sleep: { sleepAt: '01:00', wakeAt: '07:00', asleep: false, night: null }, reach: { enabled: true, recentMinutes: 30, fuses: { per_day: 20 }, perWake: 1, people: [] }, followup: { enabled: false, today: 0 },
   fuse: null, nextAt: null, lastWakeAt: null, out: null, wokeToday: 0, moods: [], notes: [], log: [] };
 const consolidation = { entityId: 'entity:test', day: '2026-12-06', calls: 3, limits: { perDay: 200, perStreamPerDay: 2 }, paused: null, streams: [], staleDigestIds: [] };
 const settled = () => new Promise(resolve => setTimeout(resolve, 5));
@@ -84,7 +84,7 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   const panel = () => h.nodes(h.render()).find(node => node.type === 'details' && node.props.className === 'bff-card bff-fold');
   assert.equal(panel().props.open, undefined, 'folded by default');
   const fixed = ['reachPerWake', 'activityPerDay', 'consolidationPerDay', 'consolidationPerStream'];
-  const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeCount', 'wakeWindow', 'reach', 'recentMinutes', 'fuse_per_day', 'zestMessages', 'followup', 'sleepWindow', ...fixed];
+  const ids = ['dailyCap', 'chatThinking', 'wake', 'wakeCount', 'wakeOwnCount', 'wakeWindow', 'reach', 'recentMinutes', 'fuse_per_day', 'zestMessages', 'followup', 'sleepWindow', ...fixed];
   const rows = () => h.nodes(panel()).filter(node => node.props.className === 'bff-param');
   assert.deepEqual(rows().map(row => h.textOf(h.nodes(row).find(node => node.type === 'strong'))), ids.map(id => `params.${id}.label`));
   assert.ok(rows().every((row, index) => h.textOf(row).includes(`params.${ids[index]}.hint`)));
@@ -98,10 +98,10 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   assert.equal(field('recentMinutes').props.disabled, true);
   assert.ok(h.textOf(rows()[0]).includes('¥5') && field('chatThinking').props.checked === false);
   // The lively-chat threshold comes with the world read: shown and changeable before the panel reads anything.
-  assert.ok(h.textOf(rows()[8]).includes('10') && field('zestMessages').props.disabled === false);
+  assert.ok(h.textOf(rows()[9]).includes('10') && field('zestMessages').props.disabled === false);
   panel().props.onToggle({ currentTarget: { open: true } }); await settled();
   assert.deepEqual(h.calls.splice(0), [['GET', '/initiative', undefined], ['GET', '/memory/consolidation', undefined]]);
-  assert.ok(h.textOf(rows()[3]).includes('6') && h.textOf(rows()[4]).includes('09:00–23:00') && h.textOf(rows()[6]).includes('30 wake.minutes') && h.textOf(rows()[7]).includes('20'));
+  assert.ok(h.textOf(rows()[3]).includes('6') && h.textOf(rows()[4]).includes('4') && h.textOf(rows()[5]).includes('09:00–23:00') && h.textOf(rows()[7]).includes('30 wake.minutes') && h.textOf(rows()[8]).includes('20'));
   // The fixed ones: their value, marked read-only, nothing to type into or save.
   const shown = rows().slice(-fixed.length);
   assert.deepEqual(shown.map(row => h.textOf(h.nodes(row).find(node => node.props.className === 'bff-mono'))), ['1', '50', '200', '2']);
@@ -113,23 +113,25 @@ test('the parameter panel: folded, one row a parameter with its noun, value and 
   const save = async (name, value) => { field(name).props.onChange({ target: { value } }); h.nodes(rows().find(row => h.nodes(row).some(node => node.props.name === `param-${name}`))).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} }); await settled(); };
   await save('recentMinutes', '45');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { reach: { recentMinutes: 45 } }], ['GET', '/initiative', undefined]]);
-  assert.ok(h.textOf(rows()[6]).includes('45 wake.minutes') && h.state.notice === 'saved' && field('recentMinutes').props.value === '');
+  assert.ok(h.textOf(rows()[7]).includes('45 wake.minutes') && h.state.notice === 'saved' && field('recentMinutes').props.value === '');
   await save('recentMinutes', '30');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { reach: { recentMinutes: 30 } }], ['GET', '/initiative', undefined]]);
   await save('fuse_per_day', '5');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { reach: { fuses: { per_day: 5 } } }], ['GET', '/initiative', undefined]]);
-  assert.ok(h.textOf(rows()[7]).includes('5'));
+  assert.ok(h.textOf(rows()[8]).includes('5'));
   // Out of range or not a time: refused before anything is sent.
-  for (const [name, value, code] of [['recentMinutes', '2000', 'errors.invalid_param'], ['fuse_per_day', '0', 'errors.invalid_param'], ['fuse_per_day', '1.5', 'errors.invalid_param'], ['wakeWindow', '25:00-26:00', 'errors.invalid_wake'], ['wakeWindow', '22:00-21:00', 'errors.invalid_wake'], ['wakeCount', '13', 'errors.invalid_param'], ['dailyCap', '0', 'errors.invalid_spend_settings']]) {
+  for (const [name, value, code] of [['recentMinutes', '2000', 'errors.invalid_param'], ['fuse_per_day', '0', 'errors.invalid_param'], ['fuse_per_day', '1.5', 'errors.invalid_param'], ['wakeWindow', '25:00-26:00', 'errors.invalid_wake'], ['wakeWindow', '22:00-21:00', 'errors.invalid_wake'], ['wakeCount', '13', 'errors.invalid_param'], ['wakeOwnCount', '7', 'errors.invalid_param'], ['wakeOwnCount', '-1', 'errors.invalid_param'], ['dailyCap', '0', 'errors.invalid_spend_settings']]) {
     await save(name, value);
     assert.deepEqual([h.calls.length, h.state.error], [0, code], `${name} ${value}`);
   }
   await save('wakeCount', '4');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { wake: { count: 4 } }], ['GET', '/initiative', undefined]]);
+  await save('wakeOwnCount', '0');
+  assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { wake: { ownCount: 0 } }], ['GET', '/initiative', undefined]]);
   await save('wakeWindow', '10:00 - 22:30');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { wake: { from: '10:00', to: '22:30' } }], ['GET', '/initiative', undefined]]);
   // Her night: bed time first; it may run past midnight (Authority checks the hours between).
-  assert.ok(h.textOf(rows()[10]).includes('01:00–07:00'));
+  assert.ok(h.textOf(rows()[11]).includes('01:00–07:00'));
   await save('sleepWindow', '23:30-07:30');
   assert.deepEqual(h.calls.splice(0), [['POST', '/initiative/settings', { wake: { sleepAt: '23:30', wakeAt: '07:30' } }], ['GET', '/initiative', undefined]]);
   for (const value of ['1:00-7:00', '07:00-07:00', '01:00']) { await save('sleepWindow', value); assert.deepEqual([h.calls.length, h.state.error], [0, 'errors.invalid_wake'], value); }
