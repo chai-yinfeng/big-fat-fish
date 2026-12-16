@@ -164,3 +164,26 @@ test('ceiling record card: read-only GET, names with their code, today and the k
     assert.deepEqual(Object.keys(names).sort(), CEILING_NAMES.map(name => name.replace('.', '_')).sort(), file);
   }
 });
+
+test('quota page: each row names the provider that serves it now, and today’s money is added up by provider', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'quota' };
+  const served = { ...usage, rows: [...usage.rows.map(item => ({ ...item, provider: item.kind === 'local' ? 'local' : 'deepseek' })),
+    row('web-self', '自己联网', 'paid', { used: 2, calls: 2, ok: 2, busyMs: 1600, costYuan: 0.01, spendCategory: 'web', provider: 'deepseek' })] };
+  assert.equal(validUsage(served), true);
+  assert.equal(validUsage({ ...served, rows: [{ ...served.rows[0], provider: 1 }] }), false);
+  states.quota = { usage: served, spend, consolidation, providers: [{ id: 'deepseek', title: 'DeepSeek', configured: true, operations: [], managed: 'model' }] };
+  const { render, nodes, textOf } = await harness(states, () => null);
+  const tree = render(), table = nodes(tree).find(n => n.type === 'table');
+  const kinds = Object.fromEntries(nodes(table).filter(n => n.type === 'tr' && n.children[0]?.type === 'td').map(n => [textOf(n.children[0]).trim(), textOf(n.children[1]).replace(/\s+/g, ' ').trim()]));
+  // Paid rows say who serves them; a local row says nothing more than local. Her own web reads are a row of their own.
+  assert.deepEqual(kinds, { 聊天: 'quotaPanel.kind.paid DeepSeek', 后台整合: 'quotaPanel.kind.paid DeepSeek', 看图: 'quotaPanel.kind.paid DeepSeek', 联网: 'quotaPanel.kind.paid DeepSeek', 语音合成: 'quotaPanel.kind.local', 语音识别: 'quotaPanel.kind.local', 自己联网: 'quotaPanel.kind.paid DeepSeek' });
+  // By provider: the rows each one serves, added up (1.2 + 0.0195 + 0.42 + 0.005 + 0.01); local work costs nothing.
+  const card = nodes(tree).find(n => n.type === 'section' && textOf(n).includes('quotaPanel.byProvider'));
+  const totals = nodes(card).find(n => n.type === 'dl');
+  assert.deepEqual(totals.children.map(n => textOf(n).replace(/\s+/g, ' ').trim()), ['DeepSeek ¥1.65', 'providerKeys.local —']);
+  // Without the provider list a row shows the provider's id; a gateway that names no provider shows neither.
+  states.quota = { usage: served, spend, consolidation, providers: null };
+  assert.ok(JSON.stringify(render()).includes('"deepseek"'));
+  states.quota = { usage, spend, consolidation };
+  assert.ok(!JSON.stringify(render()).includes('quotaPanel.byProvider'));
+});

@@ -370,9 +370,11 @@ export function WorldConsole({ t, standalone = false }) {
     // table still shows.
     const spend = await request('/spend', undefined, credential).catch(() => null), batches = await request('/memory/consolidation', undefined, credential).catch(() => null);
     const byPerson = await request('/spend/people', undefined, credential).catch(() => null), ceilings = await request('/ceilings', undefined, credential).catch(() => null);
+    // The providers' names for the rows' `provider` (without them a row shows the provider's id).
+    const listed = await request('/providers', undefined, credential).catch(() => null);
     if (!mounted.current || generation.current !== current) return;
     setQuota({ usage, spend: validSpend(spend) ? spend : null, consolidation: Number.isFinite(batches?.calls) && Number.isFinite(batches?.limits?.perDay) ? batches : null,
-      people: validSpendPeople(byPerson) ? byPerson : null, ceilings: validCeilings(ceilings) ? ceilings : null });
+      people: validSpendPeople(byPerson) ? byPerson : null, ceilings: validCeilings(ceilings) ? ceilings : null, providers: validProviders(listed) ? listed.providers : null });
     setQuotaHistory(null);
   }
   // Who holds a key; a gateway that cannot answer leaves the card saying so, the rest of the page still shows.
@@ -655,6 +657,10 @@ export function WorldConsole({ t, standalone = false }) {
     const elapsed = row => !row.calls ? '—' : [`${t('quotaPanel.average')} ${duration(row.busyMs / row.calls)}`, row.kind === 'local' ? `${t('quotaPanel.total')} ${duration(row.busyMs)}` : '',
       row.kind === 'local' && row.units.audioSeconds > 0 ? `${t('quotaPanel.realtime')} ${Math.round(row.busyMs / 10 / row.units.audioSeconds) / 100}×` : ''].filter(Boolean).join(' · ');
     const extras = row => [row.id === 'consolidation' && batches ? `${t('quotaPanel.batches')} ${batches.calls} / ${batches.limits.perDay}` : '', ...measured(row)].filter(Boolean).join(' · ');
+    // Who serves a row now (GET /usage `provider`), by the name the provider card gives it; this host is "local".
+    const providerName = id => id === 'local' ? t('providerKeys.local') : quota.providers?.find(item => item.id === id)?.title ?? id;
+    // Today's money by provider: the rows each one serves now, added up (a gateway of an older release names none).
+    const byProvider = [...usage.rows.filter(row => typeof row.provider === 'string').reduce((table, row) => table.set(row.provider, { cost: (table.get(row.provider)?.cost ?? 0) + (row.kind === 'paid' ? row.costYuan : 0), paid: table.get(row.provider)?.paid || row.kind === 'paid' }), new Map())];
     function status(row) {
       // Consolidation's own batches a day (Authority's) are the one count that still stops anything.
       if (row.id === 'consolidation' && batches?.paused === 'daily') return badge(t('quotaPanel.status.limitReached'), 'warn');
@@ -694,10 +700,13 @@ export function WorldConsole({ t, standalone = false }) {
           h('div', { className: `bff-progress ${spend.tier === 'exhausted' ? 'over' : ''}`, 'aria-hidden': true }, h('i', { style: { width: `${Math.min(100, Math.max(0, spend.percent))}%` } }))),
         text('quotaPanel.spendHint')),
       h('section', { className: 'bff-card' }, h('h2', null, `${t('quotaPanel.title')} · ${usage.day}`), text('quotaPanel.hint'),
+        byProvider.length > 0 && h('p', { className: 'bff-small bff-muted' }, t('quotaPanel.byProvider')),
+        byProvider.length > 0 && h('dl', { className: 'bff-kv' }, ...byProvider.map(([id, { cost, paid }]) => h('div', { key: id }, h('dt', null, providerName(id)), h('dd', { className: 'bff-mono' }, paid ? yuanText(cost) : '—')))),
         h('div', { className: 'bff-table' }, h('table', null,
           h('thead', null, h('tr', null, ...['capability', 'kind', 'usage', 'cost', 'time', 'refused', 'status', 'more'].map(key => h('th', { key, scope: 'col' }, t(`quotaPanel.columns.${key}`))))),
           h('tbody', null, ...usage.rows.flatMap(row => [h('tr', { key: row.id },
-            h('td', { style: nowrap }, h('strong', null, named(`quotaPanel.rows.${row.id}`, row.title))), h('td', { style: nowrap }, t(`quotaPanel.kind.${row.kind}`)),
+            h('td', { style: nowrap }, h('strong', null, named(`quotaPanel.rows.${row.id}`, row.title))),
+            h('td', { style: nowrap }, t(`quotaPanel.kind.${row.kind}`), typeof row.provider === 'string' && row.provider !== 'local' ? h('p', { className: 'bff-small bff-muted' }, providerName(row.provider)) : null),
             h('td', null, h('span', { className: 'bff-mono' }, `${amount(row)} ${named(`quotaPanel.unit.${row.unit}`, '')}`.trim()), extras(row) ? h('p', { className: 'bff-small bff-muted' }, extras(row)) : null),
             h('td', { className: 'bff-mono', style: nowrap }, row.kind === 'paid' ? yuanText(row.costYuan) : '—'), h('td', null, elapsed(row)), h('td', null, refused(row)),
             // The status is the quota's (the day's cap); a capability that failed today says so beside it.
@@ -1535,16 +1544,24 @@ export function WorldConsole({ t, standalone = false }) {
         void run(async () => { await request('/conversation/settings', { chatThinking }); await load(); setNotice(t('saved')); });
       } }), h('span', null, t('thinking.label'))));
   }
-  // Provider keys: one row per provider the gateway really has (DeepSeek, then each adapter). A key can be stored
-  // or cleared, never shown: the listing says only whether one is set.
+  // Provider keys: one row per provider the gateway really has (DeepSeek, then each adapter, then this host). A key can
+  // be stored or cleared, never shown: the listing says only whether one is set. Each row also says which capabilities
+  // the provider serves now and whether a call to it would be sent now (a gateway of an older release says neither).
   function providerKeys() {
     const head = cardHead(h('div', { className: 'bff-row' }, h('span', { className: 'bff-tile' }, icon('lock')), h('h2', null, t('providerKeys.title'))));
     if (!providers) return h('section', { className: 'bff-card' }, head, text('providerKeys.unavailable'));
-    const state = item => badge(t(item.configured ? 'providerKeys.configured' : 'providerKeys.missing'), item.configured ? 'ok' : 'warn');
+    const named = (key, fallback) => { const label = t(key); return label === key ? fallback : label; };
+    const state = item => item.managed === 'local' ? badge(t('providerKeys.noKey')) : badge(t(item.configured ? 'providerKeys.configured' : 'providerKeys.missing'), item.configured ? 'ok' : 'warn');
+    // Not configured is already the badge before it; any other reason (paused, the day's cap) is said here.
+    const available = item => item.available === true ? badge(t('providerKeys.available'), 'ok')
+      : item.available === false && item.unavailable !== 'not_configured' ? badge(`${t('providerKeys.notAvailable')}: ${named(`quotaPanel.reason.${item.unavailable}`, item.unavailable ?? '')}`, 'danger') : null;
+    const serves = item => Array.isArray(item.capabilities) ? h('span', { className: 'bff-small bff-muted', style: { flexBasis: '100%' } },
+      item.capabilities.length ? `${t('providerKeys.serves')}: ${item.capabilities.map(entry => named(`quotaPanel.rows.${entry.id}`, entry.title)).join(' · ')}` : t('providerKeys.servesNone')) : null;
+    const row = { className: 'bff-list-row', style: { flexWrap: 'wrap' } };
     return h('section', { className: 'bff-card' }, head, text('providerKeys.hint'),
-      ...providers.map(item => item.managed === 'model'
-        ? h('div', { className: 'bff-list-row', key: item.id }, h('strong', null, item.title), state(item), h('span', { className: 'bff-small bff-muted' }, t('providerKeys.modelManaged')))
-        : h('div', { className: 'bff-list-row', key: item.id }, h('strong', null, item.title), state(item),
+      ...providers.map(item => item.managed === 'model' || item.managed === 'local'
+        ? h('div', { ...row, key: item.id }, h('strong', null, item.managed === 'local' ? t('providerKeys.local') : item.title), state(item), available(item), h('span', { className: 'bff-small bff-muted' }, t(item.managed === 'local' ? 'providerKeys.localManaged' : 'providerKeys.modelManaged')), serves(item))
+        : h('div', { ...row, key: item.id }, h('strong', null, item.title), state(item), available(item),
           h('form', { style: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'flex-end', justifyContent: 'flex-end' }, onSubmit: event => { event.preventDefault(); void run(async () => {
             const input = providerInputs.current[item.id], payload = providerKeyPayload(item.id, input?.value);
             if (input) input.value = '';
@@ -1556,7 +1573,7 @@ export function WorldConsole({ t, standalone = false }) {
             h('button', { type: 'submit', disabled: busy }, icon('save'), t(item.configured ? 'providerKeys.replace' : 'providerKeys.save')),
             item.configured && (providerClear === item.id
               ? button('providerKeys.clearConfirm', () => run(async () => { await request('/providers/clear', { provider: item.id }); await loadProviders(); setNotice(t('saved')); }), { className: 'bff-danger', icon: 'trash' })
-              : button('providerKeys.clear', () => setProviderClear(item.id), { className: 'bff-ghost', icon: 'trash' })))))));
+              : button('providerKeys.clear', () => setProviderClear(item.id), { className: 'bff-ghost', icon: 'trash' })))), serves(item))));
   }
   const validMemory = value => value && typeof value.entityId === 'string' && Array.isArray(value.items) && Array.isArray(value.diaries);
   async function loadMemory(filter = memoryFilter) {

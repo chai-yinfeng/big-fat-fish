@@ -107,3 +107,29 @@ test('provider keys card: a key is typed into a password field that is emptied o
   await settled();
   assert.equal(h.calls.length, 4);
 });
+
+test('providers card: who serves which capability now, whether a call would be sent, and this host without a key', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'runtime' };
+  const capabilities = [{ id: 'chat', title: '聊天' }, { id: 'web-self', title: '自己联网' }];
+  const local = { id: 'local', title: 'Local', configured: true, operations: [], managed: 'local', capabilities: [{ id: 'speech-tts', title: '语音合成' }], available: null };
+  const listing = [{ ...deepseek, capabilities, available: false, unavailable: 'spend_tier' }, { ...mock(false), capabilities: [{ id: 'mock', title: 'MOCK 生成' }], available: false, unavailable: 'not_configured' }, local];
+  assert.equal(validProviders({ providers: listing }), true);
+  for (const bad of [{ ...local, managed: 'other' }, { ...local, available: 'yes' }, { ...local, capabilities: [{ id: 1 }] }, { ...local, capabilities: 'chat' }]) assert.equal(validProviders({ providers: [bad] }), false, JSON.stringify(bad));
+  states.providers = listing;
+  const h = await harness(states, () => null);
+  const { section, rows } = card(h, h.render());
+  assert.deepEqual(Object.keys(rows), ['DeepSeek', 'MOCK provider', 'providerKeys.local']);
+  const said = name => h.textOf(rows[name]).replace(/\s+/g, ' ');
+  // DeepSeek: configured, stopped by the day's cap (said by the ledger's reason word: `t` returns the key here, so a
+  // missing word falls back to the code), and what it serves by the rows' names (the same fallback: the gateway's title).
+  assert.ok(said('DeepSeek').includes('providerKeys.notAvailable: spend_tier') && said('DeepSeek').includes('providerKeys.serves: 聊天 · 自己联网'));
+  // An adapter without a key: the missing badge says it, not a second "not available".
+  assert.ok(said('MOCK provider').includes('providerKeys.missing') && !said('MOCK provider').includes('providerKeys.notAvailable') && said('MOCK provider').includes('providerKeys.serves: MOCK 生成'));
+  // This host: no key, no input or button of its own, no availability the gateway cannot know.
+  assert.ok(said('providerKeys.local').includes('providerKeys.noKey') && said('providerKeys.local').includes('providerKeys.localManaged') && !said('providerKeys.local').includes('providerKeys.available'));
+  assert.deepEqual(h.nodes(rows['providerKeys.local']).filter(node => ['input', 'button', 'form'].includes(node.type)), []);
+  // Only the adapter row has a key form.
+  assert.equal(h.nodes(section).filter(node => node.type === 'form').length, 1);
+  states.providers = [{ ...deepseek, capabilities, available: true }];
+  assert.ok(h.textOf(card(h, h.render()).rows.DeepSeek).includes('providerKeys.available'));
+});

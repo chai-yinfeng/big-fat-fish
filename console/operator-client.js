@@ -64,9 +64,13 @@ export function providerKeyPayload(provider, apiKey) {
   if (typeof provider !== 'string' || !provider || !/^[\x21-\x7e]{1,4096}$/.test(key)) throw Object.assign(new Error('invalid_provider_key'), { code: 'invalid_provider_key' });
   return { provider, apiKey: key };
 }
-/** GET /providers: who holds a key. `managed: 'model'` is DeepSeek, whose key is set with the model form. */
+/** GET /providers: who holds a key, and who serves what. `managed: 'model'` is DeepSeek, whose key is set with the model
+ * form; `'local'` is this host, which needs no key. `capabilities` (the rows it serves now) and `available` (true, false
+ * with `unavailable` saying why, or null: the gateway does not run it) are absent from an older gateway. */
 export function validProviders(value) {
-  return Array.isArray(value?.providers) && value.providers.every(item => typeof item?.id === 'string' && typeof item.title === 'string' && typeof item.configured === 'boolean' && ['model', 'providers'].includes(item.managed));
+  return Array.isArray(value?.providers) && value.providers.every(item => typeof item?.id === 'string' && typeof item.title === 'string' && typeof item.configured === 'boolean' && ['model', 'providers', 'local'].includes(item.managed)
+    && (item.capabilities === undefined || Array.isArray(item.capabilities) && item.capabilities.every(entry => typeof entry?.id === 'string' && typeof entry.title === 'string'))
+    && (item.available === undefined || item.available === null || typeof item.available === 'boolean') && (item.unavailable === undefined || typeof item.unavailable === 'string'));
 }
 /** GET /initiative/log: the newest runs she was asked to start herself, newest first. */
 export function validInitiations(value) {
@@ -94,7 +98,9 @@ export function jobNotice(job) {
 }
 /** GET /usage: today's row per capability (model-gateway usage ledger); counts only, no row has a limit. */
 export function validUsage(value) {
-  return value && typeof value.day === 'string' && Array.isArray(value.rows) && value.rows.every(row => typeof row.id === 'string' && typeof row.title === 'string' && ['paid', 'local'].includes(row.kind) && usageNumbers(row));
+  return value && typeof value.day === 'string' && Array.isArray(value.rows) && value.rows.every(row => typeof row.id === 'string' && typeof row.title === 'string' && ['paid', 'local'].includes(row.kind) && usageNumbers(row)
+    // `provider`: who serves the row now (`deepseek`, `local` or an adapter's id); absent from an older gateway.
+    && (row.provider === undefined || typeof row.provider === 'string'));
 }
 /** GET /usage/history: finished days, newest first; a day lists only the capabilities that were used. */
 export function validUsageHistory(value) {
