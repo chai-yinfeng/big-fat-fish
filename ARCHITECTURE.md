@@ -79,6 +79,8 @@ companion-conversation QQ delivery adapter → 实际回执
 
 - 所有付费 Key 都只在 model-gateway：DeepSeek 之外的供应商各写一个适配模块（`model-gateway/providers/`，本版本一个都没有），Key 在控制台
   录入、存 `providers.json`，调用统一走 提交/查询/取回 三个动作并计入花费与能力用量账本。网关不拥有实体、人格或记忆。
+  每项能力由哪家供应商负责（DeepSeek、本地或某个适配模块）由网关在运行时决定并只读给出（`GET /providers` 每家列出负责的能力和现在能不能调用，
+  `GET /usage` 每行带 `provider`），控制台据此显示；这只是展示和计量，不是路由开关。
 - 执行器只拿一个不透明的推理令牌和推理 socket，看不到网关设置、操作员凭据、控制 socket 或 Authority 的管理凭据；模型拿不到
   content-control 凭据。
 - 每个渠道的凭据只读得到、只触达得了自己渠道的会话（Authority 的 actors、streams、observations 都以 capability 为键）。执行器持有它所
@@ -213,6 +215,8 @@ companion-conversation QQ delivery adapter → 实际回执
 - 按人花费只计数、从不因此拒绝；网关只认得不透明的按日标签，认不出是谁，标签不进模型上下文、会话文件和日志。
 - 到上限时主人每天收到一次固定提醒（文字写死在桥里，不带金额，不调模型）。
 - 本地 TTS/ASR 不花钱；本地失败不自动上传云。
+- 她自己的活动和聊天分开计：她在自己会话里（醒来、工作区时间）查和读网页记能力用量“自己联网”一行（`web-self`），看视频记“自己看视频”等三行，
+  钱仍分别算在联网、视频摘要和看图的类别里。这些行由内容服务按 Authority 绑定的会话主体打标，模型的任何工具参数都到不了这个标记。
 
 细节见 [model-gateway/README.md](model-gateway/README.md)（网关计量与“花费：与 Authority、桥和控制台的衔接”）。
 
