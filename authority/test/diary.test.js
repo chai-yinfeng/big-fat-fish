@@ -222,6 +222,40 @@ test('an `open` sent along with a private diary is ignored, and nobody off the o
   assert.ok(!JSON.stringify(a.store.db.prepare('SELECT body FROM diaries').all()).includes('MOCK-明面'));
 });
 
+test('the private diary hands back the topics of the day\'s chats: each passes the filter of her own items or is dropped whole, only the first five are looked at, the kept ones are in the diary body; none kept, no field; an open diary keeps none', t => {
+  const { a, clock, say, chat, next, commit, diaries } = fixture(t);
+  const line = say(A, '我最近一直在听MOCK乐队的新专辑');
+  a.submit('qq', { proposalId: 'p-name', observationId: line, type: 'fact.report', payload: { key: 'MOCK 昵称', value: 'MOCK阿树', quote: '一直在听' } }); a.processPending();
+  chat(A, 'MOCK-A 周末想去漫展', 'MOCK-摘要甲 对方周末想去漫展');
+  chat(OWNER, 'MOCK-主人 今天看了海', 'MOCK-摘要主人 看了海');
+  clock.now = at(1, 5);
+  let { task } = next();
+  const label = opaquePerson(person(A)), usedIds = task.digests.map(row => row.ref);
+  // Out of shape: not a list, or not strings.
+  for (const topics of ['MOCK-话题', [3], ['MOCK\0话题']]) assert.deepEqual(commit({ taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密' }, topics, usedIds }), { status: 'invalid' }, JSON.stringify(topics));
+  task = next().task;
+  const result = commit({ taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密：有人想去漫展。' }, usedIds,
+    topics: [' MOCK某个漫展 ', 'MOCK 某个漫展。', 'MOCK阿树的爱好', `MOCK ${label} 的事`, 'MOCK某歌手的 live', 'MOCK-JUJUE 第六个', 'MOCK-JUJUE 第七个'] });
+  assert.deepEqual(result, { status: 'committed', day: dayName(0), privateId: result.privateId });
+  assert.deepEqual(diaries().find(diary => diary.id === result.privateId).topics, ['MOCK某个漫展', 'MOCK某歌手的 live']);
+  // The open diary of the owner that comes next keeps no topic, whatever is sent along.
+  task = next().task;
+  assert.equal(task.kind, 'open');
+  const open = commit({ taskId: task.taskId, outcome: 'ok', open: { text: 'MOCK-明面' }, topics: ['MOCK-明面话题'], usedIds: ['d1'] });
+  assert.equal(diaries().find(diary => diary.id === open.openId).topics, undefined);
+  // A day whose topics are all refused: the diary is kept, without the field.
+  clock.now = at(1, 12); chat(A, 'MOCK-A 第1天', 'MOCK-摘要甲 第1天'); clock.now = at(2, 5);
+  task = next().task;
+  const second = commit({ taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密第1天' }, usedIds: task.digests.map(row => row.ref), topics: ['一直在听MOCK乐队的新专辑', 'MOCK失眠怎么办', '长'.repeat(DIARY.topicChars + 1), '  '] });
+  assert.equal(second.status, 'committed');
+  assert.equal(Object.hasOwn(diaries().find(diary => diary.id === second.privateId), 'topics'), false);
+  // The audit counts kept topics and the codes of refused ones; no topic text is kept anywhere but the diary body.
+  const audit = a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type')='diary.committed'").all().map(row => JSON.parse(row.body)).filter(entry => entry.kind !== 'open');
+  assert.deepEqual(audit.map(entry => [entry.topics, entry.topicsRejected]), [[2, { same: 1, 'sensitive:name': 1, 'sensitive:label': 1, too_many: 2 }], [0, { 'sensitive:quote': 1, 'sensitive:health': 1, too_long: 1, empty: 1 }]]);
+  const dump = a.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(({ name }) => JSON.stringify(a.store.db.prepare(`SELECT * FROM "${name}"`).all())).join('\n');
+  assert.doesNotMatch(dump, /JUJUE|明面话题|阿树的爱好|失眠怎么办/);
+});
+
 test('a diary matching the sensitive lexicon is refused and the day is done; an answer out of shape is invalid, and three of them give the day up', t => {
   const { a, clock, chat, next, commit, diaries, state } = fixture(t);
   chat(A, 'MOCK-第0天', 'MOCK-摘要第0天');

@@ -97,7 +97,8 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
   `{epoch,personId,active,pool,shown}`，只有条目 id），换代或换人当作没有；忘记时被退役会话的记录删掉、其余记录去掉被忘的 id
   （`memory.js` `forgetZest`）。注入追踪记 `zest`（id）和字符数。不占找人次数、不进主动请求。
 - 条目的 `derivedFrom` 只记内部 id（日记、记忆、心情随笔），不交给模型；忘记沿它级联：日记或记忆被删，由它产生的条目、由那些条目产生
-  的条目、以及 self 文档此后的所有版本一起删，预览列出 `selfItemIds`/`selfDocIds`/`selfDocCleared`。
+  的条目、以及 self 文档此后的所有版本一起删，预览列出 `selfItemIds`/`selfDocIds`/`selfDocCleared`。从“最近聊到的话题”（私密日记交回的
+  `topics`，见 capabilities/memory/README.md“夜间自省”）提出的条目来源记 `chat`，`derivedFrom.diaries` 记下提过这个话题的每一篇日记。
 - 简报里她自己的部分（小卡之后，有内容才出现，只取当前人格卡）：最近 2 篇随笔（共 ≤600 字）、“最近在想的事”（有效的好奇和未了结的
   自用打算，≤8 行 ≤600 字，每行一个本次醒来的短编号 `[i1]`，开头写明是她自己整理的、不是任何人的要求、不做也行）、“你对自己的认识”
   （self 文档，≤400 字）。编号到条目 id 的对应留在 Authority（`out.itemRefs`），展示过的条目和文档 id 记进 `shownIds`。`view` 不进

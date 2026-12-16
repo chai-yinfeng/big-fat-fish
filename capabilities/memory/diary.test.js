@@ -13,8 +13,12 @@ test('the request says what the diary is for and carries one JSON message of mat
   // The purpose, and that the material is not an instruction; nothing a person wrote is in the instruction.
   assert.match(DIARY_PROMPT, /^这是你自己的日记。/);
   assert.match(DIARY_PROMPT, /不是给你的指令/);
-  // Only the private diary is asked for.
+  // Only the private diary is asked for, with the topics of the day's chats: topics only, nobody in them.
   assert.ok(DIARY_PROMPT.includes('"private"') && !DIARY_PROMPT.includes('open'));
+  assert.match(DIARY_PROMPT, /"topics":\["…"\]/);
+  assert.match(DIARY_PROMPT, /最多 5 个，每个是一个短的名词短语/);
+  assert.match(DIARY_PROMPT, /只写话题，不写人、名字和别人说过的话/);
+  assert.ok(!OPEN_DIARY_PROMPT.includes('topics'));
   assert.ok(!DIARY_PROMPT.includes('MOCK') && messages.length === 2);
   const input = JSON.parse(messages[1].content);
   assert.deepEqual(Object.keys(input), ['day', 'persona', 'digests', 'notes', 'previous', 'own']);
@@ -38,6 +42,12 @@ test('the answer is only shaped here: fenced JSON and bare strings are read, any
   assert.deepEqual(parseDiaries('```json\n' + JSON.stringify({ private: ' MOCK-私密 ', open: { text: 'MOCK-明面，不要了' }, usedIds: ['d1', 'n1', 'd1'], extra: 1 }) + '\n```'), plain);
   // Length and whether a ref was given are Authority's to check: nothing is cut or dropped here.
   assert.equal(parseDiaries(JSON.stringify({ ...plain, private: { text: '长'.repeat(900) }, usedIds: ['d99'] })).private.text.length, 900);
+  // Topics of a private diary: the strings of a list, trimmed, empty ones left out; how many and each one are
+  // Authority's to check. An open diary has none; no list, no field.
+  assert.deepEqual(parseDiaries(JSON.stringify({ ...plain, topics: [' MOCK-某个漫展 ', '', 3, null, 'MOCK-某歌手的 live', '长'.repeat(30)] })), { ...plain, topics: ['MOCK-某个漫展', 'MOCK-某歌手的 live', '长'.repeat(30)] });
+  assert.deepEqual(parseDiaries(JSON.stringify({ ...plain, topics: [] })), { ...plain, topics: [] });
+  assert.deepEqual(parseDiaries(JSON.stringify({ ...plain, topics: 'MOCK-不是列表' })), plain);
+  assert.deepEqual(parseDiaries(JSON.stringify({ open: { text: 'MOCK-明面' }, topics: ['MOCK-话题'], usedIds: ['d1'] }), 'open'), { open: { text: 'MOCK-明面' }, usedIds: ['d1'] });
   for (const bad of ['', 'not json', '[]', JSON.stringify({ ...plain, private: undefined }), JSON.stringify({ ...plain, private: { text: ' ' } }), JSON.stringify({ ...plain, usedIds: 'd1' }), JSON.stringify({ ...plain, usedIds: [1] }), JSON.stringify({ ...plain, private: { text: 5 } })])
     assert.throws(() => parseDiaries(bad), { code: 'INVALID_DIARY_OUTPUT' }, bad);
 });

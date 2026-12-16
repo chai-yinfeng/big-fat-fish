@@ -43,13 +43,16 @@ export const SELF_KIND_WORDS = Object.freeze({ wonder: '好奇', want: '想做�
 export const SELF_SOURCE_WORDS = Object.freeze({ chat: '来自聊天', diary: '来自日记', video: '来自看过的视频', web: '来自读过的网页', self: '来自你自己' });
 /** The nightly reflection (reflection.js) that writes them. */
 export const REFLECTION = Object.freeze({
-  /** Its input, of the persona card now current: her newest private diaries, her moods and notes of the last
-   * `recentDays`, machine notes of what she read or watched in the last `seenDays` (and the newest learning notes),
-   * her live items, the persona. Counts, and characters of each kind together. The whole request (the worker's
-   * instruction included) must fit the gateway's bound of 8000 characters for a memory completion with every list
-   * full; the persona gives way first (capabilities/memory/reflection.test.js holds the two together). */
-  diaries: 3, diaryChars: 1000, recentDays: 7, moods: 10, moodChars: 400, essays: 5, essayChars: 600,
-  seenDays: 14, seen: 6, seenChars: 900, learning: 3, items: 14, itemChars: 900, personaChars: 1000,
+  /** Its input, of the persona card now current: her newest private diaries, the topics of chats her private diaries
+   * of the last `topicDays` named (diary.js `topics`), her moods and notes of the last `recentDays`, machine notes of
+   * what she read or watched in the last `seenDays` (and the newest learning notes), her live items, the persona.
+   * Counts, and characters of each kind together. The whole request (the worker's instruction included) must fit the
+   * gateway's bound of 8000 characters for a memory completion with every list full; the persona gives way first
+   * (capabilities/memory/reflection.test.js holds the two together). `diaryChars` 1200 holds three diaries of the
+   * usual length (about 300, at most 500 characters); the topics (8, 120 characters) are paid for by two items, one
+   * essay and 100 characters each of items and essays, so a full persona is still cut to no less than 200. */
+  diaries: 3, diaryChars: 1200, topicDays: 7, topics: 8, topicChars: 120, recentDays: 7, moods: 10, moodChars: 400, essays: 4, essayChars: 500,
+  seenDays: 14, seen: 6, seenChars: 900, learning: 3, items: 12, itemChars: 800, personaChars: 1000,
   /** One night's answer: new items (and of one kind), refreshed ones, dropped ones. */
   add: 4, addPerKind: 2, refresh: 8, drop: 10,
   /** The self document may change by this many characters (edit distance) a night. */
