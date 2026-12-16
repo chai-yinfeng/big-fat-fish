@@ -53,7 +53,7 @@ function checked(adapters, capabilities) {
   const declared = new Map(capabilities.map(item => [item.id, item])), fn = value => typeof value === 'function';
   if (!Array.isArray(adapters) || new Set(adapters.map(adapter => adapter?.id)).size !== adapters.length) throw new Error('Invalid provider adapters');
   for (const adapter of adapters) {
-    if (!object(adapter) || typeof adapter.id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(adapter.id) || adapter.id === 'deepseek' || typeof adapter.title !== 'string' || !adapter.title || adapter.title.length > 40
+    if (!object(adapter) || typeof adapter.id !== 'string' || !/^[a-z][a-z0-9-]{1,31}$/.test(adapter.id) || ['deepseek', 'local'].includes(adapter.id) || typeof adapter.title !== 'string' || !adapter.title || adapter.title.length > 40
       || !Array.isArray(adapter.hosts) || !adapter.hosts.length || adapter.hosts.some(host => typeof host !== 'string' || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(host) || net.isIP(host)) || typeof adapter.proxy !== 'boolean' || !object(adapter.operations)) throw new Error('Invalid provider adapter');
     for (const [name, operation] of Object.entries(adapter.operations)) {
       const meter = /^[a-z][a-z0-9-]*\.[a-z]+$/.test(name) ? declared.get(name.split('.')[0])?.meter : null;

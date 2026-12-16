@@ -138,10 +138,10 @@ test('her own conversation (bound to person:self) may search and read through th
   core.initiativeWake();
   const { initiation } = core.initiationNext('qq', {});
   assert.deepEqual([initiation.kind, initiation.streamId], ['wake', 'qq:self']);
-  const store = new ArtifactStore({ root: path.join(root, 'media') }), scopes = [], fetches = [];
+  const store = new ArtifactStore({ root: path.join(root, 'media') }), scopes = [], fetches = [], sent = [];
   const service = new MediaService({ store, workRoot: path.join(root, 'work'), speech: {},
-    search: async ({ query, count }) => ({ results: [{ title: 'MOCK 结果', url: URL_, snippet: 'MOCK ' + query }].slice(0, count), usage: null, external: true, derived: true, isNewEvidence: false }),
-    fetchPage: async ({ url }) => { fetches.push(url); return { url, title: 'MOCK', content: LONG, truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }; } });
+    search: async (body, person) => { sent.push(['search', body.purpose, person]); const { query, count } = body; return { results: [{ title: 'MOCK 结果', url: URL_, snippet: 'MOCK ' + query }].slice(0, count), usage: null, external: true, derived: true, isNewEvidence: false }; },
+    fetchPage: async ({ url, purpose }, person) => { fetches.push(url); sent.push(['fetch', purpose, person]); return { url, title: 'MOCK', content: LONG, truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }; } });
   const call = service.call.bind(service);
   service.call = (scope, input) => { scopes.push([input.action, scope.personId, scope.audience, scope.streamId]); return call(scope, input); };
   const controlSocket = path.join(root, 'content.sock'), socketPath = path.join(root, 'core.sock');
@@ -158,6 +158,11 @@ test('her own conversation (bound to person:self) may search and read through th
   const read = await client.call({ ...own, action: 'fetch', url: URL_ });
   assert.deepEqual([read.page, read.pages, read.external, read.isNewEvidence], [1, 3, true, false]);
   assert.deepEqual(scopes.slice(1), [['search', 'person:self', 'private', 'qq:self'], ['fetch', 'person:self', 'private', 'qq:self']]);
+  // Hers are marked for the gateway's own row (`web-self`) from the scope Authority bound; the person's read is not.
+  assert.deepEqual(sent, [['fetch', undefined, undefined], ['search', 'self', undefined], ['fetch', 'self', undefined]]);
+  // The mark cannot be asked for: /v1/content takes no such field, in her conversation or a person's.
+  for (const scope of [own, person]) await assert.rejects(client.call({ ...scope, action: 'search', query: 'MOCK', purpose: 'self' }));
+  assert.equal(sent.length, 3);
   // Nothing of her read is kept (there is no message to file it under), and the person's kept text is not hers to
   // page through: a `page` from her conversation is a fetch of its own.
   assert.deepEqual([store.records().length, store.list({ entityId: core.entity().id, streamId: 'qq:self', personId: 'person:self', audience: 'private' }, 'web').length], [1, 0]);

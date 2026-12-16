@@ -41,10 +41,14 @@ const submit = (f, operation = 'mock.generate', prompt = 'MOCK-PROMPT') => f.inf
 test('the mock adapter end to end: key, submit, poll, fetch, with the spend meter and the ledger in step', async t => {
   const f = await fixture(t);
   // Listed after DeepSeek, not configured; nothing but the fact of a key is ever shown.
-  assert.deepEqual((await f.control('/providers')).value.providers, [
-    { id: 'deepseek', title: 'DeepSeek', configured: false, operations: [], managed: 'model' },
-    { id: 'mock', title: 'MOCK provider', configured: false, operations: [{ name: 'mock.generate', mode: 'async' }, { name: 'mock.sketch', mode: 'sync' }], managed: 'providers' },
+  const first = (await f.control('/providers')).value.providers;
+  assert.deepEqual(first.map(({ capabilities, ...item }) => item), [
+    { id: 'deepseek', title: 'DeepSeek', configured: false, operations: [], managed: 'model', available: false, unavailable: 'not_configured' },
+    { id: 'mock', title: 'MOCK provider', configured: false, operations: [{ name: 'mock.generate', mode: 'async' }, { name: 'mock.sketch', mode: 'sync' }], managed: 'providers', available: false, unavailable: 'not_configured' },
+    { id: 'local', title: 'Local', configured: true, operations: [], managed: 'local', available: null },
   ]);
+  // The adapter serves the capability its operations name, and the ledger row says so; DeepSeek no longer lists it.
+  assert.deepEqual([first[1].capabilities, (await f.row()).provider, first[0].capabilities.some(item => item.id === 'mock')], [[{ id: 'mock', title: 'MOCK 生成' }], 'mock', false]);
   // No key: refused before anything leaves, counted as not_configured.
   const unset = await submit(f);
   assert.deepEqual([unset.status, unset.code, f.seen.length], [503, 'UNCONFIGURED', 0]);
@@ -55,7 +59,7 @@ test('the mock adapter end to end: key, submit, poll, fetch, with the spend mete
   assert.equal(fs.statSync(keysFile).mode & 0o777, 0o600);
   assert.deepEqual(JSON.parse(fs.readFileSync(keysFile, 'utf8')), { schema: 1, keys: { mock: KEY } });
   const listed = await f.control('/providers');
-  assert.equal(listed.value.providers[1].configured, true);
+  assert.deepEqual([listed.value.providers[1].configured, listed.value.providers[1].available], [true, true]);
   assert.ok(!listed.bytes.toString().includes('MOCK-PROVIDER') && !JSON.stringify(listed.value).includes(String(KEY.length)));
   // DeepSeek's own settings file is not created or touched by any of this.
   assert.equal(fs.existsSync(path.join(f.root, 'settings.json')), false);

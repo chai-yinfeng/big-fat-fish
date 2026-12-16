@@ -37,11 +37,13 @@ test('a release has no provider adapter: DeepSeek is the only key holder listed 
   const gateway = createModelGateway({ ...files, inferenceTokenHash: sha(inference), operatorTokenHash: sha(operator), worldStatus: async () => ({ paused: true }), fetchImpl: async () => { fetched++; return new Response('{}'); } });
   await gateway.start();
   t.after(async () => { await gateway.close(); fs.rmSync(root, { recursive: true }); });
-  assert.deepEqual((await call(files.controlSocket, operator, '/providers')).value, { providers: [{ id: 'deepseek', title: 'DeepSeek', configured: false, operations: [], managed: 'model' }] });
+  // The key holders, then this host (no key: `managed: 'local'`); who serves which capability is checked in usage-ledger.test.mjs.
+  const listed = async () => (await call(files.controlSocket, operator, '/providers')).value.providers.map(({ capabilities, ...item }) => item);
+  assert.deepEqual(await listed(), [{ id: 'deepseek', title: 'DeepSeek', configured: false, operations: [], managed: 'model', available: false, unavailable: 'not_configured' }, { id: 'local', title: 'Local', configured: true, operations: [], managed: 'local', available: null }]);
   // The chat key is still set with POST /model only (paused world); the listing follows it.
   assert.equal((await call(files.controlSocket, operator, '/providers/key', { provider: 'deepseek', apiKey: 'MOCK-KEY-not-a-real-key' })).code, 'INVALID_REQUEST');
   assert.equal((await call(files.controlSocket, operator, '/model', { model: 'deepseek-flash', apiKey: 'MOCK-KEY-not-a-real-key' })).status, 200);
-  assert.deepEqual((await call(files.controlSocket, operator, '/providers')).value.providers, [{ id: 'deepseek', title: 'DeepSeek', configured: true, operations: [], managed: 'model' }]);
+  assert.deepEqual((await listed())[0], { id: 'deepseek', title: 'DeepSeek', configured: true, operations: [], managed: 'model', available: false, unavailable: 'paused' });
   assert.deepEqual(JSON.parse(fs.readFileSync(files.settingsFile, 'utf8')), { model: 'deepseek-flash', apiKey: 'MOCK-KEY-not-a-real-key', status: 'configured' });
   for (const operation of ['image.generate', 'mock.generate']) assert.equal((await call(files.inferenceSocket, inference, '/v1/provider/submit', { operation, input: { prompt: 'x' } })).code, 'INVALID_REQUEST');
   assert.equal((await call(files.inferenceSocket, inference, '/v1/provider/status', { job: 'x' })).status, 404);
@@ -72,7 +74,7 @@ test('an adapter that does not have the declared shape stops the gateway from be
   const build = adapters => createProviders({ directory: '/nonexistent', adapters, capabilities, spend: {}, ledger: {}, world: fn, fetchImpl: fn, track: fn });
   assert.doesNotThrow(() => build([good]));
   const bad = [
-    { ...good, id: 'deepseek' }, { ...good, id: 'Bad Id' }, { ...good, hosts: [] }, { ...good, hosts: ['127.0.0.1'] }, { ...good, hosts: ['https://api.example.com'] }, { ...good, proxy: undefined },
+    { ...good, id: 'deepseek' }, { ...good, id: 'local' }, { ...good, id: 'Bad Id' }, { ...good, hosts: [] }, { ...good, hosts: ['127.0.0.1'] }, { ...good, hosts: ['https://api.example.com'] }, { ...good, proxy: undefined },
     { ...good, operations: { 'image.generate': { mode: 'async', estimate: fn, submit: fn, submitted: fn } } },   // async without poll
     { ...good, operations: { 'image.generate': { mode: 'later', estimate: fn, submit: fn, submitted: fn } } },
     { ...good, operations: { 'video.generate': good.operations['image.generate'] } },                           // no such capability

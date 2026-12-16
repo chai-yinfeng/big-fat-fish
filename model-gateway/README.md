@@ -174,7 +174,7 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   一到两次模型请求，输入主要是她自己会话的重放窗口（稳定后约 8k–15k token），不命中缓存时高峰约 ¥0.02–0.04、闲时减半，每天 6 次（默认）约
   ¥0.1–0.25；每次都跑满输出上限的最坏情况约 ¥0.7/天，到每日花费上限就停。
 - 能力用量账本（控制台“花费”页“能力用量”）：每种声明过的能力一行（聊天、后台整理、看图、表情识别、联网、语音合成、语音识别、主动开口、
-  看视频、视频摘要、视频静帧，以及她自己看视频的三行；旧版本留下的演示任务行原样保留、不再显示），各行只计数、没有每日次数上限（看视频按每天新看的视频数计，缓存
+  看视频、视频摘要、视频静帧，以及她自己看视频的三行和她自己联网一行；旧版本留下的演示任务行原样保留、不再显示），各行只计数、没有每日次数上限（看视频按每天新看的视频数计，缓存
   命中不占；视频静帧的钱记 `vision` 类）。视频摘要的钱记在 `activity` 类别，到每日花费上限停，停了笔记就不做摘要。账本只观察：钱仍以
   `spend.json` 为准，整合批次仍在 Authority。本地 TTS/ASR 由 content 服务事后上报，账本不可用不影响发语音。
 
@@ -209,6 +209,13 @@ and a ledger that cannot be written never fails or delays one.
   `ok`, `failed`, `denied` by reason (`daily_limit` only from an older release, `spend_tier`, `paused`, `quiet_hours`,
   `cooldown`, `not_configured`, `busy`, `blocked`), `units` (chat and consolidation: reported
   `inputTokens` / `outputTokens`; speech: `chars`, `audioSeconds`), `costYuan`, `busyMs`.
+- A search or page read (`/v1/web/search`, `/v1/web/fetch`) marked `purpose: 'self'` is counted in the row `web-self`
+  instead of web's (and not in `webCalls`): one she makes on her own, in her own conversation (a wake-up or her work time).
+  The money stays in the `web` spend category, so the cap stops them like web. Any other `purpose` is 400 and the mark is
+  never sent to the provider. The content service sets it from the scope Authority bound (`personId` `person:self`,
+  `capabilities/media/service.js` `webPurpose`), never from the request: `/v1/content` is closed to the declared
+  `CONTENT_FIELDS`, which have no `purpose`, and no model tool has a field that reaches it. (Her own videos use the
+  `video-self*` rows: `x-companion-run: own` on the summary, `purpose: 'self-frame'` on a still.)
 - A picture of `/v1/vision/describe` marked `purpose` is counted in its own row instead of vision's:
   `sticker` (a first look at a sticker), `frame` (a still of a shared video, row `video-frame`) or `self-frame` (a still
   of a video she watches on her own, row `video-self-frame`); the money stays
@@ -223,7 +230,10 @@ and a ledger that cannot be written never fails or delays one.
   process runs (today the content service's local TTS/ASR; never a gateway-counted row, never
   money), and `POST /v1/usage/reserve {capability}` to count one use of such a capability before it runs
   (never refused for a count; no declared capability needs it yet).
-- Control socket: `GET /usage` → `{day,timezone,rows:[{id,title,kind,unit,used,calls,ok,failed,denied,units,costYuan,busyMs,spendCategory}]}`;
+- Control socket: `GET /usage` → `{day,timezone,rows:[{id,title,kind,unit,used,calls,ok,failed,denied,units,costYuan,busyMs,spendCategory,provider}]}`
+  (`provider`: who serves the row now, read when asked, not stored: an adapter's id when one offers an operation of the
+  capability (the first with a key, else the first), else `local` for a local capability, else `deepseek`; an open string,
+  not a list of two);
   `GET /usage/history?days=7` (1–90) → `{timezone,days:[{day,rows:{id:{…}}}]}` newest first, only
   the capabilities used that day. There is no route to change a daily limit; after a rollback the older
   release enforces its own defaults (and `usage-limits.json`, if it wrote one).
@@ -242,9 +252,19 @@ ledger.
   `provider-jobs.json` (async jobs: ids, operation, provider, state; no key, input or result). No
   earlier release reads either. An unreadable `providers.json` does not stop the gateway: no adapter
   has a key and none can be stored until the file is fixed; it is never overwritten.
-- Control socket: `GET /providers` → `{providers:[{id,title,configured,operations:[{name,mode}],managed}]}`:
+- Control socket: `GET /providers` → `{providers:[{id,title,configured,operations:[{name,mode}],managed,capabilities:[{id,title}],available,unavailable?}]}`:
   DeepSeek first (`managed:'model'`, its key is set with `POST /model` as before), then each adapter
-  (`managed:'providers'`). Only whether a key is set; never a key, its length or a fragment.
+  (`managed:'providers'`), then this host (`id:'local'`, `managed:'local'`, `configured:true`: it needs no key) when it
+  serves anything. Only whether a key is set; never a key, its length or a fragment. `capabilities`: the metered
+  capabilities it serves now (the same rule as `/usage` `provider`; each one exactly once over the list). `available`:
+  whether a call to it would be sent now; when false, `unavailable` is a ledger refusal reason (`not_configured`: no
+  key; `paused`: the world is paused; `spend_tier`: the day's cap is used up). This host's work is not run by the
+  gateway: `available: null` (the speech models' state is the console's runtime card). The id `local` is reserved: no
+  adapter may take it.
+- Not built yet: a count of fallbacks (a call one provider did not take that another served). When a second provider
+  can serve the same capability, it goes into the ledger row as a count next to `denied` (written by the exit that fell
+  back, in `usage-ledger.json` and the history line) and from there into `GET /usage` and the provider's `/providers`
+  entry; nothing reserves a field for it today.
   `POST /providers/key {provider,apiKey}` stores an adapter's key and `POST /providers/clear {provider}`
   removes it → `{provider,configured}`. Both apply to the next call and need no pause. `deepseek` and
   unknown providers answer 400.

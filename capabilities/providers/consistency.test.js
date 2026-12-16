@@ -242,10 +242,13 @@ test('content service (media/service.js, main.mjs, video/provider.js): what is d
 test('model gateway (server.mjs): purposes are read from the derived tables; no daily count limit is left', () => {
   const server = source('model-gateway/server.mjs');
   assert.ok(server.includes('const PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.vision });'), 'PURPOSES from GATEWAY_PURPOSES');
-  assert.deepEqual(Object.keys(GATEWAY_PURPOSES), ['vision']);
+  assert.ok(server.includes('const WEB_PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.web });'), 'WEB_PURPOSES from GATEWAY_PURPOSES');
+  assert.deepEqual(Object.keys(GATEWAY_PURPOSES), ['vision', 'web']);
   assert.doesNotMatch(server, /web: 20|vision: 12|web: 40|vision: 30|budgets/, 'no daily count limit left');
   // The values the gateway had written by hand before it read the tables: the same, so nothing it decides changes.
   assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame', 'self-frame': 'video-self-frame' });
+  // Her own web searches and page reads (the content service marks them from the scope's person).
+  assert.deepEqual({ ...GATEWAY_PURPOSES.web }, { self: 'web-self' });
   // Every row the gateway counts itself is named in it as a literal.
   for (const item of CAPABILITIES.filter(item => item.meter.source === 'gateway')) assert.ok(server.includes(`'${item.id}'`), `${item.id}: counted by the gateway`);
 });

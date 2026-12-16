@@ -26,7 +26,7 @@ test('ledger: one row per declared capability; outcomes, denials by reason, unit
   const open = async () => { const ledger = createUsageLedger({ directory, capabilities: CAPABILITIES, external: () => counters, clock: () => Date.parse('2026-11-12T04:00:00Z') }); await ledger.start(); return ledger; };
   let ledger = await open();
   let status = await ledger.status();
-  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
+  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
   assert.deepEqual(rowsOf(status).chat, { id: 'chat', title: '聊天', kind: 'paid', unit: 'requests', used: 0, calls: 0, ok: 0, failed: 0, denied: {}, units: {}, busyMs: 0, costYuan: 0, spendCategory: 'conversation' });
   await ledger.record('chat', { outcome: 'ok', busyMs: 1200, costMicros: 2500 });
   await ledger.record('chat', { outcome: 'failed', busyMs: 300 });
@@ -158,6 +158,7 @@ async function gateway(t, overrides = {}) {
   const fetchImpl = async (url, options) => {
     const body = JSON.parse(options.body); calls.push({ url, body });
     if (state.upstream) return new Response('{}', { status: state.upstream });
+    if (url.endsWith('/v1/tools/fetch')) return new Response(JSON.stringify({ title: 'MOCK', content: 'MOCK page' }));
     if (url.endsWith('/v1/tools/search')) return new Response(JSON.stringify({ results: [{ title: 'MOCK', url: 'https://example.com/', snippet: 'MOCK' }] }));
     if (body.stream) return new Response(sse);
     return new Response(JSON.stringify({ choices: [{ message: { content: 'MOCK-OK' } }], usage: { prompt_tokens: 40, completion_tokens: 20 } }));
@@ -184,12 +185,14 @@ test('gateway: every exit lands in its row, and the rows add up to what the spen
   for (const call of [f.chat, f.chat, f.memory, f.vision, f.search, f.activity]) assert.equal((await call()).status, 200);
   const rows = await f.usage(seen => seen.web.ok === 1 && seen.chat.ok === 2 && seen['video-note'].ok === 1);
   assert.deepEqual(Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, [row.used, row.calls, row.ok, row.failed, row.denied]])), {
-    chat: [2, 2, 2, 0, {}], consolidation: [1, 1, 1, 0, {}], vision: [1, 1, 1, 0, {}], sticker: [0, 0, 0, 0, {}], web: [1, 1, 1, 0, {}], 'speech-tts': [0, 0, 0, 0, {}], 'speech-asr': [0, 0, 0, 0, {}], proactive: [0, 0, 0, 0, {}], 'group-chat': [0, 0, 0, 0, {}],
+    chat: [2, 2, 2, 0, {}], consolidation: [1, 1, 1, 0, {}], vision: [1, 1, 1, 0, {}], sticker: [0, 0, 0, 0, {}], web: [1, 1, 1, 0, {}], 'web-self': [0, 0, 0, 0, {}], 'speech-tts': [0, 0, 0, 0, {}], 'speech-asr': [0, 0, 0, 0, {}], proactive: [0, 0, 0, 0, {}], 'group-chat': [0, 0, 0, 0, {}],
     // Watching a video: the local row has a daily count and no money; the summary's request is the paid row.
     video: [0, 0, 0, 0, {}], 'video-note': [1, 1, 1, 0, {}], 'video-frame': [0, 0, 0, 0, {}], 'video-self': [0, 0, 0, 0, {}], 'video-self-note': [0, 0, 0, 0, {}], 'video-self-frame': [0, 0, 0, 0, {}],
   });
   // No row carries a limit or a stop tier any more.
   assert.ok(Object.values(rows).every(row => !('limit' in row) && !('limitDefault' in row) && !('stopTier' in row)));
+  // Each row says who serves it now: DeepSeek for everything paid (no adapter in a release), this host for local work.
+  assert.deepEqual(Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, row.provider])), Object.fromEntries(CAPABILITIES.map(item => [item.id, item.meter.kind === 'local' ? 'local' : 'deepseek'])));
   // The summary is charged to `activity`, not to maintenance, and is sent like a maintenance completion: thinking off, no tools.
   assert.deepEqual([rows['video-note'].spendCategory, rows['video-note'].costYuan > 0, rows.consolidation.calls], ['activity', true, 1]);
   const sent = f.calls.at(-1).body;
@@ -292,6 +295,51 @@ test('gateway: what she watches on her own is counted in rows of its own, the su
   assert.deepEqual([rows['video-self-note'].spendCategory, rows['video-self-frame'].spendCategory, rows['video-self-frame'].used, rows['video-frame'].used, rows.vision.used], ['activity', 'vision', 1, 0, 0]);
   const { byTier } = (await f.control('/spend')).json().value;
   assert.ok(byTier.activity > 0 && byTier.vision === rows['video-self-frame'].costYuan);
+});
+
+test('gateway: her own web searches and page reads are counted in a row of their own; the money stays in web', async t => {
+  const f = await gateway(t);
+  const fetchPage = body => f.inference('/v1/web/fetch', { url: 'https://example.com/', ...body });
+  const search = body => f.inference('/v1/web/search', { query: 'MOCK', ...body });
+  for (const call of [() => search({ purpose: 'self' }), () => fetchPage({ purpose: 'self' }), () => search(), () => fetchPage()]) assert.equal((await call()).status, 200);
+  // Only that one value of the mark: anything else is refused before it is counted or sent.
+  for (const purpose of ['sticker', 'frame', 'own', '', 1, null, '__proto__']) for (const call of [search, fetchPage]) assert.equal((await call({ purpose })).status, 400, JSON.stringify(purpose));
+  const rows = await f.usage(seen => seen['web-self'].ok === 2 && seen.web.ok === 2);
+  assert.deepEqual([rows['web-self'].used, rows['web-self'].calls, rows.web.used, rows.web.calls], [2, 2, 2, 2]);
+  assert.deepEqual([rows['web-self'].spendCategory, rows['web-self'].provider], ['web', 'deepseek']);
+  // The mark never reaches the provider.
+  assert.ok(f.calls.every(call => !('purpose' in call.body)) && f.calls.length === 4);
+  const { byTier } = (await f.control('/spend')).json().value;
+  assert.equal(Math.round(byTier.web * 1e6), Math.round((rows.web.costYuan + rows['web-self'].costYuan) * 1e6));
+  // The legacy counter (capability-usage.json, read by an older release) counts only the others' calls.
+  assert.equal(JSON.parse(await fs.readFile(path.join(f.directory, 'capability-usage.json'), 'utf8')).webCalls, 2);
+  // At the cap hers stop like the rest of web, and the refusal is in her row.
+  await f.control('/spend/settings', { dailyCapYuan: 0.01 });
+  for (let i = 0; i < 4; i++) await search();
+  assert.equal((await search({ purpose: 'self' })).json().error.code, 'SPEND_RESTRICTED');
+  assert.deepEqual((await f.usage(seen => seen['web-self'].denied.spend_tier === 1))['web-self'].denied, { spend_tier: 1 });
+});
+
+test('gateway: /providers lists who serves which capability now, with whether a call would be sent', async t => {
+  const f = await gateway(t);
+  const listed = async () => (await f.control('/providers')).json().value.providers;
+  let providers = await listed();
+  assert.deepEqual(providers.map(item => [item.id, item.managed, item.configured, item.available, item.unavailable]), [['deepseek', 'model', true, true, undefined], ['local', 'local', true, null, undefined]]);
+  // Every metered capability is served by exactly one of them, and the ledger rows say the same.
+  const ids = providers.flatMap(item => item.capabilities.map(capability => capability.id));
+  assert.deepEqual([...ids].sort(), CAPABILITIES.map(item => item.id).sort());
+  assert.deepEqual(providers[1].capabilities.map(item => item.id), CAPABILITIES.filter(item => item.meter.kind === 'local').map(item => item.id));
+  assert.deepEqual(providers[0].capabilities.find(item => item.id === 'web-self'), { id: 'web-self', title: '自己联网' });
+  const rows = await f.usage();
+  for (const item of providers) for (const capability of item.capabilities) assert.equal(rows[capability.id].provider, item.id, capability.id);
+  // Paused, the paid provider cannot take a call; at the cap neither; this host is not run by the gateway.
+  f.state.paused = true;
+  assert.deepEqual((await listed()).map(item => [item.available, item.unavailable]), [[false, 'paused'], [null, undefined]]);
+  f.state.paused = false;
+  await f.control('/spend/settings', { dailyCapYuan: 0.01 });
+  for (let i = 0; i < 3; i++) await f.search();
+  assert.deepEqual((await listed()).map(item => [item.available, item.unavailable]), [[false, 'spend_tier'], [null, undefined]]);
+  assert.ok(!JSON.stringify(await listed()).includes('MOCK-KEY'));
 });
 
 test('gateway: operator reads /usage and history; there is no daily limit to change', async t => {

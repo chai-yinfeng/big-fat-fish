@@ -28,6 +28,11 @@ export function wavDuration(data) {
   return duration;
 }
 const source = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
+/** A web search or page read in her own conversation (a wake-up or her work time) is marked for the gateway's own ledger
+ * row (`web-self`; the money stays `web`'s). The mark comes from the person of the scope Authority bound, never from the
+ * request: no field of /v1/content reaches it. */
+const SELF = 'person:self';
+const webPurpose = scope => scope.personId === SELF ? { purpose: 'self' } : {};
 /** A mall sticker's name as the channel gives it (platform data, not something seen in the picture). */
 const stickerName = value => typeof value === 'string' && value.length >= 1 && value.length <= 12 && !/[\n\0[\]]/.test(value);
 /** The name a picture gets in her library: a mall sticker's own, else its first tag, else the start of what it is. */
@@ -78,7 +83,7 @@ async function webRead(scope, input) {
     const kept = keptPage(this.store, scope, input.url);
     if (kept) return webAnswer(kept, page, { usage: null, cached: true });
   }
-  const fetched = await this.fetchPage({ url: input.url }, scope.spendTag);
+  const fetched = await this.fetchPage({ url: input.url, ...webPurpose(scope) }, scope.spendTag);
   if (!fetched || typeof fetched.content !== 'string') throw fail('MEDIA_UNAVAILABLE');
   const { content, usage, ...value } = fetched, entry = { url: input.url, value, pages: webPages(content) };
   if (source(input.sourceEventId)) {
@@ -227,7 +232,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     if (!provider || typeof input.activity !== 'string') throw fail('MEDIA_ACTION_DENIED');
     return provider.call(scope, { activity: input.activity, input: input.input ?? {}, sourceEventId: input.sourceEventId, requestId: input.requestId });
   } },
-  search: { run(scope, input) { return this.search({ query: input.query, count: 3 }, scope.spendTag); } },
+  search: { run(scope, input) { return this.search({ query: input.query, count: 3, ...webPurpose(scope) }, scope.spendTag); } },
   fetch: { run: webRead },
 });
 /** Declared but not implemented, or implemented but neither declared nor operator only: refuse to start, naming them. */

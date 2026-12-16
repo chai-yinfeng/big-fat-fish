@@ -37,6 +37,9 @@ export const PERSON_HEADER = 'x-companion-person';
 export const INITIATED_HEADER = 'x-companion-run';
 /** A picture's `purpose` -> the ledger row it is counted in instead of vision's (its money stays `vision`'s). */
 const PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.vision });
+/** A web search's or page read's `purpose` -> the ledger row it is counted in instead of web's (`self`: one she makes
+ * on her own, row `web-self`; its money stays `web`'s). */
+const WEB_PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.web });
 /** Output cap of one memory completion (/v1/memory/completions): thinking is on, so the cap holds the reasoning as
  * well as the answer. The answer's own length is checked by Authority (digest, facts, diary), not by this cap. */
 export const MAINTENANCE_MAX_TOKENS = 4096;
@@ -219,8 +222,9 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
   }
   /** Counts one call of `kind` for the day (never refused for the count). */
   async function reserve(kind) {
-    // A first look at a sticker, or a still of a video: a slot of its own ledger row, not one of vision's daily count.
-    if (kind === 'sticker' || kind === 'video-frame' || kind === 'video-self-frame') {
+    // A first look at a sticker, a still of a video, or her own web search or page read: a slot of its own ledger row, not
+    // one of vision's or web's daily count.
+    if (kind === 'sticker' || kind === 'video-frame' || kind === 'video-self-frame' || kind === 'web-self') {
       if ((await world()).paused) throw failure('WORLD_PAUSED');
       await ledger.take(kind);
       return;
@@ -232,6 +236,32 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       const counter = kind === 'vision' ? 'visionCalls' : 'webCalls';
       return { ...current, [counter]: current[counter] + 1 };
     });
+  }
+  /** Who serves each metered capability now, by id: the first provider adapter that offers one of its operations and
+   * has a key (else the first that offers one), otherwise this host (`local`) for a local capability, otherwise DeepSeek.
+   * Read at the moment of asking, from the adapters this release really has and their keys. */
+  function servedBy(adapters = exits.list()) {
+    return new Map(capabilities.map(item => {
+      const offering = adapters.filter(adapter => adapter.operations.some(operation => operation.name.split('.')[0] === item.id));
+      return [item.id, (offering.find(adapter => adapter.configured) ?? offering[0])?.id ?? (item.meter.kind === 'local' ? 'local' : 'deepseek')];
+    }));
+  }
+  /** GET /providers: DeepSeek, each provider adapter, then this host when it serves anything. `capabilities`: the rows it
+   * serves now ({id, title}). `available`: whether a call to it would be sent now, else `unavailable` says why, by the
+   * ledger's refusal reasons (`not_configured`: no key; `paused`: the world is paused; `spend_tier`: the day's cap is
+   * used up, paid providers only). This host's own work is not run by the gateway: `available: null`. */
+  async function providerList() {
+    const adapters = exits.list(), served = servedBy(adapters);
+    // A world the gateway cannot read refuses every call anyway (UNAVAILABLE); here it only leaves the pause out.
+    const paused = await world().then(value => value.paused, () => false), exhausted = spend.status().tier === 'exhausted';
+    const servedOf = id => capabilities.filter(item => served.get(item.id) === id).map(item => ({ id: item.id, title: item.title }));
+    const availability = configured => !configured ? { available: false, unavailable: 'not_configured' } : paused ? { available: false, unavailable: 'paused' } : exhausted ? { available: false, unavailable: 'spend_tier' } : { available: true };
+    const local = servedOf('local');
+    return { providers: [
+      { id: 'deepseek', title: 'DeepSeek', configured: Boolean(settings.apiKey), operations: [], managed: 'model', capabilities: servedOf('deepseek'), ...availability(Boolean(settings.apiKey)) },
+      ...adapters.map(item => ({ ...item, managed: 'providers', capabilities: servedOf(item.id), ...availability(item.configured) })),
+      ...(local.length ? [{ id: 'local', title: 'Local', configured: true, operations: [], managed: 'local', capabilities: local, available: null }] : []),
+    ] };
   }
   function state() {
     return { provider: 'deepseek', model: settings.model, configured: Boolean(settings.apiKey), status: settings.status, ...(settings.lastTest ? { lastTest: { ...settings.lastTest } } : {}) };
@@ -329,11 +359,13 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     if (req.method === 'GET' && req.url === '/spend') { send(res, 200, { ok: true, value: spend.status() }); return; }
     // The day's spend by person tag (opaque; Authority matches them to people).
     if (req.method === 'GET' && req.url === '/spend/people') { send(res, 200, { ok: true, value: spend.people() }); return; }
-    if (req.method === 'GET' && req.url === '/usage') { send(res, 200, { ok: true, value: await ledger.status() }); return; }
+    // Each row says which provider serves it now (`provider`: `deepseek`, `local` or an adapter's id).
+    if (req.method === 'GET' && req.url === '/usage') { const served = servedBy(), value = await ledger.status(); send(res, 200, { ok: true, value: { ...value, rows: value.rows.map(row => ({ ...row, provider: served.get(row.id) })) } }); return; }
     const history = req.method === 'GET' ? /^\/usage\/history(?:\?days=([1-9]\d?))?$/.exec(req.url) : null;
     if (history) { send(res, 200, { ok: true, value: await ledger.history(history[1] === undefined ? 7 : Number(history[1])) }); return; }
-    // Who holds a key: DeepSeek (set with POST /model) and each provider adapter. Never a key or a part of one.
-    if (req.method === 'GET' && req.url === '/providers') { send(res, 200, { ok: true, value: { providers: [{ id: 'deepseek', title: 'DeepSeek', configured: Boolean(settings.apiKey), operations: [], managed: 'model' }, ...exits.list().map(item => ({ ...item, managed: 'providers' }))] } }); return; }
+    // Who holds a key: DeepSeek (set with POST /model) and each provider adapter, then this host. Never a key or a part of
+    // one. Each lists the capabilities it serves now and whether it can take a call now.
+    if (req.method === 'GET' && req.url === '/providers') { send(res, 200, { ok: true, value: await providerList() }); return; }
     if (req.method !== 'POST' || !['/model', '/model/test', '/cancel', '/spend/settings', '/providers/key', '/providers/clear'].includes(req.url)) throw failure('NOT_FOUND');
     const body = await bodyOf(req, 16384);
     if (req.url === '/cancel') { closed(body, []); cancel(); send(res, 200, { ok: true, value: { cancelled: true } }); return; }
@@ -417,7 +449,8 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     // still of a shared video). The mark is set by the content service; the gateway does not tell the holders of the
     // inference token apart. None of the model's tools has a field that reaches it (the executor's tool layer).
     const body = await bodyOf(req, vision ? 3 * 1024 * 1024 : 16384);
-    const slot = vision ? PURPOSES[object(body) ? body.purpose : undefined] ?? 'vision' : 'web';
+    // A search or page read marked `purpose: 'self'` (one she makes on her own) likewise has its own row, `web-self`.
+    const slot = vision ? PURPOSES[body.purpose] ?? 'vision' : WEB_PURPOSES[body.purpose] ?? 'web';
     await metered(slot, note => capabilityRequest(req, res, vision, note, body, slot));
   }
   async function capabilityRequest(req, res, vision, note, body, slot) {
@@ -437,10 +470,11 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       send(res, 200, { ok: true, value: { description: text.trim().slice(0, 2400), truncated: text.trim().length > 2400, model: 'deepseek-flash', usage: reply.usage, ...evidence } });
     } else if (req.url === '/v1/web/search') {
       note.operation = 'search';
-      closed(body, ['query', 'count']);
+      closed(body, ['query', 'count', 'purpose']);
+      if (body.purpose !== undefined && !Object.hasOwn(WEB_PURPOSES, body.purpose)) throw failure('INVALID_REQUEST');
       if (typeof body.query !== 'string' || !body.query.trim() || [...body.query].length > 128 || (body.count !== undefined && (!Number.isSafeInteger(body.count) || body.count < 1 || body.count > 5))) throw failure('INVALID_REQUEST');
       const count = body.count ?? 3;
-      const reply = await capabilityCall('web', 'https://api.deepseek.com/v1/tools/search', { query: body.query.trim(), count, need_content: false }, res, note);
+      const reply = await capabilityCall('web', 'https://api.deepseek.com/v1/tools/search', { query: body.query.trim(), count, need_content: false }, res, note, slot);
       if (!Array.isArray(reply.value.results)) throw failure('UPSTREAM_ERROR');
       let truncated = reply.value.results.length > count;
       const results = reply.value.results.slice(0, count).flatMap(item => {
@@ -458,8 +492,10 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       send(res, 200, { ok: true, value: { results: boundedResults, truncated, usage: reply.usage, ...evidence } });
     } else {
       note.operation = 'fetch';
-      closed(body, ['url']); const url = publicUrl(body.url);
-      const reply = await capabilityCall('web', 'https://api.deepseek.com/v1/tools/fetch', { url }, res, note);
+      closed(body, ['url', 'purpose']);
+      if (body.purpose !== undefined && !Object.hasOwn(WEB_PURPOSES, body.purpose)) throw failure('INVALID_REQUEST');
+      const url = publicUrl(body.url);
+      const reply = await capabilityCall('web', 'https://api.deepseek.com/v1/tools/fetch', { url }, res, note, slot);
       if (typeof reply.value.title !== 'string' || typeof reply.value.content !== 'string') throw failure('UPSTREAM_ERROR');
       // The whole text up to WEB_PAGE_CHARS, in one fetch: the content service keeps it for the conversation and hands
       // it to the model a page at a time.

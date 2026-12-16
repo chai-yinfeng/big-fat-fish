@@ -799,7 +799,7 @@
     },
     {
       "id": "SR4",
-      "title": "web activity: in a wake-up she reads one page, and only from a link her own search of that wake-up returned; a link without a search and a second read are refused; the want it was about is done; the owner's page lists the read by its host and holds no link (reads what SR1 left)",
+      "title": "web activity: in a wake-up she reads one page, and only from a link her own search of that wake-up returned; a link without a search and a second read are refused; the want it was about is done; the owner's page lists the read by its host and holds no link; her search and read are counted in the web-self usage row, not web's (reads what SR1 left)",
       "model": [
         {"match": "私下时间", "self": [{"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"activity": {"action": "search", "query": "MOCK-自查 星光为什么会闪", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/mock"}}], "reply": "<休息>"}
       ],
@@ -807,8 +807,11 @@
         {"wake": {"enabled": true}},
         {"reach": {"enabled": false}},
         {"expectSelfItem": {"contains": "MOCK-自省SR1 想找一篇讲星光的文章", "kind": "want", "state": "open"}},
+        {"noteUsage": {}},
         {"wakeNow": {}},
         {"expectWake": {"outcome": "done", "did": {"search": 1, "read": 1, "activityRefused": 1, "rested": false}, "cards": 0}},
+        {"expectUsage": {"capability": "web-self", "used": 2, "calls": 2, "ok": 2}},
+        {"expectUsage": {"capability": "web"}},
         {"expectWakeRequest": {}},
         {"expectToolResult": {"userText": "私下时间", "nth": 1, "contains": "必须是这次醒来里你自己 search 返回的结果中的一个链接"}},
         {"expectToolResult": {"userText": "私下时间", "nth": 2, "contains": "https://example.com/MOCK-long-page"}},

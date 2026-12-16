@@ -51,7 +51,9 @@ test('operator proxies the gateway usage ledger: today and history, like /spend;
   const call = (route, body, bearer = token) => send('op.sock', route, body, bearer);
   const usage = await call('/usage');
   assert.equal(usage.status, 200);
-  assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
+  assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
+  // Each row's provider comes through as the gateway gave it.
+  assert.deepEqual([...new Set(usage.value.rows.map(row => row.provider))], ['deepseek', 'local']);
   assert.equal((await call('/usage', undefined, 'x'.repeat(48))).status, 401);
   // Daily count limits are gone: the route is unknown, and no row carries a limit.
   assert.equal((await call('/usage/limits', { limits: { vision: 3 } })).status, 404);
@@ -89,19 +91,19 @@ test('operator proxies the provider key routes: listed, set and cleared without 
     const req = http.request({ socketPath: path.join(dir, socket), path: route, method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${bearer}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, raw, ...JSON.parse(raw) })); }); req.on('error', reject); req.end(body ? JSON.stringify(body) : undefined);
   });
   const configured = async () => Object.fromEntries((await send('op.sock', '/providers')).value.providers.map(item => [item.id, item.configured]));
-  assert.deepEqual(await configured(), { deepseek: false, mock: false });
+  assert.deepEqual(await configured(), { deepseek: false, mock: false, local: true });
   assert.equal((await send('op.sock', '/providers', undefined, 'x'.repeat(48))).status, 401);
   // The answer carries no key, and neither does the listing or the world state.
   const stored = await send('op.sock', '/providers/key', { provider: 'mock', apiKey: key });
   assert.deepEqual([stored.status, stored.value, stored.raw.includes('MOCK-PROVIDER')], [200, { provider: 'mock', configured: true }, false]);
   const listed = await send('op.sock', '/providers');
-  assert.deepEqual([await configured(), listed.raw.includes('MOCK-PROVIDER')], [{ deepseek: false, mock: true }, false]);
+  assert.deepEqual([await configured(), listed.raw.includes('MOCK-PROVIDER')], [{ deepseek: false, mock: true, local: true }, false]);
   assert.equal(JSON.stringify(authority.snapshot()).includes('MOCK-PROVIDER'), false);
   // Unknown fields and providers never store anything; DeepSeek keeps its own route.
   for (const body of [{ provider: 'mock', apiKey: key, extra: 1 }, { provider: 'other', apiKey: key }, { provider: 'deepseek', apiKey: key }, { provider: 'mock' }]) assert.equal((await send('op.sock', '/providers/key', body)).status, 400, JSON.stringify(Object.keys(body)));
   assert.equal((await send('op.sock', '/providers/clear', { provider: 'mock', apiKey: key })).status, 400);
   assert.deepEqual((await send('op.sock', '/providers/clear', { provider: 'mock' })).value, { provider: 'mock', configured: false });
-  assert.deepEqual(await configured(), { deepseek: false, mock: false });
+  assert.deepEqual(await configured(), { deepseek: false, mock: false, local: true });
   // It needs no pause: the same while the world runs.
   authority.setWorldPaused({ paused: false, expectedRevision: 1 });
   assert.equal((await send('op.sock', '/providers/key', { provider: 'mock', apiKey: key })).status, 200);

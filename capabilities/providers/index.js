@@ -38,6 +38,7 @@ import consolidation from './consolidation/manifest.js';
 import vision from './vision/manifest.js';
 import sticker from './sticker/manifest.js';
 import web from './web/manifest.js';
+import webSelf from './web-self/manifest.js';
 import speechTts from './speech-tts/manifest.js';
 import speechAsr from './speech-asr/manifest.js';
 import proactive from './proactive/manifest.js';
@@ -54,7 +55,7 @@ import job from './job/manifest.js';
 
 const frozen = value => { if (value && typeof value === 'object') { Object.values(value).forEach(frozen); Object.freeze(value); } return value; };
 /** Every declaration, metered or not. */
-export const DECLARATIONS = frozen([chat, consolidation, vision, sticker, web, speechTts, speechAsr, proactive, groupChat, video, videoNote, videoFrame, videoSelf, videoSelfNote, videoSelfFrame, media, stickerLibrary, job]);
+export const DECLARATIONS = frozen([chat, consolidation, vision, sticker, web, webSelf, speechTts, speechAsr, proactive, groupChat, video, videoNote, videoFrame, videoSelf, videoSelfNote, videoSelfFrame, media, stickerLibrary, job]);
 /** Every metered capability (one ledger row each), in the order the quota page lists them. A declaration without a
  * `meter` has no row and is not in this list. */
 export const CAPABILITIES = frozen(DECLARATIONS.filter(item => item.meter));
@@ -113,7 +114,7 @@ export const CONTENT_ACTIONS = frozen([...DECLARATIONS.flatMap(item => item.acti
 export const CONTENT_FIELDS = frozen([...new Set([...CONTENT_SCOPE_FIELDS, ...CONTENT_ACTIONS.flatMap(row => row.fields)])]);
 
 /** A mark on another capability's gateway route -> the ledger row it is counted in instead.
- * -> { vision: { sticker: 'sticker', frame: 'video-frame', 'self-frame': 'video-self-frame' } } */
+ * -> { vision: { sticker: 'sticker', frame: 'video-frame', 'self-frame': 'video-self-frame' }, web: { self: 'web-self' } } */
 export const GATEWAY_PURPOSES = frozen(CAPABILITIES.filter(item => item.meter.via).reduce((table, item) => ({ ...table, [item.meter.via.capability]: { ...table[item.meter.via.capability], [item.meter.via.purpose]: item.id } }), {}));
 /** The spend categories that have a declared capability, each with the ledger rows charged to it (the console's spend
  * card: one line per category). -> [{ category, capabilities: [{ id, title }] }] */
