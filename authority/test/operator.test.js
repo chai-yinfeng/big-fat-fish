@@ -76,6 +76,35 @@ test('/world hides her own conversation (the reserved person:self) from the bind
   assert.deepEqual(authority.snapshot().streams.map(row => row.personId).sort(), ['person:owner', SELF_PERSON]);
 });
 
+test('/world counts memory without reading the whole store (snapshot is never called), and its counts equal the full read', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'world-operator-'));
+  const authority = new Authority({ file: path.join(dir, 'world.sqlite'), initialPaused: true });
+  authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+  authority.registerCapability({ id: 'learner', policy: 'learning.v1' });
+  authority.bindStream({ capabilityId: 'qq', streamId: 'qq:999900000001:private:999900000002', personId: 'person:owner', audience: 'private' });
+  const entityId = authority.overviewState().streams[0].entityId;
+  const add = (id, collection, extra = {}, options = {}) => authority.store.transaction(() => authority.store.insertMemory(entityId, collection, { id, personId: 'person:owner', revision: authority.store.nextRevision(), ...extra }, 0, options));
+  add('f1', 'facts', { key: 'city', value: 'A' }); add('f2', 'facts', { key: 'city', value: 'B' }, { status: 'superseded' }); add('f3', 'facts', { key: 'pet', value: 'cat' });
+  add('n1', 'notes', { text: 'note' }); add('e1', 'experiences', { summary: 'went out' }); add('e2', 'experiences', { summary: 'came back' });
+  const full = authority.snapshot();
+  const token = 'o'.repeat(43), socketPath = path.join(dir, 'operator.sock');
+  const app = createOperatorServer({ authority, socketPath, tokenHash: createHash('sha256').update(token).digest('hex'), origins: [] });
+  await app.start();
+  t.after(async () => { await app.close(); authority.close(); fs.rmSync(dir, { recursive: true }); });
+  authority.snapshot = () => { throw new Error('the overview must not read the whole store'); };
+  const world = await new Promise((resolve, reject) => {
+    const req = http.request({ socketPath, path: '/world', method: 'GET', headers: { authorization: `Bearer ${token}` } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve(JSON.parse(raw))); });
+    req.on('error', reject); req.end();
+  });
+  assert.equal(world.ok, true);
+  assert.deepEqual([world.value.counts.facts, world.value.counts.notes, world.value.counts.experiences], [full.facts.length, full.notes.length, full.experiences.length]);
+  assert.deepEqual([world.value.counts.facts, world.value.counts.notes, world.value.counts.experiences], [3, 1, 2]);
+  assert.deepEqual(world.value.persona.value, full.persona); assert.equal(world.value.persona.revision, full.personaRevision);
+  assert.deepEqual(world.value.bindings, full.streams.map(row => ({ sourceId: row.capabilityId, conversationId: row.streamId, entityId: row.entityId, personId: row.personId, audience: row.audience })));
+  assert.equal(world.value.channels.find(item => item.id === 'qq').boundStreams, 1);
+  assert.ok(!world.value.channels.some(item => item.id === 'learner'));
+});
+
 test('the everyday-chat thinking switch: off by default, changed only by the operator, read by every context() call', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'world-operator-'));
   const authority = new Authority({ file: path.join(dir, 'world.sqlite'), initialPaused: false });
