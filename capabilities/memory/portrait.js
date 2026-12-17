@@ -1,7 +1,7 @@
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for a portrait, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const PORTRAIT_MAX_TOKENS = 4096;
-const INPUT_CHARS = 8000;
+const INPUT_CHARS = 16000;
 
 // What the portrait is for, not a list of rules: Authority checks the answer (shape, lengths, that every sentence
 // cites this person's material) and decides nothing about its wording. The material is quoted data inside one JSON

@@ -28,8 +28,8 @@ test('the request says what the portrait is for and carries one JSON message of 
   assert.ok(facts.reduce((sum, row) => sum + JSON.stringify(row).length + 1, 0) <= PORTRAIT.factChars);
   const current = Array.from({ length: PORTRAIT.sentences }, () => ({ text: '句'.repeat(Math.floor(PORTRAIT.chars / PORTRAIT.sentences)), from: Array.from({ length: PORTRAIT.refs }, (_, index) => `f${30 + index}`) }));
   const large = portraitMessages(task({ facts, digests, current }));
-  assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 8000);
-  assert.throws(() => portraitMessages(task({ facts: Array.from({ length: 10 }, (_, index) => ({ ref: 'f' + index, key: 'k', value: '长'.repeat(1000) })) })), { code: 'MEMORY_INPUT_BUDGET' });
+  assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 16000);
+  assert.throws(() => portraitMessages(task({ facts: Array.from({ length: 17 }, (_, index) => ({ ref: 'f' + index, key: 'k', value: '长'.repeat(1000) })) })), { code: 'MEMORY_INPUT_BUDGET' });
   // A request without any material is never made; a malformed row is refused.
   assert.throws(() => portraitMessages(task({ facts: [], digests: [] })), { code: 'INVALID_MEMORY_BATCH' });
   assert.throws(() => portraitMessages(task({ facts: [{ ref: 'f1', value: { nested: true } }] })), { code: 'INVALID_MEMORY_BATCH' });

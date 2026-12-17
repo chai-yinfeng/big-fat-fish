@@ -786,13 +786,14 @@ export const STEPS = {
   /** Her own items (operator GET /memory, the ones owned by nobody but her) whose text contains `contains`: exactly
    * `count` (default 1), each of `kind` when given, private, marked as hers and as written by the reflection, with the
    * persona card it was written under; the listing of none carries an account number or a person label in its text.
-   * `state`: what each is now ('active', 'open', 'done' or 'expired'). */
-  async expectSelfItem(run, _ctx, { contains, kind, state, count = 1 }) {
+   * `state`: what each is now ('active', 'open', 'done' or 'expired'). `source`: where each came from ('chat', …). */
+  async expectSelfItem(run, _ctx, { contains, kind, state, source, count = 1 }) {
     const found = (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.personIsSelf === true && typeof item.text === 'string' && item.text.includes(contains));
     if (found.length !== count) fail(`${found.length} of her own items contain ${JSON.stringify(contains)}, expected ${count}`);
     for (const item of found) {
       if (kind !== undefined && item.kind !== kind) fail(`her own item containing ${JSON.stringify(contains)} is a ${item.kind}, expected a ${kind}`);
       if (state !== undefined && item.state !== state) fail(`her own item containing ${JSON.stringify(contains)} is ${item.state}, expected ${state}`);
+      if (source !== undefined && item.sourceType !== source) fail(`her own item containing ${JSON.stringify(contains)} is from ${item.sourceType}, expected ${source}`);
       if (item.visibility !== 'private' || item.personIsOwner || item.source?.machine !== 'reflection' || typeof item.cardId !== 'string' || !item.cardId) fail(`her own item containing ${JSON.stringify(contains)} is not a private item of hers written by the reflection under a persona card`);
       if (/\b[pm]-[0-9a-f]{6}\b/.test(item.text) || Object.values(run.data.people).some(person => JSON.stringify(item).includes(person.qq))) fail(`her own item containing ${JSON.stringify(contains)} names somebody`);
     }
@@ -917,12 +918,14 @@ export const STEPS = {
     if (found.length !== count) fail(`${found.length} read(s) of ${host} are ${status}${title === undefined ? '' : ' with a title containing ' + JSON.stringify(title)}, expected ${count}`);
   },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
-   * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
-  async expectDiary(run, _ctx, { contains, timeoutMs = 90000 }) {
+   * of a Beijing day, carrying the persona card it was written under. No open diary is written. `topics`: the topics
+   * of chats it keeps, exactly (`[]`: none, and no field). */
+  async expectDiary(run, _ctx, { contains, topics, timeoutMs = 90000 }) {
     const found = await run.poll(async () => { const diaries = (await run.diaries()).filter(diary => diary.text.includes(contains)); return diaries.length ? diaries : null; }, timeoutMs, `Authority has no diary containing ${JSON.stringify(contains)}`);
     if (found.length !== 1 || found[0].kind !== 'private') fail(`the diaries containing ${JSON.stringify(contains)} are ${JSON.stringify(found.map(diary => diary.kind))}, expected one private diary`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(found[0].day)) fail('the diary is not of a Beijing day');
     if (typeof found[0].cardId !== 'string' || !found[0].cardId) fail('the diary does not carry its persona card');
+    if (topics !== undefined && JSON.stringify(found[0].topics ?? []) !== JSON.stringify(topics)) fail(`the diary keeps the topics ${JSON.stringify(found[0].topics ?? [])}, expected ${JSON.stringify(topics)}`);
   },
   async expectNoDiary(run, _ctx, { contains }) {
     if ((await run.diaries()).some(diary => diary.text.includes(contains))) fail(`Authority has a diary containing ${JSON.stringify(contains)}`);
@@ -1013,7 +1016,9 @@ export const STEPS = {
       const counted = { items: preview.selfItemIds?.length, docs: preview.selfDocIds?.length, moods: preview.initiative?.moodIds?.length, notes: preview.initiative?.noteIds?.length, activities: preview.initiative?.activityIds?.length ?? 0 };
       for (const [key, wanted] of Object.entries(self)) if (key !== 'docCleared' && counted[key] !== wanted) fail(`the forget preview lists ${counted[key]} of her own ${key}, expected ${wanted}`);
       if (self.docCleared !== undefined && preview.selfDocCleared !== self.docCleared) fail(`the forget preview says her self document is ${preview.selfDocCleared ? '' : 'not '}cleared, expected ${self.docCleared}`);
-      if (!preview.affectedStreams.some(stream => stream.streamId.endsWith(':self'))) fail('the forget does not retire her own conversation');
+      // Her own conversation, once she has one (a world where she never woke has none), is retired with her items.
+      const hasSelf = (await run.operator('GET', '/conversations')).some(row => row.streamId.endsWith(':self'));
+      if (hasSelf && !preview.affectedStreams.some(stream => stream.streamId.endsWith(':self'))) fail('the forget does not retire her own conversation');
     }
     const epochs = async () => new Map((await run.operator('GET', '/conversations')).map(row => [row.streamId, row.memoryEpoch]));
     const before = await epochs();

@@ -43,6 +43,8 @@ const WEB_PURPOSES = Object.freeze({ __proto__: null, ...GATEWAY_PURPOSES.web })
 /** Output cap of one memory completion (/v1/memory/completions): thinking is on, so the cap holds the reasoning as
  * well as the answer. The answer's own length is checked by Authority (digest, facts, diary), not by this cap. */
 export const MAINTENANCE_MAX_TOKENS = 4096;
+/** Input bound of a memory or activity completion (characters of all its messages; was 8000). */
+export const MEMORY_INPUT_CHARS = 16000;
 /** Output cap of an activity completion (/v1/activity/completions): thinking off, a bounded summary. */
 export const ACTIVITY_MAX_TOKENS = 1536;
 /** Text of one page read on the web (/v1/web/fetch), at most: longer is cut and marked `truncated`. */
@@ -547,7 +549,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     if (body.model !== 'deepseek' || !Array.isArray(body.messages) || (body.max_tokens !== undefined && (!Number.isSafeInteger(body.max_tokens) || body.max_tokens < 1)) || (body.stream !== undefined && typeof body.stream !== 'boolean')) throw failure('INVALID_REQUEST');
     if (maintenance) {
       closed(body, ['model', 'messages', 'max_tokens', 'stream']);
-      if (body.stream !== false || body.messages.length > 3 || body.messages.some(message => !object(message) || !['system', 'user'].includes(message.role) || typeof message.content !== 'string' || Object.keys(message).some(key => !['role', 'content'].includes(key))) || body.messages.reduce((sum, message) => sum + message.content.length, 0) > 8000) throw failure('INVALID_REQUEST');
+      if (body.stream !== false || body.messages.length > 3 || body.messages.some(message => !object(message) || !['system', 'user'].includes(message.role) || typeof message.content !== 'string' || Object.keys(message).some(key => !['role', 'content'].includes(key))) || body.messages.reduce((sum, message) => sum + message.content.length, 0) > MEMORY_INPUT_CHARS) throw failure('INVALID_REQUEST');
       // Memory work (consolidation, diary) thinks; the caller cannot choose. Its answer may come back cut at the cap
       // (`finish_reason: length`): the worker then retries the same batch, it is not an invalid answer.
       // An activity's model work is done for somebody; maintenance is nobody's.

@@ -237,7 +237,7 @@ test('gateway: a refusal is counted by its reason and never reaches the provider
   rows = await f.usage(seen => seen.chat.denied.spend_tier === 1 && seen.web.denied.spend_tier === 1 && seen['video-note'].denied.spend_tier === 1);
   assert.deepEqual([rows['video-note'].denied, rows['video-note'].calls], [{ paused: 1, spend_tier: 1 }, 0]);
   // An activity completion takes no tools, no stream and no more text than a maintenance one.
-  for (const body of [{ tools: [] }, { stream: true }, { messages: [{ role: 'assistant', content: 'x' }] }, { messages: [{ role: 'user', content: 'x'.repeat(8001) }] }]) assert.equal((await f.activity(body)).status, 400, JSON.stringify(body).slice(0, 40));
+  for (const body of [{ tools: [] }, { stream: true }, { messages: [{ role: 'assistant', content: 'x' }] }, { messages: [{ role: 'user', content: 'x'.repeat(16001) }] }]) assert.equal((await f.activity(body)).status, 400, JSON.stringify(body).slice(0, 40));
   assert.deepEqual([rows.chat.denied.spend_tier, rows.consolidation.denied.spend_tier, rows.web.denied.spend_tier, rows.web.calls, rows.chat.calls], [1, 1, 1, 3, 0]);
   assert.equal(f.calls.length, sent, 'nothing was sent once the cap was used up');
   // A provider error is a failed call, not a refusal; a malformed request is neither.

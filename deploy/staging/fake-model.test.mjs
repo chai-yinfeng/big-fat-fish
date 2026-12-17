@@ -239,6 +239,9 @@ test('scripted model: a diary request is answered by a `diary` rule with the ref
   assert.deepEqual([plan.diary, plan.consolidation, plan.userText, plan.stream, plan.maintenance], [true, undefined, '', false, body.messages[1].content]);
   // Without a rule: a plain valid diary that used every row.
   assert.deepEqual(parseDiaries(planReply(body, []).text), { private: { text: DEFAULT_DIARY.private }, usedIds: ['d1', 'd2', 'd3', 'n1'] });
+  // A rule's topics come from the same rows.
+  assert.deepEqual(parseDiaries(planReply(body, [{ match: 'MOCK-甲', diary: { private: 'MOCK-DIARY 私密甲', topics: ['MOCK-话题甲'] } }]).text),
+    { private: { text: 'MOCK-DIARY 私密甲' }, topics: [{ text: 'MOCK-话题甲', from: ['d1', 'd2', 'n1'] }], usedIds: ['d1', 'd2', 'n1'] });
   // A chat or a consolidation batch is never answered by a `diary` rule, and neither is a diary request.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-乙 在吗' }] }, scripted).text, DEFAULT_REPLY);
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-甲 在吗' }] }, [scripted[3], scripted[0]]).text, 'MOCK-聊天回复');
@@ -280,6 +283,10 @@ test('scripted model: a reflection request is answered by a `reflection` rule, "
   assert.deepEqual([plan.reflection, plan.diary, plan.userText, plan.stream, plan.maintenance], [true, undefined, '', false, body.messages[1].content]);
   assert.deepEqual(parseReflection(plan.text), { add: [{ kind: 'wonder', text: 'MOCK-新的', source: 'chat', from: ['r2', 'm1'] }], refresh: [{ ref: 'i1', from: ['r2'] }], drop: ['x999'], doc: { text: 'MOCK-文档' }, docFrom: ['i1'] });
   assert.deepEqual(parseReflection(planReply(body, [{ match: 'MOCK-日记甲', reply: 'MOCK-聊天回复' }]).text), {});
+  // The topics of chats are rows too: a rule may match one and cite it by "@text".
+  const topical = { stream: false, messages: reflectionMessages({ ...task, topics: [{ ref: 't1', text: 'MOCK-话题甲' }] }) };
+  assert.deepEqual(reflectionRows(topical, topical.messages[1].content).map(row => row.ref), ['r1', 'r2', 'm1', 'i1', 't1']);
+  assert.deepEqual(parseReflection(planReply(topical, [{ match: 'MOCK-话题甲', reflection: { add: [{ kind: 'want', text: 'MOCK-想查查', source: 'chat', from: ['@MOCK-话题甲'] }] } }]).text), { add: [{ kind: 'want', text: 'MOCK-想查查', source: 'chat', from: ['t1'] }] });
   // A rule with `reflection` answers no chat.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-日记甲' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });

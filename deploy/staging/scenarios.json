@@ -2805,6 +2805,34 @@
         { "night": { "at": "away" } },
         { "reach": { "recentMinutes": 30 } }
       ]
+    },
+    {
+      "id": "CT1",
+      "segment": 3,
+      "title": "chat topics (a segment of its own, for fresh daily batches): a chat rolls out into a digest; the private diary written from it keeps a topic of it (from that digest); the next reflection is given the topic under a short ref, without the line or the digest, and keeps a want made of it, from chat; forgetting the line removes the digest, the diary with its topic and the want",
+      "model": [
+        {"match": "MOCK-CT1", "reply": "MOCK-REPLY-CT1 好"},
+        {"match": "MOCK-CT1-{run}", "consolidate": {"summary": "MOCK-DIGEST-CT1-{run} 聊到周末想去看漫展"}},
+        {"match": "MOCK-DIGEST-CT1-{run}", "diary": {"private": "MOCK-DIARY-CT1-{run} 私密 今天有人说起漫展", "topics": ["MOCK-话题CT1 某个漫展"]}},
+        {"match": "MOCK-话题CT1 某个漫展", "reflection": {"add": [{"kind": "want", "text": "MOCK-自省CT1 想查查那个漫展的日程", "activity": "web", "source": "chat", "from": ["@MOCK-话题CT1 某个漫展"]}]}}
+      ],
+      "steps": [
+        {"say": {"from": "MOCK-R", "text": "MOCK-CT1-{run} 想被忘掉的一句：周末想去看一个漫展"}},
+        {"expectReply": {"to": "MOCK-R", "contains": "MOCK-REPLY-CT1 好"}},
+        {"converse": {"from": "MOCK-R", "text": "MOCK-CT1-{run} 第{n}轮", "times": 3, "reply": "MOCK-REPLY-CT1 好", "pad": 6000}},
+        {"expectDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-CT1-{run} 聊到周末想去看漫展", "covers": "想被忘掉的一句"}},
+        {"triggerDiary": {}},
+        {"expectDiary": {"contains": "MOCK-DIARY-CT1-{run}", "topics": ["MOCK-话题CT1 某个漫展"]}},
+        {"expectDiaryTriggerUsed": {}},
+        {"triggerReflection": {}},
+        {"expectReflection": {"added": 1, "rejected": {}}},
+        {"expectReflectionInput": {"contains": "MOCK-话题CT1 某个漫展", "absent": ["想被忘掉的一句", "MOCK-DIGEST-CT1", "周末想去看一个漫展"], "count": 1}},
+        {"expectSelfItem": {"contains": "MOCK-自省CT1 想查查那个漫展的日程", "kind": "want", "state": "open", "source": "chat"}},
+        {"forget": {"person": "MOCK-R", "source": "想被忘掉的一句", "self": {"items": 1}}},
+        {"expectNoDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-CT1-{run}"}},
+        {"expectNoDiary": {"contains": "MOCK-DIARY-CT1-{run}"}},
+        {"expectSelfItem": {"contains": "MOCK-自省CT1", "count": 0}}
+      ]
     }
   ],
   "wechat": { "MOCK-OWNER": "Z00" }

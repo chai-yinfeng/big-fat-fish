@@ -79,7 +79,10 @@ with a background event think; a poke follows the switch); nothing else of the b
 chooses thinking or its effort. `POST /v1/memory/completions` (consolidation, the
 diaries, the nightly reflection) always thinks (enabled, high) with an output cap of 4096
 (`MAINTENANCE_MAX_TOKENS`, reasoning included; also the default); the caller cannot
-turn it off (the body is closed). An answer may then end with
+turn it off (the body is closed). Its input is at most 3 system/user messages and
+16000 characters (`MEMORY_INPUT_CHARS`, was 8000); the memory worker keeps each of its
+requests (consolidation, the diaries, the night summary, the reflection, the portrait)
+within the same 16000. An answer may then end with
 `finish_reason: length`: the memory worker retries it instead of reporting it
 invalid. A paused world
 returns 409 and unconfigured running world 503, without calling the provider.
@@ -183,7 +186,7 @@ TZ) in three private files next to the settings file: `spend.json` (state),
 `POST /v1/activity/completions` (inference socket) is the model work of something she does besides
 talking; today the content service's summary of a video's machine transcript
 (`capabilities/providers/video`). It has the bounded shape of `/v1/memory/completions` (no tools,
-`stream:false`, at most 3 system/user messages and 8000 characters) but with thinking disabled and output capped
+`stream:false`, at most 3 system/user messages and 16000 characters, the same bound) but with thinking disabled and output capped
 at 1536 tokens (`ACTIVITY_MAX_TOKENS`) but its own usage row (`video-note`) and spend category (`activity`, refused at
 the cap with 429). An older release has no such route (404): the caller then files
 its note without a summary. A request marked `x-companion-run: own` (a video she watches on her own) is counted in the
