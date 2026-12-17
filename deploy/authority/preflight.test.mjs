@@ -6,6 +6,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { preflight, checkPaths } from './preflight.mjs';
+import { MIGRATIONS } from '../../authority/src/migrations.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OLD = 'authority-0.10.0-aaaaaaaaaaaa', NEW = 'authority-0.11.0-bbbbbbbbbbbb';
@@ -508,6 +509,7 @@ test('this release\'s first migration is reported for a database from before it,
   t.after(() => authority.close());
   const before = fs.readFileSync(file);
   let result = await preflight({ base: w.base, release: w.release });
-  assert.deepEqual([codes(result.failures), codes(result.warnings)], [[], ['authority-db MIGRATION_PENDING m1-group-chat-tables']]);
+  assert.deepEqual([codes(result.failures), codes(result.warnings)], [[], MIGRATIONS.map(m => `authority-db MIGRATION_PENDING m${m.id}-${m.name}`)]);
+  assert.equal(MIGRATIONS[0].name, 'group-chat-tables');
   assert.ok(before.equals(fs.readFileSync(file)), 'the preflight only reads');
 });

@@ -6,6 +6,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Authority } from '../../authority/src/engine.js';
+import { MIGRATIONS } from '../../authority/src/migrations.js';
 import { opaquePerson, opaqueStream } from '../../authority/src/context.js';
 import { conversationSessionId } from '../../capabilities/conversation/sessions.js';
 import { qqRequestId } from '../../capabilities/qq/worker-route.js';
@@ -109,7 +110,7 @@ test('an export holds only the named conversation, inside its window', t => {
   assert.equal(gateway.spend.personTags, 1); assert.ok(!('byPerson' in gateway.spend));
   const manifest = JSON.parse(built.files['manifest.json']);
   assert.equal(manifest.files['observations.jsonl'].lines, 2);
-  assert.equal(manifest.database.level, 1);
+  assert.equal(manifest.database.level, MIGRATIONS.length);
   // --person: every private conversation of that person, nobody else's.
   const person = everything(buildExport(options(f, { person: f.personA }), NOW));
   assert.ok(person.includes(TEXT.other) && person.includes(TEXT.otherRun) && !person.includes(TEXT.recent) && !person.includes(TEXT.reply));
