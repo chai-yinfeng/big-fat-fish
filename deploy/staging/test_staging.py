@@ -303,6 +303,123 @@ class CleanupUnderFromTests(unittest.TestCase):
         finally:
             sa.operator, sa.time.sleep = original, sleep
 
+    def test_with_wechat_among_the_bridges_each_the_from_release_lists_must_confirm(self):
+        original, sleep = sa.operator, sa.time.sleep
+        try:
+            sa.time.sleep = lambda _seconds: None
+            both = ['bridge:qq', 'bridge:wechat']
+            qq = {'party': 'bridge:qq', 'confirmed': True, 'report': {'dispatchForgotten': 1}}
+            wechat = {'party': 'bridge:wechat', 'confirmed': True, 'report': {'dispatchForgotten': 0}}
+            row = self.row(qq)
+            row['parties'] += [{'party': 'executor:wechat', 'confirmed': True, 'report': {}}, wechat]
+            sa.operator = self.answers(row, [])
+            self.assertIn('closed under the from-release by its bridge:qq, bridge:wechat', sa.cleanup_under_from(self.JOB, both))
+            # A from-release without WeChat does not count it as a party: its QQ bridge alone closes the job.
+            sa.operator = self.answers(self.row(qq), [])
+            self.assertIn('closed under the from-release by its bridge:qq (', sa.cleanup_under_from(self.JOB, both))
+            # A listed bridge without its report did not close it; nor does a job without the QQ bridge.
+            row = self.row(qq)
+            row['parties'].append({'party': 'bridge:wechat', 'confirmed': True, 'report': None})
+            sa.operator = self.answers(row, [])
+            with self.assertRaisesRegex(RuntimeError, 'not closed by the from-release bridge'):
+                sa.cleanup_under_from(self.JOB, both)
+            row = self.row(wechat)
+            sa.operator = self.answers(row, [])
+            with self.assertRaisesRegex(RuntimeError, 'not closed by the from-release bridge'):
+                sa.cleanup_under_from(self.JOB, both)
+        finally:
+            sa.operator, sa.time.sleep = original, sleep
+
+
+class CleanupCarryTests(unittest.TestCase):
+    """New release, before the rollback: which memory is forgotten, which bridges are stopped, which parties the job
+    is left waiting for. Her own conversations (`<channel>:self`) are retired by every forget."""
+    UNITS = ['companion-staging-authority.service', 'companion-staging-conversation.service', 'companion-staging-qq.service',
+             'companion-staging-wechat.service', 'companion-staging-conversation-wechat.service']
+
+    def deployer(self, units=None):
+        stopped = []
+        system = type('System', (), {'systemctl': lambda _self, *args, check=True: stopped.append(args)})()
+        deployer = type('Deployer', (), {'installed_units': lambda _self: list(units or self.UNITS), 'system': system})()
+        return deployer, stopped
+
+    def operator(self, previews, waiting):
+        """`previews`: observation id -> forget preview; `waiting`: the parties the job then waits for."""
+        calls = []
+        def operator(method, route, body=None):
+            calls.append((method, route, body))
+            if route == '/world':
+                return {'world': {'paused': False, 'revision': 7}}
+            if route == '/memory?limit=100':
+                return {'items': [{'entityId': 'e', 'status': 'active', 'evidence': {'observationId': key}} for key in previews]}
+            if route == '/memory/forget-preview':
+                return previews[body['ids'][0]]
+            if route == '/memory/forget':
+                return {'id': 'job-abcdef12'}
+            if route == '/memory/cleanup/status':
+                return {'jobs': [{'id': 'job-abcdef12', 'status': 'pending', 'parties': [{'party': party, 'confirmed': False} for party in waiting]}]}
+            return {}
+        return operator, calls
+
+    @staticmethod
+    def preview(*streams, scope='streams', sources=()):
+        return {'epochScope': scope, 'memoryEpoch': 4, 'affectedStreams': [{'capabilityId': c, 'streamId': s} for c, s in streams],
+                'sourceEvents': [{'capabilityId': c, 'streamId': s} for c, s in sources]}
+
+    def test_her_own_conversations_do_not_count_and_the_expected_bridges_follow_the_preview(self):
+        self.assertTrue(sa.own_stream({'capabilityId': 'wechat', 'streamId': 'wechat:self'}))
+        self.assertFalse(sa.own_stream({'capabilityId': 'qq', 'streamId': 'wechat:self'}))
+        self.assertFalse(sa.own_stream({'capabilityId': 'qq', 'streamId': 'qq:private:self'}))
+        self.assertTrue(sa.qq_only(self.preview(('qq', 'qq:private:1'), ('qq', 'qq:self'), ('wechat', 'wechat:self'))))
+        self.assertFalse(sa.qq_only(self.preview(('qq', 'qq:private:1'), ('wechat', 'wechat:private:2'))))
+        self.assertFalse(sa.qq_only(self.preview(('qq', 'qq:self'), ('wechat', 'wechat:self'))))
+        self.assertFalse(sa.qq_only(self.preview(('qq', 'qq:private:1'), scope='entity')))
+        deployer, _stopped = self.deployer()
+        self.assertEqual(sa.cleanup_bridges(deployer, self.preview(('qq', 'qq:private:1'), ('wechat', 'wechat:self'), ('mock', 'mock:self'))),
+                         [('companion-staging-qq.service', 'bridge:qq'), ('companion-staging-wechat.service', 'bridge:wechat')])
+        self.assertEqual(sa.cleanup_bridges(deployer, self.preview(('qq', 'qq:private:1'), ('qq', 'qq:self'))), [('companion-staging-qq.service', 'bridge:qq')])
+
+    def test_after_she_woke_on_wechat_both_bridges_are_stopped_and_awaited(self):
+        original, sleep = sa.operator, sa.time.sleep
+        try:
+            sa.time.sleep = lambda _seconds: None
+            previews = {'o-wx': self.preview(('wechat', 'wechat:private:1'), ('wechat', 'wechat:self')),
+                        'o-qq': self.preview(('qq', 'qq:private:1'), ('qq', 'qq:self'), ('wechat', 'wechat:self'), sources=[('qq', 'qq:private:1')])}
+            sa.operator, calls = self.operator(previews, ['bridge:wechat', 'bridge:qq'])
+            deployer, stopped = self.deployer()
+            carried = []
+            self.assertIn('waiting for bridge:qq, bridge:wechat (stopped)', sa.cleanup_carry(deployer, carried))
+            self.assertEqual(stopped, [('stop', 'companion-staging-qq.service', 'companion-staging-wechat.service')])
+            self.assertEqual(carried, ['job-abcdef12', ['bridge:qq', 'bridge:wechat']])
+            self.assertIn(('POST', '/memory/forget', {'entityId': 'e', 'ids': ['o-qq'], 'expectedMemoryEpoch': 4}), calls)
+            self.assertIn(('POST', '/world/pause', {'paused': True, 'expectedRevision': 7}), calls)
+        finally:
+            sa.operator, sa.time.sleep = original, sleep
+
+    def test_without_her_wechat_conversation_only_the_qq_bridge_is_stopped_and_awaited(self):
+        original, sleep, now = sa.operator, sa.time.sleep, sa.time.time
+        try:
+            sa.time.sleep = lambda _seconds: None
+            previews = {'o-qq': self.preview(('qq', 'qq:private:1'), ('qq', 'qq:self'))}
+            sa.operator, _calls = self.operator(previews, ['bridge:qq'])
+            deployer, stopped = self.deployer()
+            carried = []
+            self.assertIn('waiting for bridge:qq (stopped)', sa.cleanup_carry(deployer, carried))
+            self.assertEqual(stopped, [('stop', 'companion-staging-qq.service')])
+            self.assertEqual(carried, ['job-abcdef12', ['bridge:qq']])
+            # Still waiting for a party that should have confirmed: it fails, naming both.
+            clock = iter(range(0, 1000, 50))
+            sa.time.time = lambda: next(clock)
+            sa.operator, _calls = self.operator(previews, ['bridge:qq', 'executor:qq'])
+            with self.assertRaisesRegex(RuntimeError, r"waits for \['bridge:qq', 'executor:qq'\], expected only bridge:qq"):
+                sa.cleanup_carry(self.deployer()[0], [])
+            # Nothing that only people's QQ conversations are affected by.
+            sa.operator, _calls = self.operator({'o-wx': self.preview(('wechat', 'wechat:private:1'), ('qq', 'qq:self'))}, [])
+            with self.assertRaisesRegex(RuntimeError, 'no memory of a QQ-only person'):
+                sa.cleanup_carry(self.deployer()[0], [])
+        finally:
+            sa.operator, sa.time.sleep, sa.time.time = original, sleep, now
+
 
 class ConsolidationResetTests(unittest.TestCase):
     def test_every_private_conversation_restarts_with_nothing_waiting_and_unused_batches(self):

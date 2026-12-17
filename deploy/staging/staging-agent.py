@@ -28,10 +28,11 @@ database (new release migrates behind a backup, old release still opens and writ
 used, and a second rollback rolls forward again before the from-release is pruned.
 
 Forgetting is followed across the round trip too: under the new release one message is
-forgotten while the QQ bridge is stopped, so its cleanup job waits for that one party; a
-from-release before step 7b must list the job as pending and refuse to resume the world, and
-after the roll-forward the new release's services close it by confirming; a from-release of 7b
-or later closes it by its own bridge's confirmation. Either way the world resumes after the roll-forward.
+forgotten while the bridges of the channels it touches are stopped (QQ, and WeChat once she has
+woken there: every forget retires her own conversations too), so its cleanup job waits for
+those parties; a from-release before step 7b must list the job as pending and refuse to resume
+the world, and after the roll-forward the new release's services close it by confirming; a
+from-release of 7b or later closes it by its own bridges' confirmations. Either way the world resumes after the roll-forward.
 
 The room page (companion-room unit) is followed through all of it: unprepared after the
 upgrade (page up, state 503), prepared by the release's ops/prepare-room.mjs, gone after
@@ -1053,14 +1054,34 @@ def cleanup_waiting(job):
     return None if row['status'] == 'complete' else sorted(party['party'] for party in row['parties'] if not party['confirmed'])
 
 
+def own_stream(stream):
+    """Whether an affected stream is her own conversation on a channel (Authority wake.js `selfStream`:
+    `<capability>:self`). A forget retires each of hers whatever it removes (memory.js forgetPreview)."""
+    return stream['streamId'] == '%s:self' % stream['capabilityId']
+
+
+def qq_only(preview):
+    """A forget preview that touches people's conversations on QQ only: her own conversations, which every forget
+    retires on whichever channel she has woken on, do not count."""
+    people = [stream for stream in preview.get('affectedStreams') or [] if not own_stream(stream)]
+    return preview.get('epochScope') == 'streams' and bool(people) and all(stream['capabilityId'] == 'qq' for stream in people)
+
+
+def cleanup_bridges(deployer, preview):
+    """The bridge units to stop before forgetting what `preview` covers and the cleanup parties they are: one per
+    channel the job touches (its affected streams and source events) that has a bridge unit installed, e.g. QQ and,
+    once she has woken on WeChat (her own conversation there is retired too), WeChat."""
+    channels = sorted({row['capabilityId'] for row in (preview.get('affectedStreams') or []) + (preview.get('sourceEvents') or [])})
+    installed = set(deployer.installed_units())
+    return [(PREFIX + channel + '.service', 'bridge:' + channel) for channel in channels if PREFIX + channel + '.service' in installed]
+
+
 def cleanup_carry(deployer, carried):
-    """New release, before the rollback: with the QQ bridge stopped, forget one message that only QQ conversations
-    are affected by. The content service and the executor confirm while they run; the job is left waiting for the
-    bridge alone and the world paused. `carried` receives the job id."""
-    bridge = [name for name in deployer.installed_units() if name.endswith('-qq.service')]
-    if len(bridge) != 1:
-        raise RuntimeError('expected one QQ bridge unit, found %s' % bridge)
-    deployer.system.systemctl('stop', *bridge)
+    """New release, before the rollback: forget one message that only people's QQ conversations are affected by
+    (her own conversations, retired by every forget, aside), with the bridge of every channel the job touches stopped
+    (QQ, and WeChat when she has woken there). The content service and the executors confirm while they run; the job
+    is left waiting for those bridges alone and the world paused. `carried` receives the job id, then the bridge
+    parties it waits for."""
     world = operator('GET', '/world')['world']
     if not world['paused']:
         operator('POST', '/world/pause', {'paused': True, 'expectedRevision': world['revision']})
@@ -1070,27 +1091,34 @@ def cleanup_carry(deployer, carried):
         if item.get('status') != 'active' or not observation:
             continue
         preview = operator('POST', '/memory/forget-preview', {'entityId': item['entityId'], 'ids': [observation]})
-        if preview.get('epochScope') == 'streams' and preview['affectedStreams'] and all(stream['capabilityId'] == 'qq' for stream in preview['affectedStreams']):
-            chosen = (item['entityId'], observation, preview['memoryEpoch'])
+        if qq_only(preview):
+            chosen = (item['entityId'], observation, preview)
             break
     if chosen is None:
         raise RuntimeError('no memory of a QQ-only person to forget (the scenario replay leaves several)')
-    job = operator('POST', '/memory/forget', {'entityId': chosen[0], 'ids': [chosen[1]], 'expectedMemoryEpoch': chosen[2]})['id']
-    carried.append(job)
+    bridges = cleanup_bridges(deployer, chosen[2])
+    if 'bridge:qq' not in [party for _unit, party in bridges]:
+        raise RuntimeError('expected a QQ bridge unit among %s' % [unit for unit, _party in bridges])
+    deployer.system.systemctl('stop', *[unit for unit, _party in bridges])
+    job = operator('POST', '/memory/forget', {'entityId': chosen[0], 'ids': [chosen[1]], 'expectedMemoryEpoch': chosen[2]['memoryEpoch']})['id']
+    expected = sorted(party for _unit, party in bridges)
+    carried.extend([job, expected])
     deadline, waiting = time.time() + 90, None
     while time.time() < deadline:
         waiting = cleanup_waiting(job)
-        if waiting == ['bridge:qq']:
-            return 'job %s: content and executor confirmed, waiting for bridge:qq (stopped); world paused' % job[:8]
+        if waiting == expected:
+            return 'job %s: content and executors confirmed, waiting for %s (stopped); world paused' % (job[:8], ', '.join(expected))
         time.sleep(1)
-    raise RuntimeError('cleanup job waits for %s, expected only bridge:qq' % waiting)
+    raise RuntimeError('cleanup job waits for %s, expected only %s' % (waiting, ', '.join(expected)))
 
 
-def cleanup_under_from(job):
+def cleanup_under_from(job, bridges=('bridge:qq',)):
     """From-release, after the rollback. One from before step 7b (no GET /memory/cleanup/status) does not read the
     party confirmations: the job the new release left is still pending there and still holds the world. One from
-    7b on runs the same parties: its QQ bridge, started by the rollback, confirms the last part itself, the job is
-    closed by the parties with nothing left pending, and the world stays paused (a confirmation never resumes)."""
+    7b on runs the same parties: its bridges (`bridges`, those the new release left the job waiting for), started by
+    the rollback, confirm the last parts themselves, the job is closed by the parties with nothing left pending, and
+    the world stays paused (a confirmation never resumes). A from-release without one of those channels (WeChat)
+    does not count it as a party: its QQ bridge must be there and every one of `bridges` it lists confirmed."""
     if job is None:
         raise RuntimeError('no cleanup job was carried over the rollback')
     try:
@@ -1108,14 +1136,14 @@ def cleanup_under_from(job):
         if waiting is not None:
             raise RuntimeError('under the from-release the cleanup still waits for %s' % waiting)
         row = next(item for item in operator('GET', '/memory/cleanup/status')['jobs'] if item['id'] == job)
-        bridge = next((party for party in row['parties'] if party['party'] == 'bridge:qq'), None)
-        if row.get('completedBy') != 'parties' or not bridge or not bridge.get('confirmed') or not bridge.get('report'):
-            raise RuntimeError('the cleanup was not closed by the from-release bridge: completedBy %s, bridge %s' % (row.get('completedBy'), bridge))
+        listed = [party for party in row['parties'] if party['party'] in bridges]
+        if row.get('completedBy') != 'parties' or 'bridge:qq' not in [party['party'] for party in listed] or not all(party.get('confirmed') and party.get('report') for party in listed):
+            raise RuntimeError('the cleanup was not closed by the from-release bridge: completedBy %s, bridges %s' % (row.get('completedBy'), listed))
         if operator('GET', '/memory/cleanup/pending'):
             raise RuntimeError('the from-release still lists a cleanup as pending')
         if not operator('GET', '/world')['world']['paused']:
             raise RuntimeError('the world resumed without the operator')
-        return 'job %s closed under the from-release by its bridge:qq (report %s); nothing pending; world still paused' % (job[:8], json.dumps(bridge['report'], sort_keys=True))
+        return 'job %s closed under the from-release by its %s (reports %s); nothing pending; world still paused' % (job[:8], ', '.join(party['party'] for party in listed), json.dumps([party['report'] for party in listed], sort_keys=True))
     if not any(item.get('id') == job for item in operator('GET', '/memory/cleanup/pending')):
         raise RuntimeError('the from-release does not list cleanup job %s as pending' % job)
     world = operator('GET', '/world')['world']
@@ -1432,7 +1460,7 @@ def lifecycle(from_tarball, to_tarball):
     carried = []
     step('forget-pending-before-rollback', lambda: cleanup_carry(deployer, carried))
     step('rollback (to from)', lambda: switch_back(from_name))
-    step('forget-pending-under-from', lambda: cleanup_under_from(carried[0] if carried else None))
+    step('forget-pending-under-from', lambda: cleanup_under_from(carried[0] if carried else None, carried[1] if len(carried) > 1 else ('bridge:qq',)))
     step('group-after-rollback', lambda: group_after_rollback(deployer, groups[0] if groups else None))
     step('room-after-rollback', lambda: room_after_rollback(from_name))
     step('wechat-after-rollback', lambda: wechat_after_rollback(from_name))
