@@ -10,7 +10,8 @@
 
 默认 Executor 是 companion-conversation：pi-agent-core 的 Agent/tool loop，经 pi-ai `openai-completions`（DeepSeek compat，回传
 `reasoning_content`）和 Unix socket fetch 只访问私有 model-gateway。会话 ID 由执行器按 streamId+memoryEpoch 派生，每个会话一个私有
-JSONL，一行一个回合，存的就是发给模型的消息；每个回合取一次 Authority context（查询为本回合真实输入），同一回合的工具往返复用它，
+JSONL，一行一个回合，存的就是发给模型的消息（文件过 8 MB 时追加后原子地重写成最近约 1 MB 的整回合，远大于重放窗口，所以发给
+模型的不变；对话本身在 Authority 里）；每个回合取一次 Authority context（查询为本回合真实输入），同一回合的工具往返复用它，
 之后每次模型请求前只复查暂停与 epoch；超时或调用方断开即 abort，同一会话串行。忘记记忆时 Authority 提升受影响会话的 epoch，旧会话
 文件（连同里面的附注）不再被读取并由清理任务删除。
 

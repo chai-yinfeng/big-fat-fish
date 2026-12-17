@@ -90,7 +90,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
     return { from: find(from), into: find(into) };
   }
   async function overview(authorization) {
-    const state = authority.snapshot();
+    // Counted and read for this page only (overviewState): never the whole store (snapshot).
+    const state = authority.overviewState();
     // Her own conversation (bound to the reserved `person:self`, wake.js) is nobody's binding: not listed, not counted.
     const bindings = state.streams.filter(row => row.personId !== SELF_PERSON).map(row => ({ sourceId: row.capabilityId, conversationId: row.streamId, entityId: row.entityId, personId: row.personId, audience: row.audience }));
     // One row per channel: every declared production channel, and whatever else is registered as a conversation
@@ -108,7 +109,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
     }
     return {
       world: authority.worldStatus(), persona: { revision: state.personaRevision, value: state.persona, default: DEFAULT_PERSONA },
-      counts: { facts: state.facts.length, notes: state.notes.length, experiences: state.experiences.length, pending: authority.health().pending,
+      counts: { facts: state.counts.facts, notes: state.counts.notes, experiences: state.counts.experiences, pending: authority.health().pending,
         // The memory page's six categories, counted the way that page lists them (numbers only).
         memory: authority.memoryCounts() },
       channels, bindings, model: modelControl ? await modelControl('/model', undefined, authorization) : { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' },

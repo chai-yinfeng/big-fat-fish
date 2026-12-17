@@ -1078,6 +1078,20 @@ export class Authority extends PortraitDomain {
       world:this.worldStatus()
     };
   }
+  /** What the console overview shows, read on its own: the persona, counts per memory collection (counted, never
+   * loaded), the bindings and the conversation capabilities. snapshot() reads every row and is for the admin dump only. */
+  overviewState(){
+    this.store.check();
+    const e=this.entity(DEFAULT_ENTITY_ID),
+    counts=Object.fromEntries(this.store.db.prepare('SELECT collection,COUNT(*) AS count FROM memory_items WHERE entity_id=? GROUP BY collection').all(e.id).map(r=>[r.collection,r.count]));
+    return{
+      persona:JSON.parse(e.persona),
+      personaRevision:e.persona_revision,
+      counts:Object.fromEntries(['facts','notes','experiences','appraisals'].map(k=>[k,counts[k]??0])),
+      capabilities:this.store.db.prepare('SELECT id,policy FROM capabilities ORDER BY id').all(),
+      streams:this.store.db.prepare('SELECT capability_id AS capabilityId,stream_id AS streamId,person_id AS personId,audience,entity_id AS entityId FROM streams ORDER BY capability_id,stream_id').all()
+    };
+  }
   snapshot(){
     this.store.check();
     const e=this.entity(DEFAULT_ENTITY_ID),

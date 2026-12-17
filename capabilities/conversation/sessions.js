@@ -4,6 +4,14 @@ import { createHash } from 'node:crypto';
 
 const fail = code => Object.assign(new Error(code), { code });
 const MAX_LOAD_BYTES = 16 * 1024 * 1024;
+/** A session file past this size is rewritten with only its newest runs (KEEP_BYTES of whole lines), so it never
+ * grows without end. The replay window (window.js: at most 3 × 16000 serialized characters, her work time's) lies far
+ * inside what is kept, so what the model is sent does not change; Authority keeps the conversation itself. */
+export const COMPACT_BYTES = 8 * 1024 * 1024;
+export const KEEP_BYTES = 1024 * 1024;
+/** Beside `<session>.jsonl` while it is rewritten; renamed over it when complete. One left by a crash is overwritten by
+ * the next rewrite and removed with the session when it is forgotten. */
+const COMPACTING = '.compacting';
 
 /** Derived by the executor from trusted scope; callers never choose a session ID. */
 export function conversationSessionId(streamId, memoryEpoch) {
@@ -22,11 +30,14 @@ export function workSessionId(sessionId) {
  * crash can only leave an incomplete trailing line, which is ignored and cut.
  * A line with `delivery` (and no messages) is what the channel reported about the delivery of the run right before
  * it: `load` hands it out as `delivery` on that run's last assistant message, and `last` says which run is the
- * latest, whether it has one, and the text of its reply (`text`, what that run returned). A release that does not know such lines reads them as runs without messages. */
+ * latest, whether it has one, and the text of its reply (`text`, what that run returned). A release that does not know such lines reads them as runs without messages.
+ * Past COMPACT_BYTES an append rewrites the file with its newest runs only (see `compact`). */
 export class SessionStore {
-  #dir;
-  constructor(dir) {
+  #dir; #compactBytes; #keepBytes; #log;
+  constructor(dir, { compactBytes = COMPACT_BYTES, keepBytes = KEEP_BYTES, log = line => process.stderr.write(line + '\n') } = {}) {
     if (typeof dir !== 'string' || !path.isAbsolute(dir)) throw fail('SESSION_STORE_CONFIG');
+    if (!Number.isSafeInteger(keepBytes) || keepBytes < 1 || !Number.isSafeInteger(compactBytes) || compactBytes <= keepBytes) throw fail('SESSION_STORE_CONFIG');
+    this.#compactBytes = compactBytes; this.#keepBytes = keepBytes; this.#log = log;
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const stat = fs.lstatSync(dir);
     if (!stat.isDirectory() || stat.mode & 0o077 || (typeof process.getuid === 'function' && stat.uid !== process.getuid())) throw fail('SESSION_STORE_UNSAFE');
@@ -85,15 +96,61 @@ export class SessionStore {
       fs.writeSync(fd, line);
       fs.fsyncSync(fd);
     } finally { fs.closeSync(fd); }
+    this.#compact(file);
   }
-  /** Forgetting: the session's file goes. False when there was none. */
+  /** The newest whole runs, at most `keepBytes` of them (a delivery line goes with the run before it, so the kept part
+   * starts at a run), written beside the file, synced, and renamed over it: a crash leaves either the old file or the
+   * new one, never a part. Runs inside the same session's queue (agent.js `serialize`), so nothing appends meanwhile. */
+  #compact(file) {
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    let text;
+    try {
+      const stat = fs.fstatSync(fd);
+      if (!stat.isFile()) throw fail('SESSION_UNAVAILABLE');
+      if (stat.size <= this.#compactBytes) return;
+      const start = Math.max(0, stat.size - this.#keepBytes), buffer = Buffer.alloc(stat.size - start);
+      fs.readSync(fd, buffer, 0, buffer.length, start);
+      text = buffer.toString('utf8');
+    } finally { fs.closeSync(fd); }
+    // The read starts mid-line (the file is larger than what is kept): drop the fragment before the first newline.
+    text = text.slice(0, text.lastIndexOf('\n') + 1);
+    text = text.slice(text.indexOf('\n') + 1);
+    const lines = text.split('\n');
+    let first = 0;
+    while (first < lines.length - 1) { let run; try { run = JSON.parse(lines[first]); } catch { throw fail('SESSION_CORRUPT'); } if (run?.delivery === undefined) break; first++; }
+    const kept = Buffer.from(lines.slice(first).join('\n'));
+    if (!kept.length) return;
+    const temporary = file + COMPACTING;
+    try {
+      const out = fs.openSync(temporary, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | fs.constants.O_NOFOLLOW, 0o600);
+      try {
+        if (!fs.fstatSync(out).isFile()) throw fail('SESSION_UNAVAILABLE');
+        fs.fchmodSync(out, 0o600);
+        fs.writeSync(out, kept);
+        fs.fsyncSync(out);
+      } finally { fs.closeSync(out); }
+      fs.renameSync(temporary, file);
+    } catch (error) {
+      // The run is stored already; the file stays as it was and the next append tries again.
+      try { if (fs.lstatSync(temporary).isFile()) fs.unlinkSync(temporary); } catch {}
+      this.#log(`conversation session not compacted: ${error.code ?? 'error'}`);
+      return;
+    }
+    const dir = fs.openSync(this.#dir, fs.constants.O_RDONLY);
+    try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+  }
+  /** Forgetting: the session's file goes (and a rewrite of it a crash left behind). False when there was none. */
   remove(sessionId) {
     const file = this.file(sessionId);
-    let stat;
-    try { stat = fs.lstatSync(file); } catch (error) { if (error.code === 'ENOENT') return false; throw fail('SESSION_UNAVAILABLE'); }
-    if (!stat.isFile()) throw fail('SESSION_UNAVAILABLE');
-    fs.unlinkSync(file);
-    return true;
+    let removed = false;
+    for (const target of [file, file + COMPACTING]) {
+      let stat;
+      try { stat = fs.lstatSync(target); } catch (error) { if (error.code === 'ENOENT') continue; throw fail('SESSION_UNAVAILABLE'); }
+      if (!stat.isFile()) throw fail('SESSION_UNAVAILABLE');
+      fs.unlinkSync(target);
+      if (target === file) removed = true;
+    }
+    return removed;
   }
 }
 
@@ -128,8 +185,9 @@ export function forget(plan, { base, storage, inside, dryRun = false }) {
   for (const entry of plan.affectedStreams) {
     if (typeof entry?.capabilityId !== 'string') throw fail('EXECUTION_PLAN_INVALID');
     // Each retired session and the work-time session beside it (there is one only beside her own conversation).
-    for (const sessionId of retired(plan, entry).flatMap(id => [id, workSessionId(id)])) {
-      const file = inside(root, path.join(root, sessionId + '.jsonl'));
+    // With each, a rewrite of it a crash left behind (SessionStore `compact`).
+    for (const sessionId of retired(plan, entry).flatMap(id => [id, workSessionId(id)])) for (const name of [sessionId + '.jsonl', sessionId + '.jsonl' + COMPACTING]) {
+      const file = inside(root, path.join(root, name));
       if (!fs.existsSync(file)) continue;
       if (!fs.lstatSync(file).isFile()) throw fail('EXECUTION_UNKNOWN_ARTIFACT');
       files.push(file);
@@ -137,5 +195,5 @@ export function forget(plan, { base, storage, inside, dryRun = false }) {
   }
   // Every target was checked above; recheck immediately before mutation.
   if (!dryRun) for (const file of files) { inside(root, file); fs.unlinkSync(file); }
-  return { sessionsRemoved: files.length };
+  return { sessionsRemoved: files.filter(file => file.endsWith('.jsonl')).length };
 }
