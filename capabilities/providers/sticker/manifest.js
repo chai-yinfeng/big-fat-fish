@@ -6,7 +6,11 @@ export default {
   // route marked `purpose: 'sticker'`; that mark comes only from the content service, never from the model.
   // `content`: the action of Authority's /v1/content this is reached by, the fields it takes besides the scope, and
   // whether a source message comes with it. `sticker` and `name` are the channel's own reading of its platform fields.
-  actions: [{ name: 'describe', mode: 'sync', model: false, content: { action: 'describe', fields: ['ref', 'sticker', 'name'], source: 'none' } }],
+  // `collect: false` (only that value): recognise the sticker without collecting it into her library (WeChat: its
+  // thumbnail is a screenshot crop whose bytes, and so its hash, differ each time; collecting would fill the owner's
+  // review list). A channel field only (`model: false`; the model's describe takes `ref` and `question` alone), and it
+  // can only take a side effect away, never add one.
+  actions: [{ name: 'describe', mode: 'sync', model: false, content: { action: 'describe', fields: ['ref', 'sticker', 'name', 'collect'], source: 'none' } }],
   // Its own daily count (not vision's): a slot of this ledger row, counted and never refused. The money stays in
   // the spend meter's `vision` category.
   // `via`: counted on another capability's gateway route, told apart there by the `purpose` mark.
