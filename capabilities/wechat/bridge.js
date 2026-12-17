@@ -13,6 +13,7 @@ import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
+import { JOB_REF, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -68,12 +69,14 @@ function observedText(text, record) {
 export const sendIdOf = (requestId, index) => createHash('sha256').update(`${requestId}\0${index}`).digest('hex').slice(0, 32);
 
 export class WeChatBridge {
-  /** driver: a DriverClient (DRIVER-API.md). pacing: capabilities/qq/pacing.js. holdMs: SEND_HOLD_MS. group: group.js
-   * GROUP (or its overrides). random, sleep, clock, setTimer, clearTimer: tests pass their own. log: one line to the
-   * service's output (never message text). */
-  constructor({ authority, port, driver, executor, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, holdMs = SEND_HOLD_MS, group = GROUP,
+  /** driver: a DriverClient (DRIVER-API.md). content: the content service through Authority (capabilities/media/
+   * client.js ContentClient, this channel's credential): only a finished background job's result is read through it,
+   * in the scope of the conversation it is told in; without it no job is told here. pacing: capabilities/qq/pacing.js.
+   * holdMs: SEND_HOLD_MS. group: group.js GROUP (or its overrides). random, sleep, clock, setTimer, clearTimer: tests
+   * pass their own. log: one line to the service's output (never message text). */
+  constructor({ authority, port, driver, executor, content, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, holdMs = SEND_HOLD_MS, group = GROUP,
     random = Math.random, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = timer => clearTimeout(timer), log = line => process.stderr.write(line + '\n') }) {
-    Object.assign(this, { authority, port, driver, executor, settingsFile, stateFile, clock, sleep, pacing, holdMs, random, setTimer, clearTimer, log });
+    Object.assign(this, { authority, port, driver, executor, content, settingsFile, stateFile, clock, sleep, pacing, holdMs, random, setTimer, clearTimer, log });
     this.settings = fs.existsSync(settingsFile) ? JSON.parse(fs.readFileSync(settingsFile, 'utf8')) : null;
     // records: one per message (by its opaque request id) and per run she starts; sends: one per message handed to the
     // driver (by sendId: status, time, length; never the text); cursor: the last driver event taken.
@@ -221,7 +224,7 @@ export class WeChatBridge {
       const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
-      done = this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt }, { run: entries => this.process(entries) }).finally(() => this.turns.forget(requestId));
+      done = this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) }).finally(() => this.turns.forget(requestId));
       return { done };
     } finally { if (!done) this.turns.forget(requestId); }
   }
@@ -354,7 +357,8 @@ export class WeChatBridge {
   /** One turn answering a burst of the person's messages, with the channel facts that came before its last one. Each
    * message is observed on its own (a text as OCR read it, `screen-ocr` with its confidence; anything else as its fixed
    * line); her input carries them in order, a low-confidence one marked, the facts as fixed lines where they stand, and
-   * the channel's OCR line once at the end. The facts are never observed and are no evidence. */
+   * the channel's OCR line once at the end. The facts are never observed and are no evidence. As on QQ, her morning of
+   * this conversation or a finished job of it may ride on the turn (`carry`, capabilities/channels/completion.js). */
   async process(entries) {
     const turn = [];
     for (const entry of entries) {
@@ -366,7 +370,7 @@ export class WeChatBridge {
     let { item } = turn.at(-1);
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { for (const entry of turn) entry.item.status = status; this.save(); };
-    let report = null, stopped = false;
+    let report = null, stopped = false, carry = null;
     const meant = new Map();
     try {
       end('processing');
@@ -384,10 +388,19 @@ export class WeChatBridge {
       const evidence = turn.map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: 'user' }));
       if (!await this.current(cfg, stream, item)) return end('paused');
       const requestId = last.requestId;
+      // A turn taken up again after a restart takes nothing along: if the executor had already run it, its stored reply
+      // is replayed and what was handed out now would be counted as told without reaching her.
+      carry = turn.some(entry => entry.recovered) ? null : await this.carry(scope);
+      let input;
+      ({ input, carry } = withCarried(this, carry, { text, queryText, evidence }));
       await this.turns.renew(streamId);
-      const reply = await executeConversation(this.executor, { scope, requestId, input: { text, queryText, evidence } });
+      const reply = await executeConversation(this.executor, { scope, requestId, input });
+      // The night's messages were in a stored turn: she has read them, whether or not she answers.
+      if (carry?.morning) carried(this, carry);
       const said = this.sayable(reply);
       if (DECLINED.test(said)) return end('declined');
+      // She has the result now, in a stored turn: it counts as told, whatever becomes of sending the reply.
+      carried(this, carry);
       const pieces = splitReply(said).filter(piece => piece.trim());
       report = { requestId, parts: [...pieces.map(textPart), ...markerParts(reply)] };
       pieces.forEach((piece, index) => meant.set(report.parts[index], piece));
@@ -407,8 +420,17 @@ export class WeChatBridge {
       // Turns stopped for newer messages are counted per conversation (NEWER_RETRIES); any other end starts over.
       this.turns.newerEnded(streamId, stopped);
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
+      await carryEnded(this, carry);
     }
   }
+  /** As an ordinary turn of `scope` begins: what rides on it (capabilities/channels/completion.js `takeCarried`). */
+  async carry(scope) {
+    if (!this.content) return null;
+    return takeCarried(this, scope, { prefix: INITIATION_PREFIX, read: ref => this.jobResult(scope, ref) });
+  }
+  /** A finished job's result, read from the content service inside this conversation's own scope; Authority never
+   * carries the text, and a job of another conversation cannot be read here. */
+  jobResult(scope, ref) { return this.content.call({ streamId: scope.streamId, memoryEpoch: scope.memoryEpoch, action: 'jobResult', ref }); }
   /** A turn that ended without her reply: why (an error code, never any text), in the log and with each message's record. */
   failedBecause(items, error, what) {
     const code = [error?.code, error?.message].find(value => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)) ?? 'ERROR';
@@ -710,11 +732,12 @@ export class WeChatBridge {
     }
   }
   /** A run she starts herself, as Authority handed it out; the target comes only from Authority. `proactive` without
-   * an event block and `notice`: the owner's conversation only. `proactive` with Authority's event block: that
-   * person's conversation (any remark-coded account). `wake`: her own conversation, nothing sent. `completion` needs
-   * the content service, which this channel does not use: dropped. The same request twice does nothing. */
+   * an event block and `notice`: the owner's conversation only. `proactive` with Authority's event block and
+   * `completion` (a background job of this conversation ended: its result is read through the content service in that
+   * conversation's scope): that person's conversation (any remark-coded account). `wake`: her own conversation, nothing
+   * sent. This bridge does not ask to merge (`jobRefs`): one thing, one turn. The same request twice does nothing. */
   async initiate(cfg, initiation) {
-    const { id, kind, streamId, memoryEpoch, expiresAt } = initiation ?? {};
+    const { id, kind, streamId, memoryEpoch, expiresAt, jobRef } = initiation ?? {};
     if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) return;
     const requestId = INITIATION_PREFIX + id;
     if (this.state.records[requestId]) return;
@@ -725,12 +748,15 @@ export class WeChatBridge {
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
       if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
       // `followup`: her own next line in this person's lively private chat; checked and run like her reach-out.
-      const notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, followup = kind === 'followup';
+      const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, followup = kind === 'followup';
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
-      if (notice ? noticed === null : !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
+      if (notice ? noticed === null : !completion && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
+      // Merged jobs are only handed to a bridge that asks to merge; not settled here, so they still ride on a message.
+      if (initiation.jobRefs !== undefined) return end('dropped:unsupported');
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
-      if (target[1] !== cfg.ownerAccount && !reach && !followup) return end('dropped:target');
+      if (completion && (typeof jobRef !== 'string' || !JOB_REF.test(jobRef) || !this.content)) return end('dropped:target');
+      if (target[1] !== cfg.ownerAccount && !reach && !followup && !completion) return end('dropped:target');
       if (!(this.clock() < expiresAt)) return end('dropped:expired');
       const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
       if (world.paused) return end('dropped:paused');
@@ -746,7 +772,7 @@ export class WeChatBridge {
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);
       if (!lease) return end('dropped:person_spoke');
-      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(reach ? { event: initiation.event, light: initiation.light === true } : {}), ...(followup ? { light: true, followup: true } : {}) }), undefined, lease);
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}), ...(followup ? { light: true, followup: true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
   /** Her morning turn in one private conversation (as on QQ): the person's messages of her night, already observed,
@@ -793,8 +819,9 @@ export class WeChatBridge {
       catch (error) { end(error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed'); }
     });
   }
-  /** The initiated run: a turn with no message of the person, its reply sent like any reply. */
-  async initiated({ cfg, kind, requestId, item, streamId, account, event: given, light = false, followup = false, morning = null }) {
+  /** The initiated run: a turn with no message of the person, its reply sent like any reply. A finished job's result
+   * (`jobRef`) is read first: one that cannot be read (or is not a finished job) runs nothing (`failed`). */
+  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, followup = false, morning = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { item.status = status; this.save(); };
     let report = null;
@@ -802,8 +829,9 @@ export class WeChatBridge {
     try {
       if (!await this.current(cfg, stream, item)) return end('dropped:stale');
       item.status = 'processing'; this.save();
+      const event = morning ? null : given ?? (jobRef ? completionEvent(await this.jobResult(scope, jobRef)) : INITIATION_EVENTS[kind]);
       await this.turns.renew(streamId);
-      const input = morning ? { ...morning, morning: true } : { text: given ?? INITIATION_EVENTS[kind], initiated: true, ...(light ? { light: true } : {}), ...(followup ? { followup: true } : {}) };
+      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(followup ? { followup: true } : {}) };
       const reply = await executeConversation(this.executor, { scope, requestId, input });
       const text = this.sayable(reply);
       if (DECLINED.test(text)) return end('declined');

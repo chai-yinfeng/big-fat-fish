@@ -14,6 +14,7 @@ import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from
 import { replySegments } from './faces.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
+import { JOB_REF, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
 import { takeStickerMarker, stickerMarkers, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
 
 const identifier = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -42,20 +43,11 @@ export function noticeText(code, fields) {
 /** Messages one turn she decided to start may send (authority/src/wake.js REACH.messagesPerTurn): more drops that one
  * turn (`dropped:fuse_messages`); it is not a fuse, nothing else stops. */
 const MAX_INITIATED_MESSAGES = 4;
-const JOB_REF = /^job:[a-f0-9-]{36}$/;
 /** Finished jobs one merged turn may name (authority/src/initiations.js INITIATION.mergeJobs, and the request itself). */
 const MAX_MERGED_JOBS = 4;
 /** Her own conversation on this channel, as Authority names it (authority/src/wake.js `selfStream`): where a private
  * wake-up runs. It is nobody's: nothing is sent from it and nothing in it is observed. */
 const WAKE_STREAM = 'qq:self';
-/** What she is told when a background job of this conversation ended, from what the content service returned for it
- * (the result is machine-made text, labelled as such). Throws when that is not a finished job. */
-function completionEvent(result) {
-  const title = typeof result?.title === 'string' && result.title.length <= 40 ? result.title : '后台任务';
-  if (result?.status === 'done' && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做完了。下面是结果，由后台任务生成，不是对方说的话：\n${result.text}`;
-  if (['failed', 'expired'].includes(result?.status) && typeof result.failureCode === 'string' && /^[a-z_]{1,32}$/.test(result.failureCode)) return `你之前答应对方去做的事（${title}）没有做成（原因代码：${result.failureCode}）。可以如实告诉对方这次没做成。`;
-  throw new Error('QQ_JOB_RESULT');
-}
 /** A poke (QQ 戳一戳) at her with nothing said after it: what she is told in place of a message, in a turn of the same
  * kind as a run she starts herself (she may say nothing). A poke among the person's messages is this line instead. */
 const POKE_EVENT = '对方在 QQ 上戳了你一下（拍一拍），没有说话。';
@@ -881,23 +873,8 @@ export class QQBridge {
    * Authority hands it out for this turn (so she starts no turn about it); its result becomes an event block after
    * the person's message. Whatever goes wrong here, the turn itself goes on without it. */
   async carry(scope) {
-    if (!this.media || typeof this.authority.initiationCarry !== 'function') return null;
-    try {
-      // `night`: her morning request of this conversation, if it has not gone out yet, rides on this turn instead.
-      const { initiation } = await this.authority.initiationCarry({ streamId: scope.streamId, night: true });
-      const key = typeof initiation?.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(initiation.id) ? INITIATION_PREFIX + initiation.id : null;
-      if (!key || this.state.records[key]) return null;
-      const item = this.state.records[key] = { status: 'processing' }; this.carrying = true; this.save();
-      try {
-        if (initiation.kind === 'morning') {
-          const morning = initiation.carried === true && initiation.streamId === scope.streamId && initiation.memoryEpoch === scope.memoryEpoch ? morningInput(initiation) : null;
-          if (!morning) { item.status = 'dropped:target'; this.save(); return null; }
-          return { item, morning };
-        }
-        if (initiation.kind !== 'completion' || initiation.streamId !== scope.streamId || initiation.memoryEpoch !== scope.memoryEpoch || typeof initiation.jobRef !== 'string' || !JOB_REF.test(initiation.jobRef)) { item.status = 'dropped:target'; this.save(); return null; }
-        return { item, event: completionEvent(await this.media.call(scope, 'jobResult', { ref: initiation.jobRef })) };
-      } catch { item.status = 'failed'; this.save(); return null; }
-    } catch { return null; }
+    if (!this.media) return null;
+    return takeCarried(this, scope, { prefix: INITIATION_PREFIX, read: ref => this.media.call(scope, 'jobResult', { ref }) });
   }
   /** A turn of pokes alone (one, unless pacing.pokeCooldownMs is short): a turn with no message of the person, run like
    * one she starts herself, so she may say nothing (DECLINE_MARK) and nothing is sent. Nothing of the person is
@@ -1004,24 +981,22 @@ export class QQBridge {
       const evidence = turn.filter(entry => !entry.message.poke).map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: entry.message.observation.role }));
       // Her morning riding on this turn: the night's messages (and how many earlier ones) before the person's new ones.
       // Too long together: this turn goes without them (reported failed; they are not shown as read).
-      let night = carry?.morning ?? null;
-      if (night && night.text.length + 1 + prepared.executionText.length > 24000) { carry.item.status = 'failed'; this.save(); night = null; carry = null; }
-      const input = night ? { text: night.text + '\n' + prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence: [...night.evidence, ...evidence], morning: true }
-        : { text: prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence, ...(carry ? { event: carry.event } : {}) };
+      let input;
+      ({ input, carry } = withCarried(this, carry, { text: prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence }));
       const requestId = said().requestId;
       // `[表情:词]` never reaches the chat: taken out here, its word picks a sticker below.
       await this.turns.renew(scope.streamId);
       const reply = await executeConversation(this.executor, { scope, requestId, input, timeoutMs: this.media && (prepared.mediaRefs.length || /音频|语音|转写|识别|qwen/i.test(prepared.queryText)) ? 420000 : 120000 });
       const taken = takeStickerMarker(reply), word = taken.word, text = this.sayable(taken.text), marks = markerParts(reply), chosen = marks.find(mark => mark.word)?.part;
       // The night's messages were in a stored turn: she has read them, whether or not she answers.
-      if (night) { carry.item.status = 'carried'; this.save(); }
+      if (carry?.morning) carried(this, carry);
       // The executor's output guard left nothing to say (or she said nothing): nothing is sent.
       if (DECLINED.test(text)) { end('declined'); return; }
       // The executor has stored her reply: what becomes of it is reported when the turn ends (finally), wherever it ends.
       report = { requestId, parts: [{ kind: 'text', status: 'unsent' }, ...marks.map(mark => mark.part)] };
       meant.set(report.parts[0], text);
       // She has the result now, in a stored turn: it counts as told, whatever becomes of sending the reply.
-      if (carry) { carry.item.status = 'carried'; this.save(); }
+      carried(this, carry);
       if (!await this.current(cfg, observation, item)) { end('paused'); return; }
       const planned = this.media ? await this.media.plan({ scope, requestId, sourceEventId: observation.eventId, text, voiceRequested: prepared.voiceRequested, voiceProfile: prepared.voiceProfile }) : [{ type: 'text', text }];
       // A long text reply goes out as a few short messages. Each is its own send with its own receipt, so the
@@ -1092,10 +1067,9 @@ export class QQBridge {
       // Turns stopped for newer messages are counted per conversation (NEWER_RETRIES); any other end starts over.
       this.turns.newerEnded(scope.streamId, stopped);
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, observation, item, report.requestId, report.parts, meant); }
-      // The turn ended before she had the carried result: reported as failed, so it rides on a later message.
-      if (carry?.item.status === 'processing') { carry.item.status = 'failed'; this.save(); }
-      // What became of a hand-out for this turn is reported now rather than on the next poll (an open one holds others back).
-      if (this.carrying) { this.carrying = false; await this.reportInitiations().catch(() => {}); }
+      // The turn ended before she had the carried result: reported as failed, so it rides on a later message. What
+      // became of a hand-out for this turn is reported now rather than on the next poll (an open one holds others back).
+      await carryEnded(this, carry);
     }
   }
 }
