@@ -30,6 +30,8 @@ do its job (see "What the driver keeps").
 - `lastEventSeq`: the `seq` of the newest event the driver has produced (0 when none yet).
 - `groups`: the group chats the driver has opened and read since it started (see "Addendum: group chats"); `[]`
   when none. A consumer that does not know the field ignores it.
+- `media` (optional): the in-memory thumbnails of pictures and stickers, held and counted (see "Pictures, stickers
+  and quotes").
 
 The bridge sends only while the state is `LOGGED_IN`. In any other state it holds what it means to send: nothing is
 dropped and nothing is sent until the state is `LOGGED_IN` again (or the bridge gives the turn up, see the bridge).
@@ -59,8 +61,10 @@ Long poll. Answers as soon as there is at least one event with `seq > after`, or
   - `text`: the person's message, `text` as OCR read it (1..4000 characters) and `ocrConfidence` (a number in
     0..1: how sure the OCR is of the whole message).
   - `image`, `card` (link, contact card or mini-program), `sticker`: the person sent this; nothing of it is read and
-    the event carries only its kind. `voice` likewise, and may carry `voiceSeconds` (integer 1..60) as shown on the
+    the event carries only its kind. `image` and `sticker` may also carry `mediaId` (the bubble's thumbnail, see
+    "Pictures, stickers and quotes"). `voice` likewise, and may carry `voiceSeconds` (integer 1..60) as shown on the
     bubble.
+  - A `text` may carry `quote` (the quote block under it, see "Pictures, stickers and quotes").
   - `recall`: the person withdrew a message.
   - `self_sent_elsewhere`: a message went out from this account that the bridge did not send (somebody typed on the
     phone). It is never her words and never the person's. It carries no `text`.
@@ -133,6 +137,42 @@ WeChat draws the small emoji inside a text ([微笑] and the like) as pictures. 
 recognised (by template) is written `[名称]` and one it did not is written `[表情]`, at its place in the text. Both are
 the driver's reading, like the rest of the OCR text.
 
+## Pictures, stickers and quotes
+
+All of it is optional: a bridge that does not know these fields ignores them and works as before. Nothing here
+clicks, right-clicks or opens anything; it is read from the frame the driver reads the chat from anyway.
+
+- **`mediaId`** on an `image` or `sticker` event (left side only): when the driver recognised the bubble it cut out
+  the bubble's box (the chat area between the two avatar columns, nothing of the list, the title or another bubble),
+  encoded it as PNG and holds it **in memory only** under this id (32 lowercase hex characters, random). It is the
+  thumbnail as shown in the chat, not the original picture (the driver never opens the big picture). A sticker is
+  only recognised, never added to her own sticker collection.
+- **`GET /media/<mediaId>`** → 200, `content-type: image/png`, the PNG bytes. **Each id is answered once**: the
+  driver drops the picture as it answers, and a second call answers 404 `{error: 'not_found'}`. So does an id it
+  never had, one older than **10 minutes** (`media_ttl`, counted from when the event was produced; dropped whether or
+  not it was taken) and one from before a driver restart. A malformed id is 404 too. Fetch it while taking the event
+  and keep it only as long as the bridge needs to.
+- **Caps** (`config.py`: `media_max_items` 300, `media_max_bytes` 96 MiB, set high on purpose): when holding a new
+  picture would pass either cap the driver does not keep it, and older pictures are never pushed out for it. The event
+  is still produced, only **without `mediaId`**; the refusal is counted in `/state` `media.refused` and logged as
+  `evt:"media_full"`. An event without `mediaId` (cap reached, a crop that came out empty, an older driver) is the same
+  as before: "a picture/sticker, nothing read".
+- **`/state` `media`** (optional): `{held, bytes, maxItems, maxBytes, stored, taken, expired, refused}`: pictures held
+  now and their size, the caps, and counters since start-up.
+- **`quote`** on a `text` event: `{ "text": "名字：内容", "ocrConfidence": 0.93 }`. 4.1 shows a reply's quoted message
+  as a short light-gray block right under the person's bubble; the driver reads that block and passes the OCR reading
+  through as it is. It does not decide who is quoted (the name may be the person, her, or a third person, as WeChat
+  shows it) and the quote is never the person's own words of this message: it is derived content like any OCR. When
+  the driver is not sure (reading below 0.85, not of the form name + colon + text, longer than 300 characters) the
+  event carries no `quote` and the message is reported as usual. A block it did not recognise as a quote at all is
+  read as it was before (see screen/README.md, calibration of `quote`).
+
+```json
+{ "seq": 44, "eventId": "wechat:Z01:44", "account": "Z01", "kind": "image", "mediaId": "3f9c0a…", "at": "…" }
+{ "seq": 45, "eventId": "wechat:Z01:45", "account": "Z01", "kind": "text", "text": "好啊", "ocrConfidence": 0.95,
+  "quote": { "text": "小鱼：周六去公园吗", "ocrConfidence": 0.92 }, "at": "…" }
+```
+
 ## Addendum: group chats
 
 Groups are read and sent to as well. A group has no remark code and its members have no stable id on screen: the
@@ -173,4 +213,5 @@ driver knows the group only by its title and a member only by the nickname shown
 
 Its seq counter, the `sendId`s it has seen with their results, and whatever it needs to tell new bubbles from old ones.
 Not the conversation text: event texts are handed to the bridge and not stored beyond what deduplicating the screen
-needs; where it keeps a fingerprint of a bubble, it is a hash, not the text.
+needs; where it keeps a fingerprint of a bubble, it is a hash, not the text. Thumbnails of pictures and stickers are held in
+memory only, each until it is fetched once or for at most 10 minutes, and never written to disk or the log.

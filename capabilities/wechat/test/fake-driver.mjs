@@ -15,6 +15,9 @@
 //   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
 //   driver.calls      every POST /send it was asked (a repeated sendId too)
 //   driver.wake()     answers every waiting GET /events now, with what there is
+//   driver.media      mediaId -> PNG Buffer that GET /media/<mediaId> answers once (then 404). inject() of an `image` or
+//                    `sticker` with a `mediaId` stores MOCK_PNG under it unless driver.putMedia(mediaId, png) did already;
+//                    a text event may carry quote: { text, ocrConfidence } (passed through like any other field)
 //   await driver.close()
 // As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
 //   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
@@ -29,6 +32,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const STATES = ['LOGGED_IN', 'QR_SHOWN', 'CONFIRM_ON_PHONE', 'BANNER', 'POPUP', 'NO_WINDOW', 'UNKNOWN'];
+/** A 1x1 gray PNG: the picture behind every mocked mediaId. Synthetic. */
+export const MOCK_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC', 'base64');
 
 async function body(req) {
   const chunks = []; for await (const chunk of req) chunks.push(chunk);
@@ -39,10 +44,11 @@ const answer = (res, status, value) => { res.writeHead(status, { 'content-type':
 /** `seq`: the last seq of an earlier life (a restarted driver continues from it). */
 export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.now() }) {
   let state = 'LOGGED_IN', since = new Date(clock()).toISOString(), result = 'sent', newer = null;
-  const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set();
+  const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set(), media = new Map();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events, groups,
+    sent, calls, events, groups, media,
+    putMedia(mediaId, png = MOCK_PNG) { media.set(mediaId, png); },
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
     /** One event as the driver would produce it; `seq`, `eventId` and `at` are filled in unless given. */
@@ -51,6 +57,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
       seq = Math.max(seq, next.seq);
       if (next.eventId === undefined) next.eventId = `wechat:${event.account}:${next.seq}`;
       if (next.at === undefined) next.at = new Date(clock()).toISOString();
+      if ((next.kind === 'image' || next.kind === 'sticker') && typeof next.mediaId === 'string' && !media.has(next.mediaId)) media.set(next.mediaId, MOCK_PNG);
       events.push(next); wake(); return next;
     },
     sendResult(value) { result = value; },
@@ -61,6 +68,13 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
     try {
       const url = new URL(req.url, 'http://driver');
       if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: 'fake-0' });
+      const mediaRoute = req.method === 'GET' && /^\/media\/([A-Za-z0-9_-]{8,64})$/.exec(url.pathname);
+      if (mediaRoute) {
+        const png = media.get(mediaRoute[1]);
+        if (!png) return answer(res, 404, { error: 'not_found' });
+        media.delete(mediaRoute[1]);
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length }); return res.end(png);
+      }
       if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq, groups });
       if (req.method === 'GET' && url.pathname === '/events') {
         const after = Number(url.searchParams.get('after') ?? 0), wait = Number(url.searchParams.get('wait') ?? 0);

@@ -33,7 +33,9 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   input marks it "可能识别错", and it is no memory evidence: Authority (`policies.js` `SCREEN_OCR_MIN_CONFIDENCE`, kept
   equal) takes a screen read as the person's own words only at 0.9 or above; below that, or without a confidence,
   review rejects it (`ocr_confidence_low`).
-  Pictures, voice, cards and stickers are fixed lines (`origin: 'attachment'`). A recall, a gap and a message sent
+  Pictures, voice, cards and stickers are fixed lines (`origin: 'attachment'`). The driver already offers a
+  picture's or sticker's thumbnail (`mediaId`, `GET /media`) and a text's quote block (`quote`); the bridge does not
+  use either yet (DRIVER-API.md "Pictures, stickers and quotes"). A recall, a gap and a message sent
   from the phone are channel facts in her next turn: never observed, never anybody's words. A gap of the whole channel
   (account `*`, after a driver restart) goes to the next turn of each conversation within ten minutes.
 - Delivery: the send record is written (`sending`) before `/send`; only `sent` is delivered; `failed` means nothing
