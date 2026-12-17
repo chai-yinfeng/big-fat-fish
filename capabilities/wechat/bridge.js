@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT } from './source.js';
+import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT, FACTS, THUMBNAIL_SEEN } from './source.js';
 import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
 import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
@@ -13,7 +13,8 @@ import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
-import { JOB_REF, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
+import { JOB_REF, MAX_TURN_CHARS, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
+import { perceive, derivedBlock } from '../channels/perception.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -48,6 +49,8 @@ export function noticeText(code, fields) {
   return typeof code === 'string' && Object.hasOwn(NOTICES, code) && fields === undefined ? NOTICES[code] : null;
 }
 const MAX_INITIATED_MESSAGES = 4;
+/** Most media refs one turn's input carries (the executor's own limit). */
+const MAX_MEDIA_REFS = 12;
 /** Her own conversation on this channel (authority/src/wake.js `selfStream`): where a private wake-up runs. */
 const WAKE_STREAM = 'wechat:self';
 const TARGET = /^wechat:private:(Z\d{2})$/;
@@ -70,8 +73,9 @@ export const sendIdOf = (requestId, index) => createHash('sha256').update(`${req
 
 export class WeChatBridge {
   /** driver: a DriverClient (DRIVER-API.md). content: the content service through Authority (capabilities/media/
-   * client.js ContentClient, this channel's credential): only a finished background job's result is read through it,
-   * in the scope of the conversation it is told in; without it no job is told here. pacing: capabilities/qq/pacing.js.
+   * client.js ContentClient, this channel's credential), always in the scope of the conversation at hand: a finished
+   * background job's result, and the person's pictures and stickers (filed under their message, looked at); without it
+   * no job is told here and no picture is looked at. pacing: capabilities/qq/pacing.js.
    * holdMs: SEND_HOLD_MS. group: group.js GROUP (or its overrides). random, sleep, clock, setTimer, clearTimer: tests
    * pass their own. log: one line to the service's output (never message text). */
   constructor({ authority, port, driver, executor, content, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, holdMs = SEND_HOLD_MS, group = GROUP,
@@ -224,9 +228,36 @@ export class WeChatBridge {
       const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
+      await this.fetchPicture(message);
       done = this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) }).finally(() => this.turns.forget(requestId));
       return { done };
     } finally { if (!done) this.turns.forget(requestId); }
+  }
+  /** A picture or sticker of the person with a thumbnail (`mediaId`): its PNG, fetched once from the driver (each id is
+   * answered once, for 10 minutes), kept on the message in memory only until its turn looks at it. Not fetched (no
+   * content service, the driver no longer has it, or it did not answer): the message keeps its fixed line. */
+  async fetchPicture(message) {
+    if (!message.mediaId || !this.content) return;
+    try { const png = await this.driver.media(message.mediaId); if (png) message.picture = png; else this.log('wechat picture: no longer held by the driver'); }
+    catch (error) { this.log(`wechat picture: not fetched - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`); }
+  }
+  /** The line of a picture or sticker message whose PNG was fetched, once its observation is filed: the fixed line and
+   * what the content service made of it (shared with QQ: capabilities/channels/perception.js), each description
+   * labelled machine-made, from a thumbnail cut from a screenshot. A sticker is only recognised, never collected into
+   * her library (`collect: false`). Anything that goes wrong: the fixed "not read" line, as without a thumbnail. The
+   * bytes leave the message here, whatever happens. -> { line, refs } */
+  async seePicture(scope, entry) {
+    const { message } = entry, picture = message.picture; delete message.picture;
+    if (!picture) return { line: message.line, refs: [] };
+    const sticker = message.sticker === true;
+    try {
+      const call = (action, fields) => this.content.call({ streamId: scope.streamId, memoryEpoch: scope.memoryEpoch, action, ...fields });
+      const { refs, descriptions } = await perceive(call, message.observation.eventId, [{ kind: 'image', ...(sticker ? { sticker: true, collect: false } : {}) }], { bytes: () => picture.toString('base64'), seen: THUMBNAIL_SEEN });
+      return { line: FACTS[sticker ? 'stickerShown' : 'imageShown'] + derivedBlock(descriptions, refs), refs };
+    } catch (error) {
+      this.log(`wechat picture: not looked at - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`);
+      return { line: message.line, refs: [] };
+    }
   }
   /** Is she asleep now (authority/src/initiations.js "Her night")? An Authority without it, or not answering: awake. */
   async asleep() {
@@ -382,9 +413,19 @@ export class WeChatBridge {
       }
       if (!turn.length) return;
       const last = turn.at(-1); ({ item } = last);
-      const rows = [...this.takeFacts(streamId, last.arrival), ...turn.map(entry => ({ arrival: entry.arrival, line: entry.message.line }))].sort((a, b) => a.arrival - b.arrival);
+      // Pictures and stickers whose thumbnail was fetched are looked at now (their message is filed: the content service
+      // keeps what it makes under it, and forgetting the message takes it).
+      const seen = [];
+      for (const entry of turn) seen.push(await this.seePicture(scope, entry));
+      // The executor takes at most MAX_MEDIA_REFS refs (capabilities/conversation/agent.js): past them she still has the
+      // descriptions, only not the refs to look again.
+      const mediaRefs = seen.flatMap(one => one.refs).slice(0, MAX_MEDIA_REFS);
+      const rows = [...this.takeFacts(streamId, last.arrival), ...turn.map((entry, index) => ({ arrival: entry.arrival, line: seen[index].line }))].sort((a, b) => a.arrival - b.arrival);
       const text = [...rows.map(row => row.line), channel('wechat').turnPolicy.ocr].join('\n');
-      const queryText = turn.map(entry => entry.message.queryText).filter(Boolean).join('\n').slice(-512);
+      if (text.length > MAX_TURN_CHARS) throw Object.assign(new Error('WECHAT_MEDIA_CONTEXT_LIMIT'), { code: 'WECHAT_MEDIA_CONTEXT_LIMIT' });
+      // What her memory is looked up by: the person's words; a turn without any (pictures, stickers, voice, cards only)
+      // goes by what was seen in the pictures (as on QQ), else by nothing (the executor refuses an empty one).
+      const queryText = (turn.map(entry => entry.message.queryText).filter(Boolean).join('\n') || seen.filter(one => one.refs.length).map(one => one.line).join('\n')).slice(-512);
       const evidence = turn.map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: 'user' }));
       if (!await this.current(cfg, stream, item)) return end('paused');
       const requestId = last.requestId;
@@ -392,9 +433,10 @@ export class WeChatBridge {
       // is replayed and what was handed out now would be counted as told without reaching her.
       carry = turn.some(entry => entry.recovered) ? null : await this.carry(scope);
       let input;
-      ({ input, carry } = withCarried(this, carry, { text, queryText, evidence }));
+      ({ input, carry } = withCarried(this, carry, { text, ...(queryText ? { queryText } : {}), evidence, ...(mediaRefs.length ? { mediaRefs } : {}) }));
       await this.turns.renew(streamId);
-      const reply = await executeConversation(this.executor, { scope, requestId, input });
+      // With a picture she may look at it again in the turn (as on QQ): the executor gets longer.
+      const reply = await executeConversation(this.executor, { scope, requestId, input, ...(mediaRefs.length ? { timeoutMs: 420000 } : {}) });
       // The night's messages were in a stored turn: she has read them, whether or not she answers.
       if (carry?.morning) carried(this, carry);
       const said = this.sayable(reply);

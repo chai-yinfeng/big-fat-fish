@@ -22,7 +22,8 @@
 // As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
 //   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
 //   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? };
-//   POST /newer-once { event } (driver.newerOnce);
+//   POST /newer-once { event } (driver.newerOnce); POST /media { mediaId, png } (driver.putMedia: `png` base64 of a PNG,
+//   at most 64 KiB; a scenario's own made-up picture, so the same mediaId is not looked at from a cache);
 //   POST /reset -> forgets what was typed and asked (not the results of sendIds already asked), sends `sent` again,
 //   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario); POST /wake -> answers every waiting
 //   GET /events now with what there is (a bridge being stopped need not wait out its long poll).
@@ -134,6 +135,11 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
         if (req.method === 'POST' && req.url === '/inject') return answer(res, 200, { ok: true, value: { event: driver.inject(value.event) } });
         if (req.method === 'POST' && req.url === '/reset') { driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.newerOnce(null); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/newer-once' && value.event && typeof value.event === 'object') { driver.newerOnce(value.event); return answer(res, 200, { ok: true, value: {} }); }
+        if (req.method === 'POST' && req.url === '/media' && typeof value.mediaId === 'string' && /^[a-f0-9]{32}$/.test(value.mediaId) && typeof value.png === 'string') {
+          const png = Buffer.from(value.png, 'base64');
+          if (png.length > 65536 || !png.subarray(0, 8).equals(MOCK_PNG.subarray(0, 8))) throw new Error('FAKE_DRIVER_MEDIA');
+          driver.putMedia(value.mediaId, png); return answer(res, 200, { ok: true, value: {} });
+        }
         if (req.method === 'POST' && req.url === '/wake') { driver.wake(); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/send-result' && ['sent', 'failed', 'unknown'].includes(value.status)) { driver.sendResult(value.reason ? { status: value.status, reason: value.reason } : value.status); return answer(res, 200, { ok: true, value: {} }); }
         answer(res, 404, { ok: false });

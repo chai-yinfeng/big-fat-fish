@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 // WeChat, as read from the screen of the official Linux client (capabilities/wechat: the screen driver reads, OCRs and
-// types; the bridge speaks to Authority and the executor). Text only for now. An account is the remark code the owner
+// types; the bridge speaks to Authority and the executor). She sends text only; of the person's messages she reads the
+// text, the machine description of a picture's or sticker's chat thumbnail, and a quote block. An account is the remark code the owner
 // gave the friend on the phone (Z01, Z02, ...): a conversation without one is never read. A send has no platform
 // receipt, only what the driver saw on the screen: never sent again.
 export default {
@@ -12,7 +13,7 @@ export default {
   // bridge.js `forgetDispatch` while it runs, dispatch-forget.js `forget` in the offline purge, which stops it).
   forget: { owner: 'companion-wechat', what: 'the dedupe record of the forgotten message (an opaque hash), left as a tombstone' },
   faceNames: [],
-  prompt: '这段私聊在微信里。这里只能发文字：没有语音、图片、表情包和小表情。对方的消息是从屏幕上识别出来的，个别字可能认错；意思读不通时可以自然地问一句，不要装作看懂了。对方发来的图片、语音、卡片和表情你看不到也听不到，只会知道对方发了这样一条。',
+  prompt: '这段私聊在微信里。这里只能发文字：没有语音、图片、表情包和小表情。对方的消息是从屏幕上识别出来的，个别字可能认错；意思读不通时可以自然地问一句，不要装作看懂了。对方发来的图片和表情，你看到的是聊天窗口里缩略图的机器描述，不是原图；对方引用了哪句话，那条消息前会有一行引用，名字和内容也是屏幕识别的。对方的语音和卡片你听不到也看不到，只会知道对方发了这样一条。',
   // Group conversations: she listens only in the groups the operator enabled (Authority's `enableGroup`); the bridge
   // also lets her look in on their talk now and then (a heartbeat) and say something only if she wants to.
   groups: true,

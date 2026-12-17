@@ -93,7 +93,8 @@ test('pictures, voice, cards and stickers are not read: each is a fixed line, ob
   const lines = ['[对方发了一张图片，未读取]', '[对方发了一条 8 秒语音，未转写]', '[对方发了一条语音，未转写]', FACTS.card, FACTS.sticker];
   assert.deepEqual(f.observations.slice(0, 5).map(o => [o.text, o.origin, o.confidence]), lines.map(line => [line, 'attachment', undefined]));
   assert.equal(f.requests[0].input.text, [...lines, OCR_LINE].join('\n'));
-  assert.equal(f.requests[0].input.queryText, '');
+  // No words of the person: no queryText (the executor refuses an empty one, capabilities/conversation/agent.js).
+  assert.equal('queryText' in f.requests[0].input, false);
   assert.equal(f.requests[0].input.evidence.length, 5);
 });
 
