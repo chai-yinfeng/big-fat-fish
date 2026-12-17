@@ -34,7 +34,7 @@ test('navigation: three labelled groups of pages in order, every page reachable 
   });
   assert.deepEqual(pages, [
     ['areas.status', ['page.overview', 'page.quota', 'page.background']],
-    ['areas.core', ['page.persona', 'page.people', 'page.memory', 'page.initiative']],
+    ['areas.core', ['page.persona', 'page.people', 'page.memory', 'page.written', 'page.initiative']],
     ['areas.abilities', ['page.runtime', 'page.channels']]]);
   // Real buttons (Tab reaches each), the current one marked; the open proposals counted on the memory page.
   assert.ok(h.nodes(nav).filter(node => node.type === 'button').every(node => node.props.type === 'button'));
@@ -51,7 +51,7 @@ test('navigation: three labelled groups of pages in order, every page reachable 
   }
   // G + letter: one letter a page.
   const keys = (await readFile(new URL('./view.js', import.meta.url), 'utf8')).match(/key: '([A-Z])' \}/g);
-  assert.equal(new Set(keys).size, 9);
+  assert.equal(new Set(keys).size, 10);
 });
 
 test('overview: the world, connectivity (the model and each channel as their bridge reports it), spend, the folded parameters; the counts are on the memory page', async () => {

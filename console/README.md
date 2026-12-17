@@ -38,7 +38,7 @@ UI tests evaluate the shared view through `test-harness.mjs` with an injected fa
 Only display and navigation; every card reads and writes the same operator routes as before.
 
 - 系统状态: 概览 (world, 连接 = model/QQ login/WeChat state from what the page already reads, today's 花费 with the single cap, the room card, the folded 参数 panel), 花费 (spend per capability, 按人花费), 后台 (background jobs, 后台整理 status).
-- 核心: 人格, 人, 记忆 (six categories, below), 主动行为 (醒来: switch, 每天醒来次数, 醒来时间窗, wake log; 收件箱: read-only, one box per person; 主动找人: switch, 每天找人次数, each person's switch, and the "try it on me" list).
+- 核心: 人格, 人, 记忆 (six categories, below), 她写的东西 (below), 主动行为 (醒来: switch, 每天醒来次数, 醒来时间窗, wake log; 收件箱: read-only, one box per person; 主动找人: switch, 每天找人次数, each person's switch, and the "try it on me" list).
 - 能力与渠道: 能力 (runtime, models, provider keys, chat thinking, stickers), 渠道 (one card "渠道与绑定" with the channels and the conversation bindings, the QQ settings, groups).
 
 ## Parameter panel (overview)
@@ -154,3 +154,9 @@ All responses use `{ok:true,value}` / safe error envelopes. Standalone loads GET
 
 - `node --run test:console` covers the retained console behaviors plus standalone asset independence, same-origin/fragment handling, payload shapes, no secret/storage leakage, paused controls, confirmed cleanup and Blob URL revocation.
 - Not covered: live browser visual acceptance, real recording upload or deletion, paid model calls and audio playback.
+
+## Her writing (core area)
+
+The page "她写的东西" reads GET `/self/written` (Authority `written.js`, owner only, read-only) when it opens and on each query: everything she wrote herself (diaries, chat digests, moods, notes, her own items, what she read or watched, wake-ups with the reasons she gave, portraits), newest first, 50 a page. Filters: kinds, Beijing dates (inclusive), a keyword (substring), a person (opaque label), marked only. Each entry shows its kind, time, person label and the anomaly marks it hits (rule name and what matched; the rules are Authority's `anomalies.js`, deterministic, explained in the folded "异常规则说明"); "展开全文" shows the full text, its ID and source IDs. "导出 JSON / Markdown" reads every page of the list as last queried and saves a file made in the browser (`writtenExport`); nothing is sent anywhere and nothing is stored. Tests: `written-ui.test.mjs`.
+
+The memory page's forget preview also lists, below the counts, each category of what the forget removes or changes (`groups` of POST `/memory/forget-preview`): date, the first ~40 characters and why it is caught (selected, or through which item); the first 10 rows a category, 20 more on "展开更多".

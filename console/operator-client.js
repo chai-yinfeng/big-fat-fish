@@ -208,6 +208,40 @@ export function memoryQuery({ person, beforeRevision } = {}) {
   const query = new URLSearchParams({ ...(person === undefined ? {} : { person }), ...(beforeRevision === undefined ? {} : { beforeRevision: String(beforeRevision) }) }).toString();
   return query ? `?${query}` : '';
 }
+/** The kinds of what she wrote (GET /self/written), in the order the page offers them. */
+export const WRITTEN_TYPES = ['diary', 'digest', 'mood', 'note', 'self', 'activity', 'wake', 'portrait'];
+/** Read-only query of GET /self/written: kinds, Beijing days, a substring, a person label, marked only, the page. */
+export function writtenQuery({ types, from, to, q, person, flagged, offset, limit } = {}) {
+  const day = value => value === undefined || value === '' || /^\d{4}-\d{2}-\d{2}$/.test(value);
+  if (types !== undefined && !(Array.isArray(types) && types.every(type => WRITTEN_TYPES.includes(type))) || !day(from) || !day(to)
+    || q !== undefined && (typeof q !== 'string' || q.length > 100) || person !== undefined && person !== '' && !LABEL.test(person)
+    || flagged !== undefined && typeof flagged !== 'boolean' || offset !== undefined && !(Number.isSafeInteger(offset) && offset >= 0) || limit !== undefined && !(Number.isSafeInteger(limit) && limit >= 1 && limit <= 100)) throw new Error('invalid_written_query');
+  const query = new URLSearchParams({
+    ...(types?.length ? { types: types.join(',') } : {}), ...(from ? { from } : {}), ...(to ? { to } : {}), ...(q?.trim() ? { q: q.trim() } : {}),
+    ...(person ? { person } : {}), ...(flagged ? { flagged: '1' } : {}), ...(offset ? { offset: String(offset) } : {}), ...(limit ? { limit: String(limit) } : {}),
+  }).toString();
+  return query ? `?${query}` : '';
+}
+/** GET /self/written: a page of entries (kind, time, ID, text, sources, person label, marks) with the totals and the rules. */
+export function validWritten(value) {
+  const entry = item => WRITTEN_TYPES.includes(item?.type) && typeof item.id === 'string' && (item.at === null || Number.isFinite(item.at)) && typeof item.text === 'string'
+    && Array.isArray(item.sources) && Array.isArray(item.flags) && item.flags.every(flag => typeof flag?.rule === 'string' && typeof flag.match === 'string');
+  return Boolean(value) && Array.isArray(value.items) && value.items.every(entry) && Number.isSafeInteger(value.total) && Number.isSafeInteger(value.offset) && typeof value.more === 'boolean'
+    && Number.isSafeInteger(value.flaggedTotal) && Array.isArray(value.rules) && value.rules.every(rule => typeof rule?.name === 'string');
+}
+/** The entries as a file the browser saves (made here, sent nowhere): JSON (the entries as the route gave them) or
+ * Markdown (one section an entry: kind, time, person, marks, ID, sources, then the full text). `words(key)` names
+ * kinds and rules in the page's language. */
+export function writtenExport(items, format, words = key => key, filters = {}) {
+  if (format === 'json') return JSON.stringify({ exportedAt: new Date().toISOString(), filters, items }, null, 2);
+  const stamp = at => at === null || at === undefined ? '—' : new Date(at).toISOString().replace('T', ' ').slice(0, 16) + 'Z';
+  return [`# ${words('written.exportTitle')}`, '', ...items.flatMap(item => [
+    `## ${words(`written.type.${item.type}`)} · ${stamp(item.at)}${item.person ? ` · ${item.person}` : ''}`, '',
+    ...(item.flags.length ? [`- ${words('written.flags')}: ${item.flags.map(flag => `${words(`written.rule.${flag.rule}`)}（${flag.match}）`).join('；')}`] : []),
+    `- ID: \`${item.id}\``, ...(item.sources.length ? [`- ${words('written.sources')}: ${item.sources.map(id => `\`${id}\``).join(', ')}`] : []), '',
+    ...(item.text ? item.text.split('\n').map(line => `> ${line}`) : [`> —`]), '']),
+  ].join('\n');
+}
 /** Read-only query of GET /stickers/image: the one library picture, by the hash of its bytes. */
 export function stickerQuery({ hash } = {}) {
   if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('invalid_sticker_query');
@@ -278,11 +312,11 @@ export function sourcesQuery({ id } = {}) {
 }
 export async function operatorRequest({ location, token, path, payload, query, fetchImpl = fetch, signal, sameOrigin = false }) {
   if (!token) throw Object.assign(new Error('authorization_required'), { code: 'authorization_required' });
-  if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/wechat', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/people/merge/preview', '/people/merge', '/people/merge/undo', '/people/portrait', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/sleep/wake', '/initiative/settings', '/self/reflection', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings', '/spend/people', '/ceilings', '/workspace/clear'].includes(path)) throw new Error('unsupported_operator_path');
+  if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/wechat', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/people/merge/preview', '/people/merge', '/people/merge/undo', '/people/portrait', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/sleep/wake', '/initiative/settings', '/self/reflection', '/self/written', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings', '/spend/people', '/ceilings', '/workspace/clear'].includes(path)) throw new Error('unsupported_operator_path');
   if (['/model', '/model/test', '/memory/intent/delete', '/diary/open/listed', '/diary/open/code', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox/confirm', '/people/attach', '/people/merge', '/people/merge/undo', '/spend/settings', '/providers/key', '/providers/clear', '/initiative/poke', '/initiative/wake', '/initiative/sleep/wake', '/initiative/settings', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs/cancel', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/groups/enable', '/groups/disable', '/groups/settings', '/workspace/clear'].includes(path) && payload === undefined) throw new Error('operator_post_required');
-  if (['/runtime', '/diary/open', '/people', '/people/merge/preview', '/people/portrait', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups', '/spend/people', '/ceilings'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
-  if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
-  const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : path === '/people/merge/preview' ? mergeQuery(query) : path === '/people/portrait' ? portraitQuery(query) : memoryQuery(query)}`, {
+  if (['/runtime', '/diary/open', '/people', '/people/merge/preview', '/people/portrait', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/self/written', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups', '/spend/people', '/ceilings'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
+  if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait', '/self/written'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
+  const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : path === '/people/merge/preview' ? mergeQuery(query) : path === '/people/portrait' ? portraitQuery(query) : path === '/self/written' ? writtenQuery(query) : memoryQuery(query)}`, {
     method: payload === undefined ? 'GET' : 'POST',
     mode: sameOrigin ? 'same-origin' : 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error',
     headers: { Authorization: `Bearer ${token}`, ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }) },
