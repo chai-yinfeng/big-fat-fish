@@ -1238,7 +1238,10 @@ export function WorldConsole({ t, standalone = false }) {
         button('refresh', () => run(() => loadStickers()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('stickers.hint'),
       !stickers ? text('stickers.unavailable') : h(React.Fragment, null,
-        h('p', { className: 'bff-small bff-muted' }, `${t('stickers.count.library')} ${library.length} · ${t('stickers.count.pending')} ${waiting.length} · ${t('stickers.count.rejected')} ${stickers.rejected}`),
+        h('p', { className: 'bff-small bff-muted' }, `${t('stickers.count.library')} ${library.length} · ${t('stickers.count.pending')} ${waiting.length} · ${t('stickers.count.rejected')} ${stickers.rejected}`
+          // Waiting ones nobody sent again for 30 days expire; the waiting list's safety value made room (shown once reached).
+          + (Number.isFinite(stickers.expired) ? ` · ${t('stickers.count.expired')} ${stickers.expired}` : '')
+          + (Number.isFinite(stickers.evicted?.count) && stickers.evicted.count > 0 ? ` · ${t('stickers.count.evicted')} ${stickers.evicted.count}${Number.isFinite(stickers.evicted.lastAt) ? `（${time(stickers.evicted.lastAt)}）` : ''}` : '')),
         h('h3', null, t('stickers.pendingTitle')),
         h('p', { className: 'bff-small bff-muted' }, t('stickers.pendingHint')),
         !waiting.length ? text('stickers.pendingEmpty') : h('div', null, ...waiting.slice(0, STICKER_PAGE).map(item => h('div', { className: 'bff-list-row', key: item.hash },

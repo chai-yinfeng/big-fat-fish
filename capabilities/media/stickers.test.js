@@ -11,7 +11,7 @@ import { MediaService } from './service.js';
 import { createContentServer } from './server.mjs';
 import { createContentStickersClient } from '../../authority/src/content-control.js';
 import { createOperatorServer } from '../../authority/src/operator.js';
-import { createStickers, splitTags, overlap, DESCRIPTION_TTL_MS, STICKER_QUESTION, STICKERS_PER_DAY, MAX_PENDING } from './stickers.js';
+import { createStickers, splitTags, overlap, DESCRIPTION_TTL_MS, STICKER_QUESTION, STICKERS_PER_DAY, MAX_PENDING, PENDING_TTL_MS } from './stickers.js';
 
 /** A tiny PNG made here (never a real sticker): one pixel whose colour and text chunk come from `seed`. */
 function png(seed) {
@@ -351,6 +351,7 @@ test('the console\'s operations: list, picture bytes, rename and tags, off and o
   const [row] = f.stickers.list().stickers;
   assert.deepEqual({ ...row, addedAt: 0 }, { hash, name: '摸鱼', tags: ['摸鱼', '偷懒'], kind: 'sticker', mime: 'image/png', status: 'active', level: 'owner', senders: 0, uses: 0, lastUsedAt: null, addedAt: 0 });
   assert.deepEqual(f.stickers.list().limits, { library: 500, pending: 300 });
+  assert.deepEqual([f.stickers.list().expired, f.stickers.list().evicted], [0, { count: 0, lastAt: null }]);
   assert.ok(f.stickers.image(hash).data.equals(picture));
   assert.equal((await picks(f, YI, '偷懒')).found, true);
   f.stickers.update({ hash, name: '划水', tags: ['划水'] });
@@ -391,6 +392,37 @@ test('safety values: the pictures waiting for the owner are capped, the least se
   assert.deepEqual([hashes.length, hashes.includes(hashOf(0)), hashes.includes(hashOf(1)), hashes.includes(hashOf('new'))], [MAX_PENDING, true, false, true], 'the oldest one only one person sent went');
   assert.equal(fs.existsSync(path.join(f.store.root, 'stickers', hashOf(1) + '.png')), false);
   assert.match(f.state.logs.at(-1), /made room/);
+  // Reaching it is seen on the console: how often, and when last.
+  assert.deepEqual(f.stickers.list().evicted, { count: 1, lastAt: f.state.now });
+});
+
+test('a picture waiting for the owner that nobody sent again for 30 days expires: entry and file go, its hash is remembered, a later send collects it afresh', async t => {
+  const f = fixture(t), old = png('MOCK-E1'), fresh = png('MOCK-E2'), kept = png('MOCK-E3'), approved = png('MOCK-E4');
+  const oldHash = await sends(f, JIA, old, 'event:jia-e1');
+  const approvedHash = await sends(f, JIA, approved, 'event:jia-e4'); f.stickers.approve(approvedHash);
+  const keptHash = (await f.stickers.upload({ data: kept, mime: 'image/png', name: '摸鱼', tags: ['摸鱼'] })).hash;
+  f.state.now += PENDING_TTL_MS - 1000;
+  const freshHash = await sends(f, YI, fresh, 'event:yi-e2');
+  // Sent again just before its 30 days: it stays, and its 30 days start over.
+  await sends(f, BING, old, 'event:bing-e1');
+  f.state.now += PENDING_TTL_MS - 1000;
+  assert.deepEqual(f.stickers.list().stickers.map(item => item.hash).sort(), [oldHash, freshHash, approvedHash, keptHash].sort());
+  assert.equal(f.stickers.list().expired, 0);
+  f.state.now += 2000;
+  // 30 days without anyone sending them: both waiting ones go; the owner's (uploaded, approved) stay whatever their age.
+  const listed = f.stickers.list();
+  assert.deepEqual([listed.stickers.map(item => item.hash).sort(), listed.expired, listed.evicted], [[approvedHash, keptHash].sort(), 2, { count: 0, lastAt: null }]);
+  assert.deepEqual(libraryOf(f).expired.sort(), [oldHash, freshHash].sort());
+  for (const hash of [oldHash, freshHash]) assert.equal(fs.existsSync(path.join(f.store.root, 'stickers', hash + '.png')), false);
+  assert.equal(libraryOf(f).entries.some(entry => [oldHash, freshHash].includes(entry.hash)), false, 'nothing of who sent them is kept');
+  // An expired picture is not a refused one: sent again, it waits afresh, with only the new sender.
+  await sends(f, YI, old, 'event:yi-e1');
+  const again = f.stickers.list();
+  assert.deepEqual([again.stickers.find(item => item.hash === oldHash)?.level, again.stickers.find(item => item.hash === oldHash)?.senders, again.expired], ['pending', 1, 1]);
+  // Picking also lets an expired one go (it would otherwise still go back to its sender).
+  f.state.now += PENDING_TTL_MS;
+  await picks(f, YI);
+  assert.deepEqual([libraryOf(f).entries.some(entry => entry.hash === oldHash), libraryOf(f).expired.includes(oldHash)], [false, true]);
 });
 
 test('the console reaches the library through Authority\'s operator port: list, picture, upload with a machine description, decide, settings; nothing says who sent a picture', async t => {
@@ -406,7 +438,7 @@ test('the console reaches the library through Authority\'s operator port: list, 
     const req = http.request({ socketPath: socket, path: route, method, agent: false, headers: { authorization: 'Bearer ' + bearer, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); });
     req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
   });
-  assert.deepEqual((await call('GET', '/stickers')).value, { publicThreshold: 3, limits: { library: 500, pending: 300 }, rejected: 0, stickers: [] });
+  assert.deepEqual((await call('GET', '/stickers')).value, { publicThreshold: 3, limits: { library: 500, pending: 300 }, rejected: 0, expired: 0, evicted: { count: 0, lastAt: null }, stickers: [] });
   assert.equal((await call('GET', '/stickers', undefined, { bearer: 'another-synthetic-credential-of-enough-length' })).status, 401);
   assert.equal((await call('POST', '/stickers', { action: 'list' }, { socket: socketPath, bearer: 'another-synthetic-credential-of-enough-length' })).status, 401);
   // 甲 and 乙 send stickers; the owner sees them waiting, with a number of senders.

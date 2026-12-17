@@ -77,6 +77,13 @@ test('the card is on the capabilities page: the pending queue with a number of s
   const rows = h.nodes(shown).filter(node => node.type === 'tr').slice(1).map(row => row.children.slice(1).map(cell => squeeze(h.textOf(cell))));
   assert.deepEqual(rows, [['MOCK3 开心 MOCK 描述3（机器描述）', '主人', '0', '0', '改名字和标签 停用'], ['MOCK4 开心 MOCK 描述4', '公共 已停用', '3', '0', '改名字和标签 启用 不要']]);
   assert.match(squeeze(h.textOf(shown)), /库里 2 · 待审 2 · 已拒绝 0/);
+  assert.ok(!squeeze(h.textOf(shown)).includes('已过期'), 'a content service without expiry shows no expiry count');
+  // With expiry: the count of expired ones; the waiting list's safety value only once it was reached.
+  states.stickers = { ...states.stickers, expired: 4, evicted: { count: 0, lastAt: null } };
+  const expiring = squeeze(h.textOf(card(h, h.render(key => zh[key] || key), zh['stickers.title'])));
+  assert.match(expiring, /已拒绝 0 · 已过期 4/); assert.ok(!expiring.includes('挤出'));
+  states.stickers = { ...states.stickers, evicted: { count: 2, lastAt: 1794000000000 } };
+  assert.match(squeeze(h.textOf(card(h, h.render(key => zh[key] || key), zh['stickers.title']))), /已过期 4 · 待审满了挤出 2（[^）]+）/);
   assert.match(squeeze(h.textOf(shown)), /现在是 3）/);
   // The upload form: a file, a name, tags, a machine description on request.
   const inputs = h.nodes(section).filter(node => node.type === 'input').map(node => node.props.type);
@@ -169,7 +176,7 @@ test('sticker strings exist in both locales', async () => {
     for (const key of ['title', 'hint', 'unavailable', 'machine', 'undescribed', 'pendingTitle', 'pendingHint', 'pendingEmpty', 'pendingMore', 'senders', 'approve', 'reject', 'approved', 'rejected', 'threshold', 'thresholdNow', 'thresholdSave', 'libraryTitle', 'libraryEmpty', 'disabled', 'edit', 'save', 'cancel', 'disable', 'enable', 'more', 'name', 'tags', 'tagsHint', 'uploadTitle', 'uploadHint', 'file', 'describe', 'upload', 'uploaded', 'uploadedAlready', 'describeBudget', 'describeSpend']) assert.equal(typeof stickers[key], 'string', `${locale} ${key}`);
     assert.deepEqual(Object.keys(stickers.columns), ['picture', 'name', 'level', 'senders', 'uses', 'action'], locale);
     assert.deepEqual(Object.keys(stickers.level), ['owner', 'public', 'pending'], locale);
-    assert.deepEqual(Object.keys(stickers.count), ['library', 'pending', 'rejected'], locale);
+    assert.deepEqual(Object.keys(stickers.count), ['library', 'pending', 'rejected', 'expired', 'evicted'], locale);
     for (const key of ['invalid_sticker', 'invalid_sticker_image']) assert.equal(typeof errors[key], 'string', `${locale} ${key}`);
   }
 });

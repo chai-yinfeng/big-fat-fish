@@ -14,11 +14,18 @@ export const MAX_LIBRARY = 500;
 /** How many different people must have sent the same picture (same bytes) before it goes to everyone without the
  * owner's word. The default; the owner changes it on the console (`publicThreshold` in the index). */
 export const PUBLIC_THRESHOLD = 3;
+/** A picture collected from others that nobody has sent again for this long, and that the owner has not decided on,
+ * is no longer waiting: it goes (entry and file), only its hash is remembered (`expired`). Sent again later, it is
+ * collected afresh. This, not MAX_PENDING, is what keeps the waiting list small. */
+export const PENDING_TTL_MS = 30 * 86400000;
 /** Safety value: the most pictures collected from others that wait for the owner's word. When full, the one the
- * fewest people sent (the oldest of those) makes room. */
+ * fewest people sent (the oldest of those) makes room; how often that happened is kept (`evicted`) and shown on the
+ * console. Expiry (PENDING_TTL_MS) should keep it from being reached. */
 export const MAX_PENDING = 300;
 /** Safety value: the most refused pictures remembered (by hash); the oldest go first. */
 export const MAX_REJECTED = 2000;
+/** Safety value: the most expired pictures remembered (by hash); the oldest go first. */
+export const MAX_EXPIRED = 2000;
 /** The most messages remembered per person and picture (the latest): forgetting needs them, counting does not. */
 export const MAX_EVENTS_PER_SENDER = 16;
 /** How close a library sticker must be to her word to be sent (character overlap, 0–1), and how many of the closest
@@ -67,7 +74,8 @@ export function overlap(a, b) {
  * `senders` says who sent it, as opaque values only: a salted hash per person, each with salted hashes of the
  * messages it came in (so forgetting a message finds it). No account, conversation or message id is written, the
  * values go to no model, and the console is given their number only. `rejected`: hashes the owner refused, never
- * collected again.
+ * collected again. `expired`: hashes of pending pictures nobody sent again within PENDING_TTL_MS (see there).
+ * `evictions`: `{ count, lastAt }`, how often MAX_PENDING made room.
  *
  * Same file as before (`schema: 1`). A release before collecting reads it and sends only entries whose `source` is
  * `owner`, which is kept true exactly for the `owner` level; it knows nothing of `senders` (it neither collects nor
@@ -116,6 +124,17 @@ export function createStickers({ root, clock = Date.now, random = Math.random, l
   const settled = value => value.entries.filter(entry => levelOf(value, entry) !== 'pending').length;
   const found = (value, hash) => { const entry = HASH.test(hash) ? value.entries.find(item => item.hash === hash) : null; if (!entry) throw fail('MEDIA_STICKER_UNKNOWN'); return entry; };
   const accept = (value, hash) => { if (Array.isArray(value.rejected)) value.rejected = value.rejected.filter(item => item !== hash); };
+  /** Pending pictures last sent PENDING_TTL_MS ago or longer go; their hashes are remembered in `expired`. Saves
+   * only when one went. `sending`: the hash being sent right now, which stays (it was just sent again). */
+  function expire(value, sending = null) {
+    const now = clock(), old = value.entries.filter(entry => entry.hash !== sending && levelOf(value, entry) === 'pending' && !(now - (entry.seenAt ?? entry.addedAt) < PENDING_TTL_MS));
+    if (!old.length) return;
+    for (const entry of old) sound(entry);
+    value.entries = value.entries.filter(entry => !old.includes(entry));
+    const hashes = old.map(entry => entry.hash);
+    value.expired = [...(Array.isArray(value.expired) ? value.expired : []).filter(item => !hashes.includes(item)), ...hashes].slice(-MAX_EXPIRED); save();
+    for (const entry of old) fs.rmSync(file(entry), { force: true });
+  }
   const origins = origin => object(origin) && ['entityId', 'streamId', 'eventId'].every(key => typeof origin[key] === 'string' && origin[key].length <= 256);
   return {
     /** What a picture is, if it was looked at before (and not too long ago). */
@@ -154,16 +173,19 @@ export function createStickers({ root, clock = Date.now, random = Math.random, l
       if (!HASH.test(hash) || !Buffer.isBuffer(data) || !EXTENSIONS[mime] || !KINDS.includes(kind) || !tag(name) || !Array.isArray(tags) || !tags.every(tag) || typeof personId !== 'string' || !personId || personId.length > 256 || !origins(origin)) throw fail('MEDIA_INPUT_INVALID');
       const value = index();
       if (Array.isArray(value.rejected) && value.rejected.includes(hash)) return { collected: false };
+      expire(value, hash);
       let entry = value.entries.find(item => item.hash === hash), evicted = null;
       if (!entry) {
         const pending = value.entries.filter(item => levelOf(value, item) === 'pending');
         if (pending.length >= MAX_PENDING) {
           [evicted] = pending.sort((a, b) => sent(a) - sent(b) || (a.seenAt ?? a.addedAt) - (b.seenAt ?? b.addedAt));
           sound(evicted); value.entries = value.entries.filter(item => item !== evicted);
+          value.evictions = { count: (Number.isSafeInteger(value.evictions?.count) ? value.evictions.count : 0) + 1, lastAt: clock() };
           log('Collected stickers waiting for the owner are full (safety value); the least sent one made room.');
         }
         entry = { hash, file: `${hash}.${EXTENSIONS[mime]}`, mime, name, tags: tags.slice(0, 6), kind, source: 'collected', status: 'active', uses: 0, lastUsedAt: null, addedAt: clock(), senders: {} };
         put(entry, data); value.entries.push(entry);
+        if (Array.isArray(value.expired)) value.expired = value.expired.filter(item => item !== hash);
       }
       const who = whoOf(value, personId), event = eventOf(value, origin);
       if (!object(entry.senders)) entry.senders = {};
@@ -180,6 +202,7 @@ export function createStickers({ root, clock = Date.now, random = Math.random, l
     pick(word, { personId } = {}) {
       if (typeof word !== 'string' || !word.trim() || [...word].length > 12) throw fail('MEDIA_INPUT_INVALID');
       const value = index(), day = beijingDay(clock());
+      expire(value);
       const who = typeof personId === 'string' && personId && typeof value.salt === 'string' ? whoOf(value, personId) : null;
       const scored = value.entries.filter(entry => entry.status === 'active' && (levelOf(value, entry) !== 'pending' || who !== null && object(entry.senders) && Object.hasOwn(entry.senders, who)))
         .map(entry => ({ entry, score: Math.max(...[entry.name, ...entry.tags].map(term => overlap(word, term))) }))
@@ -227,10 +250,14 @@ export function createStickers({ root, clock = Date.now, random = Math.random, l
       return { removed: gone.length, ...(changed.length ? { detached: changed.length } : {}) };
     },
     /** The console's view of the library: every picture with its level and how many people sent it (a number, never
-     * who), and what the description cache says it is. No picture bytes (see `image`). */
+     * who), and what the description cache says it is; how many expired and how often the waiting list was full
+     * (`evicted`). No picture bytes (see `image`). */
     list() {
       const value = index(), known = descriptions().entries;
+      expire(value);
       return { publicThreshold: threshold(value), limits: { library: MAX_LIBRARY, pending: MAX_PENDING }, rejected: Array.isArray(value.rejected) ? value.rejected.length : 0,
+        expired: Array.isArray(value.expired) ? value.expired.length : 0,
+        evicted: { count: Number.isSafeInteger(value.evictions?.count) ? value.evictions.count : 0, lastAt: Number.isSafeInteger(value.evictions?.lastAt) ? value.evictions.lastAt : null },
         stickers: value.entries.map(entry => ({ hash: entry.hash, name: entry.name, tags: [...entry.tags], kind: entry.kind, mime: entry.mime, status: entry.status === 'active' ? 'active' : 'disabled', level: levelOf(value, entry), senders: sent(entry), uses: entry.uses, lastUsedAt: entry.lastUsedAt, addedAt: entry.addedAt,
           ...(typeof known[entry.hash]?.description === 'string' ? { description: known[entry.hash].description, machine: known[entry.hash].kind !== 'mall' } : {}) })) };
     },
