@@ -255,13 +255,15 @@ export function stickerQuery({ hash } = {}) {
 }
 /** Read-only query of GET /memory/sources: the one memory item whose source observations are read. */
 /** GET /initiative: her private wake-up: the two switches, how many times a day and the window of the day, each
- * person's switch, her moods and notes, the wake log, and each person's inbox. */
+ * person's switch, her moods and notes and the wake log (a page each, newest first; `more`), and each person's inbox. */
 export function validWake(value) {
   const words = list => Array.isArray(list) && list.every(item => typeof item?.text === 'string' && Number.isFinite(item.at));
   const people = list => Array.isArray(list) && list.every(item => typeof item?.person === 'string' && /^p-[0-9a-f]{6}$/.test(item.person) && typeof item.enabled === 'boolean');
   return typeof value?.wake?.enabled === 'boolean' && Number.isInteger(value.wake.count) && [value.wake.from, value.wake.to].every(item => typeof item === 'string' && /^\d\d:\d\d$/.test(item))
     && typeof value.reach?.enabled === 'boolean' && people(value.reach.people) && (value.fuse == null || typeof value.fuse.name === 'string') && words(value.moods) && words(value.notes)
     && Array.isArray(value.log) && value.log.every(entry => ['wake', 'skip', 'sleep', 'work'].includes(entry?.type) && Number.isFinite(entry.at))
+    // Which of the lists go on past this page (an Authority before pages sends none).
+    && (value.more === undefined || ['moods', 'notes', 'log'].every(key => typeof value.more?.[key] === 'boolean'))
     // Her night (an Authority before it sends none): its two centres, whether she is asleep, tonight's times or null.
     && (value.sleep === undefined || [value.sleep?.sleepAt, value.sleep?.wakeAt].every(item => typeof item === 'string' && /^\d\d:\d\d$/.test(item)) && typeof value.sleep.asleep === 'boolean'
       && (value.sleep.night === null || Number.isFinite(value.sleep.night?.sleepAt) && Number.isFinite(value.sleep.night.wakeAt)))
@@ -289,7 +291,8 @@ export function validReflection(value) {
     && Array.isArray(card.items) && card.items.every(item => typeof item?.id === 'string' && ['wonder', 'want', 'view'].includes(item.kind) && typeof item.text === 'string' && typeof item.state === 'string'))
     && Boolean(value.reflection) && typeof value.reflection === 'object' && Number.isFinite(value.reflection.skipped)
     // What she read on her own (an Authority before it sends none).
-    && (value.activities === undefined || Array.isArray(value.activities) && value.activities.every(row => typeof row?.id === 'string' && Number.isFinite(row.at) && typeof row.status === 'string'));
+    && (value.activities === undefined || Array.isArray(value.activities) && value.activities.every(row => typeof row?.id === 'string' && Number.isFinite(row.at) && typeof row.status === 'string'))
+    && (value.activitiesMore === undefined || typeof value.activitiesMore === 'boolean');
 }
 const LABEL = /^p-[0-9a-f]{6}$/, money = value => Number.isFinite(value) && value >= 0;
 /** GET /spend/people: today's spend by person (opaque labels), what matches nobody now, and the rest (the owner's own
@@ -312,6 +315,11 @@ export function textChange(from, to) {
   while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
   return { removed: a.slice(head, a.length - tail).join(''), added: b.slice(head, b.length - tail).join('') };
 }
+/** Query of GET /initiative and GET /self/reflection: the page older than `before` (a time). */
+export function pageQuery({ before } = {}) {
+  if (!Number.isSafeInteger(before) || before < 0) throw new Error('invalid_page_query');
+  return `?${new URLSearchParams({ before: String(before) }).toString()}`;
+}
 export function sourcesQuery({ id } = {}) {
   if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new Error('invalid_memory_query');
   return `?${new URLSearchParams({ id }).toString()}`;
@@ -321,8 +329,8 @@ export async function operatorRequest({ location, token, path, payload, query, f
   if (!['/world', '/world/pause', '/persona', '/persona/preview', '/persona/cards', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox', '/persona/inbox/confirm', '/model', '/model/test', '/qq', '/wechat', '/memory', '/memory/consolidation', '/memory/sources', '/memory/retention', '/memory/public', '/memory/intent/delete', '/diary/publish', '/diary/open', '/diary/open/listed', '/diary/open/code', '/memory/forget-preview', '/memory/forget', '/memory/cleanup/pending', '/memory/cleanup/status', '/runtime', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/people', '/people/attach', '/people/merge/preview', '/people/merge', '/people/merge/undo', '/people/portrait', '/conversations', '/spend', '/spend/settings', '/usage', '/usage/history', '/providers', '/providers/key', '/providers/clear', '/initiative/log', '/initiative/poke', '/initiative', '/initiative/wake', '/initiative/sleep/wake', '/initiative/settings', '/self/reflection', '/self/written', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs', '/jobs/cancel', '/stickers', '/stickers/image', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/groups', '/groups/enable', '/groups/disable', '/groups/settings', '/spend/people', '/ceilings', '/workspace/clear'].includes(path)) throw new Error('unsupported_operator_path');
   if (['/model', '/model/test', '/memory/intent/delete', '/diary/open/listed', '/diary/open/code', '/persona/cards/update', '/persona/cards/activate', '/persona/cards/delete', '/persona/inbox/confirm', '/people/attach', '/people/merge', '/people/merge/undo', '/spend/settings', '/providers/key', '/providers/clear', '/initiative/poke', '/initiative/wake', '/initiative/sleep/wake', '/initiative/settings', '/self/initiative/delete', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/jobs/cancel', '/stickers/update', '/stickers/upload', '/stickers/describe', '/stickers/approve', '/stickers/reject', '/stickers/settings', '/conversation/settings', '/speech', '/voice/reference', '/voice/reference/remove', '/voice/default', '/voice/test', '/groups/enable', '/groups/disable', '/groups/settings', '/workspace/clear'].includes(path) && payload === undefined) throw new Error('operator_post_required');
   if (['/runtime', '/diary/open', '/people', '/people/merge/preview', '/people/portrait', '/conversations', '/spend', '/usage', '/usage/history', '/providers', '/initiative/log', '/initiative', '/self/reflection', '/self/written', '/jobs', '/stickers', '/stickers/image', '/memory/consolidation', '/memory/sources', '/memory/cleanup/status', '/groups', '/spend/people', '/ceilings'].includes(path) && payload !== undefined) throw new Error('operator_get_required');
-  if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait', '/self/written'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
-  const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : path === '/people/merge/preview' ? mergeQuery(query) : path === '/people/portrait' ? portraitQuery(query) : path === '/self/written' ? writtenQuery(query) : memoryQuery(query)}`, {
+  if (query !== undefined && (!['/memory', '/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait', '/self/written', '/initiative', '/self/reflection'].includes(path) || payload !== undefined) || ['/memory/sources', '/stickers/image', '/people/merge/preview', '/people/portrait'].includes(path) && query === undefined) throw new Error('operator_query_unsupported');
+  const response = await fetchImpl(`${operatorOrigin(location, { sameOrigin })}${path}${query === undefined ? '' : path === '/memory/sources' ? sourcesQuery(query) : path === '/stickers/image' ? stickerQuery(query) : path === '/people/merge/preview' ? mergeQuery(query) : path === '/people/portrait' ? portraitQuery(query) : path === '/self/written' ? writtenQuery(query) : ['/initiative', '/self/reflection'].includes(path) ? pageQuery(query) : memoryQuery(query)}`, {
     method: payload === undefined ? 'GET' : 'POST',
     mode: sameOrigin ? 'same-origin' : 'cors', credentials: 'omit', cache: 'no-store', redirect: 'error',
     headers: { Authorization: `Bearer ${token}`, ...(payload === undefined ? {} : { 'Content-Type': 'application/json' }) },

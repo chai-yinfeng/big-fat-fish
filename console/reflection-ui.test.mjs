@@ -147,50 +147,53 @@ test('her own notes from conversation are a category of their own: they say whos
   for (const id of ['facts', 'digests', 'selfNotes']) { tab(id); assert.ok(!JSON.stringify(h.render()).includes('MOCK 想多了解耐心'), id); }
 });
 
-test('the forget preview counts what goes of her own and lists the moods and notes that stay; one of those is deleted after a confirmation and the preview is read again', async () => {
+test('the forget preview counts what goes of her own and lists the moods and notes that stay, with their words; one of those is added to the forget and the preview is read again', async () => {
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory' };
   const memory = { entityId: 'entity:test', memoryEpoch: 0, more: false, people: [], unowned: 0, diaries: [], items: [{ id: 'm1', revision: 2, type: 'facts', status: 'active', key: 'MOCK', value: 'MOCK 喜欢海' }] };
-  const wake = { wake: { enabled: true, count: 1, from: '09:00', to: '23:00' }, reach: { enabled: false, people: [] }, fuse: null, log: [],
-    moods: [{ id: 'mood-1', text: 'MOCK 心情 想起海', at: AT, wakeId: 'w-1', cardId: 'card:default' }], notes: [{ id: 'note-1', text: 'MOCK 随笔 海边', at: AT, wakeId: 'w-1', cardId: 'card:default' }] };
-  let preview = { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: ['m1'], expandedIds: ['m1', 's1', 's2', 'doc1'], sourceObservationIds: ['o1'], selfItemIds: ['s1', 's2'], selfDocIds: ['doc1'], selfDocCleared: true,
-    initiative: { wakeIds: ['w-1'], moodIds: ['mood-0'], noteIds: [], reasons: 2, requestIds: ['r-1'] }, mentionInitiative: [{ kind: 'mood', id: 'mood-1' }, { kind: 'note', id: 'note-1' }] };
-  const h = await harness(states, (path, payload) => {
-    if (path === '/self/initiative/delete') { preview = { ...preview, mentionInitiative: preview.mentionInitiative.filter(record => record.id !== payload.id) }; wake.moods = wake.moods.filter(record => record.id !== payload.id); return { deleted: true, selfItemIds: [] }; }
-    return path === '/memory/forget-preview' ? preview : path === '/initiative' ? wake : memory;
-  });
+  const wake = { wake: { enabled: true, count: 1, from: '09:00', to: '23:00' }, reach: { enabled: false, people: [] }, fuse: null, log: [], moods: [], notes: [] };
+  const mentions = [{ kind: 'mood', id: 'mood-1', text: 'MOCK 心情 想起海' }, { kind: 'note', id: 'note-1', text: 'MOCK 随笔 海边' }];
+  const previewOf = ids => ({ entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids, expandedIds: ['m1', 's1', 's2', 'doc1'], sourceObservationIds: ['o1'], selfItemIds: ['s1', 's2'], selfDocIds: ['doc1'], selfDocCleared: true,
+    initiative: { wakeIds: ['w-1'], moodIds: ['mood-0', ...ids.filter(id => id === 'mood-1')], noteIds: [], reasons: 2, requestIds: ['r-1'] }, mentionInitiative: mentions.filter(record => !ids.includes(record.id)) });
+  const h = await harness(states, (path, payload) => path === '/memory/forget-preview' ? previewOf(payload.ids) : path === '/initiative' ? wake : memory);
   await h.press(h.render(), 'memoryReadExplicitly');
   await h.press(h.render(), 'memoryForgetPreview');
-  assert.deepEqual(h.calls.slice(1).map(([method, path]) => `${method} ${path}`), ['POST /memory/forget-preview', 'GET /initiative'], 'her moods and notes are read for their words');
   const shown = squeezed(h.textOf(h.dialog()));
   for (const part of ['selfPanel.forgetItems: 2 · selfPanel.forgetDocs: 1', 'selfPanel.forgetDocCleared', 'selfPanel.forgetWakes: 1 · selfPanel.forgetMoods: 1 · selfPanel.forgetNotes: 0 · selfPanel.forgetReasons: 2 · selfPanel.forgetRequests: 1', 'selfPanel.forgetMentions', 'selfPanel.mood: MOCK 心情 想起海', 'selfPanel.note: MOCK 随笔 海边'])
     assert.ok(shown.includes(part), part);
-  // Deleting one of the listed moods: its own confirmation, then the preview again without it. Nothing is forgotten.
+  // A listed mood is not deleted on its own: it is added to this forget (it may be what a diary was written from).
   h.calls.length = 0;
-  h.press(h.dialog(), 'selfPanel.delete');
-  for (const part of ['selfPanel.confirm.record', 'MOCK 心情 想起海', 'selfPanel.confirmWarning.record']) assert.ok(JSON.stringify(h.dialog()).includes(part), part);
-  await h.press(h.dialog(), 'selfPanel.confirmDelete');
-  assert.deepEqual(h.calls.map(([method, path, payload]) => [method, path, payload]), [['POST', '/self/initiative/delete', { kind: 'mood', id: 'mood-1' }], ['GET', '/initiative', undefined], ['POST', '/memory/forget-preview', { entityId: 'entity:test', ids: ['m1'] }]]);
+  await h.press(h.dialog(), 'diaryPanel.forgetToo');
+  assert.deepEqual(h.calls.map(([method, path, payload]) => [method, path, payload]), [['POST', '/memory/forget-preview', { entityId: 'entity:test', ids: ['m1', 'mood-1'] }]]);
   const after = squeezed(h.textOf(h.dialog()));
-  assert.ok(after.includes('memoryForgetConfirm') && after.includes('MOCK 随笔 海边') && !after.includes('MOCK 心情 想起海'));
-  assert.deepEqual(states.forgetPreview.mentionInitiative, [{ kind: 'note', id: 'note-1' }]);
+  assert.ok(after.includes('memoryForgetConfirm') && after.includes('MOCK 随笔 海边') && !after.includes('MOCK 心情 想起海') && after.includes('selfPanel.forgetMoods: 2'));
+  assert.deepEqual(states.forgetPreview.mentionInitiative, [{ kind: 'note', id: 'note-1', text: 'MOCK 随笔 海边' }]);
   // A preview of an Authority before these fields shows none of the lines.
   states.forgetPreview = { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: ['m1'], expandedIds: ['m1'], sourceObservationIds: [] };
   assert.ok(!squeezed(h.textOf(h.dialog())).includes('selfPanel.'));
 });
 
-test('her moods and notes (essays on the memory page) can be deleted one by one after a confirmation; one without an ID (an older Authority) has no button', async () => {
-  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory', memoryTab: 'essays' };
-  let wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 0, log: [],
-    moods: [{ id: 'mood-1', text: 'MOCK 心情 安静', at: AT, wakeId: 'w-1', cardId: 'card:default' }, { text: 'MOCK 心情 旧的', at: AT - 5, wakeId: 'w-0', cardId: 'card:default' }], notes: [{ id: 'note-1', text: 'MOCK 随笔 窗外', at: AT, wakeId: 'w-1', cardId: 'card:default' }] };
+test('her moods and notes (essays on the memory page) are removed by a forget, one at a time through its preview; one without an ID (an older Authority) has none; older ones come a page at a time', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory', memoryTab: 'essays', memory: { entityId: 'entity:test', memoryEpoch: 0, more: false, people: [], unowned: 0, diaries: [], items: [] } };
+  const wake = { wake: { enabled: true, count: 6, from: '09:00', to: '23:00', maxCount: 12 }, reach: { enabled: false, recentMinutes: 30, fuses: {}, people: [] }, fuse: null, nextAt: null, lastWakeAt: AT, out: null, wokeToday: 0, log: [],
+    moods: [{ id: 'mood-1', text: 'MOCK 心情 安静', at: AT, wakeId: 'w-1', cardId: 'card:default' }, { text: 'MOCK 心情 旧的', at: AT - 5, wakeId: 'w-0', cardId: 'card:default' }], notes: [{ id: 'note-1', text: 'MOCK 随笔 窗外', at: AT, wakeId: 'w-1', cardId: 'card:default' }],
+    more: { moods: true, notes: false, log: false } };
+  const older = { ...wake, moods: [{ id: 'mood-0', text: 'MOCK 心情 更早的', at: AT - 60000, wakeId: 'w-00', cardId: 'card:default' }], notes: [], more: { moods: false, notes: false, log: false } };
   states.wake = wake;
-  const h = await harness(states, (path, payload) => { if (path === '/self/initiative/delete') { wake = { ...wake, notes: wake.notes.filter(record => record.id !== payload.id) }; return { deleted: true, selfItemIds: [] }; } return wake; });
+  const h = await harness(states, (path, payload) => path === '/memory/forget-preview' ? { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: payload.ids, expandedIds: payload.ids, sourceObservationIds: [], initiative: { wakeIds: [], moodIds: [], noteIds: payload.ids, reasons: 0, requestIds: [] }, mentionInitiative: [] }
+    : path.startsWith('/initiative?') ? older : wake);
   const card = () => h.section(h.render(), 'memoryPage.tab.essays');
-  assert.equal(h.nodes(card()).filter(node => node.type === 'button' && node.children.includes('selfPanel.delete')).length, 2);
-  h.press(card(), 'selfPanel.delete', 1);
-  assert.ok(JSON.stringify(h.dialog()).includes('MOCK 随笔 窗外'));
-  await h.press(h.dialog(), 'selfPanel.confirmDelete');
-  assert.deepEqual(h.calls, [['POST', '/self/initiative/delete', { kind: 'note', id: 'note-1' }], ['GET', '/initiative', undefined]]);
-  assert.deepEqual([h.dialog(), states.wake.notes.length], [undefined, 0]);
+  assert.equal(h.nodes(card()).filter(node => node.type === 'button' && node.children.includes('memoryForgetPreview')).length, 2);
+  assert.ok(!h.nodes(card()).some(node => node.type === 'button' && node.children.includes('selfPanel.delete')));
+  await h.press(card(), 'memoryForgetPreview', 1);
+  assert.deepEqual(h.calls, [['POST', '/memory/forget-preview', { entityId: 'entity:test', ids: ['note-1'] }]]);
+  assert.ok(squeezed(h.textOf(h.dialog())).includes('memoryForgetConfirm'));
+  states.forgetPreview = null;
+  // The older page: asked for before the oldest mood shown (only moods go on), and added below.
+  h.calls.length = 0;
+  await h.press(card(), 'memoryPage.olderEssays');
+  assert.deepEqual(h.calls, [['GET', `/initiative?before=${AT - 5}`, undefined]]);
+  assert.ok(squeezed(h.textOf(card())).includes('MOCK 心情 更早的'));
+  assert.ok(!h.nodes(card()).some(node => node.type === 'button' && node.children.includes('memoryPage.olderEssays')));
 });
 
 test('strings of her page exist in both locales, for every kind, source, state and reason code Authority can produce', async () => {
@@ -268,4 +271,19 @@ test('a page she read can be deleted from her card after a confirmation, with wh
   // A page whose read was never reported done is named by its host alone.
   h.press(card(), 'selfPanel.delete', 2);
   assert.ok(JSON.stringify(h.dialog()).includes('"example.org"'));
+  h.press(h.dialog(), 'cardsPanel.cancel');
+});
+
+test('what she read on her own comes a page at a time: "older" asks for the page before the oldest shown and adds it below', async () => {
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'memory', memoryTab: 'selfDoc' };
+  const row = (id, at, title) => ({ id, at, kind: 'web', host: 'example.com', title, excerpt: '', status: 'done', cardId: 'card:default' });
+  const h = await harness(states, path => path === '/self/reflection' ? reflection({ activities: [row('act-2', AT, 'MOCK 新的一页')], activitiesMore: true }) : reflection({ activities: [row('act-1', AT - 5, 'MOCK 旧的一页')], activitiesMore: false }));
+  await h.press(h.section(h.render(), 'selfPanel.title'), 'selfPanel.read');
+  h.calls.length = 0;
+  await h.press(h.section(h.render(), 'selfPanel.title'), 'selfPanel.olderActivities');
+  assert.deepEqual(h.calls, [['GET', `/self/reflection?before=${AT}`, undefined]]);
+  const shown = squeezed(h.textOf(h.section(h.render(), 'selfPanel.title')));
+  assert.ok(shown.includes('MOCK 新的一页') && shown.includes('MOCK 旧的一页'));
+  assert.ok(!h.nodes(h.section(h.render(), 'selfPanel.title')).some(node => node.type === 'button' && node.children.includes('selfPanel.olderActivities')));
+  assert.equal(validReflection(reflection({ activities: [], activitiesMore: 'yes' })), false);
 });

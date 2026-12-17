@@ -224,6 +224,10 @@ export function WorldConsole({ t, standalone = false }) {
   const [memoryKind, setMemoryKind] = useState(() => { try { const value = sessionStorage.getItem(MEMORY_KIND_KEY); return typeof value === 'string' && /^[a-z_]{1,32}$/.test(value) ? value : 'all'; } catch { return 'all'; } });
   // Her private wake-up (GET /initiative) and the draft of its times of day.
   const [wake, setWake] = useState(null);
+  // Older pages of her moods and notes (GET /initiative?before=), and of what she read (GET /self/reflection?before=),
+  // appended to the first page until it is read again: `{ moods, notes, more }` / `{ items, more }`.
+  const [olderEssays, setOlderEssays] = useState(null);
+  const [olderActivities, setOlderActivities] = useState(null);
   const [wakeDraft, setWakeDraft] = useState('');
   const [wakeCountDraft, setWakeCountDraft] = useState('');
   // The intent whose deletion awaits confirmation.
@@ -413,7 +417,7 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadWake(credential = token) {
     const current = generation.current, value = await request('/initiative', undefined, credential).catch(caught => { if (caught.code === 'authorization_required') throw caught; return null; });
     if (!mounted.current || generation.current !== current) return;
-    setWake(validWake(value) ? value : null);
+    setWake(validWake(value) ? value : null); setOlderEssays(null);
   }
   // Background jobs; a content service that cannot answer leaves the card saying so, the rest of the page still shows.
   async function loadJobs(credential = token) {
@@ -1455,23 +1459,39 @@ export function WorldConsole({ t, standalone = false }) {
   async function loadSelf() {
     const value = await request('/self/reflection');
     if (!validReflection(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
-    setSelfView(value);
+    setSelfView(value); setOlderActivities(null);
   }
-  // The owner removes one thing of hers: a mood or a note of a wake-up (`record`), a page she read on her own
-  // (`activity`, through the same route as a mood), one of her items (`item`), or the self document of a persona card
-  // (`doc`, which keeps its versions). One confirmation for all four; none is a forget. What is shown is read again afterwards, an open forget preview included.
+  // The next older page of what she read on her own, after the oldest shown.
+  async function loadOlderActivities() {
+    const shown = [...(selfView?.activities ?? []), ...(olderActivities?.items ?? [])], value = await request('/self/reflection', undefined, token, { before: shown.at(-1).at });
+    if (!validReflection(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+    const known = new Set(shown.map(row => row.id));
+    setOlderActivities({ items: [...(olderActivities?.items ?? []), ...(value.activities ?? []).filter(row => !known.has(row.id))], more: value.activitiesMore === true });
+  }
+  // The next older page of her moods and notes. The two lists are paged by one time: the later of the two lists'
+  // oldest shown (of those that go on), so neither skips an entry; what is already shown is left out.
+  async function loadOlderEssays() {
+    const more = olderEssays?.more ?? wake?.more ?? {}, moods = [...(wake?.moods ?? []), ...(olderEssays?.moods ?? [])], notes = [...(wake?.notes ?? []), ...(olderEssays?.notes ?? [])];
+    const before = Math.max(...[more.moods ? moods.at(-1)?.at : null, more.notes ? notes.at(-1)?.at : null].filter(Number.isFinite));
+    const value = await request('/initiative', undefined, token, { before });
+    if (!validWake(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+    const fresh = (list, page) => { const known = new Set(list.map(entry => entry.id)); return page.filter(entry => !known.has(entry.id)); };
+    setOlderEssays({ moods: [...(olderEssays?.moods ?? []), ...fresh(moods, value.moods)], notes: [...(olderEssays?.notes ?? []), ...fresh(notes, value.notes)], more: { moods: value.more?.moods === true, notes: value.more?.notes === true } });
+  }
+  // The owner removes one thing of hers: a page she read on her own (`activity`), one of her items (`item`), or the
+  // self document of a persona card (`doc`, which keeps its versions). One confirmation for all three; none is a
+  // forget. (A mood or a note is removed by a forget: the forget preview.) What is shown is read again afterwards, an
+  // open forget preview included.
   function selfConfirmDialog() {
     if (!selfConfirm) return null;
     const { type } = selfConfirm;
     return dialog(t(`selfPanel.confirm.${type}`), [h('p', { key: 'text' }, h('strong', null, String(selfConfirm.text ?? ''))), h('p', { key: 'warning', className: 'bff-muted' }, t(`selfPanel.confirmWarning.${type}`))], [
       button('cardsPanel.cancel', () => setSelfConfirm(null), { className: 'bff-ghost', autoFocus: true, key: 'cancel' }),
       button('selfPanel.confirmDelete', () => run(async () => {
-        if (type === 'record') await request('/self/initiative/delete', { kind: selfConfirm.kind, id: selfConfirm.id });
-        else if (type === 'activity') await request('/self/initiative/delete', { kind: 'activity', id: selfConfirm.id });
+        if (type === 'activity') await request('/self/initiative/delete', { kind: 'activity', id: selfConfirm.id });
         else if (type === 'item') await request('/self/item/delete', { id: selfConfirm.id });
         else await request('/self/doc/clear', { cardId: selfConfirm.cardId });
         setSelfConfirm(null);
-        if (type === 'record') await loadWake();
         if (selfView) await loadSelf();
         if (forgetPreview) setForgetPreview(await request('/memory/forget-preview', { entityId: forgetPreview.entityId, ids: forgetPreview.ids }));
         setNotice(t('saved'));
@@ -1743,7 +1763,8 @@ export function WorldConsole({ t, standalone = false }) {
     });
     // Her self-knowledge, persona card by persona card, read as one document: the self document, then her items in the
     // order Authority lists them, each with its delete; the owner's lock, "raise into the persona", clear, the versions
-    // it replaced (folded). Then what she read on her own. Read on request.
+    // it replaced (folded). Then what she read on her own, a page at a time. Read on request.
+    const activities = [...(selfView?.activities ?? []), ...(olderActivities?.items ?? [])];
     const selfDocView = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('selfPanel.title')),
       button('selfPanel.read', () => run(loadSelf), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
       text('selfPanel.hint'),
@@ -1770,18 +1791,20 @@ export function WorldConsole({ t, standalone = false }) {
         // What she read on her own in her wake-ups: when, where (the host only), what was kept of it (machine-cut
         // outside content) and whether the read was reported done.
         Array.isArray(selfView.activities) ? h(React.Fragment, null, h('h3', null, t('selfPanel.activities')),
-          !selfView.activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          !activities.length ? text('selfPanel.noActivities') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
             h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
-            h('tbody', null, ...selfView.activities.map(row => h('tr', { key: row.id },
+            h('tbody', null, ...activities.map(row => h('tr', { key: row.id },
               h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
               h('td', { className: 'bff-mono' }, row.kind === 'video' ? t('selfPanel.activityStatus.video') : String(row.host ?? '—')),
               h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
               h('td', null, badge(row.kind === 'video' ? t(`selfPanel.activityStatus.${{ done: 'watched', started: 'watching' }[row.status] ?? 'failed'}`) : named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn'), row.code ? h('span', { className: 'bff-small bff-muted' }, ` ${named(`videoPanel.code.${row.code}`, row.code)}`) : null),
-              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.kind === 'video' ? t('selfPanel.activityStatus.video') : row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })))))))) : null));
+              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.kind === 'video' ? t('selfPanel.activityStatus.video') : row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))))))),
+          (olderActivities?.more ?? selfView.activitiesMore) === true ? button('selfPanel.olderActivities', () => run(loadOlderActivities), { className: 'bff-ghost bff-sm' }) : null) : null));
     // Her essays: the moods and notes she wrote when she woke, one list newest first (stored apart, shown together),
-    // each with the persona card it was written under. Read from GET /initiative; each removed one by one.
+    // each with the persona card it was written under. Read from GET /initiative a page at a time; each is removed by
+    // a forget (its preview shows the diary, topics and items that go with it).
     // (One listed without an ID, by an older Authority, cannot be removed here.)
-    const essays = wake ? [...wake.moods.map(entry => ({ ...entry, recordKind: 'mood' })), ...wake.notes.map(entry => ({ ...entry, recordKind: 'note' }))]
+    const essays = wake ? [...wake.moods, ...(olderEssays?.moods ?? [])].map(entry => ({ ...entry, recordKind: 'mood' })).concat([...wake.notes, ...(olderEssays?.notes ?? [])].map(entry => ({ ...entry, recordKind: 'note' })))
       .sort((a, b) => (Number.isFinite(b.at) ? b.at : 0) - (Number.isFinite(a.at) ? a.at : 0)) : [];
     const essaysView = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('memoryPage.tab.essays')),
       button('memoryPage.readEssays', () => run(() => loadWake()), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
@@ -1790,7 +1813,8 @@ export function WorldConsole({ t, standalone = false }) {
         h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)),
         h('td', { style: { whiteSpace: 'pre-wrap' } }, entry.text),
         h('td', null, typeof entry.cardId === 'string' ? badge(`${t('diaryPanel.card')}: ${cardName(entry.cardId)}`) : null),
-        h('td', null, typeof entry.id === 'string' ? button('selfPanel.delete', () => setSelfConfirm({ type: 'record', kind: entry.recordKind, id: entry.id, text: entry.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }) : null))))))));
+        h('td', null, typeof entry.id === 'string' ? preview(entry.id) : null))))))),
+      wake && ((olderEssays?.more ?? wake.more)?.moods || (olderEssays?.more ?? wake.more)?.notes) ? button('memoryPage.olderEssays', () => run(loadOlderEssays), { className: 'bff-ghost bff-sm' }) : null);
     // The detail pane under the list on a narrow screen: brought into view when an entry is picked there.
     const reveal = () => { try { if (matchMedia('(max-width: 860px)').matches) setTimeout(() => document.getElementById('bff-memory-detail')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0); } catch {} };
     const snippet = value => { const line = String(value ?? '').replace(/\s+/g, ' ').trim(); return line.length > 40 ? `${line.slice(0, 40)}…` : line; };
@@ -1917,9 +1941,9 @@ export function WorldConsole({ t, standalone = false }) {
         forgetPreview.initiative?.wakeIds?.length ? h('p', { key: 'initiative', className: 'bff-mono' }, `${t('selfPanel.forgetWakes')}: ${forgetPreview.initiative.wakeIds.length} · ${t('selfPanel.forgetMoods')}: ${forgetPreview.initiative.moodIds?.length ?? 0} · ${t('selfPanel.forgetNotes')}: ${forgetPreview.initiative.noteIds?.length ?? 0} · ${t('selfPanel.forgetReasons')}: ${forgetPreview.initiative.reasons ?? 0} · ${t('selfPanel.forgetRequests')}: ${forgetPreview.initiative.requestIds?.length ?? 0}`) : null,
         // Her moods and notes that stay but may still speak of it: the owner removes them one by one (not a forget).
         Array.isArray(forgetPreview.mentionInitiative) && forgetPreview.mentionInitiative.length ? h('div', { key: 'records' }, h('p', { className: 'bff-muted' }, t('selfPanel.forgetMentions')),
-          ...forgetPreview.mentionInitiative.map(record => { const words = (record.kind === 'mood' ? wake?.moods : wake?.notes)?.find(item => item.id === record.id)?.text ?? '';
+          ...forgetPreview.mentionInitiative.map(record => { const words = typeof record.text === 'string' ? record.text : (record.kind === 'mood' ? wake?.moods : wake?.notes)?.find(item => item.id === record.id)?.text ?? '';
             return h('div', { key: `${record.kind}:${record.id}`, className: 'bff-actions' }, h('span', { className: 'bff-small', style: { whiteSpace: 'pre-wrap' } }, `${t(record.kind === 'mood' ? 'selfPanel.mood' : 'selfPanel.note')}: ${words.slice(0, 80) || '—'}`),
-              button('selfPanel.delete', () => setSelfConfirm({ type: 'record', kind: record.kind, id: record.id, text: words }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })); })) : null,
+              button('diaryPanel.forgetToo', () => run(async () => { setForgetPreview(await request('/memory/forget-preview', { entityId: forgetPreview.entityId, ids: [...forgetPreview.ids, record.id] })); }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' })); })) : null,
         h('p', { key: 'warning', className: 'bff-muted' }, t('memoryForgetWarning')), !data.world.paused && h('div', { key: 'pause' }, alert('warn', t('memoryPauseRequired')))], [
         button('discard', () => setForgetPreview(null), { className: 'bff-ghost', autoFocus: true, key: 'discard' }),
         button('memoryForgetConfirm', () => run(async () => {
