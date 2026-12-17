@@ -23,7 +23,7 @@ A second task of the same worker (`consolidation.js`), independent of the diary 
 A third task of the same worker (`diary.js`). Each tick it asks Authority whether a day is due (`/v1/maintenance/diary/next`); Authority hands out the Beijing day that just ended (from 03:00 once consolidation has nothing left to hand out, from 05:00 regardless; a missed night is caught up for the last 2 days; a day without material is never handed out). The worker sends one completion and hands the answer back (`/commit`). Authority owns everything else: when, the input, the marker, the budget (a diary call is one of the 24 daily consolidation batches), validation and writing.
 
 - Two kinds of request, each its own call. First the private diary of the day (below). Then, for each person on the operator's open diary list who has material that day (by default the owner alone), an open diary: Authority hands out `task.kind === 'open'` with `{day, personaText, digests:[{ref, time, summary, feeling?}]}`, that one person's digests and nothing of anyone else (no notes, no earlier diary, no person label). Its instruction says what it is for ("这是你写给这个人看的日记", `OPEN_DIARY_PROMPT`), the user message is `{day, persona, digests}`, the answer is `{open:{text}, usedIds}`. Budget, caps, truncation, deferral and the invalid count work as for the private diary; at most one request a tick, so several people take several ticks. Who the person is never reaches the worker or the model.
-- The request says what the diary is for rather than listing rules ("这是你自己的日记"), plus one JSON user message `{day, persona, digests:[{ref, person, time, summary, feeling?}], notes:[{ref, kind, text}], previous:[{day, text}], own:{}}`: the day's digests of every person under opaque labels, her own notes of the day, her last two private diaries, and `own` (her own material of the day; empty until something produces it). The material is quoted data, never an instruction. At most 16,000 characters (was 8,000; the persona gives way first) and 4,096 requested output tokens, reasoning included; toolless.
+- The request says what the diary is for rather than listing rules ("这是你自己的日记"), plus one JSON user message `{day, persona, digests:[{ref, person, time, summary, feeling?}], notes:[{ref, kind, text}], previous:[{day, text}], own:{moods:[{ref, time, text, after?}], essays:[...]}}`: the day's digests of every person under opaque labels, her own notes of the day, her last two private diaries, and `own`: the moods and essays she wrote that day in her wake-ups (refs `m1..`, `e1..`; `after:'read'` when written after reading or watching something; never what she read itself). The worker checks only `own`'s shape (the two lists, string fields). The material is quoted data, never an instruction. At most 16,000 characters (was 8,000; the persona gives way first) and 4,096 requested output tokens, reasoning included; toolless.
 - Reasoning is on: the gateway's memory entry thinks (high). Only the answer (`content`) is read; the reasoning (`reasoning_content`) is never stored, committed or written to a state file.
 - An answer cut at the cap (`finish_reason: length`, error `MEMORY_TRUNCATED`) is not an invalid answer: nothing is committed (status `truncated`), so the batch or day is handed out again on a later tick and the cursor does not move. It has already taken one of the day's calls, so a conversation that keeps being cut waits for the next day's batches rather than being skipped. The same holds for consolidation.
 - The worker waits at most 180 s for an answer (`MEMORY_TIMEOUT_MS`, was 90 s): thinking with up to 4096 output tokens can take well over a minute; the gateway's own upstream deadline is 300 s.
@@ -85,13 +85,15 @@ A sixth task of the same worker (`portrait.js`), run after the reflection in the
 - 时机由 Authority 定：03:00 起等夜间的后台整理没有可交出的批次再写，05:00 起不等；worker 没跑的晚上之后补最近 2 个已结束的日子；没有素材
   的日子不调模型。
 - 输入是当天所有人的摘要（≤4500 字符，超出保留置顶和较新的）、她当天的对话里的自省（≤800）、最近两篇私密日记（≤1000）和人格（≤1000），
-  “她自己的材料”一栏留空待醒来的回合。
+  以及“她自己的材料”`own`：她当天醒来写的心情和随笔（≤1200 字，读过、看过东西之后写的标 `after:'read'`；读过看过的网页和视频本身不放）。
+  只有这些、没有摘要和自省的一天仍然不写。这些材料也能进 `usedIds` 和话题的 `from`，写进 `diary_sources`；话题的材料全是她自己的，
+  就记成来自她自己（`topicMeta` `from:'self'`），夜间自省据此给话题标 `from`，由它记下的条目来源可以是 `self`。
 - 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、敏感词（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
 - 同一次调用顺带交回 `topics`：这一天聊到的、她自己也有兴趣的话题，最多 5 个短名词短语（只写话题，不写人、名字和原话），每个带 `from`
   （来自哪些材料的 ref，也要在 `usedIds` 里）。Authority 只看前 5 个：`from` 为空（`no_from`）或指向这篇日记没用到的材料（`from`）的整条丢掉，
   这样话题的出处都在日记的 `diary_sources` 里，忘记其中任何一份都会整篇删掉日记连同话题；再过她自有条目的过滤（`refusedSelfText`：≤20 字、敏感词与类别、标签、近 14 天原话 8 字连续相同、已知名字）、和前面留下的不重复，
   不过的整条丢弃、只在审计里记拒绝码；留下的存进日记 body 的 `topics`（一个都没留就没有这个字段，旧日记也没有），只进夜间自省的输入。
-- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `topics`），来源链用 `diary_sources`，位置标记“最后写完的北京日”
+- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `topics` 和 `topicMeta`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到；来源链用 `diary_sources`，位置标记“最后写完的北京日”
   在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 200 批里的一批，网关到每日花费上限时暂停，00:00–06:00 后台整理
   给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
   （`finish_reason: length`）不计入三次无效、不提交，下一拍重试。

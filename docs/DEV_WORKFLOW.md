@@ -296,11 +296,11 @@ send_private_msg），`fake-model.mjs` 启动 release 里真实的 model-gateway
 system、记忆中枢附注、用户原文、历史与工具结果全部在内；加 `"in": "context"` 时只看本回合的记忆中枢附注，
 即 Authority 为这一回合检索到的内容；加 `"in": "system"` 时只看 system 消息，即固定说明、人格和对话人的常驻档案）。结束后世界保持暂停。
 
-一次回放分段跑（场景的 `segment` 字段，不写是 1）：现有场景大多在第 1 段，SR2、SR5、SR6、PT1、OV1、OV2、WX6 在第 2 段，CT1 单独在第 3 段。原因是一次回放就会用完当天全实体的
+一次回放分段跑（场景的 `segment` 字段，不写是 1）：现有场景大多在第 1 段，SR2、SR5、SR6、PT1、OV1、OV2、WX6、SR7 在第 2 段，CT1 单独在第 3 段，CT2 单独在第 4 段。原因是一次回放就会用完当天全实体的
 24 个维护批次（后台整理、日记、夜间自省共用），排在后面的自省场景拿不到批次。每段开始前 staging agent 做和每次回放开始前一样的完整重置
 （`reset_replay`：停掉所有单元和假 OneBot、假渠道；清当日花费与账本、整合游标与批次、日记和自省的位置标记、她的自有条目和主人对
 self 文档的锁、私下时间状态、后台任务、表情和视频缓存、桥里当天的群回合；再全部启动）。生产的批次计数和 Authority 的计数语义不变。
-所以后面一段的场景不能依赖前面一段留下的自有条目、心情或批次（WX6 要一个没有被 W5 碰上保险的当天，CT1 要第 2 段用剩之外的当天批次）；记忆、摘要、人和会话不在重置之列，跨段保留。回放之后的账本只剩最后一段（现在是第 3 段）的用量（生命周期后面 Q3 账本跨回退的核对用的是它）。
+所以后面一段的场景不能依赖前面一段留下的自有条目、心情或批次（WX6 要一个没有被 W5 碰上保险的当天，CT1、CT2 各要前一段用剩之外的当天批次）；记忆、摘要、人和会话不在重置之列，跨段保留。回放之后的账本只剩最后一段（现在是第 4 段）的用量（生命周期后面 Q3 账本跨回退的核对用的是它）。
 摘要的 `SCENARIOS` 行把各段合成一行。
 
 现有场景（每个场景的标题和断言以 `deploy/staging/scenarios.json` 为准，这里只列分组和回放装置上的要点）：
@@ -322,8 +322,8 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
 | WX | WX1–WX9 | 微信（第一阶段只有主人私聊；`fake-driver.mjs` 当屏幕驱动，WeChat 未准备或 Authority 连不到桥的控制 socket 时整组 SKIP）：WX1 暂停时经 operator `POST /wechat` 绑定主人备注码，屏幕读到的一句由微信执行器回到主人的微信会话，请求里有微信的 system 段和“屏幕识别”渠道事实，QQ 上什么都不发；WX2 驱动回 `unknown` 的回复只输入一次、不重发、不再调模型，下一回合带“发送状态未知”，回 `sent` 的照常一次；WX3 主人同时在 QQ 和微信说话，两个桥经 Authority 的回合租约一个接一个（`expectSerialTurns`，假模型规则 `delayMs` 拉长回合），各自回到原会话，请求里没有另一边的原话；WX4 忘记一条微信消息，微信桥（那条消息的去重记录）和微信执行器（旧会话）各自确认后才能恢复，之后的回合里没有那条事实；WX5 主人在回复发出前又说了一句，驱动打开会话时读到它、不输入（`newer_messages`），这一回合不发，两句只回一条，第二次请求里有第一句、她没发出的回复和“因为发之前对方又发来了新消息”；WX6 主人最后在微信说话，她的醒来跑在微信上（第 2 段：W5 留下当天的保险），她点名主人，找人请求发到主人的微信会话，只输入一次、驱动回 `sent`，请求里有她的理由和微信 system 段，QQ 上什么都不发；WX7 主人在微信发 MOCK 站点的视频链接，她当场回一句，任务做完后微信桥在那段会话的范围里读结果、自己起一个回合说出来（完成请求 `sent`、任务 `sent`），只输入一次；WX8 主人发视频后又说了一句，任务在这一回合还在跑时做完，交给微信桥的完成请求记 `dropped:person_spoke`、任务转为只随消息带，她不单独说，主人下一句微信消息带上结果（`carried`），这一回合的请求里有主人的话和视频笔记事件块；WX9 主人在微信发一张图和一个表情（`wechatSend`：假驱动 `POST /media` 放进按种子做的 1x1 PNG），微信桥各取一次缩略图交内容服务看（图片用默认问题、表情用表情问题），这一回合的请求里两条描述都在“附件派生感知”标题下、标“来自聊天窗口缩略图截屏”，表情没进她的表情库；再发一条带引用块的消息，请求里主人的话前有引用行 |
 | W | W1–W6 | 她的私下时间与主动找人：W1 “能醒”关着时“现在醒一次”只被计数；打开后醒一次，“能找人”关着所以一张小卡都没有，她点名的人被拒（不是候选），模型请求只带 `companion_self` 一个工具、没有任何人的账号和原话，她写的心情别人之后的回合读不到，没有消息发出。W2 选中甲并发出：小卡上有甲、乙（主人开关关着所以没有），理由里乙的标签被换成“另一个人”，甲的私聊里那一回合带着理由和甲自己的打算、没有乙的任何东西，送达后打算了结。W3 涉及健康的理由整条被拒，哪里都不留，没有消息发出。W4 开关关着的人不出小卡（连标签都没有），点名他被拒。W5 保险命中：这次被拒、主人收到一次固定提醒、别人什么都没收到、当天再点“现在醒一次”被挡。W6 一个人的事合成一个回合：主人托她看的视频还没看完时她醒来点名主人，视频在醒来期间看完，她的理由和视频笔记在主人私聊的同一个回合里（理由在前），只发一次，视频不再单独开口（排在 W5 之前，W5 会留下当天的保险） |
 
-| SR | SR1、SR3、SR4；第 2 段：SR2、SR5、SR6 | 夜间自省：SR1 一晚自省（带标签、复述原话的条目被拒，条目只属于她）；SR3 下一次醒来的简报里有随笔和“最近在想的事”；SR4 醒来里自己 search、read（只能读这次 search 返回的链接，第二次 read 被拒），want 变成已做。SR2 文档与污点：同一次醒来里读网页之前和之后各写一篇随笔，网页摘录单独、读后的随笔和由它产生的条目都不能上提进 self 文档（`doc_taint`），反复出现的条目加读前的随笔可以；主人锁定后改不了（`doc_locked`），清空后保留版本，都不算忘记。SR5 忘记级联：一句原话 → 摘要 → 看过那段摘要的醒来里写的心情 → 由心情刷新的条目 → 由条目上提的文档，忘掉原话后全部删除（预览计数对得上，她自己的会话一起退役）。SR6 到当天上限不发自省请求、批次退回，上限调高后补上，当天批次 +1。SR2 开头先 `settleReflection`（触发当天的自省并等它做完）：重置后已结束那一晚还没整理，否则记忆 worker 会在场景中途插进来做它 |
-| CT | 第 3 段：CT1 | 聊天话题变成她想做的事：MOCK-R 的一段聊天整理成摘要，从它写的私密日记带一个话题（`from` 指向那段摘要），当晚自省的输入里有这个话题、没有原话和摘要，她记下一条来源 `chat` 的 want；忘记那句原话后摘要、日记、want 都没了。单独一段，因为第 2 段已用完当天的整理批次 |
+| SR | SR1、SR3、SR4；第 2 段：SR2、SR5、SR6、SR7 | 夜间自省：SR1 一晚自省（带标签、复述原话的条目被拒，条目只属于她）；SR3 下一次醒来的简报里有随笔和“最近在想的事”；SR4 醒来里自己 search、read（只能读这次 search 返回的链接，第二次 read 被拒），want 变成已做。SR2 文档与污点：同一次醒来里读网页之前和之后各写一篇随笔，网页摘录单独、读后的随笔和由它产生的条目都不能上提进 self 文档（`doc_taint`），反复出现的条目加读前的随笔可以；主人锁定后改不了（`doc_locked`），清空后保留版本，都不算忘记。SR5 忘记级联：一句原话 → 摘要 → 看过那段摘要的醒来里写的心情 → 由心情刷新的条目 → 由条目上提的文档，忘掉原话后全部删除（预览计数对得上，她自己的会话一起退役）。SR6 到当天上限不发自省请求、批次退回，上限调高后补上，当天批次 +1。SR7 心情和随笔是她自己的记录、不按条数删：两次醒来写了两条心情一篇随笔，第二次简报带着上一条心情，她的页面三条都在，按时间往前翻一页（`?before=`）是更早的两条。SR2 开头先 `settleReflection`（触发当天的自省并等它做完）：重置后已结束那一晚还没整理，否则记忆 worker 会在场景中途插进来做它 |
+| CT | 第 3 段：CT1 | 聊天话题变成她想做的事：MOCK-R 的一段聊天整理成摘要，从它写的私密日记带一个话题（`from` 指向那段摘要），当晚自省的输入里有这个话题、没有原话和摘要，她记下一条来源 `chat` 的 want；忘记那句原话后摘要、日记、want 都没了。单独一段，因为第 2 段已用完当天的整理批次。第 4 段 CT2：她醒来写一篇随笔，当天的私密日记拿到这篇随笔和当天的摘要（`own`），话题只来自随笔，标成来自她自己；当晚自省记下一条来源 `self` 的 want；从她的页面忘记这篇随笔后日记连同话题、want 都没了，只退役她自己的会话，摘要不动 |
 | PT | 第 2 段：PT1 | 人物画像：MOCK-S 说一句被记下的事，触发当天的画像（假模型规则 `portrait` 按引用写一句）；画像请求不带账号和标签；画像只出现在 MOCK-S 自己私聊的 system 消息里（带“机器整理”的档案头），MOCK-A 的请求里没有；忘记那句之后所有版本里都没有引用它的句子，之后的对话里也没有。重置时画像的位置标记记到昨天（保留各人上次依据的版本号），主人的锁和未完成请求清掉。 |
 | G | G1–G15 | QQ 群聊：G1 没启用的群 @ 她和叫名字都沉默、无模型调用、无会话（主人不在的群不能启用）；G2 启用后 @ 她，回复发到群并引用那条消息，请求是群的 system、无档案、无工具，记“群聊”一行；G3 闲聊、@全体、@ 别人时提到她都不回，叫名字和引用她的话会回；G4 三句闲聊加一句叫她，模型一个回合按顺序读到四行和各自的 `m-` 标签，库里正好多 5 条；G5 好友私聊里进了档案的事，在群里问时整个请求里没有；G6 两个群各出一段群摘要（返回的事实和感受被丢弃），成员在私聊里只检索到自己所在群的、带自己的标签，不在任何群的人两个都没有，群之间互不可见；G7 摘要之后才入群的人、已经退群的人读不到，一直在的人读得到；G8 非好友在群里叫她会回，不准入、不记任何东西，私聊仍沉默；G9 到当天上限群里沉默、无模型调用、账本记一次 `spend_tier`，上限调高后私聊照常；G10 只叫名字要语音 → 文字且不告诉她会用语音，@ 加要求 → 告诉她会用语音（staging 没有语音运行时，能否真发语音由单元测试覆盖）；G11 群发送丢回执不重发，下一回合带“送达情况”；G12 忘记群里一句原话，群摘要一起删除，群和成员的私聊会话退役，各方确认后才能恢复；G13 停用后沉默且摘要从成员私聊消失，再启用恢复；G14 她的私下时间里没有任何群的内容，“对我试一次”仍只到主人私聊；G15 同一个人十分钟内第 7 次叫她沉默，别人仍然回 |
 
@@ -357,7 +357,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `expectMemoryPages`、`expectPrompt`、`expectTrace`、`expectStablePrefix`、`expectBatchTrim`、`expectHistory`、
   `expectInjectedOnce`、`pinMemory`、`setPersona`、`restorePersona`、`expectNoModelCall`、`expectAdmitted`、`spendSettings`、`expectSpend`、
   `expectDigest`、`expectNoDigest`、`expectExtracted`、`expectProvenance`、`expectConsolidationInput`、`expectNoChatContains`、
-  `expectConsolidation`、`noteExtracted`、`expectRejected`、`forget`（带 `diaries` 时预览必须正好列出这么多篇将删的日记；清理由各服务自己确认，步骤只等确认表清空再恢复）、`resume`、
+  `expectConsolidation`、`noteExtracted`、`expectRejected`、`forget`（带 `diaries` 时预览必须正好列出这么多篇将删的日记；清理由各服务自己确认，步骤只等确认表清空再恢复）、`forgetSelfRecord`（像控制台那样从她的页面忘记一条心情或随笔：预览的日记数和她自己的条目数，只退役她自己的会话）、`expectSelfRecords`（她页面上的心情随笔条数，`older`：往前翻一页能看到更早的那条）、`resume`、
   `forgetMessage`（由某人的一条记忆找到它出自的那条消息，预览、暂停、忘记，停在清理任务待确认）、`expectCleanup`（`waiting`: 正好还差这几方且世界拒绝恢复；`complete`: 全部确认；`reports`: 各方报告的最少数量；`restarted`: 哪几方是忘记之后才启动的进程，其余必须是之前就在运行的）、`mockExecutor`（停/启第二渠道的执行器）、
   `triggerDiary`、`expectDiaryTriggerUsed`（等之前的触发用完：写了日记或遇到世界暂停的那一拍不算用完，这时把人加进明面名单会立刻用他当天已有的摘要写掉当天的明面日记）、`expectDiary`、`expectNoDiary`、`expectDiaryInput`、
   `openDiaryList`（主人把某人加进/移出明面日记名单）、`expectOpenDiary`、`expectOpenDiaryInput`（明面日记的请求里只有这个人自己的摘要）、
@@ -377,7 +377,7 @@ self 文档的锁、私下时间状态、后台任务、表情和视频缓存、
   `mockExpectLostSends`、`mockAttach`（operator `/people/attach`）、`mockExpectAdmitted`、`expectChannel`（`noteMessages`/`expectMessages` 可带 `"channel": "mock"`）
   （含义见 `scenarios.mjs` 的 `STEPS`，缺的断言在那里加）。带 `consolidate` 的规则只应答记忆 worker 的整合请求
   （按该批对话里出现的 `match` 选规则，没有规则时回一段固定的合法摘要），不应答聊天；整合请求在请求日志里单独标记，
-  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 把私密日记和每晚回看的位置标记设回“写到昨天”（明面日记的标记清掉），当天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
+  `userText` 为空，所以按用户原文匹配的步骤看不到它。带 `diary` 的规则只应答写日记的请求（按当天素材里出现的 `match` 选规则，素材含她当天的心情和随笔 `own`；`usedIds` 取含 `match` 的那些素材；没有规则时回一篇固定的合法私密日记，只用摘要和自省、不用 `own`），同样单独标记；明面日记的请求（只有一个人的摘要、没有 `notes`）用同一条规则的 `diary.open` 应答，日志里标 `openDiary`。生产只写已结束的北京日，回放等不到，所以 staging 在 `authority.json` 写入 `operator.allowDiaryTrigger: true`（发行包的 prepare 脚本不写），场景用 `triggerDiary` 让当天的日记立刻写（preflight 见到这个字段会给警告 `DIARY_TRIGGER_ENABLED`，不拒绝，因为 staging 自己带着它过 preflight）；回放前 staging agent 把私密日记和每晚回看的位置标记设回“写到昨天”（明面日记的标记清掉），当天可以再回放。`forget` 里清理任务由运行器自己确认（staging 的 memory 单元连不到
   operator 端口），不清理会话文件。所有人名必须是 `MOCK-xx`，QQ 号必须是
   9999 开头的 12 位假号，否则运行器拒绝。
 - 本机先跑：`node --test deploy/staging/scenarios.test.mjs` 用本 checkout 的真实 Authority、
@@ -677,7 +677,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 ## 数据库迁移
 
 Authority 是唯一写库方。表结构变更一律登记在 `authority/src/migrations.js` 的 `MIGRATIONS`
-（当前有一条：m1 `group-chat-tables`，群聊的两张空表 `conversation_flags`、`group_members`）。Store 打开数据库时应用尚未应用的条目：全部待应用条目在一个事务里
+（当前三条：m1 `group-chat-tables`，群聊的两张空表 `conversation_flags`、`group_members`；m2 `self-records`，她的心情、随笔和读过看过的记录从 metadata `initiative` 搬成 `memory_items` 行并加一个索引；m3 `diary-tokens`，私密日记分词表 `diary_tokens` 并回填）。Store 打开数据库时应用尚未应用的条目：全部待应用条目在一个事务里
 执行，记入台账表 `schema_migrations`（第一条迁移时才创建）；任何一条失败则整批回滚、Authority 拒绝
 启动（日志带 `MIGRATION_*` 码），companion-deploy 健康检查失败后自动恢复上一版。
 
@@ -691,7 +691,8 @@ Authority 是唯一写库方。表结构变更一律登记在 `authority/src/mig
   `authority/src/migrations.js` 的版本）才不受加列影响；生产的 7987e8b 及更早版本按位置插入，表一加列写入就全部失败。
   预检在 `current` 的回退级别不够时以 `MIGRATION_ROLLBACK_UNSAFE` 拒绝部署。所以：**在生产跑过
   一个含具名列的版本之前，只能建新表/新索引，不能给旧表加列。**
-- 迁移只做结构变更，不放耗时的数据回填。
+- 迁移只做结构变更，不放耗时的数据回填。例外须主人批准：m2、m3 是主人批准的数据搬迁（量小：各列表原本最多 30 条，私密日记一天一篇），
+  只插入新行、不改旧行，metadata 里的旧列表原样留着；回退时旧版本读 metadata（这一版双写最新 30 条，下一版去掉）。
 - 加一条迁移：在 `MIGRATIONS` 末尾加 `{ id, name, up(db) { db.exec(...) } }`（name 为小写短横线），
   在 `authority/test/` 补它的测试（测试用 `new Authority({ file, migrations })` 注入列表），
   CHANGELOG 写明。迁移属于数据迁移，按 AGENTS.md **须先经主人批准才能登记和发布**；交付部署命令时
@@ -716,7 +717,8 @@ staging 验证（`migration-drill (copy)` 步骤，工具 `deploy/staging/migrat
 重开不重复应用；再用 from 包的代码打开迁移后的副本并完成一次 observe → submit → 审核写入。
 from 包的回退级别 ≥ 1 时再演练一轮「给旧表加列」，否则跳过并在摘要里注明。随后的
 `rollback (to from)` / `smoke-from` 在真实 staging 数据根上验证旧版本可用。本机：
-`node --test authority/test/migrations.test.js deploy/staging/migration-drill.test.mjs`。
+`node --test authority/test/migrations.test.js deploy/staging/migration-drill.test.mjs`。m2/m3 的逐条一致、只跑一次、备份和回退期间新记录的收回在
+`authority/test/self-records.test.js`。
 
 用备份手工恢复（**需主人批准并由主人执行**；会丢失备份之后的全部写入，只在迁移确实损坏了数据时用——
 单纯回退版本不需要恢复）：
