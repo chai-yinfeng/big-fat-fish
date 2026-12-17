@@ -381,7 +381,7 @@ test('the topics of chats her private diaries of the last week named are materia
   // The newest diary's wording of a topic both named; another card's, a week-old one and a now-known name are left out.
   assert.deepEqual(task.topics.map(row => row.ref), ['t1', 't2', 't3']);
   assert.deepEqual(task.topics.map(row => row.text).sort(), ['MOCK 某个漫展。', 'MOCK深海鱼', 'MOCK某歌手的 live'].sort());
-  assert.ok(task.topics.every(row => Object.keys(row).join() === 'ref,text'));
+  assert.ok(task.topics.every(row => Object.keys(row).join() === 'ref,text,from' && row.from === 'chat'));
   assert.doesNotMatch(JSON.stringify(task), new RegExp(`JUJUE|小舟|${first}|${second}|derivedFrom|p-[0-9a-f]{6}|9999\\d{8}`));
   // A topic alone is no diary: "diary" must cite one. "chat" may cite a topic or a diary.
   assert.deepEqual([result.added, result.rejected], [2, { source: 1 }]);

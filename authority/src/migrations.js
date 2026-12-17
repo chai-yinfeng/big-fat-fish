@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { AuthorityError, fail } from './identity.js';
+import { migrateDiaryTokens, migrateSelfRecords } from './self-records.js';
 
 /** What this release tolerates when it runs on a database migrated by a NEWER release:
  *  0 = unknown tables and indexes only; 1 = also unknown columns on its own tables (named INSERTs). */
@@ -38,6 +39,18 @@ export const MIGRATIONS = Object.freeze([
       CREATE TABLE group_members(capability_id TEXT NOT NULL REFERENCES capabilities(id),stream_id TEXT NOT NULL,actor_id TEXT NOT NULL,name TEXT NOT NULL DEFAULT '',joined_at INTEGER NOT NULL,first_seen_at INTEGER NOT NULL,last_seen_at INTEGER NOT NULL,left_at INTEGER,PRIMARY KEY(capability_id,stream_id,actor_id));
       CREATE INDEX group_members_actor ON group_members(capability_id,actor_id);`);
   } },
+  // Her own records (self-records.js, 方案 B): the moods, notes and activity records of the metadata key 'initiative'
+  // become memory_items rows (kind 'mood' / 'essay' / 'activity', person `person:self`), each with its ID and time, and
+  // are put in the token index; an index for reading them by time. The metadata lists stay as they are: the release
+  // before this one reads them after a rollback (this release keeps writing the newest 30 back; the next one stops).
+  // No schema change but the index (rollbackLevel 0). An audit entry `migration.self-records` holds the counts.
+  { id: 2, name: 'self-records', up(db) {
+    db.exec("CREATE INDEX memory_self_records ON memory_items(person_id,kind,json_extract(body,'$.at'))");
+    migrateSelfRecords(db);
+  } },
+  // Her private diaries' token index (self-records.js): a new table of tokens only (no text), every private diary
+  // there is put in it. Nothing existing is touched (rollbackLevel 0).
+  { id: 3, name: 'diary-tokens', up(db) { migrateDiaryTokens(db); } },
 ]);
 
 export function checkList(migrations) {

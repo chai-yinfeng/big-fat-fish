@@ -18,9 +18,10 @@ test('the request says what the reflection is for and carries one JSON message o
   assert.match(REFLECTION_PROMPT, /不写具体的人、名字和别人说过的话/);
   assert.ok(!REFLECTION_PROMPT.includes('MOCK'));
   const input = JSON.parse(messages[1].content);
-  // The topics of chats are described as topics only; wanting to look into one of them is hers to do or not.
-  assert.match(REFLECTION_PROMPT, /topics 是这几天和人聊到的话题（只有话题）/);
-  assert.match(REFLECTION_PROMPT, /chat（topics 或日记里聊到的话题）/);
+  // The topics are described as topics only, of a chat or of her own moods and essays (`from`); wanting to look into
+  // one of them is hers to do or not.
+  assert.match(REFLECTION_PROMPT, /topics 是这几天日记里记下的话题（只有话题；from 是 chat 的是和人聊到的，是 self 的来自你自己的心情和随笔）/);
+  assert.match(REFLECTION_PROMPT, /chat（from 是 chat 的 topics，或日记里聊到的话题）、diary、self（你自己的心情、随笔，或 from 是 self 的 topics）/);
   assert.deepEqual(Object.keys(input), ['day', 'persona', 'diaries', 'topics', 'moods', 'essays', 'seen', 'items', 'doc']);
   assert.deepEqual(input, { day: '2026-11-10', persona: 'MOCK 人设', diaries: task().diaries, topics: task().topics, moods: task().moods, essays: task().essays, seen: task().seen, items: task().items, doc: { text: 'MOCK-文档', locked: false } });
   // Authority's largest input (every list full, a full persona and document) still fits: the persona gives way first.

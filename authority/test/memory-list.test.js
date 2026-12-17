@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { Authority } from '../src/engine.js';
 import { createOperatorServer } from '../src/operator.js';
 import { opaquePerson } from '../src/context.js';
+import { recordBody, writeRecord } from '../src/self-records.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012';
@@ -121,7 +122,9 @@ test('memoryCounts: one number per category of the console memory page, counted 
   add('MOCK-by-operator', { person_id: 'person:self', collection: 'notes', kind: 'view' }, { by: 'operator' });
   add('MOCK-superseded-fact', { status: 'superseded' });
   a.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run('MOCK-diary', row.entity_id, 'private', 'private', a.store.nextRevision(), 0, JSON.stringify({ text: 'MOCK-日记' }));
-  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?)").run(JSON.stringify({ moods: [{ text: 'MOCK-心情', at: 1 }], notes: [{ text: 'MOCK-随笔', at: 2 }, { text: 'MOCK-随笔2', at: 3 }] }));
+  // Her moods and notes are rows (self-records.js), all counted; what she read is in none of the lists.
+  for (const [list, item] of [['moods', { id: 'MOCK-m', text: 'MOCK-心情', at: 1 }], ['notes', { id: 'MOCK-e', text: 'MOCK-随笔', at: 2 }], ['notes', { id: 'MOCK-e2', text: 'MOCK-随笔2', at: 3 }], ['activities', { id: 'MOCK-a', kind: 'web', title: 'MOCK-页', excerpt: '', status: 'done', at: 4 }]])
+    writeRecord(a.store.db, row.entity_id, recordBody(list, item), item.at);
   const counts = a.memoryCounts();
   assert.deepEqual(counts, { facts: 3, digests: 1, essays: 3, diary: 1, selfDoc: 2, selfNotes: 2 });
   // The same split as the page's own (console/view.js `tabOf`) over everything listMemory lists.

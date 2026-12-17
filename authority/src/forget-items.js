@@ -7,7 +7,8 @@
 // changes what a forget does.
 import { SELF_PERSON } from './identity.js';
 import { memoryContent } from './context.js';
-import { SELF_ITEM_KINDS } from './self-items.js';
+import { SELF_ITEM_KINDS, SELF_RECORD_KINDS } from './self-items.js';
+import { recordOf } from './self-records.js';
 
 export const FORGET_ITEMS = Object.freeze({
   /** Items listed a category (the total is always given); the console shows them a page at a time. */
@@ -18,6 +19,8 @@ export const FORGET_ITEMS = Object.freeze({
 });
 const head = value => { const chars = [...String(value ?? '').replace(/\s+/g, ' ').trim()]; return chars.length > FORGET_ITEMS.headChars ? chars.slice(0, FORGET_ITEMS.headChars).join('') + '…' : chars.join(''); };
 const recordId = item => item.id ?? `${item.wakeId}:${item.at}`;
+/** The set of a record of hers (self-records.js) by the kind of its row. */
+const RECORD_SET = Object.freeze({ mood: 'mood', essay: 'note', activity: 'act' });
 const list = value => Array.isArray(value) ? value : [];
 
 /** `forgetPreview(input)` as it is, plus `groups`: `[{category, total, items: [{id, at, head, why, ...}]}]`, where
@@ -30,6 +33,12 @@ export function forgetPreviewItems(domain, input) {
 function forgetGroups(domain, preview) {
   const db = domain.store.db, initiative = preview.initiative ?? {};
   const own = JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiative'").get()?.value ?? '{}');
+  // Her records are rows (self-records.js): each with its set (`mood`, `note`, `act`).
+  const records = db.prepare(`SELECT kind,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind IN (${SELF_RECORD_KINDS.map(() => '?').join(',')})`).all(SELF_PERSON, ...SELF_RECORD_KINDS)
+    .map(row => ({ set: RECORD_SET[row.kind], item: recordOf(JSON.parse(row.body)) }));
+  const recordSet = new Map(records.map(({ set, item }) => [recordId(item), set]));
+  // A record of a release before records had IDs: its old name, which her own items made from it name.
+  const legacyOf = new Map(records.filter(({ item }) => typeof item.legacyId === 'string').map(({ item }) => [recordId(item), item.legacyId]));
   const log = JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get()?.value ?? '[]');
   const requests = list(JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiations'").get()?.value ?? '{}').items);
   const sets = {
@@ -41,7 +50,8 @@ function forgetGroups(domain, preview) {
   const info = new Map();
   for (const id of sets.m) {
     const row = db.prepare('SELECT collection,kind,person_id,created_world_at,body FROM memory_items WHERE id=?').get(id);
-    if (!row) continue;
+    // A record of hers is listed with her private time, below.
+    if (!row || recordSet.has(id)) continue;
     const body = JSON.parse(row.body);
     const category = row.kind === 'digest' ? 'digest' : row.collection === 'portrait' ? 'portrait' : row.person_id === SELF_PERSON && SELF_ITEM_KINDS.includes(row.kind) ? 'self' : row.collection;
     const text = row.collection === 'portrait' ? list(body.sentences).map(sentence => sentence?.text ?? '').join(' ') : memoryContent(body);
@@ -55,8 +65,8 @@ function forgetGroups(domain, preview) {
     const row = db.prepare('SELECT body FROM observations WHERE id=?').get(id);
     if (row) { const body = JSON.parse(row.body); info.set(`o:${id}`, { category: 'message', id, at: body.at ?? null, text: body.text ?? '', ...(body.role ? { role: body.role } : {}) }); }
   }
-  for (const [set, key, category] of [['mood', 'moods', 'mood'], ['note', 'notes', 'note'], ['act', 'activities', 'activity']])
-    for (const item of list(own[key])) if (sets[set].has(recordId(item))) info.set(`${set}:${recordId(item)}`, { category, id: recordId(item), at: item.at ?? null, text: category === 'activity' ? item.title || item.excerpt || '' : item.text ?? '' });
+  const CATEGORY = { mood: 'mood', note: 'note', act: 'activity' };
+  for (const { set, item } of records) if (sets[set].has(recordId(item))) info.set(`${set}:${recordId(item)}`, { category: CATEGORY[set], id: recordId(item), at: item.at ?? null, text: set === 'act' ? item.title || item.excerpt || '' : item.text ?? '' });
   const wakes = [...log.filter(entry => entry.type === 'wake' || entry.type === 'work'), ...(own.out ? [own.out] : [])];
   for (const entry of wakes) if (sets.w.has(entry.id) && !info.has(`w:${entry.id}`)) {
     const reasons = list(entry.reach).map(item => item?.reason).filter(reason => typeof reason === 'string');
@@ -73,7 +83,6 @@ function forgetGroups(domain, preview) {
   const selfRows = db.prepare(`SELECT id,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind IN (${SELF_ITEM_KINDS.map(() => '?').join(',')})`).all(SELF_PERSON, ...SELF_ITEM_KINDS).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
   const madeFrom = (field, id) => selfRows.filter(row => list(row.body.derivedFrom?.[field]).includes(id)).map(row => `m:${row.id}`);
   const readers = db.prepare("SELECT d.id AS id,j.value AS readId FROM diaries d,json_each(d.body,'$.readDiaryIds') j").all();
-  const records = [['mood', 'moods'], ['note', 'notes'], ['act', 'activities']].flatMap(([set, key]) => list(own[key]).map(item => ({ set, item })));
   const shownBy = id => [
     ...wakes.filter(entry => list(entry.shownIds).includes(id)).map(entry => `w:${entry.id}`),
     ...records.filter(({ set, item }) => list(item.shownIds).includes(id) || set === 'act' && item.about === id).map(({ set, item }) => `${set}:${recordId(item)}`),
@@ -91,7 +100,8 @@ function forgetGroups(domain, preview) {
       ...db.prepare("SELECT m.id AS id FROM memory_items m,json_each(m.body,'$.derivedFrom') j WHERE m.kind='digest' AND j.value=?").all(id).map(row => `m:${row.id}`)];
     if (set === 'd') return [...madeFrom('diaries', id), ...readers.filter(row => row.readId === id).map(row => `d:${row.id}`), ...shownBy(id)];
     if (set === 'w') return [...records.filter(({ item }) => item.wakeId === id).map(({ set: kind, item }) => `${kind}:${recordId(item)}`), ...requests.filter(item => item.wakeId === id).map(item => `req:${item.id}`)];
-    if (set === 'mood' || set === 'note' || set === 'act') return madeFrom('initiative', id);
+    // A record: her own items made from it, and a diary written from it (diary_sources).
+    if (set === 'mood' || set === 'note' || set === 'act') return [...madeFrom('initiative', id), ...(legacyOf.has(id) ? madeFrom('initiative', legacyOf.get(id)) : []), ...db.prepare('SELECT diary_id AS id FROM diary_sources WHERE memory_id=?').all(id).map(row => `d:${row.id}`)];
     return [];
   };
   const inSets = key => { const [set, ...rest] = key.split(':'); return sets[set]?.has(rest.join(':')) ?? false; };
@@ -99,7 +109,7 @@ function forgetGroups(domain, preview) {
   // Breadth first from the selection: each item is named after the first item it is reached from.
   const why = new Map(), depth = new Map(), queue = [];
   for (const id of preview.ids) {
-    const key = sets.m.has(id) ? `m:${id}` : sets.d.has(id) ? `d:${id}` : `o:${id}`;
+    const key = recordSet.has(id) ? `${recordSet.get(id)}:${id}` : sets.m.has(id) ? `m:${id}` : sets.d.has(id) ? `d:${id}` : `o:${id}`;
     if (!why.has(key)) { why.set(key, { direct: true }); depth.set(key, 0); queue.push(key); }
   }
   for (let index = 0; index < queue.length; index++) {

@@ -64,18 +64,18 @@ function collect(domain, entityId, types) {
     out.push(entry({ type: 'portrait', id: row.id, at: body.at ?? row.created_world_at, parts: sentences.map(sentence => ({ text: String(sentence?.text ?? ''), limit: PORTRAIT.sentenceChars })),
       sources: sentences.flatMap(sentence => ids(sentence?.from)), who: person(row.person_id), meta: { status: row.status, ...(body.day ? { portraitDay: body.day } : {}) } }));
   }
-  // Her private time is one record for the world (metadata 'initiative' and 'initiative.log'), not per entity.
-  if (entityId === DEFAULT_ENTITY_ID && ['mood', 'note', 'activity', 'wake'].some(want)) {
-    const own = JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiative'").get()?.value ?? '{}');
-    for (const [type, key, limit] of [['mood', 'moods', WAKE.moodChars], ['note', 'notes', WAKE.noteChars]]) if (want(type)) for (const item of own[key] ?? [])
-      out.push(entry({ type, id: recordId(item), at: item.at, parts: [{ text: String(item.text ?? ''), limit }], sources: ids(item.shownIds), meta: { ...(item.wakeId ? { wakeId: item.wakeId } : {}), ...(item.cardId ? { cardId: item.cardId } : {}), ...(item.afterRead ? { afterRead: true } : {}) } }));
-    // A page or video of hers: the title, and the excerpt (machine-cut outside content, so no truncation rule on it).
-    if (want('activity')) for (const item of own.activities ?? [])
-      out.push(entry({ type: 'activity', id: item.id, at: item.at, parts: [{ text: String(item.title ?? ''), limit: ACTIVITY.titleChars }, { text: String(item.excerpt ?? ''), truncation: false }],
-        sources: [...(typeof item.about === 'string' ? [item.about] : []), ...ids(item.shownIds)], meta: { kind: item.kind, status: item.status, ...(item.host ? { host: item.host } : {}), ...(item.code ? { code: item.code } : {}), ...(item.wakeId ? { wakeId: item.wakeId } : {}) } }));
+  // Her moods, notes and what she read or watched are rows of the entity (self-records.js), all of them.
+  for (const [type, kind, limit] of [['mood', 'mood', WAKE.moodChars], ['note', 'essay', WAKE.noteChars]]) if (want(type)) for (const item of domain.selfRecordList(kind, { entityId }))
+    out.push(entry({ type, id: recordId(item), at: item.at, parts: [{ text: String(item.text ?? ''), limit }], sources: ids(item.shownIds), meta: { ...(item.wakeId ? { wakeId: item.wakeId } : {}), ...(item.cardId ? { cardId: item.cardId } : {}), ...(item.afterRead ? { afterRead: true } : {}) } }));
+  // A page or video of hers: the title, and the excerpt (machine-cut outside content, so no truncation rule on it).
+  if (want('activity')) for (const item of domain.selfRecordList('activity', { entityId }))
+    out.push(entry({ type: 'activity', id: item.id, at: item.at, parts: [{ text: String(item.title ?? ''), limit: ACTIVITY.titleChars }, { text: String(item.excerpt ?? ''), truncation: false }],
+      sources: [...(typeof item.about === 'string' ? [item.about] : []), ...ids(item.shownIds)], meta: { kind: item.kind, status: item.status, ...(item.host ? { host: item.host } : {}), ...(item.code ? { code: item.code } : {}), ...(item.wakeId ? { wakeId: item.wakeId } : {}) } }));
+  // Her wake log is one record for the world (metadata 'initiative.log'), not per entity.
+  if (entityId === DEFAULT_ENTITY_ID && want('wake')) {
     // A wake-up or a work time: what she wrote in it of her own is the reasons she gave for reaching out (the person
     // each was for stays a label, outside the text).
-    if (want('wake')) for (const item of JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get()?.value ?? '[]')) {
+    for (const item of JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get()?.value ?? '[]')) {
       if (item?.type !== 'wake' && item?.type !== 'work') continue;
       const reach = Array.isArray(item.reach) ? item.reach : [];
       out.push(entry({ type: 'wake', id: item.id, at: item.at, parts: reach.map(shown => ({ text: typeof shown?.reason === 'string' ? shown.reason : '', limit: REACH.reasonChars })), sources: ids(item.shownIds),

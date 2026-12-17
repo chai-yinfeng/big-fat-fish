@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
 import { AuthorityError, fail } from './identity.js';
 import { tokenize } from './util.js';
-import { MIGRATIONS, migrate } from './migrations.js';
+import { MIGRATIONS, ledger, migrate } from './migrations.js';
+import { hasDiaryTokens, reconcileSelfRecords } from './self-records.js';
 export const APPLICATION_ID = 0x42464641;
 export const SCHEMA_VERSION = 2;
 export const DEFAULT_ENTITY_ID = 'entity:big-fat-fish';
@@ -92,6 +93,11 @@ export class Store {
       });
       // Whether the group tables (migration 1) are there: a list without that migration (a test, a drill) has no groups.
       this.groups=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_flags'").get()!==undefined;
+      // Whether her private diaries' token index (migration 3) is there.
+      this.diaryTokens=hasDiaryTokens(this.db);
+      // Her own records are rows since migration 2 (self-records.js). Rollback only, to be removed in the next release:
+      // what the release before this one added to the metadata lists while it ran after a rollback is taken in.
+      if(ledger(this.db).some(row=>row.id===2&&row.name==='self-records'))this.transaction(()=>reconcileSelfRecords(this.db));
     }
     catch(error){
       try{

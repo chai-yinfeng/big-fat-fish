@@ -24,6 +24,13 @@ test('the request says what the diary is for and carries one JSON message of mat
   const input = JSON.parse(messages[1].content);
   assert.deepEqual(Object.keys(input), ['day', 'persona', 'digests', 'notes', 'previous', 'own']);
   assert.deepEqual([input.day, input.persona, input.digests, input.notes, input.previous, input.own], ['2026-11-10', 'MOCK 人设', task().digests, task().notes, task().previous, {}]);
+  // Her own moods and essays of the day come as they are (refs, Beijing times, her words; `after` when written after reading).
+  const own = { moods: [{ ref: 'm1', time: '09:10', text: 'MOCK-心情' }], essays: [{ ref: 'e1', time: '10:00', text: 'MOCK-随笔', after: 'read' }] };
+  assert.deepEqual(JSON.parse(diaryMessages(task({ own }))[1].content).own, own);
+  assert.match(DIARY_PROMPT, /own 是你自己这一天写下的心情（moods）和随笔（essays）/);
+  assert.match(DIARY_PROMPT, /digests、notes 和 own 里的 ref/);
+  for (const bad of [{ moods: [{ text: 'MOCK' }] }, { essays: [{ ref: 'e1', text: 5 }] }, { activities: [] }, { moods: 'MOCK' }, []])
+    assert.throws(() => diaryMessages(task({ own: bad })), { code: 'INVALID_MEMORY_BATCH' }, JSON.stringify(bad));
   // Authority's largest input with a full persona still fits: the persona gives way first.
   const digests = Array.from({ length: 9 }, (_, i) => ({ ref: 'd' + (i + 1), person: 'p-aaaaaa', time: '21:03', summary: '摘'.repeat(300), feeling: '感'.repeat(120) }));
   const large = diaryMessages(task({ digests, notes: [{ ref: 'n1', kind: 'inner', text: '记'.repeat(760) }], previous: [{ day: '2026-11-08', text: '前'.repeat(500) }, { day: '2026-11-09', text: '前'.repeat(500) }], personaText: '设'.repeat(1000) }));

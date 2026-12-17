@@ -7,7 +7,8 @@ import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_L
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, intentState } from './intents.js';
-import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
+import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
+import { indexDiary, recordContent } from './self-records.js';
 import { ZEST_KEY } from './zest.js';
 import { channel } from '../../capabilities/channels/index.js';
 
@@ -25,6 +26,16 @@ const digestItem=(memory,chars,cardId,you=null)=>({
   // A group digest read in a member's private conversation: which member label in it is that person.
   ...(you?{you}:{})
 });
+/** What her memory tools give of one of her own records (self-records.js) or her private diaries, in her own
+ * conversation only: its kind, what it is (a label), its text and its Beijing day. What she read or watched is a
+ * machine excerpt of outside content, and is labelled so; a mood, an essay and a diary are her own words. */
+const RECORD_LABELS={mood:'你自己当时的心情（你自己记的）',essay:'你自己写的随笔',activity:'你自己读过、看过的东西（标题和摘录是机器从外部内容截取的，不是你的话，也不是谁的原话）',diary:'你自己写的私密日记'};
+const recordItem=(memory,chars)=>({
+  id:memory.id,kind:memory.kind,label:RECORD_LABELS[memory.kind],text:recordContent(memory).slice(0,chars),...beijingDated(memory.at),
+  ...(memory.kind==='activity'?{activity:memory.activity==='video'?'video':'web'}:{})
+});
+const diaryItem=(row,chars)=>{const body=JSON.parse(row.body);return{id:row.id,kind:'diary',label:RECORD_LABELS.diary,text:String(body.text??'').slice(0,chars),...(typeof body.day==='string'?{date:body.day}:beijingDated(row.world_at))};};
+const isRecord=memory=>memory?.personId===SELF_PERSON&&SELF_RECORD_KINDS.includes(memory.kind);
 /** A machine digest of a group conversation (consolidation.js): bound to the group's scope key, never to a person. */
 const GROUP_DIGEST="(m.kind='digest' AND json_extract(m.body,'$.scope.kind')='group')";
 /** Whether the person (one `?`) is, through an account bound to them, a present member of the enabled group digest `m`
@@ -139,12 +150,15 @@ export class MemoryDomain {
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
    * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
    * (engine.js `context()` gives a person's private conversation some of them by a path of its own, not by retrieval.)
+   * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
+   * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
+   * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
     return{sql:`${CARD_BOUND_SQL} AND ${v.sql}`,args:[this.currentCardId(scope.entityId),...v.args]};
   }
-  #visibility(scope,policy,{digestsBefore}={}){
+  #visibility(scope,policy,{digestsBefore,records=false}={}){
     if(scope.audience==='shared'){
       const open=NOT_SELF+" AND m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
       if(digestsBefore!==undefined&&policy==='conversation.v1'&&scope.personId.startsWith(GROUP_PREFIX))return{
@@ -165,8 +179,9 @@ export class MemoryDomain {
     // as well, so nothing of anybody (not even an opaque label) is in a wake-up.
     // Of her own items (self-items.js) only a `view` that has not lapsed is retrieved: it is something she went
     // through herself. `wonder`, `want` and `selfdoc` reach her through her briefing only, so none is shown twice.
+    // Her records (moods, essays, what she read or watched) only to her memory tools (`records`).
     if(scope.personId===SELF_PERSON)return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','wonder','want','selfdoc') AND "+LIVE_VIEW_SQL+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','wonder','want','selfdoc'"+(records?'':','+SELF_RECORD_KINDS_SQL)+") AND "+LIVE_VIEW_SQL+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
       args:[this.now(),SELF_PERSON]
     };
     if(digestsBefore!==undefined&&scope.audience==='private'&&policy==='conversation.v1'){
@@ -184,9 +199,9 @@ export class MemoryDomain {
   }
   /** `exclude`: memory IDs that are never candidates (already in front of the model).
    * `digestsBefore`: see visibility(). Each entry carries `hits`, the number of query tokens it matched. */
-  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore } = {}){
+  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false } = {}){
     const e=this.entity(scope.entityId),
-    v=this.visibility(scope,policy,{digestsBefore}),
+    v=this.visibility(scope,policy,{digestsBefore,records}),
     tokens=[...new Set(tokenize(query))].slice(0,64),
     now=this.worldStatus().worldNow,
     cutoff=now-e.retention_days*DAY*4;
@@ -257,6 +272,23 @@ export class MemoryDomain {
     const row=this.store.db.prepare('SELECT g.actor_id AS actorId FROM group_members g JOIN actors a ON a.capability_id=g.capability_id AND a.actor_id=g.actor_id WHERE g.capability_id=? AND g.stream_id=? AND a.person_id=? AND g.left_at IS NULL ORDER BY g.joined_at,g.actor_id LIMIT 1').get(memory.capabilityId,memory.streamId,scope.personId);
     return row?opaqueMember(memory.capabilityId,memory.streamId,row.actorId):null;
   }
+  /** Her private diaries of the current persona card (cards.js), for her memory tools in her own conversation only:
+   * `get(id)`, and `between(fromAt,toAt,limit)` by when each was written, newest first. */
+  #privateDiaries(entityId){
+    const where="entity_id=? AND kind='private' AND COALESCE(json_extract(body,'$.cardId'),?)=?",args=[entityId,DEFAULT_CARD_ID,this.currentCardId(entityId)];
+    return{
+      get:id=>this.store.db.prepare(`SELECT id,world_at,body FROM diaries WHERE id=? AND ${where}`).get(id,...args),
+      between:(fromAt,toAt,limit)=>limit?this.store.db.prepare(`SELECT id,world_at,body FROM diaries WHERE ${where} AND COALESCE(json_extract(body,'$.at'),world_at) BETWEEN ? AND ? ORDER BY COALESCE(json_extract(body,'$.at'),world_at) DESC,revision DESC LIMIT ?`).all(...args,fromAt,toAt,limit):[],
+    };
+  }
+  /** Her private diaries of the current card matching a query (diary_tokens, self-records.js), as candidates rows
+   * `{kind:'diary', hits, diary}`; none without the table. */
+  #diaryHits(entityId,query,limit){
+    const tokens=[...new Set(tokenize(query))].slice(0,64);
+    if(!this.store.diaryTokens||!tokens.length)return[];
+    return this.store.db.prepare(`SELECT d.id,d.world_at,d.body,COUNT(t.token) AS hits FROM diaries d JOIN diary_tokens t ON t.diary_id=d.id AND t.entity_id=d.entity_id WHERE d.entity_id=? AND d.kind='private' AND COALESCE(json_extract(d.body,'$.cardId'),?)=? AND t.token IN (${placeholders(tokens)}) GROUP BY d.id ORDER BY hits DESC,d.revision DESC LIMIT ?`)
+      .all(entityId,DEFAULT_CARD_ID,this.currentCardId(entityId),...tokens,limit).map(row=>({id:row.id,kind:'diary',hits:row.hits,diary:row}));
+  }
   memorySearch(capabilityId,input){
     closed(input,['streamId','query','limit','budgetChars','windowFromAt'],['streamId','query']);
     const policy=capability(this.store,capabilityId).policy,
@@ -265,10 +297,21 @@ export class MemoryDomain {
     text(input.query,2000,true);
     const limit=integer(input.limit??8,1,32),
     budget=integer(input.budgetChars??2400,0,16000),
-    rows=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId) });
+    self=scope.personId===SELF_PERSON,
+    found=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, records: self, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId) }),
+    // In her own conversation her private diaries of the current card are found too, by their tokens; merged by how
+    // many query tokens each matched (the rest of the order kept).
+    rows=self?[...found,...this.#diaryHits(scope.entityId,input.query,limit)].map((row,index)=>({row,index})).sort((a,b)=>b.row.hits-a.row.hits||a.index-b.index).slice(0,limit).map(({row})=>row):found;
     let remaining=budget;
     const items=[];
     for(const row of rows){
+      if(row.kind==='diary'||isRecord(row)){
+        const item=row.kind==='diary'?diaryItem(row.diary,Math.min(remaining,1000)):recordItem(row,Math.min(remaining,1000));
+        if(!item.text)continue;
+        items.push(item);
+        remaining-=item.text.length;
+        continue;
+      }
       if(row.kind==='digest'){
         const item=digestItem(row,Math.min(remaining,1000),this.currentCardId(scope.entityId),this.memberLabel(scope,row));
         if(!item.summary)continue;
@@ -290,6 +333,8 @@ export class MemoryDomain {
       items,
       text:items.map(i=>JSON.stringify(i.kind==='digest'?{
         id:i.id,label:i.label,text:i.summary,...(i.feeling?{feeling:i.feeling}:{}),...(i.date?{date:i.date}:{}),...(i.you?{you:i.you}:{})
+      }:i.label?{
+        id:i.id,label:i.label,text:i.text,...(i.date?{date:i.date}:{})
       }:{
         id:i.id,text:i.excerpt
       })).join('\n').slice(0,budget),
@@ -302,10 +347,15 @@ export class MemoryDomain {
     const policy=capability(this.store,capabilityId).policy,
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId),
-    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId)}),
+    self=scope.personId===SELF_PERSON,
+    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records:self}),
     cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
     const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('facts','notes','experiences')`).get(input.id,e.id,...v.args);
     const memory = row ? this.store.memory(row) : null;
+    // Her own records, and (her own conversation only) one of her private diaries of the current card.
+    if(isRecord(memory))return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:recordItem(memory,2000)};
+    const diary=!row&&self?this.#privateDiaries(e.id).get(input.id):null;
+    if(diary)return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:diaryItem(diary,2000)};
     // A digest is read as its safe fields only.
     if(memory?.kind==='digest')return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:digestItem(memory,1000,this.currentCardId(e.id),this.memberLabel(scope,memory))};
     // Model-facing read: the person is an opaque label, never a raw person ID.
@@ -326,11 +376,13 @@ export class MemoryDomain {
     before=integer(input.beforeRevision??Number.MAX_SAFE_INTEGER),
     now=this.worldStatus().worldNow;
     if(input.person!==undefined&&(typeof input.person!=='string'||!/^(p-[0-9a-f]{6}|none)$/.test(input.person)))fail('VALIDATION_ERROR','person must be an opaque person label or none');
-    // A person's portrait (portrait.js) is shown on the people page, not here.
-    const owners=this.store.db.prepare("SELECT person_id AS personId,COUNT(*) AS items FROM memory_items WHERE entity_id=? AND collection<>'portrait' GROUP BY person_id").all(e.id),
+    // A person's portrait (portrait.js) is shown on the people page, not here; nor are her own records
+    // (self-records.js), which are on the pages of her private time.
+    const notRecord=`NOT (COALESCE(person_id,'')='${SELF_PERSON}' AND collection='notes' AND COALESCE(kind,'') IN (${SELF_RECORD_KINDS_SQL}))`;
+    const owners=this.store.db.prepare(`SELECT person_id AS personId,COUNT(*) AS items FROM memory_items WHERE entity_id=? AND collection<>'portrait' AND ${notRecord} GROUP BY person_id`).all(e.id),
     wanted=owners.filter(o=>o.personId!==null&&opaquePerson(o.personId)===input.person).map(o=>o.personId),
     scope=input.person===undefined?'':input.person==='none'?' AND person_id IS NULL':wanted.length?` AND person_id IN (${placeholders(wanted)})`:' AND 0';
-    const found=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND collection<>'portrait' AND revision<?${scope} ORDER BY revision DESC,id LIMIT ?`).all(e.id,before,...wanted,limit+1),
+    const found=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND collection<>'portrait' AND ${notRecord} AND revision<?${scope} ORDER BY revision DESC,id LIMIT ?`).all(e.id,before,...wanted,limit+1),
     rows=found.slice(0,limit);
     const entries=rows.map(r=>{
       const entry=this.store.memory(r);
@@ -425,6 +477,8 @@ export class MemoryDomain {
       text:body
     }));
     for(const sourceId of sourceIds)this.store.db.prepare('INSERT INTO diary_sources(diary_id,memory_id) VALUES(?,?)').run(id,sourceId);
+    // A private diary's tokens (self-records.js): found by her memory tools in her own conversation.
+    if(kind==='private'&&this.store.diaryTokens)indexDiary(this.store.db,entityId,id,body);
     this.store.audit({
       type:'diary.saved',entityId,id,kind,revision,sourceIds,at:this.now()
     });
@@ -499,7 +553,8 @@ export class MemoryDomain {
     // carries that version's words on, so the document of that persona card is left empty).
     const selfDerived=field=>this.store.db.prepare(`SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom.${field}') j WHERE m.entity_id=? AND m.collection='notes' AND m.kind IN (${SELF_ITEM_KINDS_SQL}) AND j.value=?`),
     fromDiary=selfDerived('diaries'),fromMemory=selfDerived('memories'),fromInitiative=selfDerived('initiative'),
-    laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?");
+    laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?"),
+    legacyName=this.store.db.prepare(`SELECT json_extract(body,'$.legacyId') AS legacyId FROM memory_items WHERE id=? AND person_id='${SELF_PERSON}' AND kind IN (${SELF_RECORD_KINDS_SQL}) AND json_extract(body,'$.legacyId') IS NOT NULL`);
     const expand=()=>{
       let changed=true;
       while(changed){
@@ -512,6 +567,10 @@ export class MemoryDomain {
         for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT d.id FROM diaries d JOIN diary_sources s ON s.diary_id=d.id WHERE d.entity_id=? AND s.memory_id=?').all(e.id,id))diaryIds.add(r.id);
         for(const id of diaryIds)for(const r of fromDiary.all(e.id,id))memoryIds.add(r.id);
         for(const id of memoryIds)for(const r of [...fromMemory.all(e.id,id),...laterDoc.all(e.id,id)])memoryIds.add(r.id);
+        // One of her records (self-records.js) takes along her own items made from it (a diary written from it is
+        // reached above, by its diary_sources row).
+        // (One written by a release before records had IDs is named by its old name in what was made from it.)
+        for(const id of memoryIds)for(const name of [id,legacyName.get(id)?.legacyId].filter(Boolean))for(const r of fromInitiative.all(e.id,name))memoryIds.add(r.id);
         changed=n!==memoryIds.size+sources.size+diaryIds.size;
       }
     };
@@ -526,14 +585,29 @@ export class MemoryDomain {
     // moods and notes go too, and what was made from them. One hop: a wake-up that only showed an item removed
     // from here on is not looked for again.
     const initiative=this.forgetInitiative(new Set([...memoryIds,...diaryIds]));
-    for(const id of [...initiative.moodIds,...initiative.noteIds,...(initiative.activityIds??[])])for(const r of fromInitiative.all(e.id,id))memoryIds.add(r.id);
+    // Her records are rows (self-records.js): one reached above (selected, or nothing else) is listed with the
+    // records of her private time, and every record that goes is one of the memory IDs, so a diary written from it
+    // goes (diary_sources), with its topics and what the reflection made of them, as when a chat is forgotten.
+    const recordKind=this.store.db.prepare(`SELECT kind FROM memory_items WHERE id=? AND person_id=? AND collection='notes' AND kind IN (${SELF_RECORD_KINDS_SQL})`);
+    for(const id of memoryIds){
+      const list={mood:'moodIds',essay:'noteIds',activity:'activityIds'}[recordKind.get(id,SELF_PERSON)?.kind];
+      if(list&&!(initiative[list]??=[]).includes(id))initiative[list].push(id);
+    }
+    if(initiative.activityIds?.length===0)delete initiative.activityIds;
+    const before=new Set(diaryIds);
+    for(const id of [...initiative.moodIds,...initiative.noteIds,...(initiative.activityIds??[])])memoryIds.add(id);
     expand();
+    // The one hop of readers above, for a diary that goes only now (written from a record that goes).
+    const lateReaders=this.store.db.prepare("SELECT DISTINCT d.id,j.value AS readId FROM diaries d,json_each(d.body,'$.readDiaryIds') j WHERE d.entity_id=?").all(e.id).filter(row=>diaryIds.has(row.readId)&&!before.has(row.readId)&&!diaryIds.has(row.id)).map(row=>row.id);
+    for(const id of lateReaders){diaryIds.add(id);readerDiaryIds.push(id);}
+    if(lateReaders.length)expand();
     // A diary that holds more than what is being forgotten (it used other material too) is removed whole.
     const mixedDiaryIds=new Set([...diaryIds].filter(id=>this.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(id).some(source=>!memoryIds.has(source.memory_id))));
     for(const id of readerDiaryIds)mixedDiaryIds.add(id);
     // Diaries that stay but may still speak of what is forgotten: the retrieval tokens of the forgotten text,
     // looked for in every remaining diary. A hint for the owner, who decides diary by diary; nothing is removed.
-    const forgotten=uniqueTokens([...[...memoryIds].map(id=>memoryContent(JSON.parse(this.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id).body))),
+    // (Her records that go are not part of it: they are what was written after, not what is forgotten.)
+    const forgotten=uniqueTokens([...[...memoryIds].map(id=>JSON.parse(this.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id).body)).filter(body=>!(body.personId===SELF_PERSON&&SELF_RECORD_KINDS.includes(body.kind))).map(memoryContent),
       ...[...sources].map(id=>JSON.parse(this.store.db.prepare('SELECT body FROM observations WHERE id=?').get(id).body).text??'')].join('\n')).filter(token=>token.length>=2),
     mentionDiaryIds=!forgotten.length?[]:this.store.db.prepare('SELECT id,body FROM diaries WHERE entity_id=? ORDER BY revision DESC').all(e.id).filter(row=>{
       if(diaryIds.has(row.id))return false;
@@ -548,7 +622,7 @@ export class MemoryDomain {
       if(removedRecords.has(record.id))return false;
       const text=record.text.normalize('NFKC').toLowerCase();
       return forgotten.filter(token=>text.includes(token)).length>=Math.min(2,forgotten.length);
-    }).slice(0,50).map(({kind,id})=>({kind,id}));
+    }).slice(0,50).map(({kind,id,text})=>({kind,id,text}));
     // A person's portrait (portrait.js), every version: each sentence names what it rests on (`from`, memory IDs). A
     // sentence citing anything that goes is removed from it (a version left with no sentence goes whole); the owner's
     // lock does not hold it back. A version selected itself goes whole, with the rest above.
@@ -600,8 +674,8 @@ export class MemoryDomain {
       // What goes of her private time: the wake-ups whose briefing showed something removed, the moods and notes she
       // wrote in them, how many of her reasons are blanked, the waiting requests that are closed (IDs and a count).
       initiative,
-      // Moods and notes that stay but share retrieval tokens with the forgotten text (at most 50): for the owner to
-      // decide one by one (`deleteSelfRecord`).
+      // Moods and notes that stay but share retrieval tokens with the forgotten text (at most 50, with their text): for
+      // the owner to decide one by one (a forget of that one).
       mentionInitiative,
       // Portrait versions that lose sentences (`removed`, how many; `left`, how many stay: none, and the version goes).
       portraits,
@@ -643,6 +717,8 @@ export class MemoryDomain {
       }
       for(const id of preview.diaryIds){
         this.store.db.prepare('DELETE FROM diary_receipts WHERE diary_id=?').run(id);
+        // Its tokens (self-records.js; the foreign key removes them as well).
+        if(this.store.diaryTokens)this.store.db.prepare('DELETE FROM diary_tokens WHERE diary_id=?').run(id);
         this.store.db.prepare('DELETE FROM diaries WHERE id=? AND entity_id=?').run(id,input.entityId);
       }
       for(const id of preview.sourceObservationIds){
@@ -862,7 +938,8 @@ export class MemoryDomain {
     const policy = capability(this.store, capabilityId).policy;
     const scope = contextScope(this.store, capabilityId, input.streamId);
     const entity = this.entity(scope.entityId),
-    visible = this.visibility(scope, policy, { digestsBefore: this.toolDigestsBefore(scope, policy, input.windowFromAt, capabilityId) });
+    visible = this.visibility(scope, policy, { digestsBefore: this.toolDigestsBefore(scope, policy, input.windowFromAt, capabilityId) }),
+    self = scope.personId === SELF_PERSON;
     integer(input.fromAt);
     integer(input.toAt, input.fromAt);
     const limit = integer(input.limit ?? 8, 1, 16),
@@ -883,6 +960,12 @@ export class MemoryDomain {
         id: row.id, text: content, recordedAt: memory.recordedAt, eventAt: memory.eventAt, dateBasis: memory.eventAt === null ? 'recordedAt' : 'eventAt', importance: row.importance, pinned: Boolean(row.pinned)
       };
     }).filter(item => item?.text || item?.summary);
+    // In her own conversation her private diaries of the current card written in that time come after, newest first.
+    if (self) for (const row of this.#privateDiaries(entity.id).between(input.fromAt, input.toAt, Math.max(0, limit - items.length))) {
+      const item = diaryItem(row, Math.min(1000, remaining));
+      if (!item.text) break;
+      remaining -= item.text.length; items.push(item);
+    }
     return {
       entityId: entity.id,
       memoryEpoch: this.streamEpoch(entity, capabilityId, scope.streamId),
@@ -956,7 +1039,7 @@ export class MemoryDomain {
   /** Operator only, read-only: how many entries each category of the console's memory page lists in full (every state,
    * superseded and archived included), counted the way that page sorts them: `digests` the machine digests; `selfNotes`
    * her own entries made in conversation (or by the operator); `facts` everything else of memory_items; `diary` every
-   * diary; `essays` her moods and notes (the initiative record); `selfDoc` the persona cards with a current self document.
+   * diary; `essays` her moods and notes (all of them, self-records.js); `selfDoc` the persona cards with a current self document.
    * Numbers only. */
   memoryCounts(input={}){
     closed(input,['entityId'],[]);
@@ -966,14 +1049,14 @@ export class MemoryDomain {
       const entry=this.store.memory(row);
       if(entry.kind==='digest')counts.digests++;
       else if(entry.personId!==SELF_PERSON)counts.facts++;
+      // Her own records: her moods and essays are `essays`; what she read or watched is in none of these lists.
+      else if(SELF_RECORD_KINDS.includes(entry.kind)&&entry.type==='notes'){if(entry.kind!=='activity')counts.essays++;}
       // One of her own items the nightly reflection wrote is part of her self-knowledge, not of these lists.
       else if(SELF_ITEM_KINDS.includes(entry.kind)&&entry.by!=='operator'){if(entry.kind==='selfdoc'&&entry.status==='active'&&entry.type==='notes')docs.add(entry.cardId??DEFAULT_CARD_ID);}
       else counts.selfNotes++;
     }
     counts.selfDoc=docs.size;
     counts.diary=this.store.db.prepare('SELECT COUNT(*) AS n FROM diaries WHERE entity_id=?').get(e.id).n;
-    const own=this.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get(),initiative=own?JSON.parse(own.value):{};
-    counts.essays=(Array.isArray(initiative.moods)?initiative.moods.length:0)+(Array.isArray(initiative.notes)?initiative.notes.length:0);
     return counts;
   }
 }

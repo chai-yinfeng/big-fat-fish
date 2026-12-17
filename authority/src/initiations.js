@@ -72,6 +72,7 @@ import { SENSITIVE } from './policies.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
+import { mirrorLists, recordBody, recordOf, writeRecord } from './self-records.js';
 import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderReachEvent, repeatsWords, selfStream, webHost, withOwnTimes, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
@@ -124,9 +125,13 @@ const DROPPED = /^dropped:[a-z_]{1,32}$/;
 const OWNER = 'person:owner';
 /** The ID of a mood or a note. One written by a release before they had IDs is named by its wake-up and its time. */
 const recordId = item => item.id ?? `${item.wakeId}:${item.at}`;
-const RECORD_LISTS = Object.freeze({ mood: 'moods', note: 'notes' });
-/** What the owner may delete one by one: her moods and notes, and a page she read on her own (an activity record). */
-const DELETABLE_LISTS = Object.freeze({ ...RECORD_LISTS, activity: 'activities' });
+/** Her moods and notes by the names the operator's routes use -> the kind of their rows (self-records.js). */
+const RECORD_KINDS = Object.freeze({ mood: 'mood', note: 'essay' });
+/** The kinds the owner's delete names: a mood or a note (refused there: a forget removes it), and a page she read on
+ * her own (an activity record). */
+const DELETABLE_KINDS = Object.freeze([...Object.keys(RECORD_KINDS), 'activity']);
+/** The operator's pages of her records: moods and notes (each), the wake log, and activities, newest first. */
+export const SELF_PAGE = Object.freeze({ records: 50, log: 200, activities: 50, max: 200 });
 
 const clock = minute => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const validMinute = value => Number.isInteger(value) && value >= 0 && value < 1440;
@@ -246,7 +251,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       const close = outcome => this.#notices.push({ id: job.id, state: 'closed', outcome });
       const bound = typeof job.scope.streamId === 'string' ? this.store.db.prepare('SELECT capability_id AS id,entity_id AS entityId FROM streams WHERE stream_id=? AND person_id=?').get(job.scope.streamId, SELF_PERSON) : null;
       if (!bound || bound.entityId !== job.scope.entityId) { close('dropped:target'); continue; }
-      const record = (own.activities ?? []).find(item => item.kind === 'video' && item.id === job.own?.activityId);
+      const found = typeof job.own?.activityId === 'string' ? this.#record('activity', job.own.activityId) : null, record = found?.record.kind === 'video' ? found.record : null;
       if (!record || this.streamEpoch(this.entity(bound.entityId), bound.id, job.scope.streamId) !== job.scope.memoryEpoch) { close('dropped:forgotten'); continue; }
       // Taken in before: the notice about it was lost.
       if (record.status === 'started') {
@@ -257,10 +262,11 @@ export class InitiationDomain extends OpenDiaryDomain {
           own.watched = [...(own.watched ?? []), { activityId: record.id, title: record.title, note: clip(note, ACTIVITY.noteChars), at: now, chosenAt: record.at, cardId: record.cardId, shownIds: [record.id, ...(record.about ? [record.about] : []), ...(record.shownIds ?? [])] }];
           if (record.about) this.#useSelfItem(bound.entityId, record.about, now, true);
         } else { record.status = 'failed'; record.code = /^[a-z_]{1,32}$/.test(job.failureCode ?? '') ? job.failureCode : 'failed'; }
+        this.#putRecord(found.entityId, 'activities', record);
       }
       close('taken');
     }
-    this.#saveInitiative(own);
+    this.#mirror(own); this.#saveInitiative(own);
   }
   /** A finished job is handed out: from here on it is never offered again. */
   #issue(state, job, capabilityId, now, carried, mergedInto = null) {
@@ -800,11 +806,44 @@ export class InitiationDomain extends OpenDiaryDomain {
     return row ? JSON.parse(row.value) : {};
   }
   #saveInitiative(own) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(own)); }
+  // Her own records (self-records.js): memory_items rows, all kept, read back by time.
+  /** Her records of one kind ('mood', 'essay' or 'activity'), newest first, each as the metadata list held it (an
+   * activity's `kind` is 'web' or 'video'). Optional: `entityId`; `cardId` (one written without a card is the default
+   * card's); `since` (at or after) and `before` (earlier than), times; `done`, an activity read or watched to the end of
+   * which anything was kept; `limit`. Not a route. */
+  selfRecordList(kind, { entityId, cardId, since, before, done = false, limit } = {}) {
+    const where = [], args = [SELF_PERSON, kind];
+    if (entityId !== undefined) { where.push('entity_id=?'); args.push(entityId); }
+    if (cardId !== undefined) { where.push("COALESCE(json_extract(body,'$.cardId'),?)=?"); args.push(DEFAULT_CARD_ID, cardId); }
+    if (since !== undefined) { where.push("json_extract(body,'$.at')>=?"); args.push(since); }
+    if (before !== undefined) { where.push("json_extract(body,'$.at')<?"); args.push(before); }
+    if (done) where.push("json_extract(body,'$.status')='done' AND (COALESCE(json_extract(body,'$.title'),'')<>'' OR COALESCE(json_extract(body,'$.excerpt'),'')<>'')");
+    if (limit !== undefined) args.push(limit);
+    return this.store.db.prepare(`SELECT body FROM memory_items WHERE person_id=? AND collection='notes' AND kind=?${where.map(clause => ' AND ' + clause).join('')} ORDER BY json_extract(body,'$.at') DESC,rowid DESC${limit === undefined ? '' : ' LIMIT ?'}`)
+      .all(...args).map(row => recordOf(JSON.parse(row.body)));
+  }
+  /** One record of hers by ID and kind: `{entityId, record}` or null. */
+  #record(kind, id) {
+    const row = this.store.db.prepare("SELECT entity_id AS entityId,body FROM memory_items WHERE id=? AND person_id=? AND collection='notes' AND kind=?").get(id, SELF_PERSON, kind);
+    return row ? { entityId: row.entityId, record: recordOf(JSON.parse(row.body)) } : null;
+  }
+  /** Writes one record of a metadata list (`moods`, `notes`, `activities`) as its row, new or changed. */
+  #putRecord(entityId, list, item) { writeRecord(this.store.db, entityId, recordBody(list, item), this.worldStatus().worldNow); }
+  /** Removes records of hers by ID (their tokens go with them). */
+  #deleteRecords(ids) { for (const id of ids) this.store.db.prepare("DELETE FROM memory_items WHERE id=? AND person_id=? AND collection='notes' AND kind IN ('mood','essay','activity')").run(id, SELF_PERSON); }
+  /** Rollback copy, this release only (remove in the next one): the newest SELF_RECORDS.jsonKept of each list are written
+   * back to 'initiative' (`moods`, `notes`, `activities`), so the release before this one still reads them. Nothing
+   * reads them here. Called before `#saveInitiative` wherever a record changed. */
+  #mirror(own) { Object.assign(own, mirrorLists(this.store.db)); }
   #wakeLog() {
     const row = this.store.db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get();
     return row ? JSON.parse(row.value) : [];
   }
-  #saveWakeLog(log) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative.log',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(log.slice(-WAKE.log))); }
+  /** The wake log keeps WAKE.logDays of entries (by their time). */
+  #saveWakeLog(log) {
+    const from = this.now() - WAKE.logDays * DAY;
+    this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative.log',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(log.filter(entry => !(Number.isFinite(entry?.at) && entry.at < from))));
+  }
   /** The switch, how many times a day and the window they are drawn in (minutes of the Beijing day). What an earlier
    * release stored (`perDay`; `minutes`, fixed times of day) is ignored: without a valid count and window the defaults
    * apply. `ownCount`: how many of the times are her own time, the operator's number or two thirds. */
@@ -1129,14 +1168,14 @@ export class InitiationDomain extends OpenDiaryDomain {
     // diary, which is mostly about people), and nobody can be named. One the operator asked for never is.
     const ownTime = !manual && own.plan.own.includes(own.slotAt);
     // Her diary and her mood are subjective memory: only what was written under the persona card now current is read back.
-    const diary = ownTime ? null : this.latestPrivateDiary(entityId, cardId), mood = (own.moods ?? []).findLast(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId) ?? null;
+    const diary = ownTime ? null : this.latestPrivateDiary(entityId, cardId), mood = this.selfRecordList('mood', { cardId, limit: 1 })[0] ?? null;
     const { cards, excluded, digestsCut } = ownTime ? { cards: [], excluded: {}, digestsCut: 0 } : this.#cards(own, entityId, now);
     if (digestsCut) this.ceilingHit('wake.card_digests', { digests: digestsCut, max: REACH.digestChars });
     const reachedToday = Object.values(own.reach?.people ?? {}).filter(record => (record.ats ?? []).some(at => at >= midnight)).length;
     // Her own, of the same card: her newest notes; what she has been thinking about (live `wonder` and open `want`,
     // the most recently refreshed first, each under a short ref of this wake-up); her self document. These are in
     // no retrieval of her conversation (memory.js), so nothing is shown twice.
-    const essays = [], newestNotes = (own.notes ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId).slice(-BRIEFING.essays).reverse(); let essayChars = 0, essaysCut = 0;
+    const essays = [], newestNotes = this.selfRecordList('essay', { cardId, limit: BRIEFING.essays }); let essayChars = 0, essaysCut = 0;
     for (const note of newestNotes) {
       const text = clip(note.text, BRIEFING.essayChars - essayChars);
       if ([...text].length < 2) break;
@@ -1171,7 +1210,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   #videosToday(own, now) { return own.videoDay?.day === beijingDay(now) ? own.videoDay.count : 0; }
   /** The newest pages she read on her own to the end, under this persona card, of which anything was kept; newest first. */
   #recentReads(own, cardId) {
-    return (own.activities ?? []).filter(item => item.status === 'done' && (item.cardId ?? DEFAULT_CARD_ID) === cardId && (item.title || item.excerpt)).slice(-WORK.reads).reverse();
+    return this.selfRecordList('activity', { cardId, done: true, limit: WORK.reads });
   }
   /** A wake-up ends: one log entry. After one that ran, each person she named and Authority accepted is held against
    * the forced rules and the fuses once more, and a request to that person is registered (`state.items`; the caller
@@ -1185,7 +1224,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       return;
     }
     // The short one after a video, which the bridge did not run: the note waits for another, unless it was forgotten meanwhile.
-    if (out.watched && (outcome === 'deferred:budget' || outcome.startsWith('dropped:')) && (out.watched.tries ?? 1) < ACTIVITY.watchedTries && (own.activities ?? []).some(item => item.id === out.watched.activityId)) {
+    if (out.watched && (outcome === 'deferred:budget' || outcome.startsWith('dropped:')) && (out.watched.tries ?? 1) < ACTIVITY.watchedTries && this.#record('activity', out.watched.activityId)) {
       own.watched = [{ ...out.watched, tries: (out.watched.tries ?? 1) + 1 }, ...(own.watched ?? [])];
     }
     // A wake-up that ran and in which she asked for her work time: it is handed out next (`#workNext`).
@@ -1379,11 +1418,12 @@ export class InitiationDomain extends OpenDiaryDomain {
       // content. A report of a read in the same call counts as before what is written in it.
       // (A video that was not started put nothing before her.)
       if (input.activityResult !== undefined && input.activityResult.outcome !== 'refused') out.afterRead = true;
-      for (const [key, list, max, kept] of [['mood', 'moods', WAKE.moodChars, WAKE.moods], ['note', 'notes', WAKE.noteChars, WAKE.notes]]) {
+      // Each is kept as a row of its own (self-records.js), all of them: nothing old is dropped to make room.
+      for (const [key, list, max] of [['mood', 'moods', WAKE.moodChars], ['note', 'notes', WAKE.noteChars]]) {
         if (input[key] === undefined) continue;
         const refused = refusedText(input[key], max);
         result[key] = out.did[key] = refused ? `rejected:${refused}` : 'accepted';
-        if (!refused) own[list] = [...(own[list] ?? []), { id: randomUUID(), text: input[key].trim(), at: now, wakeId: out.id, cardId, ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}), ...(out.afterRead ? { afterRead: true } : {}) }].slice(-kept);
+        if (!refused) this.#putRecord(out.entityId, list, { id: randomUUID(), text: input[key].trim(), at: now, wakeId: out.id, cardId, ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}), ...(out.afterRead ? { afterRead: true } : {}) });
       }
       if (input.reach !== undefined) {
         const candidates = out.candidates ?? {}, words = this.#words(out.entityId, Object.values(candidates), now), seen = new Set();
@@ -1425,34 +1465,35 @@ export class InitiationDomain extends OpenDiaryDomain {
             // `started` until the job is taken in (`#takeOwn`), which may be hours later: it carries what this
             // wake-up's briefing showed itself, so that a forget reaches it and what comes of it.
             result.activityId = randomUUID();
-            own.activities = [...(own.activities ?? []), { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'video', ...(aboutId ? { about: aboutId } : {}), host: null, title: '', excerpt: '', status: 'started', ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}) }].slice(-ACTIVITY.kept);
+            this.#putRecord(out.entityId, 'activities', { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'video', ...(aboutId ? { about: aboutId } : {}), host: null, title: '', excerpt: '', status: 'started', ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}) });
           }
           else {
             out.did.read = ++done.reads; day.count++; own.activityDay = day;
             // Counted and listed from now on, whether or not the executor reports back: `started` until it does.
             result.activityId = randomUUID();
-            own.activities = [...(own.activities ?? []), { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'web', ...(aboutId ? { about: aboutId } : {}), host: webHost(url), title: '', excerpt: '', status: 'started' }].slice(-ACTIVITY.kept);
+            this.#putRecord(out.entityId, 'activities', { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'web', ...(aboutId ? { about: aboutId } : {}), host: webHost(url), title: '', excerpt: '', status: 'started' });
           }
           if (aboutId) this.#useSelfItem(out.entityId, aboutId, now, false);
         }
       }
       if (input.activityResult !== undefined) {
-        const record = (own.activities ?? []).find(item => item.id === input.activityResult.id && item.wakeId === out.id && item.status === 'started');
+        const found = this.#record('activity', input.activityResult.id), record = found && found.record.wakeId === out.id && found.record.status === 'started' ? found.record : null;
         // A video goes on in the background: this only says whether it was started (`outcome`); what comes of it is taken in later.
         const { outcome } = input.activityResult, fits = record && (record.kind === 'video') === (outcome !== undefined);
         result.activityResult = fits ? 'recorded' : 'rejected:unknown';
         if (fits && outcome === 'refused') {
           // Not started: as if it had not been asked for.
-          own.activities = own.activities.filter(item => item !== record);
+          this.#deleteRecords([record.id]);
           if (own.videoDay?.day === record.day) own.videoDay.count--;
           out.activity.videos--; delete out.did.watch; out.did.activityRefused = (out.did.activityRefused ?? 0) + 1;
         } else if (fits && outcome === undefined) {
           record.title = keptOutside(input.activityResult.title, ACTIVITY.titleChars); record.excerpt = keptOutside(input.activityResult.excerpt, ACTIVITY.excerptChars);
           record.status = 'done'; record.doneAt = now;
+          this.#putRecord(found.entityId, 'activities', record);
           if (record.about) this.#useSelfItem(out.entityId, record.about, now, true);
         }
       }
-      this.#saveInitiative(own);
+      this.#mirror(own); this.#saveInitiative(own);
       return result;
     });
   }
@@ -1490,19 +1531,21 @@ export class InitiationDomain extends OpenDiaryDomain {
     const own = this.#initiative(), log = this.#wakeLog();
     const hit = list => Array.isArray(list) && list.some(id => ids.has(id));
     const affected = new Set([...log.filter(entry => (entry.type === 'wake' || entry.type === 'work') && hit(entry.shownIds)).map(entry => entry.id), ...(own.out && hit(own.out.shownIds) ? [own.out.id] : [])]);
-    const removed = key => (own[key] ?? []).filter(item => affected.has(item.wakeId) || hit(item.shownIds)).map(recordId);
-    const activityIds = (own.activities ?? []).filter(item => affected.has(item.wakeId) || ids.has(item.about) || hit(item.shownIds)).map(item => item.id);
-    return { wakeIds: [...affected], moodIds: removed('moods'), noteIds: removed('notes'), ...(activityIds.length ? { activityIds } : {}), ...this.#blankReasons(own, log, this.#state(), affected, false) };
+    const removed = kind => this.selfRecordList(kind).reverse().filter(item => affected.has(item.wakeId) || hit(item.shownIds)).map(recordId);
+    const activityIds = this.selfRecordList('activity').reverse().filter(item => affected.has(item.wakeId) || ids.has(item.about) || hit(item.shownIds)).map(item => item.id);
+    return { wakeIds: [...affected], moodIds: removed('mood'), noteIds: removed('essay'), ...(activityIds.length ? { activityIds } : {}), ...this.#blankReasons(own, log, this.#state(), affected, false) };
   }
   /** The same, done: what `forgetInitiative` named is removed, inside the forget's transaction (memory.js `forgetApply`). */
   forgetInitiativeApply(found) {
     const own = this.#initiative(), log = this.#wakeLog(), state = this.#state();
     this.#blankReasons(own, log, state, new Set(found.wakeIds), true);
-    for (const [key, ids] of [['moods', new Set(found.moodIds)], ['notes', new Set(found.noteIds)], ['activities', new Set(found.activityIds ?? [])]]) if (own[key]) own[key] = own[key].filter(item => !ids.has(recordId(item)));
+    this.#deleteRecords([...found.moodIds, ...found.noteIds, ...(found.activityIds ?? [])]);
     if (own.watched) own.watched = own.watched.filter(item => !found.activityIds?.includes(item.activityId));
     // Her conversation is retired by every forget, and with it the content service's jobs in it: what is still being watched ends here.
-    for (const item of own.activities ?? []) if (item.kind === 'video' && item.status === 'started') { item.status = 'failed'; item.code = 'interrupted'; }
-    this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
+    for (const row of this.store.db.prepare("SELECT entity_id AS entityId,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind='activity' AND json_extract(body,'$.activity')='video' AND json_extract(body,'$.status')='started'").all(SELF_PERSON)) {
+      this.#putRecord(row.entityId, 'activities', { ...recordOf(JSON.parse(row.body)), status: 'failed', code: 'interrupted' });
+    }
+    this.#mirror(own); this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
   }
   /** Her reasons for reaching out, of the `affected` wake-ups: `{reasons,requestIds}`, how many there are and which
    * requests still wait. With `apply` they are blanked (the caller saves) and those requests are closed. */
@@ -1535,38 +1578,43 @@ export class InitiationDomain extends OpenDiaryDomain {
     return result;
   }
   /** Read-only, for the nightly reflection (reflection.js; not a route): what she wrote down for herself under one
-   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`; a mood or a note written in a wake-up after a
+   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`, oldest first; a mood or a note written in a wake-up after a
    * page she read in it has `taint: true` (one of a release before that mark has none); an activity is a page she read to the end of the
-   * read (`{id,kind,title,text,at}`, `text` the kept excerpt: machine-cut outside content) of which anything was kept. */
-  selfMaterial(cardId) {
-    const own = this.#initiative(), mine = key => (own[key] ?? []).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId), of = key => mine(key).map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at, ...(item.afterRead === true ? { taint: true } : {}) }));
-    return { moods: of('moods'), notes: of('notes'), activities: mine('activities').filter(item => item.status === 'done' && (item.title || item.excerpt)).map(item => ({ id: item.id, kind: item.kind, title: String(item.title ?? ''), text: String(item.excerpt ?? ''), at: item.at })) };
+   * read (`{id,kind,title,text,at}`, `text` the kept excerpt: machine-cut outside content) of which anything was kept.
+   * `since`: moods and notes written at or after that time; `seenSince`: the same for activities (default `since`). */
+  selfMaterial(cardId, { since, seenSince = since } = {}) {
+    const of = kind => this.selfRecordList(kind, { cardId, since }).reverse().map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at, ...(item.afterRead === true ? { taint: true } : {}) }));
+    return { moods: of('mood'), notes: of('essay'), activities: this.selfRecordList('activity', { cardId, since: seenSince, done: true }).reverse().map(item => ({ id: item.id, kind: item.kind, title: String(item.title ?? ''), text: String(item.excerpt ?? ''), at: item.at })) };
   }
   /** Read-only, for the operator's page (reflection.js `reflectionView`; not a route): what she did on her own,
-   * newest first: when, of which kind, the host, what was kept of it and how it stands (`started`: the executor never
-   * reported back; `done`). Never a full link, a query or what it was about. */
-  selfActivities() {
-    return [...(this.#initiative().activities ?? [])].reverse().map(item => ({ id: item.id, at: item.at, kind: item.kind, host: item.host ?? null, title: item.title ?? '', excerpt: item.excerpt ?? '', status: item.status, ...(item.code ? { code: item.code } : {}), cardId: item.cardId ?? DEFAULT_CARD_ID }));
+   * newest first, a page at a time (`limit`, default SELF_PAGE.activities; `before`, a time: older than that): when,
+   * of which kind, the host, what was kept of it and how it stands (`started`: the executor never reported back;
+   * `done`). `{items, more}`. Never a full link, a query or what it was about. */
+  selfActivities({ limit = SELF_PAGE.activities, before } = {}) {
+    const rows = this.selfRecordList('activity', { before, limit: limit + 1 });
+    return { items: rows.slice(0, limit).map(item => ({ id: item.id, at: item.at, kind: item.kind, host: item.host ?? null, title: item.title ?? '', excerpt: item.excerpt ?? '', status: item.status, ...(item.code ? { code: item.code } : {}), cardId: item.cardId ?? DEFAULT_CARD_ID })), more: rows.length > limit };
   }
   /** Her moods and notes as they stand: `[{kind:'mood'|'note',id,text}]`. For a forget's hint to the owner (which of
    * them may still speak of what is forgotten); not a route. */
   selfRecords() {
-    const own = this.#initiative();
-    return Object.entries(RECORD_LISTS).flatMap(([kind, key]) => (own[key] ?? []).map(item => ({ kind, id: recordId(item), text: String(item.text ?? '') })));
+    return Object.entries(RECORD_KINDS).flatMap(([kind, rowKind]) => this.selfRecordList(rowKind).reverse().map(item => ({ kind, id: recordId(item), text: String(item.text ?? '') })));
   }
-  /** Operator only: removes one of her moods or notes (`{kind:'mood'|'note',id}`, the ID as `/initiative` lists it),
-   * or one page she read on her own (`{kind:'activity',id}`, the ID as `/self/reflection` lists it).
-   * Not a forget: no pause, no conversation is retired, and whatever it was written after stays. Her own items made
-   * from it (self-items.js `derivedFrom.initiative`) are removed with it, and what was made from those. */
+  /** Operator only: removes one page she read or video she watched on her own (`{kind:'activity',id}`, the ID as
+   * `/self/reflection` lists it). Not a forget: no pause, no conversation is retired, and whatever it was written after
+   * stays. Her own items made from it (self-items.js `derivedFrom.initiative`) are removed with it, and what was made
+   * from those. A mood or a note (`{kind:'mood'|'note'}`) is not removed here: it may be what a diary and its topics
+   * were written from, so it goes by a forget (`forgetPreview` with its ID), which takes all of that along; refused
+   * with 409 (`reason: 'use_forget'`). */
   deleteSelfRecord(input) {
-    closed(input, ['kind', 'id']); enumeration(input.kind, Object.keys(DELETABLE_LISTS)); identifier(input.id);
+    closed(input, ['kind', 'id']); enumeration(input.kind, DELETABLE_KINDS); identifier(input.id);
+    if (input.kind !== 'activity') throw Object.assign(new AuthorityError('CONFLICT', 'A mood or a note is removed by a forget', 409), { reason: 'use_forget' });
     return this.store.transaction(() => {
-      const own = this.#initiative(), key = DELETABLE_LISTS[input.kind], kept = (own[key] ?? []).filter(item => recordId(item) !== input.id);
+      const own = this.#initiative();
       // Already gone: the page is out of date.
-      if (kept.length === (own[key] ?? []).length) fail('CONFLICT', 'Record not found', 409);
-      own[key] = kept;
+      if (!this.#record('activity', input.id)) fail('CONFLICT', 'Record not found', 409);
+      this.#deleteRecords([input.id]);
       if (own.watched) own.watched = own.watched.filter(item => item.activityId !== input.id);
-      this.#saveInitiative(own);
+      this.#mirror(own); this.#saveInitiative(own);
       const selfItemIds = this.removeSelfItemsFrom(input.id), revision = this.store.nextRevision();
       this.store.audit({ type: 'initiative.record-deleted', kind: input.kind, id: input.id, selfItemIds, revision, at: this.now() });
       return { kind: input.kind, id: input.id, deleted: true, selfItemIds, revision };
@@ -1618,10 +1666,13 @@ export class InitiationDomain extends OpenDiaryDomain {
    * many cards she was given, what she did, whom she named, what the checks said and what became of each request;
    * and each person's inbox, with the rule each entry waits on. Opaque labels only; no message text, no intent text,
    * no account. */
-  initiativeView(jobs = []) {
+  initiativeView(jobs = [], { limit = SELF_PAGE.records, logLimit = SELF_PAGE.log, before } = {}) {
     this.store.check();
     const own = this.#initiative(), log = this.#wakeLog(), now = this.now(), settings = this.#wakeSettings(own);
-    const newest = list => [...(list ?? [])].reverse().map(item => ({ id: recordId(item), text: item.text, at: item.at, wakeId: item.wakeId, cardId: item.cardId ?? DEFAULT_CARD_ID }));
+    // Her moods and notes, and the wake log, a page at a time, newest first (`before`: older than that time);
+    // `more` says which of them go on.
+    const page = kind => this.selfRecordList(kind, { before, limit: limit + 1 }).map(item => ({ id: recordId(item), text: item.text, at: item.at, wakeId: item.wakeId, cardId: item.cardId ?? DEFAULT_CARD_ID }));
+    const moods = page('mood'), notes = page('essay'), entries = [...log].sort((a, b) => b.at - a.at).filter(entry => before === undefined || entry.at < before);
     return {
       // Besides the settings, fixed values shown read-only: the most times a day, and the fault guard on what she reads
       // on her own a day.
@@ -1633,7 +1684,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       // Her next line while a chat is lively: the switch, and how many went out (or may have) today.
       followup: { enabled: own.followup?.enabled === true, today: Object.values(own.followup?.people ?? {}).flat().filter(at => at >= beijingMidnight(now)).length },
       nextAt: settings.enabled && Number.isSafeInteger(own.nextAt) && Number.isSafeInteger(own.slotAt) ? own.nextAt : null, lastWakeAt: own.lastWakeAt ?? null, out: own.out ? { id: own.out.id, issuedAt: own.out.issuedAt, ...(own.out.kind === 'work' ? { kind: 'work' } : {}) } : null,
-      wokeToday: this.#wokeToday(log, now), moods: newest(own.moods), notes: newest(own.notes),
+      wokeToday: this.#wokeToday(log, now), moods: moods.slice(0, limit), notes: notes.slice(0, limit),
       // Each person's inbox (`jobs`: the content service's untold list, when the operator route could ask for it).
       inbox: this.#inbox(this.#state(), jobs, this.worldStatus(), now), rules: INBOX_RULES,
       // Her workspace as the executor last reported it (work.js; sizes, names and times only), and whether a work time
@@ -1642,7 +1693,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       // The operator's clear (workspaceClearRequest): asked for and not done yet (with why the last try failed), and
       // the last one done (counts and time).
       workspaceClear: own.workspaceClear ?? null, workspaceCleared: own.workspaceCleared ?? null,
-      log: [...log].sort((a, b) => b.at - a.at),
+      log: entries.slice(0, logLimit),
+      more: { moods: moods.length > limit, notes: notes.length > limit, log: entries.length > logLimit },
     };
   }
 }

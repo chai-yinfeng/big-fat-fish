@@ -76,7 +76,7 @@ test('looking at the list marks nothing and does not stop a reach-out; starting 
   const wake = f.wake();
   assert.deepEqual(f.self({ activity: { action: 'videos' } }), { activity: 'accepted' });
   f.self({ note: 'MOCK 看了一眼有什么' });
-  assert.deepEqual([reach(), afterRead(), f.stored().videoDay, f.stored().activities], ['accepted', false, undefined, undefined]);
+  assert.deepEqual([reach(), afterRead(), f.stored().videoDay, f.stored().activities], ['accepted', false, undefined, []]);
   // The content service refused to start it: the slot of the wake-up and of the day are free again.
   const refused = f.watch();
   assert.deepEqual([refused.activity, typeof refused.activityId, f.stored().videoDay.count], ['accepted', 'string', 1]);
@@ -85,7 +85,7 @@ test('looking at the list marks nothing and does not stop a reach-out; starting 
   const started = f.watch();
   assert.deepEqual(f.self({ activityResult: { id: started.activityId, outcome: 'watching' } }), { activityResult: 'recorded' });
   f.self({ note: 'MOCK 开始看了' });
-  assert.deepEqual([reach(), afterRead(), f.a.selfActivities().map(row => [row.kind, row.status, row.title, row.host])], ['rejected:after_read', true, [['video', 'started', '', null]]]);
+  assert.deepEqual([reach(), afterRead(), f.a.selfActivities().items.map(row => [row.kind, row.status, row.title, row.host])], ['rejected:after_read', true, [['video', 'started', '', null]]]);
   f.end(wake.id);
   const entry = f.a.initiativeView().log.find(row => row.id === wake.id);
   assert.deepEqual([entry.did.videos, entry.did.watch, entry.did.activityRefused], [1, 1, 1]);
@@ -129,7 +129,7 @@ test('watched to its end: taken in once, told to nobody, and shown to her in one
   assert.equal(f.next([]).initiation, null, 'once only');
   const view = f.a.initiativeView(), entry = view.log.find(row => row.id === initiation.id);
   assert.deepEqual([entry.reason, entry.outcome, view.wokeToday, f.stored().moods.at(-1).afterRead], ['watched', 'done', woke, true]);
-  assert.deepEqual(f.a.selfActivities().map(row => [row.id, row.kind, row.status, row.title, row.excerpt]), [[id, 'video', 'done', 'MOCK 视频标题', 'MOCK-摘要正文']]);
+  assert.deepEqual(f.a.selfActivities().items.map(row => [row.id, row.kind, row.status, row.title, row.excerpt]), [[id, 'video', 'done', 'MOCK 视频标题', 'MOCK-摘要正文']]);
   // Material of the next reflection, and what she wanted to do is done. Nobody's inbox ever held it.
   assert.deepEqual(f.a.selfMaterial('card:default').activities, [{ id, kind: 'video', title: 'MOCK 视频标题', text: 'MOCK-摘要正文', at: START + HOUR }]);
   assert.equal(JSON.parse(f.a.store.db.prepare("SELECT body FROM memory_items WHERE id='own-want'").get().body).state, 'done');
@@ -144,7 +144,7 @@ test('while she may not wake the note is held, not lost: paused, asleep, the cap
   const id = f.start();
   f.a.setWorldPaused({ paused: true });
   assert.equal(f.next([f.job(id)]).initiation, null);
-  assert.equal(f.a.selfActivities()[0].status, 'done');
+  assert.equal(f.a.selfActivities().items[0].status, 'done');
   f.a.setWorldPaused({ paused: false });
   assert.equal(busy(), null);
   const first = f.next().initiation;
@@ -168,11 +168,11 @@ test('while she may not wake the note is held, not lost: paused, asleep, the cap
 test('a video that could not be watched is recorded with its fixed code and wakes nobody; a sensitive title or excerpt is not kept', t => {
   const f = fixture(t), failed = f.start();
   assert.equal(f.next([f.job(failed, { status: 'failed', failureCode: 'unavailable', own: { activityId: failed, title: 'MOCK 视频标题', note: null, excerpt: null } })]).initiation, null);
-  assert.deepEqual(f.a.selfActivities().map(row => [row.status, row.code, row.title]), [['failed', 'unavailable', 'MOCK 视频标题']]);
+  assert.deepEqual(f.a.selfActivities().items.map(row => [row.status, row.code, row.title]), [['failed', 'unavailable', 'MOCK 视频标题']]);
   assert.deepEqual(f.a.selfMaterial('card:default').activities, []);
   const id = f.start();
   f.next([f.job(id, { own: { activityId: id, title: 'MOCK 我的密码', note: NOTE, excerpt: 'MOCK 编号 12345678' } })]);
-  assert.deepEqual(f.a.selfActivities().filter(row => row.id === id).map(row => [row.status, row.title, row.excerpt]), [['done', '', '']]);
+  assert.deepEqual(f.a.selfActivities().items.filter(row => row.id === id).map(row => [row.status, row.title, row.excerpt]), [['done', '', '']]);
 });
 
 test('a forget and the owner\'s deletion reach a video of hers: what is still being watched comes back to nothing, what waits is dropped, what she wrote after it goes', t => {
@@ -189,10 +189,10 @@ test('a forget and the owner\'s deletion reach a video of hers: what is still be
   assert.deepEqual([f.stored().activities, f.stored().moods], [[], []]);
   const late = f.job(under);
   assert.equal(f.next([late]).initiation, null);
-  assert.deepEqual([f.a.drainJobNotices(), f.a.selfActivities()], [[{ id: late.id, state: 'closed', outcome: 'dropped:forgotten' }], []]);
+  assert.deepEqual([f.a.drainJobNotices(), f.a.selfActivities().items], [[{ id: late.id, state: 'closed', outcome: 'dropped:forgotten' }], []]);
   // Any forget retires her conversation and the jobs under way in it: one it does not concern stays as one that came to nothing.
   const k = fixture(t), plain = k.start(), lone = k.say(A, 'MOCK-A 一句话');
-  assert.deepEqual([k.forget([lone]).initiative.activityIds ?? [], k.a.selfActivities().map(row => [row.id, row.status, row.code])], [[], [[plain, 'failed', 'interrupted']]]);
+  assert.deepEqual([k.forget([lone]).initiative.activityIds ?? [], k.a.selfActivities().items.map(row => [row.id, row.status, row.code])], [[], [[plain, 'failed', 'interrupted']]]);
   // Deleted by the owner while its note waits.
   const g = fixture(t), id = g.start();
   g.a.setWorldPaused({ paused: true }); g.next([g.job(id)]); g.a.deleteSelfRecord({ kind: 'activity', id }); g.a.setWorldPaused({ paused: false });
@@ -200,7 +200,7 @@ test('a forget and the owner\'s deletion reach a video of hers: what is still be
   // A job of an older epoch of her conversation, or of one that is not hers on this world, is never taken in.
   const h = fixture(t), other = h.start();
   for (const change of [{ memoryEpoch: 3 }, { streamId: 'qq:elsewhere' }]) { const job = h.job(other); Object.assign(job.scope, change); assert.equal(h.next([job]).initiation, null); assert.match(h.a.drainJobNotices()[0].outcome, /^dropped:(forgotten|target)$/); }
-  assert.equal(h.a.selfActivities()[0].status, 'started');
+  assert.equal(h.a.selfActivities().items[0].status, 'started');
 });
 
 test('her own time lists what she watched lately beside what she read, by title only', t => {

@@ -54,7 +54,7 @@ function fixture(t, options = {}) {
 test('migration 1: an existing database is backed up, gets the two empty tables and the ledger once; a release without it still opens and writes; a new database has the tables', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-groups-m1-')), file = path.join(root, 'authority.sqlite');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  assert.deepEqual(MIGRATIONS.map(m => [m.id, m.name, m.rollbackLevel ?? 0]), [[1, 'group-chat-tables', 0]]);
+  assert.deepEqual(MIGRATIONS.map(m => [m.id, m.name, m.rollbackLevel ?? 0]), [[1, 'group-chat-tables', 0], [2, 'self-records', 0], [3, 'diary-tokens', 0]]);
   // The database as the release before this one leaves it: no migration registered.
   const write = (a, id) => {
     const { observationId } = a.observe('qq', { eventId: id, streamId: stream(OWNER), actorId: actor(OWNER), role: 'user', text: `MOCK-我喜欢${id}`, at: 900 });
@@ -76,8 +76,8 @@ test('migration 1: an existing database is backed up, gets the two empty tables 
   const shape = () => { const db = new DatabaseSync(file, { readOnly: true }); try { return { tables: db.prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name").all().map(row => row.name), version: db.prepare('PRAGMA user_version').get().user_version, application: db.prepare('PRAGMA application_id').get().application_id }; } finally { db.close(); } };
   const before = shape();
   a = new Authority({ file });
-  assert.deepEqual(a.store.migrated.applied, [{ id: 1, name: 'group-chat-tables' }]);
-  assert.match(path.basename(a.store.migrated.backup), /^authority-m0-m1-\d{8}T\d{9}Z\.sqlite$/);
+  assert.deepEqual(a.store.migrated.applied, [{ id: 1, name: 'group-chat-tables' }, { id: 2, name: 'self-records' }, { id: 3, name: 'diary-tokens' }]);
+  assert.match(path.basename(a.store.migrated.backup), /^authority-m0-m3-\d{8}T\d{9}Z\.sqlite$/);
   assert.equal(listBackups(path.join(root, BACKUP_DIR)).length, 1);
   assert.equal(a.store.groups, true);
   assert.deepEqual(['conversation_flags', 'group_members'].map(name => a.store.db.prepare(`SELECT COUNT(*) AS n FROM ${name}`).get().n), [0, 0]);
@@ -85,7 +85,7 @@ test('migration 1: an existing database is backed up, gets the two empty tables 
   a.enableGroup({ capabilityId: 'qq', streamId: G1 });
   a.close();
   const after = shape();
-  assert.deepEqual(after.tables, [...before.tables, 'conversation_flags', 'group_members', LEDGER].sort());
+  assert.deepEqual(after.tables, [...before.tables, 'conversation_flags', 'diary_tokens', 'group_members', LEDGER].sort());
   assert.deepEqual([after.version, after.application], [before.version, before.application]);
   // Reopening applies nothing again and makes no second backup.
   a = new Authority({ file });

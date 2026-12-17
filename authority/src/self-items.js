@@ -19,6 +19,11 @@ const DAY = 86400000;
 export const SELF_ITEM_KINDS = Object.freeze(['wonder', 'want', 'view', 'selfdoc']);
 /** The same list for an SQL `IN (...)`. */
 export const SELF_ITEM_KINDS_SQL = SELF_ITEM_KINDS.map(kind => `'${kind}'`).join(',');
+/** Her own records (self-records.js): her moods and essays, and what she read or watched on her own. Rows of the same
+ * collection and the same reserved person, read back under the persona card they were written under; found by her
+ * memory tools in her own conversation only (memory.js `visibility()`). */
+export const SELF_RECORD_KINDS = Object.freeze(['mood', 'essay', 'activity']);
+export const SELF_RECORD_KINDS_SQL = SELF_RECORD_KINDS.map(kind => `'${kind}'`).join(',');
 /** Where an item's material came from; `video` and `web` are machine notes of outside content. */
 export const SELF_SOURCE_TYPES = Object.freeze(['chat', 'diary', 'video', 'web', 'self']);
 export const SELF_ITEMS = Object.freeze({

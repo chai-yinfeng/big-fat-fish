@@ -36,7 +36,9 @@ export const WAKE = Object.freeze({
   lateMs: 60 * MINUTE,
   /** A wake-up held back because the bridge had turns queued is tried again this much later. */
   busyRetryMs: 5 * MINUTE,
-  moodChars: 120, noteChars: 400, moods: 30, notes: 30, log: 300,
+  moodChars: 120, noteChars: 400,
+  /** The wake log keeps this many days of entries (initiations.js `#saveWakeLog`). Her moods and notes are all kept (self-records.js). */
+  logDays: 90,
 });
 /** Her night (she sleeps; not quiet hours: it holds back whom she answers, not what she says on her own). The two
  * centres of a night in minutes of the Beijing day (the defaults; the operator sets them with the wake-up settings,
@@ -102,12 +104,12 @@ export const REACH = Object.freeze({
 /** What she does on her own in a wake-up (dreaming plan B, the web): she may search and read one page a search of
  * that wake-up returned. Reads a Beijing day (a fault guard, not a limit she plans by: the wake-ups of a day bound
  * them first) and a wake-up, searches a wake-up, the length of a query, and what is kept of a read (the host, a title,
- * an excerpt: machine-cut outside content), the newest `kept` of them.
+ * an excerpt: machine-cut outside content; all kept, self-records.js).
  * Watching a video of the accounts she follows (it goes on in the background for as long as it takes) is counted apart: the
  * videos a wake-up may start, and a day (a fault guard as well; reaching either is in the ceiling record). What was
  * made of one she finished waits at most `watchedTtlMs` for the short wake-up that shows it to her, and is handed out
  * at most `watchedTries` times when the bridge did not run it. */
-export const ACTIVITY = Object.freeze({ perDay: 50, readsPerWake: 1, searchesPerWake: 3, queryChars: 64, urlChars: 2048, titleChars: 80, excerptChars: 300, kept: 30, videosPerWake: 1, videosPerDay: 12, watchedTtlMs: 2 * DAY, watchedTries: 3, noteChars: 1200 });
+export const ACTIVITY = Object.freeze({ perDay: 50, readsPerWake: 1, searchesPerWake: 3, queryChars: 64, urlChars: 2048, titleChars: 80, excerptChars: 300, videosPerWake: 1, videosPerDay: 12, watchedTtlMs: 2 * DAY, watchedTries: 3, noteChars: 1200 });
 export const LABEL = /p-[0-9a-f]{6}/g;
 
 export const beijingDay = at => new Date(at + BEIJING).toISOString().slice(0, 10);

@@ -19,8 +19,18 @@
 // (wake.js) or is dropped whole, so no label, name or run of anybody's words is kept. They are material of her
 // nightly reflection only (reflection.js), which may make something she wants to do of them.
 //
-// Storage (no schema change): `diaries` rows of kind 'private' / 'open' with body
-// `{v:2, day, text, cardId, readDiaryIds, topics?, taskId, at}` (private; `topics` only when one was kept) or
+// Her own material of the day (`own`, private diary only): the moods and essays she wrote that day under this card
+// (self-records.js), a mood or an essay written after reading or watching something marked as such (`after: 'read'`: her own
+// thought on it). What she read or watched itself (titles, excerpts: outside content) is never in it. They are
+// sources like the chats: a topic may come from them, and a forget of any of them removes the diary with its topics.
+// A topic all of whose material is hers is marked as hers (`topicMeta`, parallel to `topics`: `{from:'chat'}` or
+// `{from:'self', taint?: true}`, `taint` when all of that material was written after reading), which the nightly
+// reflection passes on as where an item came from. A day without chat material is still not written.
+// Her private diary's tokens (no text) are in `diary_tokens` (self-records.js), so her memory tools in her own
+// conversation find it; it goes with the diary.
+//
+// Storage: `diaries` rows of kind 'private' / 'open' with body
+// `{v:2, day, text, cardId, readDiaryIds, topics?, topicMeta?, taskId, at}` (private; `topics` only when one was kept) or
 // `{v:2, day, text, cardId, personId, taskId, at}` (open, status 'open'); `diary_sources` links a diary to the digests
 // and notes it used; the marker "last Beijing day that is done" lives under the metadata key 'consolidation'
 // (`<entity>.diary` for the private diary, `<entity>.openDiary.people.<person>` for each open one), written in the
@@ -35,6 +45,7 @@ import { opaquePerson } from './context.js';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { refusedSelfText } from './wake.js';
+import { indexDiary } from './self-records.js';
 
 const DAY = 86400000;
 export const DIARY = Object.freeze({
@@ -45,6 +56,8 @@ export const DIARY = Object.freeze({
   catchUpDays: 2,
   /** The input: the day's digests (serialized rows), her own notes of the day, her earlier private diaries, the persona. */
   digestChars: 4500, noteChars: 800, previousChars: 1000, previousDiaries: 2, personaChars: 1000,
+  /** Her own moods and essays of the day (`own`), serialized. */
+  ownChars: 1200,
   /** The diary's text. */
   textChars: 500,
   /** Topics of the day's chats handed back with the private diary: how many are kept (the first ones), and the
@@ -93,9 +106,21 @@ export class DiaryDomain extends ConsolidationDomain {
       .all(e.id, DEFAULT_CARD_ID, cardId, day, DIARY.previousDiaries).map(row => ({ id: row.id, ...JSON.parse(row.body) }));
     const previous = []; let chars = 0;
     for (const diary of earlier) { if (chars + diary.text.length > DIARY.previousChars) break; chars += diary.text.length; previous.unshift(diary); }
+    // Her own moods and essays of that day, of this card (self-records.js), newest kept first within one budget.
+    // Never what she read or watched (outside content).
+    const ownRow = record => ({ time: beijingClock(record.at), text: String(record.text ?? ''), ...(record.afterRead === true ? { after: 'read' } : {}) });
+    const records = ['mood', 'essay'].flatMap(kind => this.selfRecordList(kind, { entityId: e.id, cardId, since: from, before: to }).map(record => ({ kind, record })))
+      .filter(({ record }) => !SENSITIVE.test(String(record.text ?? ''))).sort((a, b) => b.record.at - a.record.at);
+    const keptOwn = within(records, DIARY.ownChars, ({ record }) => ownRow(record)).sort((a, b) => a.record.at - b.record.at), ownTaint = [];
+    const ownRows = kind => keptOwn.filter(row => row.kind === kind).map(({ record }, index) => {
+      const ref = (kind === 'mood' ? 'm' : 'e') + (index + 1); refs[ref] = record.id;
+      if (record.afterRead === true) ownTaint.push(ref);
+      return { ref, ...ownRow(record) };
+    });
+    const own = { moods: ownRows('mood'), essays: ownRows('essay') };
     // What the budgets left out, for the ceiling record only (ceilings.js).
-    const left = { digests: found.length - digests.length, notes: written.length - notes.length, previous: earlier.length - previous.length };
-    return { refs, digests, notes, previous: previous.map(diary => ({ day: diary.day, text: diary.text })), readDiaryIds: previous.map(diary => diary.id), left };
+    const left = { digests: found.length - digests.length, notes: written.length - notes.length, previous: earlier.length - previous.length, own: records.length - keptOwn.length };
+    return { refs, digests, notes, own, ownTaint, previous: previous.map(diary => ({ day: diary.day, text: diary.text })), readDiaryIds: previous.map(diary => diary.id), left };
   }
   /** What she has to write one person's open diary of one Beijing day from: the digests of that person's own
    * dialogue that ended that day (her feeling only when it was written under this card), and nothing else: no
@@ -151,7 +176,8 @@ export class DiaryDomain extends ConsolidationDomain {
         if (day === yesterday && hour < DIARY.fromHour) continue;
         // First let consolidation finish with what it can still do, so the day's digests are there.
         if ((day === today || day === yesterday && hour < DIARY.regardlessHour) && this.consolidationWaiting(e.id, now)) break;
-        const cardId = this.currentCardId(e.id), material = privateDue ? this.#material(e, day, cardId) : null, ids = material ? Object.values(material.refs) : [];
+        // A day is written from its chats (digests and notes); her own moods and essays only come along.
+        const cardId = this.currentCardId(e.id), material = privateDue ? this.#material(e, day, cardId) : null, ids = material && material.digests.length + material.notes.length ? Object.values(material.refs) : [];
         if (!ids.length) {
           // The private diary of this day is written (or has nothing to be written from): the open diaries, one
           // person at a time, each from that person's own digests of the day.
@@ -174,7 +200,7 @@ export class DiaryDomain extends ConsolidationDomain {
         if (own.calls >= CONSOLIDATION.perDay) { reason = 'budget'; break; }
         const taskId = sha256(canonical({ entityId: e.id, day, cardId, ids, readDiaryIds: material.readDiaryIds, epoch: e.memory_epoch, worldRevision: world.revision }));
         this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)')
-          .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'diary', JSON.stringify({ day, cardId, refs: material.refs, readDiaryIds: material.readDiaryIds }));
+          .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'diary', JSON.stringify({ day, cardId, refs: material.refs, readDiaryIds: material.readDiaryIds, ...(material.ownTaint.length ? { ownTaint: material.ownTaint } : {}) }));
         // Counted when handed out, like a consolidation batch.
         own.calls++; diary.issued = taskId;
         if (Object.values(material.left).some(Boolean)) this.ceilingHit('diary.input', material.left);
@@ -183,8 +209,8 @@ export class DiaryDomain extends ConsolidationDomain {
           personaText: personaText(),
           // Opaque person labels, short refs and Beijing clock times only: no memory, person or stream ID leaves Authority here.
           digests: material.digests, notes: material.notes, previous: material.previous,
-          // Her own material of the day (mood, jottings, what she chose to do): nothing produces it yet.
-          own: {},
+          // Her own moods and essays of the day (short refs, Beijing clock times, her own words).
+          own: material.own,
         };
         break;
       }
@@ -242,13 +268,15 @@ export class DiaryDomain extends ConsolidationDomain {
       // The topics: from material the diary uses (so a forget of it reaches them through `diary_sources`), about a
       // topic, never about a person (the filter of her own items); a refused one is dropped whole, only its code is
       // counted (audit), and those past the first `DIARY.topics` are not looked at.
-      const topics = [], topicsRejected = {}, refuse = code => { topicsRejected[code] = (topicsRejected[code] ?? 0) + 1; };
+      const topics = [], topicMeta = [], topicsRejected = {}, refuse = code => { topicsRejected[code] = (topicsRejected[code] ?? 0) + 1; };
+      // A topic all of whose material is her own (moods, essays) is hers; tainted when all of it was written after reading.
+      const ownRef = ref => /^[me]\d+$/.test(ref), meta = from => from.every(ownRef) ? { from: 'self', ...(from.every(ref => (task.ownTaint ?? []).includes(ref)) ? { taint: true } : {}) } : { from: 'chat' };
       if (!rejected && answer.topics.length) {
         const guard = this.selfTextGuard(e.id, now), fold = value => value.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '').toLowerCase();
         for (const { text: topic, from } of answer.topics.slice(0, DIARY.topics)) {
           const code = (!from.length ? 'no_from' : from.some(ref => !answer.usedIds.includes(ref)) ? 'from' : null)
             ?? refusedSelfText(topic, DIARY.topicChars, guard) ?? (topics.some(kept => fold(kept) === fold(topic)) ? 'same' : null);
-          if (code) refuse(code); else topics.push(topic);
+          if (code) refuse(code); else { topics.push(topic); topicMeta.push(meta(from)); }
         }
         if (answer.topics.length > DIARY.topics) topicsRejected.too_many = answer.topics.length - DIARY.topics;
       }
@@ -256,9 +284,10 @@ export class DiaryDomain extends ConsolidationDomain {
       if (!rejected) {
         privateId = randomUUID();
         this.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run(privateId, e.id, 'private', 'private', this.store.nextRevision(), world.worldNow, JSON.stringify({
-          v: 2, day: task.day, text: answer.text, cardId: task.cardId, readDiaryIds: task.readDiaryIds, ...(topics.length ? { topics } : {}), taskId: input.taskId, at: now,
+          v: 2, day: task.day, text: answer.text, cardId: task.cardId, readDiaryIds: task.readDiaryIds, ...(topics.length ? { topics, topicMeta } : {}), taskId: input.taskId, at: now,
         }));
         for (const sourceId of sourceIds) this.store.db.prepare('INSERT INTO diary_sources(diary_id,memory_id) VALUES(?,?)').run(privateId, sourceId);
+        if (this.store.diaryTokens) indexDiary(this.store.db, e.id, privateId, answer.text);
       }
       close(); delete own.deferredAt;
       this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(input.taskId, 'diary', '', encoding);

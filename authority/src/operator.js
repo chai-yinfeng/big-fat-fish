@@ -28,6 +28,15 @@ function untagged(value) {
   return rest;
 }
 
+/** The page asked for by a read-only list route: `before`, a time (older than it); any other parameter but `allowed` is refused. */
+function pageBefore(params, message, allowed = []) {
+  if ([...params.keys()].some(key => key !== 'before' && !allowed.includes(key))) throw Object.assign(new Error(message), { statusCode: 400, code: 'INVALID_REQUEST' });
+  if (!params.has('before')) return {};
+  const before = Number(params.get('before'));
+  if (!Number.isSafeInteger(before) || before < 0) throw Object.assign(new Error(message), { statusCode: 400, code: 'INVALID_REQUEST' });
+  return { before };
+}
+
 /** Human control plane. Its socket/token are never mounted to the model worker. */
 export function createOperatorServer({ authority, socketPath, tokenHash, origins, modelControl, qqControl, wechatControl, contentOperator, contentJobs, contentStickers, assetsDir, personaInboxDir, allowDiaryTrigger = false, onResume = () => {}, onForget = () => {} }) {
   if (!path.isAbsolute(socketPath) || !/^[a-f0-9]{64}$/.test(tokenHash) || !Array.isArray(origins)) throw new Error('Invalid operator configuration');
@@ -193,15 +202,19 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       // Read-only: the newest runs she was asked to start herself and how each ended (labels and times, no text).
       // Read-only: her private wake-up (settings, schedule, her moods and notes, the wake log with the pick worked through).
       // Each person's inbox there includes the finished jobs the content service lists as untold (read-only; unreachable: none).
-      if (req.method === 'GET' && req.url === '/initiative') {
+      // Her moods, notes and the wake log come a page at a time: `before` (a time) asks for the page older than it.
+      if (req.method === 'GET' && url.pathname === '/initiative') {
+        const page = pageBefore(url.searchParams, 'Invalid initiative request');
         let pending = [];
         try { const value = contentJobs ? await contentJobs({ action: 'pending' }) : null; pending = Array.isArray(value?.jobs) ? value.jobs : []; } catch {}
-        respond(200, { ok: true, value: authority.initiativeView(pending) }); return;
+        respond(200, { ok: true, value: authority.initiativeView(pending, page) }); return;
       }
       // Read-only: what she keeps for herself (her items and self document per persona card, the owner's lock, how the
       // last nightly reflection went). Her own words; nothing of anyone.
+      // What she read or watched comes a page at a time: `before` (a time) asks for the page older than it.
       if (req.method === 'GET' && url.pathname === '/self/reflection') {
-        respond(200, { ok: true, value: authority.reflectionView(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }); return;
+        const page = pageBefore(url.searchParams, 'Invalid reflection request', ['entityId']);
+        respond(200, { ok: true, value: authority.reflectionView({ ...(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}), ...(page.before !== undefined ? { activitiesBefore: page.before } : {}) }) }); return;
       }
       // Read-only: everything she wrote herself, newest first, filtered and paged, each entry with the anomaly rules it
       // hits (written.js). Owner only; nothing is changed.

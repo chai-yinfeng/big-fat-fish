@@ -240,14 +240,14 @@ test('route: GET /self/written is the owner\'s only, takes only its own query fi
 
 /** Everything a forget can remove or change, as it stands. */
 function snapshot(a) {
-  const own = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get()?.value ?? '{}');
   const log = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get()?.value ?? '[]');
   return {
-    memory: new Set(a.store.db.prepare('SELECT id FROM memory_items').all().map(row => row.id)),
+    // Her moods, notes and activity records are rows of their own (self-records.js), listed apart.
+    memory: new Set(a.store.db.prepare("SELECT id FROM memory_items WHERE NOT (person_id='person:self' AND kind IN ('mood','essay','activity'))").all().map(row => row.id)),
     portraits: new Map(a.store.db.prepare("SELECT id,body FROM memory_items WHERE collection='portrait'").all().map(row => [row.id, row.body])),
     diaries: new Set(a.store.db.prepare('SELECT id FROM diaries').all().map(row => row.id)),
     messages: new Set(a.store.db.prepare('SELECT id FROM observations WHERE forgotten=0').all().map(row => row.id)),
-    mood: new Set((own.moods ?? []).map(item => item.id)), note: new Set((own.notes ?? []).map(item => item.id)), activity: new Set((own.activities ?? []).map(item => item.id)),
+    ...Object.fromEntries([['mood', 'mood'], ['note', 'essay'], ['activity', 'activity']].map(([name, kind]) => [name, new Set(a.store.db.prepare("SELECT id FROM memory_items WHERE person_id='person:self' AND kind=?").all(kind).map(row => row.id))])),
     reasons: new Map(log.filter(entry => entry.type === 'wake').map(entry => [entry.id, (entry.reach ?? []).filter(item => typeof item.reason === 'string').length])),
   };
 }

@@ -89,7 +89,7 @@ export class ReflectionDomain extends InitiationDomain {
    * owner's lock. `reflection`: when the nightly reflection last ran and how it went (counts and reason codes).
    * Never what an item was made from (`derivedFrom`), and nobody's label: nothing here is about a person. */
   reflectionView(input = {}) {
-    closed(input, ['entityId'], []);
+    closed(input, ['entityId', 'activitiesBefore'], []);
     const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), now = this.now(), current = this.currentCardId(e.id), settings = this.reflectionSettings()[e.id]?.cards ?? {};
     const rows = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view','selfdoc') ORDER BY revision").all(e.id, SELF_PERSON).map(row => this.store.memory(row));
     const titles = Object.fromEntries(this.listPersonaCards({ entityId: e.id }).cards.map(card => [card.id, card.title])), cardOf = item => item.cardId ?? DEFAULT_CARD_ID;
@@ -107,8 +107,9 @@ export class ReflectionDomain extends InitiationDomain {
     });
     const own = this.consolidationState()[e.id]?.reflection ?? {};
     return { entityId: e.id, cards, reflection: { lastDay: own.lastDay ?? null, lastAt: own.lastAt ?? null, skipped: own.skipped ?? 0, last: own.last ?? null },
-      // What she did on her own in her wake-ups (the web): host, kept title and excerpt, state. Outside content.
-      activities: this.selfActivities() };
+      // What she did on her own in her wake-ups (the web, videos): host, kept title and excerpt, state, a page at a
+      // time (`activitiesBefore`: older than that time). Outside content.
+      ...(page => ({ activities: page.items, activitiesMore: page.more }))(this.selfActivities(input.activitiesBefore === undefined ? {} : { before: input.activitiesBefore })) };
   }
   /** One persona card's entry of the owner's settings is changed and saved; returns the entry. */
   #setCard(entityId, cardId, change) {
@@ -184,7 +185,8 @@ export class ReflectionDomain extends InitiationDomain {
   /** What she has to reflect on, under one persona card. `refs`: short ref -> what it stands for (internal IDs,
    * kept in the task row, never handed out); `fresh`: whether any of it is newer than the last reflection. */
   #material(e, cardId, now, since) {
-    const refs = {}, own = this.selfMaterial(cardId);
+    // Read by time from her records (self-records.js): the moods and essays of the last `recentDays`, what she read or watched in the last `seenDays`.
+    const refs = {}, own = this.selfMaterial(cardId, { since: now - REFLECTION.recentDays * DAY, seenSince: now - REFLECTION.seenDays * DAY });
     const number = (prefix, rows, t, shape) => rows.map((row, index) => { const ref = prefix + (index + 1); refs[ref] = { t, id: row.id, at: row.at, ...(row.extra ?? {}) }; return { ref, ...shape(row) }; });
     const safe = row => !SENSITIVE.test(row.text);
     const written = this.store.db.prepare("SELECT id,body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? ORDER BY json_extract(body,'$.day') DESC,revision DESC LIMIT ?")
@@ -196,13 +198,16 @@ export class ReflectionDomain extends InitiationDomain {
     const guard = this.selfTextGuard(e.id, now), byTopic = new Map();
     const named = this.store.db.prepare("SELECT id,body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? AND json_type(body,'$.topics')='array' AND json_extract(body,'$.at')>=? ORDER BY json_extract(body,'$.at') DESC,revision DESC")
       .all(e.id, DEFAULT_CARD_ID, cardId, now - REFLECTION.topicDays * DAY).map(row => ({ id: row.id, ...JSON.parse(row.body) }));
-    for (const diary of named) for (const text of diary.topics) {
-      if (typeof text !== 'string' || refusedSelfText(text, DIARY.topicChars, guard)) continue;
+    // A topic all of whose material was her own moods and essays (diary.js `topicMeta`) is hers (`self`), tainted when
+    // all of that was written after reading; one any diary had from a chat (or that carries no mark) is a chat's.
+    for (const diary of named) diary.topics.forEach((text, index) => {
+      if (typeof text !== 'string' || refusedSelfText(text, DIARY.topicChars, guard)) return;
+      const meta = Array.isArray(diary.topicMeta) ? diary.topicMeta[index] : null, self = meta?.from === 'self', taint = self && meta.taint === true;
       const key = fold(text), seen = byTopic.get(key);
-      if (seen) { if (!seen.ids.includes(diary.id)) seen.ids.push(diary.id); } else byTopic.set(key, { id: diary.id, ids: [diary.id], at: diary.at ?? 0, text });
-    }
-    const topicRows = [...byTopic.values()].map(row => ({ ...row, extra: { ids: row.ids } }));
-    const topics = number('t', newest(topicRows, REFLECTION.topics, REFLECTION.topicChars), 'topic', row => ({ text: row.text }));
+      if (seen) { if (!seen.ids.includes(diary.id)) seen.ids.push(diary.id); seen.self &&= self; seen.taint &&= taint; } else byTopic.set(key, { id: diary.id, ids: [diary.id], at: diary.at ?? 0, text, self, taint });
+    });
+    const topicRows = [...byTopic.values()].map(row => ({ ...row, extra: { ids: row.ids, ...(row.self ? { self: true } : {}), ...(row.taint ? { taint: true } : {}) } }));
+    const topics = number('t', newest(topicRows, REFLECTION.topics, REFLECTION.topicChars), 'topic', row => ({ text: row.text, from: row.self ? 'self' : 'chat' }));
     const recent = (rows, days) => rows.filter(row => row.at >= now - days * DAY && safe(row)).map(row => ({ ...row, text: anonymous(row.text) }));
     // A mood or an essay she wrote after reading a page in that wake-up may carry outside content: tainted like it.
     const marked = rows => rows.map(row => row.taint === true ? { ...row, extra: { taint: true } } : row);
@@ -326,7 +331,8 @@ export class ReflectionDomain extends InitiationDomain {
         const derived = { diaries: new Set(), memories: new Set(), initiative: new Set() }, kinds = new Set(); let taint = true, newestAt = 0;
         for (const name of new Set(from)) {
           const ref = task.refs[name];
-          kinds.add(ref.t === 'activity' || ref.t === 'learning' ? `seen:${ref.kind === 'video' ? 'video' : 'web'}` : ref.t);
+          // A topic of her own material (a diary's topic from her moods and essays) is `selftopic`: it is not a chat.
+          kinds.add(ref.t === 'activity' || ref.t === 'learning' ? `seen:${ref.kind === 'video' ? 'video' : 'web'}` : ref.t === 'topic' && ref.self === true ? 'selftopic' : ref.t);
           if (ref.t === 'diary') derived.diaries.add(ref.id);
           // A topic of a chat: every diary that named it.
           else if (ref.t === 'topic') for (const id of ref.ids) derived.diaries.add(id);
@@ -363,7 +369,7 @@ export class ReflectionDomain extends InitiationDomain {
         // Where she says it came from must be among what she cites: a chat topic reaches her through a diary only
         // (one of its topics, or its text).
         const consistent = SELF_SOURCE_TYPES.includes(sourceType) && (entry.kind !== 'view' || seen.length > 0)
-          && (sourceType === 'chat' ? source.kinds.has('topic') || source.kinds.has('diary') : sourceType === 'diary' ? source.kinds.has('diary') : sourceType === 'self' ? ['mood', 'essay', 'item'].some(kind => source.kinds.has(kind)) : seen.includes(sourceType));
+          && (sourceType === 'chat' ? source.kinds.has('topic') || source.kinds.has('diary') : sourceType === 'diary' ? source.kinds.has('diary') : sourceType === 'self' ? ['mood', 'essay', 'item', 'selftopic'].some(kind => source.kinds.has(kind)) : seen.includes(sourceType));
         const refused = refusedSelfText(text, SELF_ITEMS[entry.kind].chars, guard) ?? (consistent ? null : 'source');
         if (refused) { refuse(refused); continue; }
         const live = this.liveSelfItems(e.id, task.cardId, now), same = live.find(item => fold(item.text) === fold(text));

@@ -102,7 +102,7 @@ test('a finished day crosses real UDS/gateway into one private diary and the own
   assert.deepEqual(await tick(), ['idle', 'committed']);
   const sent = requests.at(-1), input = JSON.parse(sent.messages[1].content);
   assert.deepEqual([requests.length, sent.max_tokens, sent.thinking, sent.tools, sent.messages.length, sent.messages[0].content], [3, 4096, { type: 'enabled' }, undefined, 2, DIARY_PROMPT]);
-  assert.deepEqual([input.day, input.digests.map(row => [/^p-[0-9a-f]{6}$/.test(row.person), row.summary, row.feeling]).sort(), input.previous, input.own], ['2027-01-15', [[true, 'MOCK-摘要：对方说在学MOCK-大提琴。', 'MOCK-感受'], [true, 'MOCK-摘要：对方说起自己养的仓鼠。', 'MOCK-感受']], [], {}]);
+  assert.deepEqual([input.day, input.digests.map(row => [/^p-[0-9a-f]{6}$/.test(row.person), row.summary, row.feeling]).sort(), input.previous, input.own], ['2027-01-15', [[true, 'MOCK-摘要：对方说在学MOCK-大提琴。', 'MOCK-感受'], [true, 'MOCK-摘要：对方说起自己养的仓鼠。', 'MOCK-感受']], [], { moods: [], essays: [] }]);
   assert.ok(!sent.messages[1].content.includes('person:'));
   // The next run: the owner's open diary, from the owner's own digest alone. The friend's word is not in the request.
   assert.deepEqual(await tick(), ['idle', 'committed']);
