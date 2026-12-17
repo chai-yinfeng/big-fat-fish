@@ -54,7 +54,7 @@ function fixture(t) {
     if (live) a.diaryTrigger({ entityId: DEFAULT_ENTITY_ID });
     const { task } = a.diaryNext(DEFAULT_ENTITY_ID);
     assert.ok(task, 'a diary is due');
-    const id = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text }, ...(topics ? { topics } : {}), usedIds: [...task.digests, ...task.notes].map(row => row.ref) }).privateId;
+    const id = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text }, ...(topics ? { topics: topics.map(text => ({ text, from: task.digests.map(row => row.ref) })) } : {}), usedIds: [...task.digests, ...task.notes].map(row => row.ref) }).privateId;
     // A triggered day is used up by a tick that finds nothing left.
     if (live) a.diaryNext(DEFAULT_ENTITY_ID);
     return id;

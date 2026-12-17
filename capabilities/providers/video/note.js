@@ -10,7 +10,7 @@ export const NOTE = Object.freeze({
   pageChars: 3000,
   /** Sections of the note: the uploader's chapters, or equal parts of about this length, at most this many. */
   sectionMs: 180000, sections: 12,
-  /** Transcript text of one summary request (the gateway takes 8000 characters with the instructions). */
+  /** Transcript text of one summary request (the gateway takes 16000 characters with the instructions; this stays well under it). */
   summaryChars: 6800,
   /** A transcript is dropped unless the voiced time is at least this long and this share of the video. */
   minSpeechMs: 5000, minSpeechShare: 0.02,

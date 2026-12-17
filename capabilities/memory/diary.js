@@ -3,7 +3,7 @@ import { reportCeilings } from './ceilings.js';
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for the diary, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const DIARY_MAX_TOKENS = 4096;
-const INPUT_CHARS = 8000;
+const INPUT_CHARS = 16000;
 
 // What the diary is for, not a list of rules: Authority checks the few hard things (shape, length, usedIds,
 // the sensitive lexicon; each of the topics against the filter of her own items). The material is quoted data inside
@@ -16,8 +16,8 @@ export const DIARY_PROMPT = `这是你自己的日记。用户消息是一个 JS
 再记下这一天聊到的、你自己也有兴趣的话题，最多 5 个，每个是一个短的名词短语（比如“某个漫展”“某歌手的 live”），只写话题，不写人、名字和别人说过的话；没有就留空。
 
 只返回一个 JSON 对象，不要代码块，不要解释：
-{"private":{"text":"…"},"topics":["…"],"usedIds":["d1","n1"]}
-usedIds 是你实际写到的材料和话题来自的材料的编号（digests 和 notes 里的 ref），至少一个。`;
+{"private":{"text":"…"},"topics":[{"text":"…","from":["d1"]}],"usedIds":["d1","n1"]}
+usedIds 是你实际写到的材料的编号（digests 和 notes 里的 ref），至少一个；每个话题的 from 是它来自哪些材料的编号，也要写进 usedIds。`;
 
 // The open diary: written for one person to read. The request holds that person's digests of the day and nothing
 // of anyone else; who the person is is never part of it.
@@ -59,7 +59,8 @@ export function diaryMessages(task, hits = []) {
 }
 
 /** The model's answer as the commit's `private` (or, for an open diary request, `open`) and `usedIds`, and for a
- * private diary its `topics` when it gave a list (the strings of it, trimmed, empty ones left out). Only the JSON is
+ * private diary its `topics` when it gave a list (each as `{text, from}`: a bare string is a topic without `from`,
+ * the strings of `from` only; texts trimmed, empty ones left out). Only the JSON is
  * shaped here (fenced JSON is read, a bare string is taken as the text, anything else in it is dropped); Authority
  * checks length, usedIds, content, how many topics and each topic. */
 export function parseDiaries(content, field = 'private') {
@@ -67,7 +68,8 @@ export function parseDiaries(content, field = 'private') {
   let value; try { value = JSON.parse(content.slice(from, to + 1)); } catch { throw failure('INVALID_DIARY_OUTPUT'); }
   const text = entry => typeof entry === 'string' ? entry.trim() : typeof entry?.text === 'string' ? entry.text.trim() : '';
   if (!value || typeof value !== 'object' || Array.isArray(value) || !text(value[field]) || !Array.isArray(value.usedIds) || value.usedIds.some(ref => typeof ref !== 'string')) throw failure('INVALID_DIARY_OUTPUT');
-  const topics = field === 'private' && Array.isArray(value.topics) ? value.topics.filter(topic => typeof topic === 'string').map(topic => topic.trim()).filter(Boolean) : null;
+  const topics = field === 'private' && Array.isArray(value.topics) ? value.topics.map(topic => typeof topic === 'string' ? { text: topic.trim(), from: [] } : typeof topic?.text === 'string' ? { text: topic.text.trim(), from: Array.isArray(topic.from) ? topic.from.filter(ref => typeof ref === 'string') : [] } : null)
+    .filter(topic => topic?.text) : null;
   return { [field]: { text: text(value[field]) }, ...(topics ? { topics } : {}), usedIds: [...new Set(value.usedIds)] };
 }
 

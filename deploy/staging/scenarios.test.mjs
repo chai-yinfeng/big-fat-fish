@@ -26,7 +26,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'CT1']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -1149,13 +1149,15 @@ const SHARDS = [
   ['H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'V1', 'V2', 'V3', 'V4', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2'],
   ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1'],
   ['D2', 'SR1', 'SR3', 'SR4', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
+  // CT1 has a segment (and a shard) of its own: the last shard must end with SR6, which sets the spend cap back.
+  ['CT1'],
   ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2'],
 ];
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const data = shipped();
   const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1'];
-  const ids = [...first, 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2'];
-  assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2']]);
+  const ids = [...first, 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'CT1'];
+  assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2'], ['CT1']]);
   // Each shard: its segments (lists of IDs, each in file order), in order. Every scenario is in exactly one shard.
   const shards = SHARDS.map(shard => scenarioSegments(data, shard));
   assert.deepEqual(shards.flat(2).toSorted(), ids.toSorted(), 'every scenario is in exactly one shard');
@@ -1198,7 +1200,7 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   };
   const summary = await replay({ fresh: true, label: 'first replay' });
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '94/94 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '95/95 passed: ' + ids.map(id => id + ' PASS').join(', '));
   for (const [index, { files, fake, base, call }] of stacks.entries()) {
     // Nothing was ever typed on WeChat to a remark code outside the scenario file.
     const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
@@ -1375,18 +1377,18 @@ test('her self document steps: the document of the card now current, its lock an
   await STEPS.settleReflection(run, {});
 });
 
-test('forget step: what of her own must go along is held against the preview by count, and her own conversation must be among the ones retired', async () => {
+test('forget step: what of her own must go along is held against the preview by count, and her own conversation, once she has one, must be among the ones retired', async () => {
   const data = shipped(), person = 'person:qq:' + data.people['MOCK-R'].qq, own = `qq:${data.bot.qq}:private:${data.people['MOCK-R'].qq}`;
   const digest = { id: 'g1', kind: 'digest', status: 'active', summary: 'MOCK-DIGEST', entityId: 'entity:test' };
   let preview = { memoryEpoch: 0, digestIds: ['g1'], sourceObservationIds: ['o1'], selfItemIds: ['s1', 's2'], selfDocIds: ['doc1'], selfDocCleared: true, initiative: { wakeIds: ['w1'], moodIds: ['m1', 'm2'], noteIds: [], reasons: 0, requestIds: [] },
     affectedStreams: [{ capabilityId: 'qq', streamId: own }, { capabilityId: 'qq', streamId: 'qq:self' }] };
-  let epoch = 0, paused = false;
+  let epoch = 0, paused = false, selfStream = true;
   const operator = async (method, route) => {
     if (route === '/people') return { people: [{ personId: person, label: 'p-0a1b2c' }] };
     if (route.startsWith('/memory/sources')) return { sources: [{ id: 'o1', text: 'MOCK 想被忘掉的一句' }] };
     if (route === '/memory/forget-preview') return preview;
     if (route === '/memory/forget') { epoch = 1; return {}; }
-    if (route === '/conversations') return [{ streamId: own, memoryEpoch: epoch }];
+    if (route === '/conversations') return [{ streamId: own, memoryEpoch: epoch }, ...(selfStream ? [{ streamId: 'qq:self', memoryEpoch: 0 }] : [])];
     if (route === '/memory/cleanup/status') return { jobs: [] };
     if (route === '/world') return { world: { paused, revision: 1 } };
     if (route === '/world/pause') { paused = !paused; return {}; }
@@ -1402,6 +1404,9 @@ test('forget step: what of her own must go along is held against the preview by 
   await assert.rejects(step({ docCleared: false }), /says her self document is cleared, expected false/);
   preview = { ...preview, affectedStreams: [{ capabilityId: 'qq', streamId: own }] };
   await assert.rejects(step({ items: 2 }), /does not retire her own conversation/);
+  // A world where she never woke has no conversation of her own to retire.
+  selfStream = false; epoch = 0;
+  await step({ items: 2 });
 });
 
 test('segments: a scenario names its segment (1 when not given); the replay runs the segments in order, each in file order, only those asked for', () => {
@@ -1418,6 +1423,7 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [88, 6]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [88, 6, 1]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2']);
+  assert.deepEqual(scenarioSegments(shipped())[2], ['CT1']);
 });

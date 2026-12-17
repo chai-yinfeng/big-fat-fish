@@ -23,9 +23,9 @@ test('the request is the fixed instruction plus one JSON message: dialogue is qu
   // Authority's largest batch with a full persona still fits: the persona gives way first.
   const rows = Array.from({ length: 3 }, (_, i) => ({ ref: 'o' + (i + 1), role: 'user', time: '2026-11-10 21:03', text: '字'.repeat(1500) }));
   const large = consolidationMessages(task({ observations: rows, personaText: '设'.repeat(3000), knownKeys: Array.from({ length: 60 }, (_, i) => 'MOCK-键' + i), lastDigest: '摘'.repeat(300) }));
-  assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 8000);
+  assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 16000);
   assert.equal(JSON.parse(large[1].content).messages.length, 3);
-  assert.throws(() => consolidationMessages(task({ observations: rows.concat(rows, rows) })), { code: 'MEMORY_INPUT_BUDGET' });
+  assert.throws(() => consolidationMessages(task({ observations: [...rows, ...rows, ...rows, ...rows] })), { code: 'MEMORY_INPUT_BUDGET' });
   assert.throws(() => consolidationMessages(task({ observations: [] })), { code: 'INVALID_MEMORY_BATCH' });
 });
 
@@ -134,7 +134,7 @@ test('a group batch: its own fixed instruction, each line with its speaker as ca
   assert.deepEqual(input.messages, [['o1', 'MOCK-小明〔m-3fa2c1〕', '11-10 21:03', groupBatch().observations[0].text], ['o2', '群友〔m-9b1e07〕', '11-10 21:03', '我都行'], ['o3', '我', '11-10 21:04', 'MOCK-REPLY']]);
   // Authority's largest group batch fits the gateway bound; a person's line without a speaker is not a group batch.
   const rows = Array.from({ length: 3 }, (_, i) => ({ ref: 'o' + (i + 1), role: 'user', speaker: '一二三四五六七八九十十二〔m-3fa2c1〕', time: '2026-11-10 21:03', text: '字'.repeat(1490) }));
-  assert.ok(consolidationMessages(groupBatch({ observations: rows, lastDigest: '摘'.repeat(300) })).reduce((sum, message) => sum + message.content.length, 0) <= 8000);
+  assert.ok(consolidationMessages(groupBatch({ observations: rows, lastDigest: '摘'.repeat(300) })).reduce((sum, message) => sum + message.content.length, 0) <= 16000);
   assert.throws(() => consolidationMessages(groupBatch({ observations: [{ ref: 'o1', role: 'user', time: '2026-11-10 21:03', text: 'MOCK' }] })), { code: 'INVALID_MEMORY_BATCH' });
   // Whatever else the model adds, a group answer is its summary only.
   const fact = { key: '猫', value: 'MOCK-煤球', quote: '我家的猫叫MOCK-煤球', ref: 'o1' };
@@ -153,7 +153,7 @@ test('a group batch: its own fixed instruction, each line with its speaker as ca
 
 test('ceilings: what the request or the answer cut or left out is logged with its numbers and reported by name only', async () => {
   const hits = [];
-  const rows = Array.from({ length: 3 }, (_, i) => ({ ref: 'o' + (i + 1), role: 'user', time: '2026-11-10 21:03', text: '字'.repeat(1500) }));
+  const rows = Array.from({ length: 9 }, (_, i) => ({ ref: 'o' + (i + 1), role: 'user', time: '2026-11-10 21:03', text: '字'.repeat(1500) }));
   consolidationMessages(task({ observations: rows, personaText: '设'.repeat(3000) }), hits);
   assert.deepEqual(hits.map(hit => hit.name), ['memory.persona']);
   hits.length = 0;

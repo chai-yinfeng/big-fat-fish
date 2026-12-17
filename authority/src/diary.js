@@ -12,9 +12,12 @@
 // An open diary carries the card id as a record only: it is written for its person, who reads it whatever card is
 // current (open-diary.js); no conversation and no memory tool reads it either.
 //
-// The private diary's call also hands back the topics of the day's chats (`topics`, a few short noun phrases): each
-// passes `refusedSelfText` (wake.js) or is dropped whole, so no label, name or run of anybody's words is kept. They
-// are material of her nightly reflection only (reflection.js), which may make something she wants to do of them.
+// The private diary's call also hands back the topics of the day's chats (`topics`, a few short noun phrases, each
+// with `from`, the refs of the material it came from): a topic whose `from` is missing or names material the diary
+// does not use is dropped whole, so every topic's material is among the diary's `diary_sources` and a forget of any of
+// it removes the diary with its topics (and what her reflection made of them). Each also passes `refusedSelfText`
+// (wake.js) or is dropped whole, so no label, name or run of anybody's words is kept. They are material of her
+// nightly reflection only (reflection.js), which may make something she wants to do of them.
 //
 // Storage (no schema change): `diaries` rows of kind 'private' / 'open' with body
 // `{v:2, day, text, cardId, readDiaryIds, topics?, taskId, at}` (private; `topics` only when one was kept) or
@@ -236,13 +239,15 @@ export class DiaryDomain extends ConsolidationDomain {
       }
       // The only check on what she wrote: a diary matching the sensitive lexicon is refused (the day is done all the same).
       const rejected = SENSITIVE.test(answer.text) ? 'sensitive' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
-      // The topics: about a topic, never about a person (the filter of her own items); a refused one is dropped whole,
-      // only its code is counted (audit), and those past the first `DIARY.topics` are not looked at.
+      // The topics: from material the diary uses (so a forget of it reaches them through `diary_sources`), about a
+      // topic, never about a person (the filter of her own items); a refused one is dropped whole, only its code is
+      // counted (audit), and those past the first `DIARY.topics` are not looked at.
       const topics = [], topicsRejected = {}, refuse = code => { topicsRejected[code] = (topicsRejected[code] ?? 0) + 1; };
       if (!rejected && answer.topics.length) {
         const guard = this.selfTextGuard(e.id, now), fold = value => value.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '').toLowerCase();
-        for (const topic of answer.topics.slice(0, DIARY.topics)) {
-          const code = refusedSelfText(topic, DIARY.topicChars, guard) ?? (topics.some(kept => fold(kept) === fold(topic)) ? 'same' : null);
+        for (const { text: topic, from } of answer.topics.slice(0, DIARY.topics)) {
+          const code = (!from.length ? 'no_from' : from.some(ref => !answer.usedIds.includes(ref)) ? 'from' : null)
+            ?? refusedSelfText(topic, DIARY.topicChars, guard) ?? (topics.some(kept => fold(kept) === fold(topic)) ? 'same' : null);
           if (code) refuse(code); else topics.push(topic);
         }
         if (answer.topics.length > DIARY.topics) topicsRejected.too_many = answer.topics.length - DIARY.topics;
@@ -327,11 +332,14 @@ export class DiaryDomain extends ConsolidationDomain {
 
 /** The model's answer in bounded form, or null: structure, length, and `usedIds` out of what was given. `field`
  * is the diary the request was for ('private' or 'open'); the other one, if sent along, is ignored, and so are
- * `topics` sent along with an open diary. `topics`, when given, is a list of strings (each is checked on commit). */
+ * `topics` sent along with an open diary. `topics`, when given, is a list of `{text, from?}` (`from`: refs; each topic
+ * is checked on commit). */
 function validAnswer(input, refs, field) {
   const text = value => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.text === 'string' && value.text.trim() && value.text.length <= DIARY.textChars && !value.text.includes('\0');
   if (!text(input[field])) return null;
   if (!Array.isArray(input.usedIds) || !input.usedIds.length || input.usedIds.length > 200 || input.usedIds.some(ref => typeof ref !== 'string' || !Object.hasOwn(refs, ref))) return null;
-  if (input.topics !== undefined && (!Array.isArray(input.topics) || input.topics.length > 200 || input.topics.some(topic => typeof topic !== 'string' || topic.includes('\0')))) return null;
-  return { text: input[field].text.trim(), usedIds: [...new Set(input.usedIds)], topics: field === 'private' ? (input.topics ?? []).map(topic => topic.trim()) : [] };
+  const topic = value => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => ['text', 'from'].includes(key)) && typeof value.text === 'string' && !value.text.includes('\0')
+    && (value.from === undefined || Array.isArray(value.from) && value.from.length <= 200 && value.from.every(ref => typeof ref === 'string'));
+  if (input.topics !== undefined && (!Array.isArray(input.topics) || input.topics.length > 200 || !input.topics.every(topic))) return null;
+  return { text: input[field].text.trim(), usedIds: [...new Set(input.usedIds)], topics: field === 'private' ? (input.topics ?? []).map(entry => ({ text: entry.text.trim(), from: [...new Set(entry.from ?? [])] })) : [] };
 }

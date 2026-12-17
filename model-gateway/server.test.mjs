@@ -136,8 +136,10 @@ test('memory completion is bounded and toolless, thinks with a 4096 cap, and sti
   assert.equal(calls[2].max_tokens, 4096);
   assert.equal((await f.memory({ ...request, thinking: { type: 'disabled' } })).status, 400);
   assert.equal((await f.memory({ ...request, tools: [] })).status, 400);
-  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(8001) }] })).status, 400);
-  assert.equal(calls.length, 3);
+  // The input bound (MEMORY_INPUT_CHARS) is 16000 characters.
+  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(16000) }] })).status, 200);
+  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(16001) }] })).status, 400);
+  assert.equal(calls.length, 4);
 });
 
 test('chat thinks (high) unless the executor turns it off; nothing else of the body chooses thinking', async t => {

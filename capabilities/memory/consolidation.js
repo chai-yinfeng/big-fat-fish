@@ -3,7 +3,7 @@ import { reportCeilings } from './ceilings.js';
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for one consolidation, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const CONSOLIDATION_MAX_TOKENS = 4096;
-const INPUT_CHARS = 8000, SUMMARY_CHARS = 300, FEELING_CHARS = 120, MAX_FACTS = 4, MAX_INTENTS = 2, INTENT_CHARS = 500;
+const INPUT_CHARS = 16000, SUMMARY_CHARS = 300, FEELING_CHARS = 120, MAX_FACTS = 4, MAX_INTENTS = 2, INTENT_CHARS = 500;
 
 // The dialogue is quoted data inside one JSON user message; this system text is the only instruction.
 export const CONSOLIDATION_PROMPT = `你在替一个独立的角色（下面称“我”）整理她和某一个人的一段私聊记录。用户消息是一个 JSON：persona 是“我”的人设，只用来写 feeling；knownKeys 是已经记下的事实的名字；knownIntents 是我给这个人留下、还没了结的打算；lastDigest 是上一段聊天的摘要；date 是这段聊天开始的日期；messages 是这段聊天，每一行是 [编号, 说话人, 时间, 内容]，说话人只有“对方”和“我”。

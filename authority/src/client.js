@@ -204,7 +204,7 @@ export class AuthorityClient {
   /** Maintenance credential: the day Authority wants her diary written for, or `task: null` with a reason. */
   diaryNext() { return this.#request('POST', '/v1/maintenance/diary/next', {}); }
   async diaryCommit(value) {
-    closed(value, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
+    closed(value, ['taskId', 'outcome', 'private', 'open', 'usedIds', 'topics'], ['taskId', 'outcome']);
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/diary/commit', value);
   }

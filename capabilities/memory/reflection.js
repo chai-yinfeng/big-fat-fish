@@ -3,7 +3,7 @@ import { reportCeilings } from './ceilings.js';
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for a reflection, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const REFLECTION_MAX_TOKENS = 4096;
-const INPUT_CHARS = 8000;
+const INPUT_CHARS = 16000;
 
 // What the reflection is for, not a list of rules: Authority checks every entry of the answer (shape, lengths, where
 // it came from, the filters, the limits). The material is quoted data inside one JSON user message; this system text

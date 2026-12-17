@@ -1,7 +1,7 @@
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for a summary of a night, reasoning included (the gateway's cap for a memory completion). */
 export const NIGHT_MAX_TOKENS = 4096;
-const INPUT_CHARS = 8000;
+const INPUT_CHARS = 16000;
 
 // What the summary is for. The person's messages are quoted data inside one JSON user message; this system text is the
 // only instruction. The summary is shown to her as machine-made, never as the person's words (authority/src/wake.js

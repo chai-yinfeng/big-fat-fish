@@ -35,7 +35,8 @@
 // It is logged with `consolidation: true`, its user message as `maintenance`, and an empty `userText`.
 // A diary request of the memory worker (not streamed; its user message is JSON with `day`, `digests` and `notes`)
 // is answered by the first rule that has `diary` and whose `match` occurs in one of its digest or note rows:
-// { match, diary: { private } }; `usedIds` are the refs of the rows containing `match`. Without such a rule
+// { match, diary: { private, topics? } }; `usedIds` are the refs of the rows containing `match`, and each of `topics`
+// (texts) is answered as `{ text, from }` with those same refs. Without such a rule
 // the answer is a plain valid diary using every row. Rules with `diary` answer nothing else. It is logged
 // with `diary: true`, its user message as `maintenance`, and an empty `userText`.
 // An open diary request (one person's digests of the day: the same JSON without `notes`) is answered the same
@@ -71,7 +72,8 @@ export function consolidationRows(body, userText) {
 export function reflectionRows(body, userText) {
   if (body?.stream === true) return null;
   const lists = ['diaries', 'moods', 'essays', 'seen', 'items'];
-  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && lists.every(key => Array.isArray(input[key])) ? lists.flatMap(key => input[key]).filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
+  // `topics` (the topics of chats her diaries named) only from the release that hands them out.
+  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && lists.every(key => Array.isArray(input[key])) ? [...lists, 'topics'].flatMap(key => input[key] ?? []).filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
 /** The lines of a night summary request of the memory worker (the person's messages), or null for any other request. */
 export function nightLines(body, userText) {
@@ -169,7 +171,8 @@ export function planReply(body, rules = []) {
     const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.diary && material.some(row => holds(row, item.match)));
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
     const field = openMaterial ? 'open' : 'private';
-    const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, usedIds: material.filter(row => !scripted || holds(row, scripted.match)).map(row => row.ref) };
+    const usedIds = material.filter(row => !scripted || holds(row, scripted.match)).map(row => row.ref);
+    const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, ...(!openMaterial && Array.isArray(scripted?.diary.topics) ? { topics: scripted.diary.topics.map(text => ({ text, from: usedIds })) } : {}), usedIds };
     return { kind: 'text', ...(openMaterial ? { openDiary: true } : { diary: true }), maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }
   const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && !item.night && !item.portrait && userText.includes(item.match)) ?? {};

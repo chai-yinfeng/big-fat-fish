@@ -30,10 +30,13 @@ test('the request says what the reflection is for and carries one JSON message o
     essays: rows('e', REFLECTION.essays, REFLECTION.essayChars, (ref, text) => ({ ref, time: '11-10 19:02', text })), seen: rows('s', REFLECTION.seen, REFLECTION.seenChars - REFLECTION.seen * 80, (ref, note) => ({ ref, kind: 'learning', time: '11-10 19:02', title: '题'.repeat(80), note })),
     items: rows('i', REFLECTION.items, REFLECTION.itemChars, (ref, text) => ({ ref, kind: 'wonder', text, source: 'diary', ageDays: 12, refreshed: 3 })) });
   const large = reflectionMessages(largest);
-  assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 8000);
+  assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 16000);
   assert.deepEqual([JSON.parse(large[1].content).items.length, JSON.parse(large[1].content).topics.length, JSON.parse(large[1].content).doc.text.length], [REFLECTION.items, REFLECTION.topics, SELF_ITEMS.selfdoc.chars]);
-  assert.ok(JSON.parse(large[1].content).persona.length >= 200, 'some of the persona is left');
-  assert.throws(() => reflectionMessages(task({ essays: Array.from({ length: 9 }, (_, index) => ({ ref: 'e' + index, time: 'x', text: '长'.repeat(1000) })) })), { code: 'MEMORY_INPUT_BUDGET' });
+  assert.equal(JSON.parse(large[1].content).persona.length, REFLECTION.personaChars, 'with every list full the persona is not cut');
+  // Past the bound the persona gives way first, then the request is refused.
+  const longer = reflectionMessages(task({ ...largest, essays: Array.from({ length: 8 }, (_, index) => ({ ref: 'e' + index, time: 'x', text: '长'.repeat(1000) })) }));
+  assert.ok(longer.reduce((sum, message) => sum + message.content.length, 0) <= 16000 && JSON.parse(longer[1].content).persona.length < REFLECTION.personaChars);
+  assert.throws(() => reflectionMessages(task({ essays: Array.from({ length: 17 }, (_, index) => ({ ref: 'e' + index, time: 'x', text: '长'.repeat(1000) })) })), { code: 'MEMORY_INPUT_BUDGET' });
   // A request without any material is never made; a malformed row is refused. Topics alone are material; a task
   // without the list has none.
   assert.throws(() => reflectionMessages(task({ diaries: [], topics: [], moods: [], essays: [], seen: [], items: [] })), { code: 'INVALID_MEMORY_BATCH' });

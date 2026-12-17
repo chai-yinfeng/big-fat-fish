@@ -38,7 +38,7 @@ const DAY = 86400000, OWNER = 'person:owner';
 export const PORTRAIT = Object.freeze({
   /** The input: this person's active facts (pinned first, then by importance, newest first) and newest digest
    * summaries, as serialized rows within these characters. With the worker's instruction and the current portrait
-   * the request stays under the gateway's 8000 characters for a memory completion (capabilities/memory/portrait.test.js). */
+   * the request stays under the gateway's 16000 characters for a memory completion (capabilities/memory/portrait.test.js). */
   facts: 40, factChars: 2600, digests: 8, digestChars: 2600,
   /** The answer: at most this many sentences, each at most `sentenceChars`, all together at most `chars` (the
    * portrait's share of PROFILE_CHARS; the header and the pinned facts take the rest), each citing 1 to `refs` items. */
