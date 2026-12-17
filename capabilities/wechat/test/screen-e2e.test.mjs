@@ -132,3 +132,26 @@ test('the Python driver in a group: the event names the group, the speaker and a
   assert.equal(chat.enterCount, 1);
   assert.ok(!stderr().includes('合成'), 'no title, nickname or text in the driver log');
 });
+
+test('the Python driver: an image and a sticker carry a mediaId whose PNG is answered once; a quote rides on its text', { skip: SKIP }, async t => {
+  const { client, command, socketPath, stderr } = await startDriver(t);
+  command({ op: 'add_chat', title: 'Z01 测试', msgs: [{ side: 'left', text: '很早以前的合成消息' }] });
+  command({ op: 'incoming', title: 'Z01 测试', msgs: [{ kind: 'image' }, { kind: 'sticker' }, { text: '合成回复', quote: '合成甲：合成原话' }] });
+  let events = [];
+  for (let after = 0; events.length < 3;) { const got = await nextEvents(client, after); events = events.concat(got.events); after = got.lastEventSeq; }
+  const [image, sticker, text] = events;
+  assert.deepEqual([image.kind, sticker.kind, text.kind], ['image', 'sticker', 'text']);
+  assert.match(image.mediaId, /^[0-9a-f]{32}$/);
+  const png = await client.media(image.mediaId);
+  assert.ok(Buffer.isBuffer(png));
+  assert.deepEqual([...png.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+  assert.equal(await client.media(image.mediaId), null, 'answered once');
+  assert.ok((await client.media(sticker.mediaId)).length > 8);
+  await assert.rejects(client.media('../state'), { code: 'DRIVER_REQUEST_INVALID' });
+  assert.equal(text.text, '合成回复');
+  assert.deepEqual(text.quote, { text: '合成甲：合成原话', ocrConfidence: 0.95 });
+  const { media } = await rawState(socketPath);
+  assert.equal(media.held, 0);
+  assert.equal(media.taken, 2);
+  assert.ok(!stderr().includes('合成'), 'no text in the driver log');
+});

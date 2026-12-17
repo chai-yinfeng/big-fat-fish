@@ -151,6 +151,22 @@ def near(img, color, tol):
     return np.all(diff <= tol, axis=2)
 
 
+def png_bytes(img):
+    """An (H, W, 3) uint8 array as PNG bytes, in memory (for /media; nothing
+    is written anywhere)."""
+    h, w = img.shape[:2]
+    raw = b''.join(b'\x00' + img[y].astype(np.uint8).tobytes() for y in range(h))
+
+    def chunk(tag, body):
+        return (struct.pack('>I', len(body)) + tag + body
+                + struct.pack('>I', zlib.crc32(tag + body) & 0xFFFFFFFF))
+
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw, 6))
+            + chunk(b'IEND', b''))
+
+
 # ---------- the only screenshot writer: tmpfs only, downscaled ----------
 
 def mount_fs_type(path, mounts_text):

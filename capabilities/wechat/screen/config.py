@@ -20,6 +20,12 @@ DEFAULTS = {
     'known_accounts': None,                  # optional list like ["Z01", "Z02"]
     'emoji_dir': None,                       # emoji templates; None: emoji/ next to the code
     'self_nicknames': [],                    # our nicknames in groups, for mentionsSelf
+    # thumbnails of the peer's images and stickers for GET /media (memory only):
+    # each is taken once or dropped after media_ttl seconds; past either cap a new
+    # one is not kept (the event still goes out, without mediaId, and is counted)
+    'media_ttl': 600,
+    'media_max_items': 300,
+    'media_max_bytes': 96 * 1024 * 1024,
 }
 
 
