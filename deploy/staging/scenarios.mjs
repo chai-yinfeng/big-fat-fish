@@ -17,6 +17,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { mockPicture } from './fake-onebot.mjs';
 
 export const MOCK_MODEL_KEY = 'MOCK-KEY-staging-not-a-real-key';
 // The key of the staging-only mock provider (fake-provider.mjs); its upstream accepts any key starting with MOCK-.
@@ -329,10 +330,20 @@ export const STEPS = {
     await run.setPaused(false);
     await run.poll(async () => { const status = await run.operator('GET', '/wechat'); return status.configured && status.loggedIn && !status.paused; }, 15000, 'the WeChat bridge is not configured, logged in and running');
   },
-  /** A text the driver read off the screen in `from`'s conversation (OCR confidence 0.95 unless given). */
-  async wechatSay(run, ctx, { from, text, confidence = 0.95 }) {
+  /** A text the driver read off the screen in `from`'s conversation (OCR confidence 0.95 unless given). `quote`:
+   * { text, confidence } the quote block the driver read under it (DRIVER-API.md `quote`). */
+  async wechatSay(run, ctx, { from, text, confidence = 0.95, quote }) {
     ctx.observed.set('wechat:' + from, await run.messageCount(from, 'wechat'));
-    await wechat(run, 'POST', '/inject', { event: { account: run.wechatCode(from), kind: 'text', text, ocrConfidence: confidence } });
+    await wechat(run, 'POST', '/inject', { event: { account: run.wechatCode(from), kind: 'text', text, ocrConfidence: confidence, ...(quote ? { quote: { text: quote.text, ocrConfidence: quote.confidence ?? 0.95 } } : {}) } });
+  },
+  /** A picture or sticker (`kind` "image" or "sticker") in `from`'s conversation whose thumbnail the driver holds: a
+   * made-up 1x1 PNG from `seed` (fake-onebot.mjs mockPicture; the same seed, the same bytes and mediaId). */
+  async wechatSend(run, ctx, { from, kind, seed }) {
+    if (!['image', 'sticker'].includes(kind) || typeof seed !== 'string' || !seed) fail(`wechatSend: kind image or sticker and a seed, not ${JSON.stringify({ kind, seed })}`);
+    ctx.observed.set('wechat:' + from, await run.messageCount(from, 'wechat'));
+    const mediaId = createHash('sha256').update('wechat-media\0' + seed).digest('hex').slice(0, 32);
+    await wechat(run, 'POST', '/media', { mediaId, png: mockPicture(seed).toString('base64') });
+    await wechat(run, 'POST', '/inject', { event: { account: run.wechatCode(from), kind, mediaId } });
   },
   /** The next not-yet-matched message the driver typed to `to` must come and contain `contains`. */
   async wechatExpectReply(run, ctx, { to, contains, timeoutMs = 60000 }) {
