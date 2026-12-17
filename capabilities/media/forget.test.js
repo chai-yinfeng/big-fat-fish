@@ -9,6 +9,7 @@ import { createStickers } from './stickers.js';
 import { createJobs } from './jobs.js';
 import { createContentServer } from './server.mjs';
 import { forgetLive } from './forget.js';
+import { MediaService } from './service.js';
 
 // Forgetting inside the running content service (its `/forget`): the stores this process holds forget, serially with
 // everything else the process writes.
@@ -135,4 +136,18 @@ test('/forget: only Authority\'s credential, only while the world is paused, and
   // While paused no new content request is taken at all, so nothing can start between a forget's check and its end.
   assert.equal((await post('/content', { scope: { ...scope(), worldRevision: 3 }, input: { action: 'ingest' } })).body.error.code, 'CONTENT_PAUSED');
   assert.equal(gates.length, 1);
+});
+
+test('a WeChat thumbnail and what was seen in it go with the message they came from; a sticker recognised without collecting leaves the library as it was', async t => {
+  const f = fixture(t), wx = 'wechat:private:Z01', wxScope = { entityId: 'entity:mock', streamId: wx, personId: 'person:wechat:Z01', audience: 'private', memoryEpoch: 0 };
+  const service = new MediaService({ store: f.store, stickers: f.stickers, workRoot: f.workRoot, speech: {}, normalizeImage: async data => ({ data, mime: 'image/png' }), vision: async () => ({ description: 'MOCK 一只猫\n标签：猫', model: 'synthetic-vision' }) });
+  // A 1x1 PNG (synthetic), as GET /media answers it.
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC', 'base64').toString('base64');
+  const see = async (eventId, sticker) => { const { id } = await service.call(wxScope, { action: 'ingest', kind: 'image', sourceEventId: eventId, data: png }); return { id, seen: await service.call(wxScope, { action: 'describe', ref: id, ...(sticker ? { sticker: true, collect: false } : {}) }) }; };
+  const picture = await see('wechat:Z01:44', false), sticker = await see('wechat:Z01:45', true), kept = await see('wechat:Z01:46', false);
+  assert.deepEqual(f.stickers.list().stickers, []);
+  const result = forgetLive({ id: 'job-wx', entityId: 'entity:mock', memoryEpoch: 1, affectedStreams: [{ capabilityId: 'wechat', streamId: wx, memoryEpoch: 1 }], sourceObservationIds: [], sourceEvents: [{ capabilityId: 'wechat', streamId: wx, eventId: 'wechat:Z01:44' }, { capabilityId: 'wechat', streamId: wx, eventId: 'wechat:Z01:45' }] }, f.live());
+  assert.deepEqual([result.artifactsRemoved, result.stickersRemoved], [4, 0]);
+  for (const gone of [picture.id, picture.seen.ref, sticker.id, sticker.seen.ref]) assert.equal(fs.existsSync(f.store.directory(gone)), false, gone);
+  assert.equal(f.store.read(kept.seen.ref, wxScope).data.toString(), 'MOCK 一只猫\n标签：猫');
 });

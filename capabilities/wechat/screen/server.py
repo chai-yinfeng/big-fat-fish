@@ -6,6 +6,8 @@
   POST /send {account, text, sendId, checkNewer?} -> {sendId, status, reason?}
                                    (account 'Z01' or 'group:<name>')
   GET  /health                     -> {ok: true, version}
+  GET  /media/<mediaId>            -> image/png, once (then 404); 404 when
+                                   unknown or expired
 
 The api object (loop.Driver) does the work; this module only parses,
 validates and serialises. Requests are never logged (no paths, no bodies).
@@ -27,6 +29,7 @@ MAX_BODY = 64 * 1024
 MAX_TEXT = 2000
 MAX_WAIT = 30.0
 SEND_ID = re.compile(r'^[A-Za-z0-9:_.-]{1,128}$')
+MEDIA_ID = re.compile(r'^/media/([A-Za-z0-9_-]{8,64})$')
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -51,6 +54,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, api.health())
         if url.path == '/state':
             return self._reply(200, api.state())
+        m = MEDIA_ID.match(url.path)
+        if m:
+            data = api.media(m.group(1))
+            if data is None:
+                return self._reply(404, {'error': 'not_found'})
+            self.send_response(200)
+            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Cache-Control', 'no-store')
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if url.path == '/events':
             q = parse_qs(url.query)
             try:

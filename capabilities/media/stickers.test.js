@@ -456,3 +456,14 @@ test('a sticker sent in a group is looked at like any other but not collected: a
   await f.service.call(OTHER, { action: 'describe', ref: (await f.ingest(OTHER, picture)).id, sticker: true });
   assert.deepEqual([f.stickers.list().stickers.map(item => item.senders), f.state.asked.length], [[1], 1]);
 });
+
+test('collect: false (WeChat\'s thumbnails): a sticker in a private conversation is recognised but not collected; only `false` is taken', async t => {
+  const f = fixture(t), picture = png('MOCK-W1');
+  const seen = await f.service.call(OTHER, { action: 'describe', ref: (await f.ingest(OTHER, picture, 'event:wx-1')).id, sticker: true, collect: false });
+  assert.deepEqual([seen.kind, seen.description, seen.derived, f.state.asked.length], ['sticker', 'MOCK 一只猫在笑', true, 1]);
+  assert.deepEqual(f.stickers.list().stickers, [], 'nothing collected, nothing waits for the owner');
+  for (const bad of [true, 'false', 0, null]) await assert.rejects(f.service.call(OTHER, { action: 'describe', ref: seen.sourceRef, sticker: true, collect: bad }), { code: 'MEDIA_INPUT_INVALID' }, JSON.stringify(bad));
+  // Without the field the same sticker is collected as before.
+  await f.service.call(OTHER, { action: 'describe', ref: (await f.ingest(OTHER, picture, 'event:wx-2')).id, sticker: true });
+  assert.deepEqual(f.stickers.list().stickers.map(item => item.senders), [1]);
+});

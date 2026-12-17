@@ -5,7 +5,9 @@ WeChat is read off the screen of the official Linux client. Two processes:
 - the **screen driver** `wxscreen` (`screen/`, separate work): reads, OCRs and types; it exposes only the small
   socket interface in [DRIVER-API.md](DRIVER-API.md) and knows nothing of Authority, the persona or memory;
 - the **bridge** (this directory): holds the `wechat` capability credential and calls only Authority's observe,
-  context, admit, initiations, groups and group members, and its own conversation executor's `/execute`.
+  context, admit, initiations, groups and group members, its content route (a finished background job's result,
+  `jobResult`; the person's pictures and stickers, `ingest` and `describe`), and its own conversation executor's
+  `/execute`.
 
 | File | What |
 |---|---|
@@ -33,7 +35,27 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   input marks it "可能识别错", and it is no memory evidence: Authority (`policies.js` `SCREEN_OCR_MIN_CONFIDENCE`, kept
   equal) takes a screen read as the person's own words only at 0.9 or above; below that, or without a confidence,
   review rejects it (`ocr_confidence_low`).
-  Pictures, voice, cards and stickers are fixed lines (`origin: 'attachment'`). A recall, a gap and a message sent
+  Pictures, voice, cards and stickers are fixed lines (`origin: 'attachment'`).
+- Pictures and stickers (private conversations; DRIVER-API.md "Pictures, stickers and quotes"): an `image` or `sticker`
+  event with a `mediaId` is observed as `[对方发了一张图片]` / `[对方发了一个表情]` whatever becomes of its picture (so
+  the same message observed again after a restart is the same observation). Just before the message joins its
+  conversation's burst, the bridge takes the thumbnail once (`GET /media`) and keeps the PNG on the message in memory
+  only (never on disk, never in a log). When its turn has filed the observation, the PNG goes to the content service
+  through Authority in that conversation's scope: `ingest` under the message's eventId (forgetting the message takes the
+  picture and what was made of it, as on QQ) and `describe` (a sticker with `sticker: true, collect: false`: recognised,
+  never collected into her library, since a screenshot crop's bytes and so its hash differ each time). The look and
+  its lines are QQ's (`capabilities/channels/perception.js`): under the head "以下是附件派生感知，不是用户输入的逐字文字",
+  `图片 … 的机器描述（来自聊天窗口缩略图截屏）` / `表情包 …：…（机器描述，来自聊天窗口缩略图截屏）`, never the person's words and
+  no memory evidence. A look the daily cap refused says she did not see it; no `mediaId`, a 404 (taken, older than 10
+  minutes, a driver restart), no content service or any other failure: the fixed "未读取" line, and the turn goes on.
+  The original picture is never opened. Group pictures stay fixed lines. A turn without the person's words looks her
+  memory up by what was seen (as on QQ), else carries no `queryText` (the executor refuses an empty one).
+- A quote block (`quote` on a `text` event, private conversations): a line before the person's words of that message,
+  as QQ's quote line, with the block as the screen read it (`[引用：名字：内容]`; whose words is not decided). At an
+  `ocrConfidence` of 0.9 or more (the same threshold as a text) it is the platform's text; below,
+  `[引用（屏幕识别，可能识别有误）：…]`. It is never observed and never evidence. The log has neither a description
+  nor a quote.
+- A recall, a gap and a message sent
   from the phone are channel facts in her next turn: never observed, never anybody's words. A gap of the whole channel
   (account `*`, after a driver restart) goes to the next turn of each conversation within ten minutes.
 - Delivery: the send record is written (`sending`) before `/send`; only `sent` is delivered; `failed` means nothing
@@ -54,6 +76,17 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   and her held reply are in the conversation already. After two such turns in a row (`NEWER_RETRIES`) the next reply
   goes all the same and the ceiling record `wechat.newer_retries` says so. The model call of a held turn is spent as
   any other. Groups and runs she starts herself are not held.
+- Runs she starts herself come from Authority's `next`, one at a time (this bridge does not ask to merge: one thing,
+  one turn). A finished background job (`completion`: a video the person asked her to watch, its stills) goes to the
+  private conversation it was registered in, whoever's it is: the bridge reads the result through Authority's content
+  route (`jobResult`) in that conversation's scope (Authority hands out only the job reference), then runs and sends it
+  like her reach-out: target and memory epoch checked, dropped (`dropped:person_spoke`) when the person is speaking in
+  it or busy on another channel (the person's turn lease), split messages, receipts, never resent. Before each turn
+  that answers the person (not one taken up again after a restart) the bridge asks Authority what rides on it
+  (`/v1/initiations/carry` with `night:true`; `capabilities/channels/completion.js`, shared with QQ): her morning of
+  this conversation goes before the new messages as her morning turn, a finished job's result after them as an event
+  block, reported `carried` once she has it. So a result she did not get to tell on her own (the person spoke first,
+  the send failed, or it finished over two hours ago) is told with the person's next message.
 
 ## Groups
 
@@ -106,7 +139,7 @@ screen shows no ids, only the title and nicknames, so:
   message's dedupe record becomes a tombstone); offline, `deploy/authority/purge-execution.mjs` stops both units, calls
   `dispatch-forget.js` `forget` and clears the WeChat executor's retired sessions.
 - The console's channels page has a card for the owner's remark code (`GET/POST /wechat`).
-- Staging replays WX1–WX5 with `test/fake-driver.mjs` as the driver.
+- Staging replays WX1–WX9 with `test/fake-driver.mjs` as the driver.
 
 - The Authority sandbox mounts `ipc/wechat-control` read-only at `/authority/wechat-control` once that directory exists
   (`ops/isolation/launch.py`), so the operator reaches the bridge's control socket.

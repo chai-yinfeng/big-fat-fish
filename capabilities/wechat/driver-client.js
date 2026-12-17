@@ -8,28 +8,40 @@ export const SEND_STATUSES = ['sent', 'failed', 'unknown'];
 /** Longest long poll the driver takes (seconds). */
 export const MAX_WAIT_S = 30;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
+/** Largest thumbnail GET /media may answer (a crop of the chat area is far smaller). */
+export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
+const MEDIA_ID = /^[A-Za-z0-9_-]{8,64}$/;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 /** How long one /send call may take: the driver answers within about 90 s (then `unknown` with reason `in_progress`
  * when it is still watching the bubble). */
 export const SEND_TIMEOUT_MS = 120000;
 
-/** The bridge's side of the screen driver (DRIVER-API.md): HTTP/1.1 + JSON on a Unix socket. Only these four calls;
- * any answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE). */
+/** The bridge's side of the screen driver (DRIVER-API.md): HTTP/1.1 + JSON on a Unix socket. Only these calls; any
+ * answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE), except GET /media (a PNG, or 404). */
 export class DriverClient {
   #socketPath;
   constructor({ socketPath }) {
     if (typeof socketPath !== 'string' || !path.isAbsolute(socketPath)) throw fail('WECHAT_DRIVER_CONFIG');
     this.#socketPath = socketPath;
   }
-  #request(method, route, body, timeoutMs) {
+  #request(method, route, body, timeoutMs, { media = false } = {}) {
+    const limit = media ? MAX_MEDIA_BYTES : MAX_RESPONSE_BYTES;
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     return new Promise((resolve, reject) => {
       let settled = false;
       const finish = (error, value) => { if (settled) return; settled = true; clearTimeout(timer); if (error) reject(error); else resolve(value); };
       const req = http.request({ socketPath: this.#socketPath, path: route, method, agent: false, headers: payload ? { 'content-type': 'application/json', 'content-length': payload.length } : {} }, res => {
         const chunks = []; let size = 0;
-        res.on('data', chunk => { size += chunk.length; if (size > MAX_RESPONSE_BYTES) { finish(fail('DRIVER_RESPONSE_LIMIT')); res.destroy(); } else chunks.push(chunk); });
+        res.on('data', chunk => { size += chunk.length; if (size > limit) { finish(fail('DRIVER_RESPONSE_LIMIT')); res.destroy(); } else chunks.push(chunk); });
         res.on('error', () => finish(fail('DRIVER_UNAVAILABLE')));
         res.on('end', () => {
+          if (media) {
+            if (res.statusCode === 404) return finish(null, null);
+            const data = Buffer.concat(chunks);
+            if (res.statusCode !== 200) return finish(fail('DRIVER_UNAVAILABLE'));
+            if (!String(res.headers['content-type'] ?? '').startsWith('image/png') || !data.subarray(0, 8).equals(PNG_SIGNATURE)) return finish(fail('DRIVER_RESPONSE_INVALID'));
+            return finish(null, data);
+          }
           if (res.statusCode !== 200) return finish(fail('DRIVER_UNAVAILABLE'));
           try { finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { finish(fail('DRIVER_RESPONSE_INVALID')); }
         });
@@ -60,6 +72,12 @@ export class DriverClient {
     const value = await this.#request('POST', '/send', { account, text, sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS);
     if (value?.sendId !== sendId || !SEND_STATUSES.includes(value.status)) throw fail('DRIVER_RESPONSE_INVALID');
     return { sendId, status: value.status, ...(typeof value.reason === 'string' && /^[a-z_]{1,32}$/.test(value.reason) ? { reason: value.reason } : {}) };
+  }
+  /** -> the PNG (Buffer) of an `image` or `sticker` event's `mediaId`, or null when the driver no longer has it (taken
+   * already: each is answered once; older than 10 minutes; or never known). */
+  async media(mediaId) {
+    if (typeof mediaId !== 'string' || !MEDIA_ID.test(mediaId)) throw fail('DRIVER_REQUEST_INVALID');
+    return this.#request('GET', `/media/${mediaId}`, undefined, 10000, { media: true });
   }
   /** -> { ok, version }. */
   async health() {

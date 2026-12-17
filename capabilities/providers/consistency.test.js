@@ -291,3 +291,9 @@ test('configuration and forgetting: each declared loader exists, and the owners 
   assert.deepEqual(sorted(units), sorted(owners));
   assert.deepEqual(sorted(called), sorted(owners));
 });
+
+test('`collect` (describe without collecting a sticker) is a channel field: Authority takes it, no model action offers it', () => {
+  assert.ok(CONTENT_FIELDS.includes('collect'));
+  assert.deepEqual(CONTENT_ACTIONS.find(row => row.action === 'describe').uses.filter(use => use.fields.includes('collect')).map(use => use.capability), ['sticker']);
+  assert.ok(MODEL_ACTIONS.every(action => !action.keys.includes('collect')));
+});

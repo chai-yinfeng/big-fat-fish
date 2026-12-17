@@ -14,8 +14,12 @@ thread at the start of the next tick):
   {"op": "dump", "title": "Z01 妈妈"}   -> stdout: {"op":"dump","title":…,"msgs":[…],"enterCount":n}
 
 A message is {side: left|right|center (default left), kind (default text),
-text, seconds, status, speaker}; a chat titled "名字(人数)" is a group and its
-left messages carry a speaker (nickname line). Everything on this screen is synthetic test data;
+text, seconds, status, speaker, quote, quoteConf}; a chat titled "名字(人数)" is a group and its
+left messages carry a speaker (nickname line). A left text with `quote`
+("名字：内容") has a quote block drawn under it, and its event carries
+quote: {text, ocrConfidence}. A left image or sticker is drawn as synthetic
+pixels; its event carries a mediaId, and GET /media/<mediaId> answers that
+crop as a (MOCK) PNG once. Everything on this screen is synthetic test data;
 stdin closing stops the process, so it never outlives its test.
 """
 
@@ -35,7 +39,8 @@ FAST = {'tick': 0.05, 'pace': 0.005, 'pace_jitter': 0.0, 'send_clean_hold': 0.3,
 
 def _msg(d):
     return Msg(d.get('side', 'left'), d.get('kind', 'text'), d.get('text', ''),
-               d.get('seconds'), d.get('status', 'ok'), speaker=d.get('speaker'))
+               d.get('seconds'), d.get('status', 'ok'), speaker=d.get('speaker'),
+               quote=d.get('quote'), quote_conf=d.get('quoteConf', 0.95))
 
 
 class FakeDriver(Driver):

@@ -144,7 +144,8 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
   describe: { async run(scope, input) {
     const original = this.store.read(input.ref, scope);
     // `sticker` / `name`: the channel's own reading of its platform fields (is it a sticker; a mall sticker's name).
-    if (original.meta.kind !== 'image' || input.question !== undefined && (typeof input.question !== 'string' || [...input.question].length > 500) || input.sticker !== undefined && input.sticker !== true || input.name !== undefined && !stickerName(input.name)) throw fail('MEDIA_INPUT_INVALID');
+    // `collect: false`: recognised only, never collected into her library (capabilities/providers/sticker/manifest.js).
+    if (original.meta.kind !== 'image' || input.question !== undefined && (typeof input.question !== 'string' || [...input.question].length > 500) || input.sticker !== undefined && input.sticker !== true || input.name !== undefined && !stickerName(input.name) || input.collect !== undefined && input.collect !== false) throw fail('MEDIA_INPUT_INVALID');
     const derived = { sourceRef: original.meta.id, derived: true, isNewEvidence: false, isVerbatimUserText: false, ...(original.meta.mime === 'image/gif' || original.meta.mime === 'image/webp' ? { framePolicy: 'first-frame-only' } : {}) };
     const keep = text => this.store.put({ scope, sourceEventId: original.meta.sourceEventId, kind: 'description', mime: 'text/plain; charset=utf-8', data: Buffer.from(text), parents: [original.meta.id] });
     if (input.question !== undefined) {
@@ -170,8 +171,9 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     // A sticker somebody sent is collected into her library and its sender counted (stickers.js `collect`; never
     // an ordinary picture, never one that was not recognized). Who sent it stays in the library's own opaque
     // counts: nothing of it is in this answer. Collecting is best effort and never fails the look.
-    // Only from a private conversation: a group is nobody, and counting it as one sender would be wrong.
-    if (sticker && scope.audience === 'private') {
+    // Only from a private conversation: a group is nobody, and counting it as one sender would be wrong. Never when
+    // the channel says `collect: false`.
+    if (sticker && scope.audience === 'private' && input.collect !== false) {
       try { this.stickers.collect({ hash, data: original.data, mime: original.meta.mime, kind: known.kind, name: libraryName(known), tags: known.tags ?? [], personId: scope.personId, origin: { entityId: scope.entityId, streamId: scope.streamId, eventId: original.meta.sourceEventId } }); }
       catch { process.stderr.write('A sticker could not be collected; the library is unchanged.\n'); }
     }

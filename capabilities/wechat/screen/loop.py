@@ -34,6 +34,7 @@ import store
 from calibration import CALIBRATION
 from events import EventStore, iso
 from log import Log
+from media import MediaStore
 from nav import Navigator
 from ocr import OcrUnavailable, UnavailableOcr, load_engine
 from sender import SendLedger, Sender, own_digest, result_of
@@ -68,6 +69,7 @@ class Driver:
         self.tails = dedup.Tails(os.path.join(sd, 'tails.json'), cal['tail_length'])
         self.own = dedup.OwnSends(os.path.join(sd, 'own_sends.json'), clock=clock)
         self.ledger = SendLedger(os.path.join(sd, 'sends.json'), clock)
+        self.media = MediaStore(cfg['media_ttl'], cfg['media_max_items'], cfg['media_max_bytes'], mono)
         known = set(cfg['known_accounts']) if cfg.get('known_accounts') else None
         self.nav = Navigator(backend, ocr, cal, sleep, known=known, log=self.log)
         self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
@@ -98,11 +100,16 @@ class Driver:
         with self.groups_lock:
             groups = sorted((dict(g) for g in self.groups.values()), key=lambda g: g['title'])
         return {'state': st, 'since': iso(since), 'lastEventSeq': self.events.last_seq(),
-                'groups': groups}
+                'groups': groups, 'media': self.media.stats()}
 
     def events_since(self, after, wait):
         evs, last = self.events.since(after, wait)
         return {'events': evs, 'lastEventSeq': last}
+
+    def media_take(self, media_id):
+        """The PNG of an image or sticker event, once; None when unknown,
+        already taken or expired."""
+        return self.media.take(media_id)
 
     def send(self, account, text, send_id, check_newer=False):
         with self.inflight_lock:
@@ -172,6 +179,7 @@ class Driver:
         return True
 
     def tick(self):
+        self.media.prune()
         state, img = self._classify()
         if self._run_sends(state):
             # The screen moved on while sending (chats opened, read, parked): a
@@ -354,6 +362,10 @@ class Driver:
             fields = {}
             if item.kind == 'text':
                 fields = {'text': item.text, 'ocrConfidence': item.conf}
+                if item.quote is not None:
+                    fields['quote'] = dict(item.quote)
+            elif item.kind in ('image', 'sticker'):
+                fields = {'mediaId': self._keep_media(item)}
             elif item.kind == 'voice':
                 fields = {'ocrConfidence': item.conf}
                 if item.voice_seconds is not None:
@@ -363,6 +375,16 @@ class Driver:
         else:
             self.log('not_emitted', kind=item.kind)
         return None
+
+    def _keep_media(self, item):
+        """The mediaId of the thumbnail of a peer's image or sticker, or None
+        (no crop, or the store is full: counted and logged, never the picture)."""
+        if item.crop is None:
+            return None
+        mid = self.media.put(fr.png_bytes(item.crop))
+        if mid is None:
+            self.log('media_full', kind=item.kind, count=self.media.stats()['refused'])
+        return mid
 
     def _heartbeat(self, state):
         now = self.mono()
@@ -406,6 +428,9 @@ class Api:
 
     def send(self, account, text, send_id, check_newer=False):
         return self.d.send(account, text, send_id, check_newer)
+
+    def media(self, media_id):
+        return self.d.media_take(media_id)
 
 
 def main(argv=None):

@@ -93,7 +93,8 @@ test('pictures, voice, cards and stickers are not read: each is a fixed line, ob
   const lines = ['[对方发了一张图片，未读取]', '[对方发了一条 8 秒语音，未转写]', '[对方发了一条语音，未转写]', FACTS.card, FACTS.sticker];
   assert.deepEqual(f.observations.slice(0, 5).map(o => [o.text, o.origin, o.confidence]), lines.map(line => [line, 'attachment', undefined]));
   assert.equal(f.requests[0].input.text, [...lines, OCR_LINE].join('\n'));
-  assert.equal(f.requests[0].input.queryText, '');
+  // No words of the person: no queryText (the executor refuses an empty one, capabilities/conversation/agent.js).
+  assert.equal('queryText' in f.requests[0].input, false);
   assert.equal(f.requests[0].input.evidence.length, 5);
 });
 
@@ -264,7 +265,7 @@ test('a conversation whose queue is full: the new message is not handled, and th
   assert.deepEqual(hits, [{ name: 'wechat.stream_queue' }]);
 });
 
-test('runs she starts herself: to the owner, to a person Authority named, a notice; never to anyone else, completions dropped', async t => {
+test('runs she starts herself: to the owner, to a person Authority named, a notice; never to anyone else; a completion without the content service dropped', async t => {
   const f = await fixture(t);
   const later = f.now + 600000;
   f.executor.reply = request => request.input.initiated ? '在忙吗' : '好';
@@ -277,12 +278,13 @@ test('runs she starts herself: to the owner, to a person Authority named, a noti
   f.authority.initiations.push({ id: 'a2', kind: 'proactive', event: '[她想起了对方]', light: true, streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: later });
   await f.bridge.pollInitiations(); await f.settle();
   assert.deepEqual(f.driver.sent.at(-1).account, 'Z05'); assert.equal(f.requests.at(-1).input.text, '[她想起了对方]');
-  // The "try it on me" kind to anyone but the owner, a malformed target, a completion: dropped, nothing sent.
+  // The "try it on me" kind to anyone but the owner, a malformed target, a completion with no content service to read
+  // its result through (completion.test.js has the rest): dropped, nothing sent.
   for (const [id, initiation] of [['b1', { kind: 'proactive', streamId: 'wechat:private:Z05' }], ['b2', { kind: 'proactive', streamId: 'qq:1:private:2' }], ['b3', { kind: 'completion', streamId: 'wechat:private:Z00', jobRef: 'job:00000000-0000-0000-0000-000000000000' }]]) {
     f.authority.initiations.push({ id, memoryEpoch: 0, expiresAt: later, ...initiation });
     await f.bridge.pollInitiations(); await f.settle();
   }
-  assert.deepEqual(f.acks.slice(2), [{ id: 'b1', outcome: 'dropped:target' }, { id: 'b2', outcome: 'dropped:target' }, { id: 'b3', outcome: 'dropped:unsupported' }]);
+  assert.deepEqual(f.acks.slice(2), [{ id: 'b1', outcome: 'dropped:target' }, { id: 'b2', outcome: 'dropped:target' }, { id: 'b3', outcome: 'dropped:target' }]);
   // A notice goes to the owner as fixed text: no model, not observed.
   const before = [f.requests.length, f.observations.length];
   f.authority.initiations.push({ id: 'n1', kind: 'notice', notice: 'fuse', streamId: 'wechat:private:Z00', memoryEpoch: 0, expiresAt: later });

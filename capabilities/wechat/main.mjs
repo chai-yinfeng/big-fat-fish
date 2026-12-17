@@ -6,6 +6,7 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { ConversationPort } from '../conversation/index.js';
 import { createConversationClient } from '../conversation/client.js';
+import { ContentClient } from '../media/client.js';
 import { WeChatBridge, STATE_POLL_MS } from './bridge.js';
 import { DriverClient } from './driver-client.js';
 import { load, defaults, pacingOf } from './config.js';
@@ -30,7 +31,9 @@ async function main() {
   const authority = new AuthorityClient(cfg.authority), port = new ConversationPort(authority);
   const driver = new DriverClient({ socketPath: cfg.driverSocket });
   const executor = createConversationClient(cfg.conversation);
-  const bridge = new WeChatBridge({ authority, port, driver, executor, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingOf(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs, group: groupFrom(cfg.group) });
+  // A finished background job's result is read through Authority's content route with this channel's credential.
+  const content = new ContentClient(cfg.authority);
+  const bridge = new WeChatBridge({ authority, port, driver, executor, content, settingsFile: cfg.settingsFile, stateFile: cfg.stateFile, pacing: pacingOf(cfg.pacing), holdMs: cfg.sendHoldMs ?? defaults.sendHoldMs, group: groupFrom(cfg.group) });
   const expected = Buffer.from(cfg.operatorTokenHash, 'hex');
   const server = http.createServer(async (req, res) => {
     const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' }); res.end(JSON.stringify(value)); };

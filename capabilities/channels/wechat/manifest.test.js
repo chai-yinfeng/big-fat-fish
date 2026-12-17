@@ -16,3 +16,9 @@ test('WeChat: text only, friends by remark code, receipts unreliable, groups wit
   // The bridge is a party of every cleanup of this channel (with its executor), and the offline purge stops and calls it.
   assert.equal(wechat.forget.owner, 'companion-wechat');
 });
+
+test('WeChat\'s private part says what she reads of the person\'s pictures, stickers and quotes, and that she still sends text only', () => {
+  const { prompt, expression } = channel('wechat');
+  assert.ok(prompt.includes('缩略图的机器描述，不是原图') && prompt.includes('一行引用') && prompt.includes('只能发文字'));
+  assert.equal(expression.images, false, 'what she sends: unchanged');
+});

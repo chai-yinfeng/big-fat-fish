@@ -17,6 +17,10 @@ const MESSAGES = ['text', 'image', 'voice', 'card', 'sticker'];
 /** Fixed lines (channel facts): what she is told in place of what was not read. Never anybody's words. */
 export const FACTS = Object.freeze({
   image: '[对方发了一张图片，未读取]',
+  // A picture or sticker whose thumbnail the driver offered (`mediaId`): what it is stays the same whether or not the
+  // bridge got to look at it (so a message observed again after a restart is the same observation).
+  imageShown: '[对方发了一张图片]',
+  stickerShown: '[对方发了一个表情]',
   voice: seconds => Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? `[对方发了一条 ${seconds} 秒语音，未转写]` : '[对方发了一条语音，未转写]',
   card: '[对方发了一张卡片（链接、名片或小程序），未读取]',
   sticker: '[对方发了一个表情，未读取]',
@@ -27,6 +31,25 @@ export const FACTS = Object.freeze({
   gapAll: '[渠道事实：屏幕识别可能漏读了一些消息，不知道是谁的。]',
   lowConfidence: '[渠道事实：上面这条是屏幕识别读出的，把握不大，可能识别错。]',
 });
+
+/** The driver's id of a picture or sticker thumbnail (DRIVER-API.md "Pictures, stickers and quotes"). */
+export const MEDIA_ID = /^[a-f0-9]{32}$/;
+/** What the machine description of a WeChat picture is, added to its label: never the original picture. */
+export const THUMBNAIL_SEEN = '来自聊天窗口缩略图截屏';
+/** Longest quote taken into her input: the driver's own limit (it passes no longer block), so nothing it passes is cut. */
+export const QUOTE_CHARS = 300;
+/** The line put before a message whose bubble shows a quote block (`quote` of a text event): as QQ's quote line
+ * (capabilities/qq/source.js quoteLine), with the block as the screen read it ("名字：内容"; whose words they are is not
+ * decided here). Read at LOW_CONFIDENCE or above: as the platform's text; below: marked as maybe misread. Null when the
+ * event carries no usable quote. Derived content either way: never observed, never the person's words of this message. */
+export function quoteLine(quote) {
+  if (!quote || typeof quote !== 'object' || typeof quote.text !== 'string') return null;
+  const chars = [...quote.text.replace(/\s+/g, ' ').trim()];
+  if (!chars.length) return null;
+  const text = chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : chars.join('');
+  const sure = typeof quote.ocrConfidence === 'number' && quote.ocrConfidence >= LOW_CONFIDENCE && quote.ocrConfidence <= 1;
+  return sure ? `[引用：${text}]` : `[引用（屏幕识别，可能识别有误）：${text}]`;
+}
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 /** Stable dedupe key of one message (an opaque hash: the record keeps no account or text). */
@@ -57,10 +80,15 @@ export function eventFromDriver(event, { now = Date.now() } = {}) {
     const confidence = typeof event.ocrConfidence === 'number' && event.ocrConfidence >= 0 && event.ocrConfidence <= 1 ? event.ocrConfidence : null;
     // Unknown confidence counts as low: she is told it may be misread.
     const low = confidence === null || confidence < LOW_CONFIDENCE;
-    return { ...head, message: { observation: { ...base, text, origin: 'screen-ocr', ...(confidence === null ? {} : { confidence }) }, line: low ? `${text}\n${FACTS.lowConfidence}` : text, queryText: text, chars: [...text].length, low } };
+    // A quote block under the bubble: its line goes before the person's words (her input only).
+    const quoted = quoteLine(event.quote), said = low ? `${text}\n${FACTS.lowConfidence}` : text;
+    return { ...head, message: { observation: { ...base, text, origin: 'screen-ocr', ...(confidence === null ? {} : { confidence }) }, line: quoted ? `${quoted}\n${said}` : said, queryText: text, chars: [...text].length, low } };
   }
+  // A picture or sticker with a thumbnail: the bridge fetches it once (`mediaId`) and looks at it; the line stays the
+  // fixed "not read" one until it has.
+  const mediaId = ['image', 'sticker'].includes(kind) && typeof event.mediaId === 'string' && MEDIA_ID.test(event.mediaId) ? event.mediaId : null;
   const line = kind === 'voice' ? FACTS.voice(event.voiceSeconds) : FACTS[kind];
-  return { ...head, message: { observation: { ...base, text: line, origin: 'attachment' }, line, queryText: '', chars: 0, low: false } };
+  return { ...head, message: { observation: { ...base, text: mediaId ? FACTS[kind + 'Shown'] : line, origin: 'attachment' }, line, queryText: '', chars: 0, low: false, ...(mediaId ? { mediaId, sticker: kind === 'sticker' } : {}) } };
 }
 
 /** A group event's account: `group:` and the group's title as the screen shows it (DRIVER-API.md). */

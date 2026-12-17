@@ -20,7 +20,8 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `frame.py` | 把 XWD 帧缓冲转成 numpy；裁剪、dHash 区域指纹、连通域；只能写进 tmpfs 的缩略图 |
 | `health.py` | 状态分类（窗口信息加像素特征，不做 OCR）；`HealthTracker` 持久化 since |
 | `badges.py` | 会话列表里的红色圆形未读角标；角标数字走 OCR |
-| `bubbles.py` | 聊天区分块：左白（对方）、右绿（本号）、居中灰（系统行或时间）；图片、表情、卡片、语音；发送标记（转圈或红色感叹号）；群聊里左侧消息上方的昵称行 |
+| `bubbles.py` | 聊天区分块：左白（对方）、右绿（本号）、居中灰（系统行或时间）；图片、表情、卡片、语音；发送标记（转圈或红色感叹号）；群聊里左侧消息上方的昵称行；对方文字气泡下方的引用块；对方图片、表情的气泡框截图（`media_box`） |
+| `media.py` | `MediaStore`：图片、表情缩略图（PNG）只放内存，`/media` 取一次就删，10 分钟过期，个数和字节有上限，触顶不收新图并计数 |
 | `emoji.py` | 文字气泡里的小表情：找彩色小方块，和 `emoji/*.npy` 模板比，匹配到写 `[名称]`，否则写 `[表情]` |
 | `emoji/` | 小表情模板目录，目前为空，见其中 README |
 | `attribution.py` | 标题整串匹配 `^Z\d{2}`（后面可以跟空格和称呼，称呼丢弃，不进事件、日志、`/state` 和状态文件）是私聊；形如 `群名(人数)` 是群（账号 `group:群名`）；其余判为 unattributed。`mentions_self` |
@@ -44,12 +45,14 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `GET /events?after=<seq>&wait=<秒, ≤30>` → `{events:[{seq, eventId:'wechat:<account>:<seq>', account, kind, text?, voiceSeconds?, ocrConfidence?, group?, at}], lastEventSeq}`。这是长轮询；`kind` 取 `text | image | voice | card | sticker | recall | self_sent_elsewhere | gap`。群消息的 `account` 是 `group:<群名>`，带 `group: {title, speaker, mentionsSelf, system, memberCount?}`（`system: true` 表示来自群里居中的系统行，如撤回，没有 speaker）（详见 DRIVER-API.md 的群聊增补段）。
 - `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`；`account` 可以是 `group:<群名>`。
 - `GET /health` → `{ok:true, version}`。
+- `GET /media/<mediaId>` → `image/png`，取一次就删；不认识、已取过、过期都是 404。`image`、`sticker` 事件带可选的 `mediaId`，`text` 事件带可选的 `quote: {text, ocrConfidence}`；`/state` 多一个可选的 `media` 计数（详见 DRIVER-API.md 的 "Pictures, stickers and quotes"）。
 
 接口约定之外的几处行为（桥要知道）：
 - **seq** 写进 `state_dir/seq.json`，重启后接着增长。事件正文只放在内存里，不落盘。桥用 `after` 确认过的最大 seq 也一起持久化。重启时如果上次还有没确认的事件，会先补发一条 `kind:'gap'`，`account` 为 `'*'`（eventId 是 `wechat:*:<seq>`），表示这些事件可能已经丢失。
 - **gap**（按账号）：对不齐、无法确认中间有没有漏消息时发出。对不齐时，如果知道角标数，会在 gap 之后按角标数补报最后几条；不知道就只报 gap。
 - **self_sent_elsewhere**：右侧出现了本桥没发过的气泡，说明有人在手机上用小号发了话。这类事件**不带正文**，只报类型。
-- 非文字消息（`image`、`sticker`、`card`）只报类型。`voice` 带 `voiceSeconds`，不转写。
+- 非文字消息（`image`、`sticker`、`card`）只报类型，不读内容。对方的 `image`、`sticker` 另带 `mediaId`：识别到气泡时裁下气泡框（限聊天区、两侧头像列之间，见 `bubbles.media_box`），编成 PNG 放进 `MediaStore`（内存；`config.py` `media_ttl` 600 s、`media_max_items` 300、`media_max_bytes` 96 MiB）。触顶时不收新图、不挤掉旧图，事件照报但不带 `mediaId`，`/state` `media.refused` 加一，日志记 `evt:"media_full"`（只有计数）。PNG 编码只在报出事件时做，不碰发送状态机，也不点开大图。收到的表情包只识别，不收进她的表情库。`voice` 带 `voiceSeconds`，不转写。
+- 引用：对方文字气泡正下方、左对齐、浅灰底、矮（一行）、字是灰色的块，归为这条消息的引用，不单独报消息；OCR 读出的“名字：内容”原样放进 `quote`，不判断是谁。读数低于 `quote.min_conf`、不是“名字 + 冒号 + 内容”或超过 `quote.max_chars` 时不带 `quote`，消息照报。形状不符的块照旧按普通气泡处理。
 - `text` 是机器 OCR 的结果，属于派生内容，要附带 `ocrConfidence`；桥必须把它标注为屏幕识别，不能当成原话。
 - 对方气泡读出的置信度低于 `bubbles.text_min_conf`（0.85）时不报 `text`，改报 `gap`（日志 `low_conf`）：拿不准的字不当成对方的话。4.1 的语音气泡右边有红点或“转文字”按钮，按语音报，不按文字读。
 - 对方撤回尾巴里的一条时，屏幕上那条换成撤回行；只有一种对法时报 `recall`，否则报 `gap`。回停车会话前再看一眼聊天区，有变化就补读一次。
@@ -84,6 +87,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `ocr.*`：标题置信度下限、回读相似度、送达匹配相似度。
 - `emoji.*`：小表情的尺寸、宽高比、彩色占比、模板距离上限和领先幅度。
 - `group.*`：群标题的正则、昵称行的最大高度、和消息之间的间距。
+- `quote.*`：引用块的底色和容差、填充比例、高度范围、和上方气泡的间距（分带前后两种：`max_gap`、`split_gap`）、灰字的亮度下限（`ink_min_gray`，第 10 百分位亮度）、OCR 置信度下限和长度上限。现在全是按 4.1 样子估的。
 
 ## 备注码
 
@@ -104,13 +108,16 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 群标题的样式：是不是 `群名(人数)`，括号全角还是半角；未命名的群（标题是成员名拼起来的）是什么样；没有人数的私聊标题会不会被误判成群。
 - 群里昵称行的位置：在气泡上方多高、和气泡隔多少像素（决定 `group.speaker_gap` 和 `speaker_max_gap`）；图片、表情、语音上方是否同样有昵称；"显示群成员昵称"关掉时的样子。
 - 群里的未读角标：免打扰群只有红点没有数字时怎么处理；@ 我时列表里的"[有人@我]"提示。
+- 引用块（`calibration.py` `quote`）：在真机上让对方回复一条消息，核对引用块的底色（现估 (236,236,236)，和对方气泡 (238,238,240) 很近，判别主要靠字的灰度和位置）、高度（一行、两行折叠时各多高，`min_h`/`max_h`）、和上方气泡隔几行（`max_gap`，是否小于 `band_gap` 从而同在一个分带里）、左边是否和气泡对齐（`side_slack`）、字的灰度（`ink_min_gray` 要在对方黑字的第 10 百分位亮度之上、引用灰字之下）、文字格式是不是“名字：内容”（全角冒号？引用图片、语音时显示什么）。还要看：本号回复带引用时（右侧）是什么样（目前只认左侧）；群里引用块和下一条消息的昵称行会不会贴得太近；引用块被聊天区顶边截断时（目前随上方气泡一起丢弃或不认）。
+- 图片、表情缩略图：核对 `media_box` 裁出来的确实只有气泡（不带头像、时间线、相邻气泡）；图片气泡的典型尺寸和 PNG 大小（只记数字），据此核对 `media_max_bytes`；表情（尤其动图表情）在帧缓冲里是不是某一帧的静止画面；图片还在加载（灰色占位）时会不会被截成占位图。
 - 小表情模板采集：按 `emoji/README.md` 采常用表情；核对 `find_emoji` 会不会把蓝色链接文字、彩色 emoji 字符当成小表情；发出去的文字里含 `[微笑]` 时微信会把它变成表情，发送回读和送达比对要另外处理（目前没做）。
 
 ## 隐私
 
 - 日志只有一行 JSON，字段限于白名单：时间、状态、类型、长度、HMAC、耗时、置信度，外加固定的事件名、reason/status 代码、计数和 seq。其它字段，以及看起来不像标识符的字符串，都会被丢弃。
 - 落盘的只有 `state_dir` 下的计数器、状态、尾巴（HMAC）、发送记录（长度 + HMAC）和心跳，文件权限都是 0600。
-- 截图只在状态变为 `QR_SHOWN` 或 `CONFIRM_ON_PHONE` 时保存一张降分辨率的 PNG，而且只写进 `shot_dir`：写之前读 `/proc/mounts`，确认 `shot_dir` 在 tmpfs 上，否则拒绝写入。超过 `shot_ttl`（24 h）的截图在心跳时删除。
+- 对方图片、表情的气泡截图只放内存（`MediaStore`），只交给桥一次（`/media` 取后即删），10 分钟过期即删，不落盘，日志里只有计数，没有图片内容、`mediaId` 或引用的 OCR 原文。
+- 落盘的截图只在状态变为 `QR_SHOWN` 或 `CONFIRM_ON_PHONE` 时保存一张降分辨率的 PNG，而且只写进 `shot_dir`：写之前读 `/proc/mounts`，确认 `shot_dir` 在 tmpfs 上，否则拒绝写入。超过 `shot_ttl`（24 h）的截图在心跳时删除。
 - HMAC 密钥文件必须是 0600，长度 ≥ 16 字节；不满足就拒绝启动。
 - 仓库里没有截图，也没有真实的聊天文字；测试画面全部由 numpy 生成（OCR 测试用 Pillow 现画中文短句）。
 

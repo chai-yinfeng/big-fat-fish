@@ -8,7 +8,7 @@ import unittest
 
 import server
 from loop import Api
-from tests.synth import cal_copy, left, make_driver
+from tests.synth import Msg, cal_copy, left, make_driver
 
 
 class UnixHTTPConnection(http.client.HTTPConnection):
@@ -31,6 +31,16 @@ def call(path, method, url, body=None):
         conn.request(method, url, body=data, headers=headers)
         resp = conn.getresponse()
         return resp.status, json.loads(resp.read().decode('utf-8'))
+    finally:
+        conn.close()
+
+
+def get_raw(path, url):
+    conn = UnixHTTPConnection(path)
+    try:
+        conn.request('GET', url)
+        resp = conn.getresponse()
+        return resp.status, resp.getheader('Content-Type'), resp.read()
     finally:
         conn.close()
 
@@ -81,6 +91,19 @@ class ServerEndToEndTest(unittest.TestCase):
         self.assertIn('at', ev)
         self.assertEqual(call(self.sock, 'GET', '/events?after=1&wait=0'),
                          (200, {'events': [], 'lastEventSeq': 1}))
+
+        # an image: its event has a mediaId, /media answers the PNG once
+        self.s.incoming('Z01 妈妈', Msg('left', 'image'))
+        status, body = call(self.sock, 'GET', '/events?after=1&wait=10')
+        ev = body['events'][0]
+        self.assertEqual(ev['kind'], 'image')
+        status, ctype, data = get_raw(self.sock, '/media/' + ev['mediaId'])
+        self.assertEqual((status, ctype, data[:8]), (200, 'image/png', b'\x89PNG\r\n\x1a\n'))
+        self.assertEqual(call(self.sock, 'GET', '/media/' + ev['mediaId']), (404, {'error': 'not_found'}))
+        self.assertEqual(call(self.sock, 'GET', '/media/a/b')[0], 404)
+        self.assertEqual(call(self.sock, 'GET', '/media/..')[0], 404)
+        st = call(self.sock, 'GET', '/state')[1]
+        self.assertEqual((st['media']['stored'], st['media']['taken'], st['media']['held']), (1, 1, 0))
 
         # send, then the same sendId again
         req = {'account': 'Z01', 'text': '收到 #0001', 'sendId': 'req-1:0'}

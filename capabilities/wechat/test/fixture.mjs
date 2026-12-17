@@ -9,9 +9,10 @@ import { opaqueMember } from '../../../authority/src/context.js';
 
 export const OWNER = 'Z00';
 /** A bridge on a fake driver (the real socket client against fake-driver.mjs), with a fake Authority, executor and
- * port, a fake clock and burst timer (nothing waits for real time). `say(account, text, extra)` injects a driver event,
+ * port, a fake clock and burst timer (nothing waits for real time); `content`: a fake content client (ContentClient's
+ * `call`), none by default. `say(account, text, extra)` injects a driver event,
  * `poll()` takes the driver's events, `advance(ms)` moves the clock and fires due burst timers. */
-export async function fixture(t, { configure = true, holdMs, dir: given, pacing = PACING, startSeq = 0, group } = {}) {
+export async function fixture(t, { configure = true, holdMs, dir: given, pacing = PACING, startSeq = 0, group, content } = {}) {
   const dir = given ?? fs.mkdtempSync(path.join(os.tmpdir(), 'wx-'));
   if (!given) t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const socketPath = path.join(dir, 'driver.sock');
@@ -53,7 +54,7 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   const make = () => new WeChatBridge({ authority, port, driver: new DriverClient({ socketPath }), executor, pacing, random: () => 0.5, clock: () => now, log: line => logs.push(line),
     sleep: async ms => { sleeps.push(ms); if (hooks.sleep) await hooks.sleep(ms); },
     setTimer: (fn, ms) => { timers.set(++timerId, { fn, due: now + ms, ms }); return timerId; }, clearTimer: id => { timers.delete(id); },
-    settingsFile: path.join(dir, 'settings.json'), stateFile: path.join(dir, 'dispatch.json'), ...(holdMs === undefined ? {} : { holdMs }), ...(group === undefined ? {} : { group }) });
+    settingsFile: path.join(dir, 'settings.json'), stateFile: path.join(dir, 'dispatch.json'), ...(holdMs === undefined ? {} : { holdMs }), ...(group === undefined ? {} : { group }), ...(content === undefined ? {} : { content }) });
   const bridge = make();
   if (configure) await bridge.configure({ ownerAccount: OWNER });
   world.paused = false; world.revision++;
