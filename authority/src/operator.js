@@ -5,6 +5,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { DEFAULT_PERSONA } from './persona.js';
 import { readInbox } from './persona-inbox.js';
 import { SELF_PERSON } from './identity.js';
+import { writtenView } from './written.js';
+import { forgetPreviewItems } from './forget-items.js';
 import { CHANNELS, channel } from '../../capabilities/channels/index.js';
 
 function object(value, fields) {
@@ -201,6 +203,17 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       if (req.method === 'GET' && url.pathname === '/self/reflection') {
         respond(200, { ok: true, value: authority.reflectionView(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }); return;
       }
+      // Read-only: everything she wrote herself, newest first, filtered and paged, each entry with the anomaly rules it
+      // hits (written.js). Owner only; nothing is changed.
+      if (req.method === 'GET' && url.pathname === '/self/written') {
+        const params = url.searchParams, input = {};
+        if ([...params.keys()].some(key => !['entityId', 'types', 'from', 'to', 'q', 'person', 'flagged', 'offset', 'limit'].includes(key))) throw Object.assign(new Error('Invalid written request'), { statusCode: 400, code: 'INVALID_REQUEST' });
+        for (const key of ['entityId', 'from', 'to', 'q', 'person']) if (params.has(key)) input[key] = params.get(key);
+        if (params.has('types')) input.types = params.get('types').split(',').filter(Boolean);
+        if (params.has('flagged')) input.flagged = params.get('flagged') === '1';
+        for (const key of ['offset', 'limit']) if (params.has(key)) input[key] = Number(params.get(key));
+        respond(200, { ok: true, value: writtenView(authority, input) }); return;
+      }
       // Read-only: one person's portrait (by label): its sentences with what each rests on, the versions it replaced,
       // the lock and how the last nightly run for them went.
       if (req.method === 'GET' && url.pathname === '/people/portrait') {
@@ -299,7 +312,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         '/diary/open/listed': 'setOpenDiaryListed', '/diary/open/code': 'resetOpenDiaryCode',
       };
       // A forget leaves a cleanup job: the content service is asked for its part at once (bridges and executors ask themselves).
-      if (Object.hasOwn(memoryActions, req.url)) { value = authority[memoryActions[req.url]](body); if (req.url === '/memory/forget') onForget(); }
+      // The forget preview also lists what each part of it is, item by item (forget-items.js; read-only, the forget itself is unchanged).
+      if (req.url === '/memory/forget-preview') value = forgetPreviewItems(authority, body);
+      else if (Object.hasOwn(memoryActions, req.url)) { value = authority[memoryActions[req.url]](body); if (req.url === '/memory/forget') onForget(); }
       else if (req.url === '/world/pause') {
         object(body, ['paused', 'expectedRevision']);
         if (body.paused === false && authority.cleanupPending().length) throw Object.assign(new Error('Complete controlled cleanup before resuming'), { statusCode: 409, code: 'CONFLICT' });

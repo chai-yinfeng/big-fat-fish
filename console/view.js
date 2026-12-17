@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings, WRITTEN_TYPES, validWritten, writtenExport } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -53,6 +53,8 @@ const MEMORY_GUIDE = [
     [['selfPanel.kind.wonder', 'selfPanel.kind.want', 'selfPanel.kind.view'], 'selfKinds'], [['selfPanel.taint'], 'taint'],
     [['selfPanel.current'], 'current'], [['selfPanel.locked'], 'locked']]],
 ];
+// "她写的东西": entries a page, the first rows of each forget preview category, and how many more "show more" adds.
+const WRITTEN_PAGE = 50, WRITTEN_DRAFT = { types: [], from: '', to: '', q: '', person: '', flagged: false }, FORGET_FIRST = 10, FORGET_MORE = 20;
 // Data-driven navigation: three areas (the system's state; what Authority owns; her capabilities and the channels),
 // each a list of pages. A new page adds one entry here and one renderer below. `key` is the G+letter shortcut.
 const AREAS = ['status', 'core', 'abilities'];
@@ -63,6 +65,7 @@ const NAV = [
   { id: 'persona', area: 'core', icon: 'persona', key: 'P' },
   { id: 'people', area: 'core', icon: 'people', key: 'U' },
   { id: 'memory', area: 'core', icon: 'memory', key: 'M' },
+  { id: 'written', area: 'core', icon: 'note', key: 'W' },
   { id: 'initiative', area: 'core', icon: 'sparkles', key: 'I' },
   { id: 'runtime', area: 'abilities', icon: 'runtime', key: 'R' },
   { id: 'channels', area: 'abilities', icon: 'channels', key: 'C' },
@@ -248,6 +251,13 @@ export function WorldConsole({ t, standalone = false }) {
   const [diaryPick, setDiaryPick] = useState(null);
   // The parameter panel: each row's value as typed (by row name; absent: unchanged).
   const [paramDraft, setParamDraft] = useState({});
+  // "她写的东西" (GET /self/written, read when the page opens and on each query): the page read, the filters as typed
+  // and the entries opened to their full text (by kind and ID). Page state only, never stored in the browser.
+  const [written, setWritten] = useState(null);
+  const [writtenDraft, setWrittenDraft] = useState(WRITTEN_DRAFT);
+  const [writtenOpen, setWrittenOpen] = useState({});
+  // The forget preview's item lists: how many rows of each category are shown (absent: the first FORGET_FIRST).
+  const [forgetShown, setForgetShown] = useState({});
   function clearReferenceInputs() {
     if (referenceFileInput.current) referenceFileInput.current.value = '';
     if (referenceTranscriptInput.current) referenceTranscriptInput.current.value = '';
@@ -279,6 +289,7 @@ export function WorldConsole({ t, standalone = false }) {
     setGroups(null); setGroupConfirm(null); setGroupNames(null);
     setSelfView(null); setSelfConfirm(null); setCardInbox(null);
     setMemoryTab('facts'); setMemoryPick(null); setDiaryPick(null); setParamDraft({});
+    setWritten(null); setWrittenDraft(WRITTEN_DRAFT); setWrittenOpen({}); setForgetShown({});
   }
   async function request(path, payload, credential = token, query) {
     const controller = new AbortController();
@@ -363,6 +374,15 @@ export function WorldConsole({ t, standalone = false }) {
     if (!mounted.current || generation.current !== current) return;
     setPeople({ ...list, conversations });
   }
+  // One page of what she wrote, for the filters given (the draft as typed when the query was asked for).
+  const writtenFilters = draft => ({ ...(draft.types.length ? { types: draft.types } : {}), ...(draft.from ? { from: draft.from } : {}), ...(draft.to ? { to: draft.to } : {}), ...(draft.q.trim() ? { q: draft.q.trim() } : {}), ...(draft.person ? { person: draft.person } : {}), ...(draft.flagged ? { flagged: true } : {}) });
+  async function loadWritten(draft = writtenDraft, offset = 0, credential = token) {
+    const current = generation.current, filters = writtenFilters(draft);
+    const value = await request('/self/written', undefined, credential, { ...filters, offset, limit: WRITTEN_PAGE });
+    if (!validWritten(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+    if (!mounted.current || generation.current !== current) return;
+    setWritten({ ...value, filters, draft }); setWrittenOpen({});
+  }
   async function loadQuota(credential = token) {
     const current = generation.current, usage = await request('/usage', undefined, credential);
     if (!validUsage(usage)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
@@ -440,6 +460,7 @@ export function WorldConsole({ t, standalone = false }) {
   useEffect(() => { if (token && tab === 'people') void run(() => loadPeople(token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'persona') void run(async () => loadInbox(await loadCards(token), token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'quota') void run(() => loadQuota(token)); }, [token, tab]);
+  useEffect(() => { if (token && tab === 'written') void run(() => loadWritten(writtenDraft, 0, token)); }, [token, tab]);
   useEffect(() => { if (token && tab === 'runtime') void run(async () => { await loadProviders(token); await loadStickers(token); if (standalone) await loadRuntime(token); }); }, [tab]);
   // Shell effects: theme attribute, toast lifetime, scroll reset, global shortcuts.
   useEffect(() => {
@@ -484,6 +505,8 @@ export function WorldConsole({ t, standalone = false }) {
     if (key !== 'background') setConsolidation(null);
     if (key !== 'overview') setParamDraft({});
     if (key !== 'persona') setCardConfirm(null);
+    if (key !== 'written') { setWritten(null); setWrittenOpen({}); }
+    setForgetShown({});
     setTab(key); setDrawer(false);
   }
   const refreshAll = () => run(async () => { await load(); if (tab === 'runtime') await loadProviders(); if (standalone && tab === 'runtime') await loadRuntime(); if (tab === 'quota') await loadQuota(); if (tab === 'persona') await loadInbox(await loadCards()); });
@@ -1881,6 +1904,7 @@ export function WorldConsole({ t, standalone = false }) {
       selfConfirmDialog(),
       forgetPreview && !selfConfirm && dialog(t('memoryForgetPreview'), [
         h('p', { key: 'count', className: 'bff-mono' }, `${t('memoryAffected')}: ${forgetPreview.expandedIds.length} · ${t('memorySources')}: ${forgetPreview.sourceObservationIds.length}${Array.isArray(forgetPreview.digestIds) && forgetPreview.digestIds.length ? ` · ${t('memoryPanel.digestsRemoved')}: ${forgetPreview.digestIds.length}` : ''}`),
+        forgetGroups(forgetPreview),
         Array.isArray(forgetPreview.diaryIds) && forgetPreview.diaryIds.length ? h('p', { key: 'diaries', className: 'bff-mono' }, `${t('diaryPanel.forgetDiaries')}: ${forgetPreview.diaryIds.length} · ${t('diaryPanel.forgetMixed')}: ${Array.isArray(forgetPreview.mixedDiaryIds) ? forgetPreview.mixedDiaryIds.length : 0}`) : null,
         // Diaries that stay but may still speak of it: the owner decides one by one (a new preview with that diary added).
         Array.isArray(forgetPreview.mentionDiaryIds) && forgetPreview.mentionDiaryIds.length ? h('div', { key: 'mentions' }, h('p', { className: 'bff-muted' }, t('diaryPanel.forgetMentions')),
@@ -1908,6 +1932,89 @@ export function WorldConsole({ t, standalone = false }) {
           await request('/memory/intent/delete', { entityId: memory.entityId, id: intentConfirm.id });
           setIntentConfirm(null); await loadMemory(); setNotice(t('saved'));
         }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setIntentConfirm(null)));
+  }
+  // The forget preview, item by item (an older Authority sends no `groups`: nothing here). Per category its total, then
+  // its rows: date, the first words, and why it is caught (selected, or through which item); the first FORGET_FIRST
+  // rows, and FORGET_MORE more on each "show more".
+  function forgetGroups(preview) {
+    if (!Array.isArray(preview?.groups) || !preview.groups.length) return null;
+    const whyOf = row => row.why?.direct ? t('forgetItems.direct') : row.why?.via ? `${t('forgetItems.via')} ${t(`forgetItems.category.${row.why.via.category}`)}「${row.why.via.head || '—'}」` : t('forgetItems.viaUnknown');
+    return h('div', { key: 'groups', className: 'bff-stack-sm bff-forget-items', style: { maxHeight: '50vh', overflowY: 'auto' } },
+      h('p', { className: 'bff-muted' }, t('forgetItems.hint')),
+      ...preview.groups.map(group => {
+        const shown = forgetShown[group.category] ?? FORGET_FIRST, rows = group.items.slice(0, shown);
+        return h('div', { key: group.category, className: 'bff-stack-sm' },
+          h('h4', null, `${t(`forgetItems.category.${group.category}`)} · ${group.total}`, h('span', { className: 'bff-muted bff-small' }, ` ${t(`forgetItems.action.${group.category}`)}`)),
+          h('ul', { className: 'bff-list' }, ...rows.map(row => h('li', { key: row.id, className: 'bff-small' },
+            h('span', { className: 'bff-mono' }, row.at ? time(row.at) : '—'), ' ', h('span', { style: { whiteSpace: 'pre-wrap' } }, row.head || '—'),
+            group.category === 'portraitEdit' ? h('span', { className: 'bff-muted' }, ` ${t('forgetItems.sentences').replace('{removed}', String(row.removed ?? 0)).replace('{left}', String(row.left ?? 0))}`) : null,
+            h('span', { className: 'bff-muted' }, ` — ${whyOf(row)}`)))),
+          group.items.length > shown ? button('forgetItems.more', () => setForgetShown({ ...forgetShown, [group.category]: shown + FORGET_MORE }), { className: 'bff-ghost bff-sm', key: 'more' }) : null,
+          group.total > group.items.length && group.items.length <= shown ? h('p', { className: 'bff-muted bff-small' }, t('forgetItems.capped').replace('{shown}', String(group.items.length)).replace('{total}', String(group.total))) : null);
+      }));
+  }
+  // "她写的东西": everything she wrote herself, newest first, with the anomaly marks; filters, paging, full text on
+  // request, and export of the whole filtered list as a file made in this page (nothing is sent anywhere).
+  function writtenPage() {
+    const draft = writtenDraft, set = patch => setWrittenDraft({ ...draft, ...patch });
+    const query = () => run(() => loadWritten(draft, 0));
+    // Another page of the list as last queried (not of filters typed since).
+    const page = offset => run(() => loadWritten(written?.draft ?? draft, offset));
+    const ruleName = name => t(`written.rule.${name}`);
+    // Every page of the list as queried, then one file. Read only; capped at 100 pages.
+    const exportAs = format => run(async () => {
+      const filters = written?.filters ?? writtenFilters(draft), items = [];
+      for (let offset = 0, more = true, pages = 0; more && pages < 100; pages++) {
+        const value = await request('/self/written', undefined, token, { ...filters, offset, limit: 100 });
+        if (!validWritten(value)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+        items.push(...value.items); more = value.more; offset += value.items.length;
+      }
+      const body = writtenExport(items, format, t, filters), blob = new Blob([body], { type: format === 'json' ? 'application/json' : 'text/markdown' });
+      const url = URL.createObjectURL(blob), link = document.createElement('a');
+      link.href = url; link.download = `her-writing-${new Date().toISOString().slice(0, 10)}.${format === 'json' ? 'json' : 'md'}`;
+      document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setNotice(t('written.exported').replace('{n}', String(items.length)));
+    });
+    const filters = h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('written.filters'))),
+      text('written.hint'),
+      h('div', { className: 'bff-actions', role: 'group', 'aria-label': t('written.types') }, ...WRITTEN_TYPES.map(type => h('label', { key: type, className: 'bff-check' },
+        h('input', { type: 'checkbox', name: `written-${type}`, checked: draft.types.includes(type), disabled: busy, onChange: event => set({ types: event.target.checked ? [...draft.types, type] : draft.types.filter(item => item !== type) }) }),
+        h('span', null, t(`written.type.${type}`))))),
+      h('div', { className: 'bff-form-grid' },
+        h('label', null, h('span', null, t('written.from')), h('input', { type: 'date', name: 'writtenFrom', value: draft.from, disabled: busy, onChange: event => set({ from: event.target.value }) })),
+        h('label', null, h('span', null, t('written.to')), h('input', { type: 'date', name: 'writtenTo', value: draft.to, disabled: busy, onChange: event => set({ to: event.target.value }) })),
+        h('label', null, h('span', null, t('written.q')), h('input', { name: 'writtenQ', value: draft.q, maxLength: 100, disabled: busy, onChange: event => set({ q: event.target.value }), onKeyDown: event => { if (event.key === 'Enter') query(); } })),
+        h('label', null, h('span', null, t('written.person')), h('select', { name: 'writtenPerson', value: draft.person, disabled: busy, onChange: event => set({ person: event.target.value }) },
+          h('option', { value: '' }, t('written.everyone')),
+          ...(written?.people ?? []).map(row => h('option', { key: row.label, value: row.label }, row.owner ? `${t('peoplePanel.owner')} (${row.label})` : row.label))))),
+      h('label', { className: 'bff-check' }, h('input', { type: 'checkbox', name: 'writtenFlagged', checked: draft.flagged, disabled: busy, onChange: event => set({ flagged: event.target.checked }) }), h('span', null, t('written.flaggedOnly'))),
+      h('div', { className: 'bff-actions' },
+        button('written.query', query, { icon: 'search' }),
+        button('written.reset', () => { setWrittenDraft(WRITTEN_DRAFT); void run(() => loadWritten(WRITTEN_DRAFT, 0)); }, { className: 'bff-ghost' }),
+        button('written.exportJson', () => exportAs('json'), { className: 'bff-ghost', icon: 'download', disabled: busy || !written?.total }),
+        button('written.exportMarkdown', () => exportAs('md'), { className: 'bff-ghost', icon: 'download', disabled: busy || !written?.total })));
+    const rules = written && h('details', { className: 'bff-card bff-guide' }, h('summary', null, icon('info'), t('written.rulesTitle')),
+      h('dl', { className: 'bff-guide-list' }, ...written.rules.flatMap(rule => [h('dt', { key: `t:${rule.name}` }, `${ruleName(rule.name)} · ${t(`written.group.${rule.group}`)}`), h('dd', { key: `d:${rule.name}` }, t(`written.ruleHint.${rule.name}`))])));
+    const entryRow = item => {
+      const key = `${item.type}:${item.id}`, open = writtenOpen[key] === true, chars = [...item.text], cut = chars.length > 120;
+      return h('li', { key, className: 'bff-card bff-stack-sm' },
+        h('div', { className: 'bff-row' }, badge(t(`written.type.${item.type}`), 'primary'), item.meta?.kind ? badge(String(item.meta.kind)) : null,
+          h('span', { className: 'bff-mono bff-small' }, item.at === null ? '—' : time(item.at)),
+          item.personIsOwner ? badge(t('peoplePanel.owner'), 'primary', icon('star')) : item.person ? h('code', null, item.person) : null,
+          ...item.people.map(label => h('code', { key: label }, label)),
+          ...item.flags.map(flag => badge(`${ruleName(flag.rule)}：${flag.match}`, 'warn', icon('alert')))),
+        h('p', { style: { whiteSpace: 'pre-wrap' } }, item.text ? open || !cut ? item.text : chars.slice(0, 120).join('') + '…' : t('written.empty')),
+        open ? h('p', { className: 'bff-small bff-muted' }, `ID: ${item.id}`, item.sources.length ? ` · ${t('written.sources')}: ${item.sources.join(', ')}` : '') : null,
+        cut || item.sources.length ? button(open ? 'written.collapse' : 'written.expand', () => setWrittenOpen({ ...writtenOpen, [key]: !open }), { className: 'bff-ghost bff-sm' }) : null);
+    };
+    const list = written && h('section', { className: 'bff-card' }, cardHead(h('h2', null, t('written.results'))),
+      h('p', { className: 'bff-mono' }, `${t('written.total')}: ${written.total} · ${t('written.flaggedTotal')}: ${written.flaggedTotal}`),
+      written.items.length ? h('ul', { className: 'bff-stack-sm bff-list' }, ...written.items.map(entryRow)) : text('written.none'),
+      h('div', { className: 'bff-actions' },
+        button('written.previous', () => page(Math.max(0, written.offset - WRITTEN_PAGE)), { className: 'bff-ghost bff-sm', disabled: busy || written.offset === 0 }),
+        h('span', { className: 'bff-mono bff-small' }, written.total ? `${written.offset + 1}–${written.offset + written.items.length} / ${written.total}` : '0'),
+        button('written.next', () => page(written.offset + WRITTEN_PAGE), { className: 'bff-ghost bff-sm', disabled: busy || !written.more })));
+    return h('div', { className: 'bff-stack' }, filters, rules, list);
   }
   function speechSettings() {
     const paused = data.world.paused, voices = runtimeInfo?.voices, unavailable = runtimeInfo && runtimeInfo.speech.status !== 'ready';
@@ -2125,7 +2232,7 @@ export function WorldConsole({ t, standalone = false }) {
           : tabLoading ? skeleton()
           : h('section', { className: 'bff-page', key: tab, 'aria-labelledby': 'bff-page-title' },
             h('div', { className: 'bff-page-head' }, h('div', null, h('h1', { id: 'bff-page-title' }, t(`page.${current.id}`)), tab === 'overview' && h('p', null, t(standalone ? 'standaloneDescription' : 'description')))),
-            tab === 'overview' ? overview() : tab === 'quota' ? quotaPage() : tab === 'background' ? background() : tab === 'persona' ? persona() : tab === 'people' ? peoplePage() : tab === 'memory' ? memories() : tab === 'initiative' ? initiative() : tab === 'channels' ? channels() : runtime()))),
+            tab === 'overview' ? overview() : tab === 'quota' ? quotaPage() : tab === 'background' ? background() : tab === 'persona' ? persona() : tab === 'people' ? peoplePage() : tab === 'memory' ? memories() : tab === 'written' ? writtenPage() : tab === 'initiative' ? initiative() : tab === 'channels' ? channels() : runtime()))),
     palette && commandPalette(), busyLive, toasts);
 }
 export function flattenDictionary(dictionary, prefix = '') {
