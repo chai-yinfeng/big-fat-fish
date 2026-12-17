@@ -14,12 +14,15 @@ position:
   no bubble colour, colourful -> image (fills its box) or sticker (small,
                                 square-ish, transparent corners)
 A block cut by the top edge of the chat area is partial and dropped.
-Thresholds: calibration 'bubbles' (待第 1 阶段实测标定).
+A short light-gray box right under a peer's text bubble, left-aligned with
+it, with gray text is that message's quote (4.1's reply preview), not a
+message of its own: it becomes the block's quote_box.
+Thresholds: calibration 'bubbles' and 'quote' (待第 1 阶段实测标定).
 """
 
 import re
 import unicodedata
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -36,6 +39,7 @@ class Block:
     kind: str        # text | card | image | sticker | system | unknown
     box: tuple       # full-frame (x0, y0, x1, y1)
     speaker_box: object = None   # group chats: the nickname line above it
+    quote_box: object = None     # the quote block under a peer's text bubble
 
 
 @dataclass(frozen=True)
@@ -47,6 +51,10 @@ class Item:
     conf: object = None
     voice_seconds: object = None
     speaker: object = None       # group chats: the nickname OCR read above it, or None
+    quote: object = None         # {text, ocrConfidence} of the quote under it, or None
+    # a peer's image or sticker: the pixels of its box (in memory only, never
+    # compared or hashed; loop.py turns it into a PNG for /media)
+    crop: object = field(default=None, compare=False, repr=False)
 
 
 def _saturation(img):
@@ -90,6 +98,33 @@ def _speaker_line(band, fgband, x_off, cal):
     return bubble.sum() <= 0.05 * fgband.sum()
 
 
+def _quote_line(band, fgband, x_off, cal):
+    """Is this band a quote block: short, starting at the left content
+    edge, mostly the quote fill, with gray (not black) ink in it?"""
+    bc, qc = cal['bubbles'], cal['quote']
+    h = band.shape[0]
+    if not qc['min_h'] <= h <= qc['max_h']:
+        return False
+    cols = np.nonzero(fgband.any(axis=0))[0]
+    if not len(cols) or abs(x_off + int(cols[0]) - bc['content_left']) > bc['side_slack']:
+        return False
+    x0, x1 = int(cols[0]), int(cols[-1]) + 1
+    if x_off + x1 >= bc['content_right'] - bc['side_slack']:
+        return False
+    box, fgb = band[:, x0:x1], fgband[:, x0:x1]
+    fill = fr.near(box, qc['background'], qc['tolerance']) & fgb
+    if fill.sum() < qc['min_fill'] * fgb.size:
+        return False
+    ink = fgb & ~fr.near(box, qc['background'], qc['tolerance'])
+    if ink.sum() < 4:
+        return False
+    px = box[ink].astype(np.int16)
+    if ((px.max(axis=1) - px.min(axis=1)) > bc['gray_max_saturation']).mean() > 0.1:
+        return False
+    lum = px[:, 0] * 0.299 + px[:, 1] * 0.587 + px[:, 2] * 0.114
+    return float(np.percentile(lum, 10)) >= qc['ink_min_gray']
+
+
 def segment(img, cal, group=False):
     """Blocks of the chat area, oldest first. In a group chat (group=True) a
     nickname line above a left message is not a block of its own: it becomes
@@ -109,17 +144,40 @@ def segment(img, cal, group=False):
                                              fg[r0 + sub[0][0]:r0 + sub[0][1]], cx0, cal):
                 bands.append((r0 + sub[0][0], r0 + sub[0][1]))
                 r0 = r0 + sub[1][0]
+        if r0 > 0:
+            # a quote close enough under its bubble to share the band
+            sub = _bands(fg[r0:r1].any(axis=1), cal['quote']['split_gap'])
+            if len(sub) > 1 and _quote_line(region[r0 + sub[-1][0]:r0 + sub[-1][1]],
+                                            fg[r0 + sub[-1][0]:r0 + sub[-1][1]], cx0, cal):
+                bands.append((r0, r0 + sub[-2][1]))
+                r0 = r0 + sub[-1][0]
         bands.append((r0, r1))
     blocks = []
     speaker = None
+    cut = None          # bottom row of a block dropped as cut by the top edge
     for r0, r1 in bands:
         band, fgband = region[r0:r1], fg[r0:r1]
         if group and r0 > 0 and _speaker_line(band, fgband, cx0, cal):
             cols = np.nonzero(fgband.any(axis=0))[0]
             speaker = (cx0 + int(cols[0]), cy0 + r0, cx0 + int(cols[-1]) + 1, cy0 + r1)
             continue
+        if (cut is not None and 0 <= cy0 + r0 - cut <= cal['quote']['max_gap']
+                and _quote_line(band, fgband, cx0, cal)):
+            cut = None
+            continue    # the quote of a message cut by the top edge: dropped with it
+        cut = None
+        prev = blocks[-1] if blocks else None
+        if (prev is not None and prev.side == LEFT and prev.kind == 'text' and prev.quote_box is None
+                and 0 <= cy0 + r0 - prev.box[3] <= cal['quote']['max_gap']
+                and _quote_line(band, fgband, cx0, cal)):
+            cols = np.nonzero(fgband.any(axis=0))[0]
+            quote = (cx0 + int(cols[0]), cy0 + r0, cx0 + int(cols[-1]) + 1, cy0 + r1)
+            blocks[-1] = replace(prev, quote_box=quote)
+            speaker = None
+            continue
         if r1 - r0 < bc['min_block_h'] or r0 == 0:
             speaker = None
+            cut = cy0 + r1 if r0 == 0 else None
             continue    # too thin, or cut by the top edge (partial)
         block = _bubble(band, fgband, cx0, cy0 + r0, cal)
         if block is None:
@@ -263,8 +321,37 @@ def read_items(img, ocr, cal, templates=None, group=False):
         if b.speaker_box is not None:
             name = unicodedata.normalize('NFKC', ocr.read(img, b.speaker_box).text).strip()
             item = replace(item, speaker=name or None)
+        if b.quote_box is not None and item.kind == 'text':
+            item = replace(item, quote=read_quote(img, b.quote_box, ocr, cal))
         items.append(item)
     return items
+
+
+_QUOTE = re.compile(r'^[^:：]{1,64}[:：]\s*\S')
+
+
+def read_quote(img, box, ocr, cal):
+    """{text, ocrConfidence} of a quote block, its "名字：内容" as OCR read
+    it (nobody is identified from it), or None when the reading is not sure:
+    below quote.min_conf, too long, or not of the form name + colon + text."""
+    qc = cal['quote']
+    res = ocr.read(img, inner(box, cal['bubbles']['text_pad']))
+    text = res.text.strip()
+    if (res.confidence is None or res.confidence < qc['min_conf'] or len(text) > qc['max_chars']
+            or not _QUOTE.match(text)):
+        return None
+    return {'text': text, 'ocrConfidence': res.confidence}
+
+
+def media_box(box, cal):
+    """A block's box clipped to the chat area between the two avatar
+    columns: a crop of it holds nothing but that bubble."""
+    bc = cal['bubbles']
+    cx0, cy0, cx1, cy1 = cal['regions']['chat']
+    x0 = max(box[0], cx0, bc['avatar_left'][1])
+    x1 = min(box[2], cx1, bc['avatar_right'][0])
+    y0, y1 = max(box[1], cy0), min(box[3], cy1)
+    return (x0, y0, x1, y1) if x1 > x0 and y1 > y0 else None
 
 
 def _read_block(img, b, ocr, cal, templates):
@@ -297,6 +384,9 @@ def _read_block(img, b, ocr, cal, templates):
             return None
         kind = 'recall' if _RECALL in text else 'system'
         return Item(CENTER, kind, b.box, text, res.confidence)
+    if b.side == LEFT and b.kind in ('image', 'sticker'):
+        box = media_box(b.box, cal)
+        return Item(b.side, b.kind, b.box, crop=fr.crop(img, box).copy() if box else None)
     return Item(b.side, b.kind, b.box)
 
 

@@ -104,6 +104,23 @@ CALIBRATION = {
         'row_gap': 3,                  # ink rows closer than this are one text line
     },
 
+    # --- quote block under a peer's text bubble (bubbles.py) ---
+    # 4.1 draws a reply's quoted message as a short light-gray box right under
+    # the bubble, left-aligned with it, one line of gray "名字：内容". All of
+    # these are estimates, 待第 1 阶段实测标定.
+    'quote': {
+        'background': (236, 236, 236),  # the box's fill (estimate)
+        'tolerance': 6,                # per channel, for the fill
+        'min_fill': 0.55,              # share of the box in that fill
+        'max_h': 40,                   # one line high
+        'min_h': 14,
+        'max_gap': 10,                 # background rows between the bubble and it
+        'split_gap': 2,                # background rows that part it from the bubble within one band
+        'ink_min_gray': 80,            # 10th percentile of its ink's luminance: gray text, not black
+        'min_conf': 0.85,              # OCR below this: no quote on the event
+        'max_chars': 300,
+    },
+
     # --- group chats ---
     'group': {
         # window title of a group: "群名(人数)"; full-width brackets too

@@ -41,5 +41,22 @@ class FakeModeTest(unittest.TestCase):
                                         {'side': 'left', 'kind': 'text', 'text': '合成乙'}])
 
 
+    def test_image_sticker_and_quote(self):
+        cfg = make_config(temp_dir(self))
+        script = '\n'.join(json.dumps(c, ensure_ascii=False) for c in [
+            {'op': 'add_chat', 'title': 'Z01 t', 'msgs': [{'text': '合成甲'}]},
+            {'op': 'incoming', 'title': 'Z01 t', 'msgs': [
+                {'kind': 'image'}, {'kind': 'sticker'}, {'text': '合成回复', 'quote': '合成甲：合成甲'}]},
+        ]).encode('utf-8')
+        d = fake.FakeDriver(cfg, io.BytesIO())
+        d.read_commands(io.BytesIO(script))
+        d.tick()
+        image, sticker, text = d.events.since(0)[0]
+        self.assertEqual((image['kind'], sticker['kind']), ('image', 'sticker'))
+        self.assertEqual(d.media_take(image['mediaId'])[:8], b'\x89PNG\r\n\x1a\n')
+        self.assertIn('mediaId', sticker)
+        self.assertEqual(text['quote'], {'text': '合成甲：合成甲', 'ocrConfidence': 0.95})
+
+
 if __name__ == '__main__':
     unittest.main()
