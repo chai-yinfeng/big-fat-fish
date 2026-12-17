@@ -589,6 +589,13 @@ class InitiationReplayTests(unittest.TestCase):
             db.commit()
             self.assertTrue(sa.reset_initiations(database))
             self.assertEqual(db.execute('SELECT key FROM metadata ORDER BY key').fetchall(), [('consolidation',), ('state',)])
+            # Her moods, notes and what she read as rows (the self-records release) go too, with their tokens; nothing else of memory.
+            db.executescript("CREATE TABLE memory_items(id TEXT PRIMARY KEY,person_id TEXT,kind TEXT); CREATE TABLE memory_tokens(token TEXT,memory_id TEXT);"
+                             "INSERT INTO memory_items VALUES('r1','person:self','mood'),('r2','person:self','essay'),('r3','person:self','activity'),('i1','person:self','want'),('f1','person:owner','fact');"
+                             "INSERT INTO memory_tokens VALUES('MOCK','r1'),('MOCK','i1');")
+            self.assertTrue(sa.reset_initiations(database))
+            self.assertEqual([db.execute('SELECT id FROM memory_items ORDER BY id').fetchall(), db.execute('SELECT memory_id FROM memory_tokens').fetchall()], [[('f1',), ('i1',)], [('i1',)]])
+            self.assertFalse(sa.reset_initiations(database))
             # An older release's owner decisions about spend limits hold its once-a-day owner notice: they start over as well.
             db.execute("INSERT INTO metadata VALUES('ownerDecisions',?)", ('[{"id":"MOCK","kind":"budget_exhausted","status":"open"}]',))
             db.commit()

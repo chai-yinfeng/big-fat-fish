@@ -2961,6 +2961,65 @@
         {"expectNoDiary": {"contains": "MOCK-DIARY-CT1-{run}"}},
         {"expectSelfItem": {"contains": "MOCK-自省CT1", "count": 0}}
       ]
+    },
+    {
+      "id": "SR7",
+      "segment": 2,
+      "title": "her moods and notes are kept as her own records, none dropped by count: she writes a mood and a note in one wake-up, the next wake-up's briefing shows that mood (her newest) and she writes another; her page shows all three and, a page before the newest, the earlier ones",
+      "model": [
+        {"match": "MOCK-心情SR7-{run} 一", "self": {"mood": "MOCK-心情SR7-{run} 二 想再看看海"}, "reply": "<休息>"},
+        {"match": "私下时间", "self": {"mood": "MOCK-心情SR7-{run} 一 有点想念海边", "note": "MOCK-随笔SR7-{run} 退潮以后沙子上的纹路"}, "reply": "<休息>"}
+      ],
+      "steps": [
+        {"wake": {"enabled": true}},
+        {"reach": {"enabled": false}},
+        {"wakeNow": {}},
+        {"expectWake": {"outcome": "done", "did": {"mood": "accepted", "note": "accepted"}, "mood": "MOCK-心情SR7-{run} 一 有点想念海边"}},
+        {"wakeNow": {}},
+        {"expectWake": {"outcome": "done", "did": {"mood": "accepted"}, "mood": "MOCK-心情SR7-{run} 二 想再看看海"}},
+        {"expectSelfRecords": {"contains": "SR7-{run} ", "count": 3, "older": "MOCK-心情SR7-{run} 一"}}
+      ],
+      "finally": [
+        {"wake": {"enabled": false}}
+      ]
+    },
+    {
+      "id": "CT2",
+      "segment": 4,
+      "title": "her own essay as a topic (a segment of its own, for fresh daily batches): she writes a note in a wake-up; the private diary of the day is given it with the day's digest and keeps a topic of it (from her, not from a chat); the next reflection keeps a want made of that topic, from self; forgetting the note from her page removes the diary with its topic and the want, retires her own conversation alone and leaves the chat's digest",
+      "model": [
+        {"match": "私下时间", "self": {"note": "MOCK-随笔CT2-{run} 想知道深海里为什么会有光"}, "reply": "<休息>"},
+        {"match": "MOCK-CT2", "reply": "MOCK-REPLY-CT2 好"},
+        {"match": "MOCK-CT2-{run}", "consolidate": {"summary": "MOCK-DIGEST-CT2-{run} 聊到今天天气不错"}},
+        {"match": "MOCK-随笔CT2-{run}", "diary": {"private": "MOCK-DIARY-CT2-{run} 私密 今天一直在想深海", "topics": ["MOCK-话题CT2 深海里的光"]}},
+        {"match": "MOCK-话题CT2 深海里的光", "reflection": {"add": [{"kind": "want", "text": "MOCK-自省CT2 想找一篇讲深海发光生物的文章", "activity": "web", "source": "self", "from": ["@MOCK-话题CT2 深海里的光"]}]}}
+      ],
+      "steps": [
+        {"wake": {"enabled": true}},
+        {"reach": {"enabled": false}},
+        {"wakeNow": {}},
+        {"expectWake": {"outcome": "done", "did": {"note": "accepted"}}},
+        {"say": {"from": "MOCK-R", "text": "MOCK-CT2-{run} 今天天气不错"}},
+        {"expectReply": {"to": "MOCK-R", "contains": "MOCK-REPLY-CT2 好"}},
+        {"converse": {"from": "MOCK-R", "text": "MOCK-CT2-{run} 第{n}轮", "times": 3, "reply": "MOCK-REPLY-CT2 好", "pad": 6000}},
+        {"expectDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-CT2-{run} 聊到今天天气不错", "covers": "今天天气不错"}},
+        {"triggerDiary": {}},
+        {"expectDiary": {"contains": "MOCK-DIARY-CT2-{run}", "topics": ["MOCK-话题CT2 深海里的光"]}},
+        {"expectDiaryTriggerUsed": {}},
+        {"expectDiaryInput": {"contains": "MOCK-随笔CT2-{run}", "also": "MOCK-DIGEST-CT2-{run}", "count": 1}},
+        {"triggerReflection": {}},
+        {"expectReflection": {"added": 1, "rejected": {}}},
+        {"expectReflectionInput": {"contains": "MOCK-话题CT2 深海里的光", "count": 1}},
+        {"expectSelfItem": {"contains": "MOCK-自省CT2 想找一篇讲深海发光生物的文章", "kind": "want", "state": "open", "source": "self"}},
+        {"forgetSelfRecord": {"contains": "MOCK-随笔CT2-{run}", "diaries": 1, "self": {"items": 1, "moods": 0, "notes": 1}}},
+        {"expectNoDiary": {"contains": "MOCK-DIARY-CT2-{run}"}},
+        {"expectSelfItem": {"contains": "MOCK-自省CT2", "count": 0}},
+        {"expectNoSelfRecord": {"contains": "MOCK-随笔CT2-{run}"}},
+        {"expectDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-CT2-{run} 聊到今天天气不错", "covers": "今天天气不错"}}
+      ],
+      "finally": [
+        {"wake": {"enabled": false}}
+      ]
     }
   ],
   "wechat": { "MOCK-OWNER": "Z00" }

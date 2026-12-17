@@ -248,6 +248,14 @@ test('scripted model: a diary request is answered by a `diary` rule with the ref
   for (const content of ['Reply OK.', JSON.stringify({ persona: '', sources: [] }), JSON.stringify({ messages: [['o1', '对方', '21:03', 'x']] }), JSON.stringify({ day: '2026-11-18', digests: [] })]) assert.equal(diaryRows({ stream: false }, content), null, content);
   assert.equal(diaryRows({ stream: true }, body.messages[1].content), null);
   assert.equal(consolidationRows(body, body.messages[1].content), null);
+  // Her own moods and essays of the day are rows too: a rule matching only an essay uses that essay alone (its topic
+  // comes from her), and a plain diary uses none of them.
+  const own = { moods: [{ ref: 'm1', time: '09:00', text: 'MOCK-心情 平静' }], essays: [{ ref: 'e1', time: '10:00', text: 'MOCK-随笔 想看看深海' }] };
+  const mine = { stream: false, messages: diaryMessages({ ...task, own }) };
+  assert.deepEqual(diaryRows(mine, mine.messages[1].content).map(row => row.ref), ['d1', 'd2', 'd3', 'n1', 'm1', 'e1']);
+  assert.deepEqual(parseDiaries(planReply(mine, [{ match: '想看看深海', diary: { private: 'MOCK-DIARY 深海', topics: ['MOCK-深海'] } }]).text),
+    { private: { text: 'MOCK-DIARY 深海' }, topics: [{ text: 'MOCK-深海', from: ['e1'] }], usedIds: ['e1'] });
+  assert.deepEqual(parseDiaries(planReply(mine, []).text).usedIds, ['d1', 'd2', 'd3', 'n1']);
 });
 
 test('scripted model: an open diary request (one person\'s digests, no notes) is answered in `open` by a `diary` rule, and logged apart from the private diary', async () => {

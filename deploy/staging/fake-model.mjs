@@ -34,10 +34,11 @@
 // valid digest. Rules with `consolidate` never answer a chat, and chat rules never answer a consolidation.
 // It is logged with `consolidation: true`, its user message as `maintenance`, and an empty `userText`.
 // A diary request of the memory worker (not streamed; its user message is JSON with `day`, `digests` and `notes`)
-// is answered by the first rule that has `diary` and whose `match` occurs in one of its digest or note rows:
+// is answered by the first rule that has `diary` and whose `match` occurs in one of its digest or note rows, or in one
+// of her own moods and essays of the day (`own.moods`, `own.essays`, from the release that hands them out):
 // { match, diary: { private, topics? } }; `usedIds` are the refs of the rows containing `match`, and each of `topics`
 // (texts) is answered as `{ text, from }` with those same refs. Without such a rule
-// the answer is a plain valid diary using every row. Rules with `diary` answer nothing else. It is logged
+// the answer is a plain valid diary using every digest and note row (none of her own). Rules with `diary` answer nothing else. It is logged
 // with `diary: true`, its user message as `maintenance`, and an empty `userText`.
 // An open diary request (one person's digests of the day: the same JSON without `notes`) is answered the same
 // way from the rule's `diary.open`, as `{ open, usedIds }`, and logged with `openDiary: true` instead of `diary`.
@@ -86,11 +87,14 @@ export function portraitRows(body, userText) {
   if (body?.stream === true) return null;
   try { const input = JSON.parse(userText); return input?.day === undefined && ['facts', 'digests', 'current'].every(key => Array.isArray(input?.[key])) ? [...input.facts, ...input.digests].filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
-/** The material rows of a diary request (its digests and notes, each with a `ref`), or null for any other request. */
+/** The material rows of a diary request (its digests and notes, and her own moods and essays of the day; each with a
+ * `ref`), or null for any other request. */
 export function diaryRows(body, userText) {
   if (body?.stream === true) return null;
-  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && Array.isArray(input.digests) && Array.isArray(input.notes) ? [...input.digests, ...input.notes].filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
+  try { const input = JSON.parse(userText), own = input?.own ?? {}; return typeof input?.day === 'string' && Array.isArray(input.digests) && Array.isArray(input.notes) ? [...input.digests, ...input.notes, ...(Array.isArray(own.moods) ? own.moods : []), ...(Array.isArray(own.essays) ? own.essays : [])].filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
+/** Whether a diary row is one of her own moods or essays (refs m1…, e1…). */
+const ownRow = row => /^[me]\d+$/.test(row.ref);
 /** The digest rows of an open diary request (a day and one person's digests, no notes), or null for any other request. */
 export function openDiaryRows(body, userText) {
   if (body?.stream === true) return null;
@@ -171,7 +175,7 @@ export function planReply(body, rules = []) {
     const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.diary && material.some(row => holds(row, item.match)));
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
     const field = openMaterial ? 'open' : 'private';
-    const usedIds = material.filter(row => !scripted || holds(row, scripted.match)).map(row => row.ref);
+    const usedIds = material.filter(row => scripted ? holds(row, scripted.match) : !ownRow(row)).map(row => row.ref);
     const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, ...(!openMaterial && Array.isArray(scripted?.diary.topics) ? { topics: scripted.diary.topics.map(text => ({ text, from: usedIds })) } : {}), usedIds };
     return { kind: 'text', ...(openMaterial ? { openDiary: true } : { diary: true }), maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }

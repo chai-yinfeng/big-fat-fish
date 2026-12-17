@@ -879,6 +879,37 @@ export const STEPS = {
     const page = await run.operator('GET', '/initiative'), found = [...page.moods, ...page.notes].find(item => item.text.includes(contains));
     if (found) fail(`her page still shows ${JSON.stringify(found.text.slice(0, 60))}`);
   },
+  /** Her moods and notes on the operator's page (GET /initiative, its first page): those containing `contains`, at
+   * least one or exactly `count`, all kept. `older`: the page before the newest of them (GET /initiative?before=<its
+   * time>) holds a record containing `older` and not that newest one (she reads them a page at a time, none dropped). */
+  async expectSelfRecords(run, _ctx, { contains, count, older }) {
+    const page = await run.operator('GET', '/initiative'), found = [...page.moods, ...page.notes].filter(item => item.text.includes(contains));
+    if (count === undefined ? !found.length : found.length !== count) fail(`her page shows ${found.length} mood(s) and note(s) containing ${JSON.stringify(contains)}, expected ${count ?? 'at least 1'}`);
+    if (older === undefined) return;
+    const newest = found.reduce((a, b) => b.at > a.at ? b : a), before = await run.operator('GET', '/initiative?before=' + newest.at), rows = [...before.moods, ...before.notes];
+    if (rows.some(item => item.id === newest.id) || rows.some(item => item.at >= newest.at)) fail('the page before her newest record still holds it, or a later one');
+    if (!rows.some(item => item.text.includes(older))) fail(`the page before her newest record holds nothing containing ${JSON.stringify(older)}`);
+  },
+  /** Forget one of her own moods or notes the way the console does it (her page lists it, the forget preview takes its
+   * id): the preview must list `diaries` diaries written from it and `self` of her own as `forget` checks it (`items`,
+   * `moods`, `notes`); then the forget, the services' cleanup, and only her own conversation is retired. */
+  async forgetSelfRecord(run, _ctx, { contains, diaries, self = {} }) {
+    const page = await run.operator('GET', '/initiative'), record = [...page.moods, ...page.notes].find(item => item.text.includes(contains));
+    if (!record?.id) fail(`her page has no mood or note containing ${JSON.stringify(contains)}`);
+    const { entityId } = await run.operator('GET', '/memory');
+    const preview = await run.operator('POST', '/memory/forget-preview', { entityId, ids: [record.id] });
+    if (diaries !== undefined && preview.diaryIds?.length !== diaries) fail(`the forget preview lists ${preview.diaryIds?.length} diaries, expected ${diaries}`);
+    const counted = { items: preview.selfItemIds?.length, moods: preview.initiative?.moodIds?.length, notes: preview.initiative?.noteIds?.length };
+    for (const [key, wanted] of Object.entries(self)) if (counted[key] !== wanted) fail(`the forget preview lists ${counted[key]} of her own ${key}, expected ${wanted}`);
+    if (!preview.affectedStreams?.length || !preview.affectedStreams.every(stream => stream.streamId.endsWith(':self'))) fail('the forget of her own record does not retire her own conversation alone');
+    const epochs = async () => new Map((await run.operator('GET', '/conversations')).map(row => [row.streamId, row.memoryEpoch]));
+    const before = await epochs();
+    await run.setPaused(true);
+    await run.operator('POST', '/memory/forget', { entityId, ids: [record.id], expectedMemoryEpoch: preview.memoryEpoch });
+    await run.poll(async () => !(await run.operator('GET', '/memory/cleanup/status')).jobs.some(job => job.status === 'pending'), 90000, 'the services did not all confirm the cleanup');
+    await STEPS.resume(run);
+    for (const [streamId, epoch] of await epochs()) if (epoch !== before.get(streamId) + (streamId.endsWith(':self') ? 1 : 0)) fail(`memory epoch of ${streamId.endsWith(':self') ? 'her own conversation' : run.nameOf(streamId.split(':').at(-1))} went from ${before.get(streamId)} to ${epoch}`);
+  },
   /** The reflection asked for by `triggerReflection` is held back by the daily spend cap (operator GET
    * /memory/consolidation): the gateway refused the call, the batch was given back (`paused: 'spend'`) and the day is
    * still to be reflected on. */

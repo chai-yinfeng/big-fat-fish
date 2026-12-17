@@ -628,6 +628,8 @@ def reset_initiations(database):
     the quiet hours an older release kept there are gone too. Her private wake-up starts over as well (its switch off, no wake-up of an
     earlier replay counted against the day, no fuse still hit, every person's switch and reach-out record, her moods, notes and wake log gone,
     and so are what she read on her own and its count of the day, and the day the cap notice went to the owner).
+    Her moods, notes and what she read are rows of their own since the self-records release (memory_items of
+    person:self, kind mood/essay/activity, with their tokens): those go too.
     An older release's owner decisions about spend limits (`ownerDecisions`, where it keeps that notice) go too.
     Returns whether there was anything to remove."""
     if not Path(database).exists():
@@ -635,6 +637,10 @@ def reset_initiations(database):
     db = sqlite3.connect(str(database))
     try:
         removed = db.execute("DELETE FROM metadata WHERE key IN ('initiations','initiative','initiative.log','ownerDecisions')").rowcount > 0
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_items'").fetchone():
+            records = "SELECT id FROM memory_items WHERE person_id='person:self' AND kind IN ('mood','essay','activity')"
+            db.execute('DELETE FROM memory_tokens WHERE memory_id IN (%s)' % records)
+            removed = db.execute('DELETE FROM memory_items WHERE id IN (%s)' % records).rowcount > 0 or removed
         db.commit()
         return removed
     finally:
