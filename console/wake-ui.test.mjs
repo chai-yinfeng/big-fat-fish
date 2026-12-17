@@ -259,6 +259,16 @@ test('wake strings exist in both locales for every reason, outcome, check and re
   assert.match(DICTIONARIES.zh.wake.hint, /看不到任何人的小卡，也不会给任何人发消息/);
 });
 
+test('the strings of runs, waits and the sticker library name no channel where any channel is meant; the one that only QQ does says QQ', () => {
+  for (const locale of ['zh', 'en']) {
+    const { wake, jobs, stickers } = DICTIONARIES[locale];
+    for (const [key, value] of Object.entries({ 'wake.asked': wake.asked, 'wake.skip.busy': wake.skip.busy, 'jobs.reason.unsupported': jobs.reason.unsupported })) assert.doesNotMatch(value, /QQ/, `${locale} ${key}`);
+    // Only the QQ bridge adds to the library when the owner says 收下这个; WeChat's stickers are never collected.
+    assert.match(stickers.libraryEmpty, /QQ/); assert.match(stickers.libraryEmpty, locale === 'zh' ? /微信不收/ : /WeChat does not/);
+  }
+  assert.deepEqual([DICTIONARIES.zh.wake.asked, DICTIONARIES.zh.wake.skip.busy, DICTIONARIES.zh.jobs.reason.unsupported], ['已登记，渠道的桥大约一分钟内来取。', '渠道的桥上有回合在排队', '渠道的桥不认识这种回合']);
+});
+
 test('her night: the waking card shows its two centres, tonight\'s times and whether she is asleep; "wake her now" posts an empty body and reads the page again; a night is a line of the log', async () => {
   const sleep = { sleepAt: '01:00', wakeAt: '07:00', asleep: true, night: { day: '2027-01-15', sleepAt: AT - 3600000, wakeAt: AT + 18000000, fellAt: AT - 1800000, postponed: true, endedAt: null, ended: null } };
   const night = { id: 's-1', type: 'sleep', day: '2027-01-14', at: AT - 86400000, sleepAt: AT - 86400000, wakeAt: AT - 64800000, fellAt: AT - 86000000, postponed: false, endedAt: AT - 64800000, ended: 'schedule', streams: 2 };
