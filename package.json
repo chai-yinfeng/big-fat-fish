@@ -12,7 +12,7 @@
     "test:qq": "node --test capabilities/qq/test/*.test.js",
     "test:wechat": "node --test capabilities/wechat/test/*.test.js capabilities/wechat/test/*.test.mjs capabilities/channels/wechat/*.test.js && sh capabilities/wechat/screen/run_tests.sh",
     "test:media": "node --test capabilities/media/*.test.js",
-    "test:memory": "node --test capabilities/memory/*.test.js scripts/recall-bench.test.mjs",
+    "test:memory": "node --test capabilities/memory/*.test.js scripts/recall-bench.test.mjs scripts/memory-e2e-bench.test.mjs",
     "test:console": "node console/build.mjs --standalone && node --test console/*.test.mjs",
     "test:conversation": "node --test capabilities/conversation/*.test.js capabilities/channels/*.test.js",
     "test:room": "node --test room/*.test.mjs",
