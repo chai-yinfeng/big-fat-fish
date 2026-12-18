@@ -119,6 +119,18 @@ const wechat = (run, method, route, body) => typeof run.wechat === 'function' ? 
 /** Does a scenario need WeChat (any `wechat*` step)? */
 export const usesWeChat = scenario => [...scenario.steps, ...(scenario.finally ?? [])].some(step => Object.keys(step ?? {})[0]?.startsWith('wechat'));
 
+/** The active memory item of `person` (any page of the operator listing) that mentions `contains`, or undefined. */
+async function memoryOf(run, person, contains) {
+  const label = await run.personLabel(person);
+  return (await run.memoryPages(`person=${label}&`)).flatMap(page => page.items).find(item => item.status === 'active' && [item.key, item.value, item.summary, item.text].filter(Boolean).join(' ').includes(contains));
+}
+/** Pause, forget `ids` as previewed, wait until every service confirmed the cleanup, resume. */
+async function forgetIds(run, entityId, ids, preview) {
+  await run.setPaused(true);
+  await run.operator('POST', '/memory/forget', { entityId, ids, expectedMemoryEpoch: preview.memoryEpoch });
+  await run.poll(async () => !(await run.operator('GET', '/memory/cleanup/status')).jobs.some(job => job.status === 'pending'), 90000, 'the services did not all confirm the cleanup');
+  await STEPS.resume(run);
+}
 export const STEPS = {
   /** Group chat (the fake OneBot's groups, set from the scenario file's `groups` when the replay starts).
    * `groupEnable` / `groupDisable`: the owner's switch on the console (operator POST /groups/enable, /groups/disable).
@@ -1070,6 +1082,42 @@ export const STEPS = {
     await STEPS.resume(run);
     const own = `qq:${run.data.bot.qq}:private:${run.qq(person)}`;
     for (const [streamId, epoch] of await epochs()) if (epoch !== before.get(streamId) + (streamId === own ? 1 : 0)) fail(`memory epoch of ${run.nameOf(streamId.split(':').at(-1))} went from ${before.get(streamId)} to ${epoch}`);
+  },
+  /** Whether consolidation maintains items by id and revises the portrait (operator POST /memory/settings, the
+   * switch kept for one release); PT1 turns it off for the nightly portrait and back on in its `finally`. */
+  async memorySettings(run, _ctx, { maintainById }) { await run.operator('POST', '/memory/settings', { maintainById }); },
+  /** The active memory item of `person` that mentions `contains` has exactly `count` source messages, each of that
+   * person (operator GET /memory/sources), waiting for it. */
+  async expectSources(run, _ctx, { person, contains, count, timeoutMs = 30000 }) {
+    let seen;
+    await run.poll(async () => {
+      const item = await memoryOf(run, person, contains);
+      seen = item ? (await run.operator('GET', '/memory/sources?id=' + encodeURIComponent(item.id))).sources : [];
+      return seen.length === count && seen.every(row => row.role === 'user');
+    }, timeoutMs, `the memory of ${person} containing ${JSON.stringify(contains)} does not have ${count} sources of their own (has ${seen?.length})`);
+  },
+  /** Forget one source message of a memory the way the console does (preview, pause, forget, the services' cleanup,
+   * resume): the message of the active item of `person` that mentions `contains` whose text has `source`. The preview
+   * must say the item `keeps` (listed with a source fewer) or `removes` it; `restores`: how many earlier versions it
+   * says come back. */
+  async forgetSource(run, _ctx, { person, contains, source, keeps, removes, restores = 0 }) {
+    if (Boolean(keeps) === Boolean(removes)) fail('forgetSource takes either keeps or removes');
+    const item = await memoryOf(run, person, contains) ?? fail(`no memory of ${person} contains ${JSON.stringify(contains)}`);
+    const observation = (await run.operator('GET', '/memory/sources?id=' + encodeURIComponent(item.id))).sources.find(row => row.text.includes(source)) ?? fail(`the memory of ${person} has no source containing ${JSON.stringify(source)}`);
+    const preview = await run.operator('POST', '/memory/forget-preview', { entityId: item.entityId, ids: [observation.id] });
+    if (removes && !preview.memoryIds.includes(item.id)) fail('the forget preview does not remove the memory');
+    if (keeps && (preview.memoryIds.includes(item.id) || !preview.fewerSources?.some(row => row.id === item.id && row.dropped === 1))) fail('the forget preview does not keep the memory with a source fewer');
+    if ((preview.restored?.length ?? 0) !== restores) fail(`the forget preview brings back ${preview.restored?.length} earlier versions, expected ${restores}`);
+    await forgetIds(run, item.entityId, [observation.id], preview);
+  },
+  /** Forget the active item of `person` that mentions `contains` itself, the way the console does: whatever its
+   * number of sources, the preview removes it and forgets every one of them (`sources`: how many). */
+  async forgetItem(run, _ctx, { person, contains, sources }) {
+    const item = await memoryOf(run, person, contains) ?? fail(`no memory of ${person} contains ${JSON.stringify(contains)}`);
+    const preview = await run.operator('POST', '/memory/forget-preview', { entityId: item.entityId, ids: [item.id] });
+    if (!preview.memoryIds.includes(item.id) || preview.fewerSources?.length) fail('the forget preview does not remove the memory alone');
+    if (sources !== undefined && preview.sourceObservationIds.length !== sources) fail(`the forget preview forgets ${preview.sourceObservationIds.length} messages, expected ${sources}`);
+    await forgetIds(run, item.entityId, [item.id], preview);
   },
   /** Forget one message the way the console does, up to the forget itself: the memory of `person` containing
    * `contains` leads to the observation it was made from (which must contain `source`); preview, pause, forget. The

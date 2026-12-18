@@ -975,13 +975,14 @@
     {
       "id": "PT1",
       "segment": 2,
-      "title": "portrait: at night a person's portrait is written from what they said, citing it; it stands in their own private conversation's system message and nowhere else; the request names nobody; forgetting the line it cites removes it from every version and from the conversation",
+      "title": "portrait (maintenance by id switched off, the path kept for one release): at night a person's portrait is written from what they said, citing it; it stands in their own private conversation's system message and nowhere else; the request names nobody; forgetting the line it cites removes it from every version and from the conversation",
       "model": [
         {"match": "请记住我的爱好", "propose": {"type": "fact.report", "payload": {"key": "爱好", "value": "MOCK-PT1-{run}-观鸟", "quote": "我的爱好是MOCK-PT1-{run}-观鸟"}}, "reply": "MOCK-REPLY-PT1 记住了"},
         {"match": "MOCK-PT1-{run}", "reply": "MOCK-REPLY-PT1 好"},
         {"match": "MOCK-PT1-{run}-观鸟", "portrait": {"sentences": [{"text": "MOCK-画像PT1-{run} 周末常去观鸟。", "from": ["@MOCK-PT1-{run}-观鸟"]}]}}
       ],
       "steps": [
+        {"memorySettings": {"maintainById": false}},
         {"say": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 请记住我的爱好：我的爱好是MOCK-PT1-{run}-观鸟"}},
         {"expectReply": {"to": "MOCK-S", "contains": "MOCK-REPLY-PT1 记住了"}},
         {"expectMemory": {"person": "MOCK-S", "contains": "MOCK-PT1-{run}-观鸟"}},
@@ -1004,7 +1005,8 @@
         {"expectPrompt": {"userText": "（MOCK-S 再问）", "absent": "MOCK-画像PT1-{run}"}}
       ],
       "finally": [
-        {"resume": {}}
+        {"resume": {}},
+        {"memorySettings": {"maintainById": true}}
       ]
     },
     {
@@ -2206,6 +2208,84 @@
         { "expectPrompt": { "userText": "MOCK-PK1-{run} 在吗", "contains": "[渠道事实：对方在 QQ 上戳了你一下（拍一拍）。]\nMOCK-PK1-{run} 在吗" } },
         { "expectMessages": { "person": "MOCK-E", "added": 2 } },
         { "expectSilence": { "to": "*", "afterMs": 3000 } }
+      ]
+    },
+    {
+      "id": "MS1",
+      "title": "a fact said again: consolidation confirms it by id from the newer message, one memory with two sources; forgetting the first message keeps it with the second, forgetting the second deletes it",
+      "model": [
+        { "match": "MOCK-MS1-{run}", "reply": "MOCK-REPLY-MS1 好" },
+        { "match": "MOCK-MS1-{run} 乙", "consolidate": { "summary": "MOCK-DIGEST-MS1-{run} 对方又说起猫", "ops": [{ "op": "confirm", "id": "@MOCK-MS1-{run}-煤球", "ref": "@MOCK-MS1-{run}-煤球今天又睡了一天" }] } },
+        { "match": "MOCK-MS1-{run} 甲", "consolidate": { "summary": "MOCK-DIGEST-MS1-{run} 对方说起家里的猫", "facts": [{ "key": "MOCK-MS1 猫的名字", "value": "MOCK-MS1-{run}-煤球", "quote": "我家的猫叫MOCK-MS1-{run}-煤球" }] } }
+      ],
+      "steps": [
+        { "say": { "from": "MOCK-P", "text": "MOCK-MS1-{run} 甲 说一件事：我家的猫叫MOCK-MS1-{run}-煤球" } },
+        { "expectReply": { "to": "MOCK-P", "contains": "MOCK-REPLY-MS1 好" } },
+        { "converse": { "from": "MOCK-P", "text": "MOCK-MS1-{run} 甲 第{n}轮", "times": 3, "reply": "MOCK-REPLY-MS1 好", "pad": 6000 } },
+        { "expectExtracted": { "person": "MOCK-P", "contains": "MOCK-MS1-{run}-煤球", "source": "我家的猫叫MOCK-MS1-{run}-煤球" } },
+        { "say": { "from": "MOCK-P", "text": "MOCK-MS1-{run} 乙 说一件事：MOCK-MS1-{run}-煤球今天又睡了一天" } },
+        { "expectReply": { "to": "MOCK-P", "contains": "MOCK-REPLY-MS1 好" } },
+        { "converse": { "from": "MOCK-P", "text": "MOCK-MS1-{run} 乙 第{n}轮", "times": 3, "reply": "MOCK-REPLY-MS1 好", "pad": 6000 } },
+        { "expectSources": { "person": "MOCK-P", "contains": "MOCK-MS1-{run}-煤球", "count": 2 } },
+        { "forgetSource": { "person": "MOCK-P", "contains": "MOCK-MS1-{run}-煤球", "source": "我家的猫叫", "keeps": true } },
+        { "expectMemory": { "person": "MOCK-P", "contains": "MOCK-MS1-{run}-煤球" } },
+        { "expectSources": { "person": "MOCK-P", "contains": "MOCK-MS1-{run}-煤球", "count": 1 } },
+        { "forgetSource": { "person": "MOCK-P", "contains": "MOCK-MS1-{run}-煤球", "source": "今天又睡了一天", "removes": true } },
+        { "expectMemory": { "person": "MOCK-P", "absent": "MOCK-MS1-{run}-煤球" } }
+      ],
+      "finally": [
+        { "resume": {} }
+      ]
+    },
+    {
+      "id": "MS2",
+      "title": "forgetting a memory itself deletes it with every source, however many confirmed it",
+      "model": [
+        { "match": "MOCK-MS2-{run}", "reply": "MOCK-REPLY-MS2 好" },
+        { "match": "MOCK-MS2-{run} 乙", "consolidate": { "summary": "MOCK-DIGEST-MS2-{run} 对方又说起跑步", "ops": [{ "op": "confirm", "id": "@MOCK-MS2-{run}-马拉松", "ref": "@MOCK-MS2-{run}-马拉松又报名了" }] } },
+        { "match": "MOCK-MS2-{run} 甲", "consolidate": { "summary": "MOCK-DIGEST-MS2-{run} 对方说起跑步", "facts": [{ "key": "MOCK-MS2 爱好", "value": "MOCK-MS2-{run}-马拉松", "quote": "我喜欢跑MOCK-MS2-{run}-马拉松" }] } }
+      ],
+      "steps": [
+        { "say": { "from": "MOCK-Q", "text": "MOCK-MS2-{run} 甲 说一件事：我喜欢跑MOCK-MS2-{run}-马拉松" } },
+        { "expectReply": { "to": "MOCK-Q", "contains": "MOCK-REPLY-MS2 好" } },
+        { "converse": { "from": "MOCK-Q", "text": "MOCK-MS2-{run} 甲 第{n}轮", "times": 3, "reply": "MOCK-REPLY-MS2 好", "pad": 6000 } },
+        { "expectExtracted": { "person": "MOCK-Q", "contains": "MOCK-MS2-{run}-马拉松", "source": "我喜欢跑MOCK-MS2-{run}-马拉松" } },
+        { "say": { "from": "MOCK-Q", "text": "MOCK-MS2-{run} 乙 说一件事：MOCK-MS2-{run}-马拉松又报名了" } },
+        { "expectReply": { "to": "MOCK-Q", "contains": "MOCK-REPLY-MS2 好" } },
+        { "converse": { "from": "MOCK-Q", "text": "MOCK-MS2-{run} 乙 第{n}轮", "times": 3, "reply": "MOCK-REPLY-MS2 好", "pad": 6000 } },
+        { "expectSources": { "person": "MOCK-Q", "contains": "MOCK-MS2-{run}-马拉松", "count": 2 } },
+        { "forgetItem": { "person": "MOCK-Q", "contains": "MOCK-MS2-{run}-马拉松", "sources": 2 } },
+        { "expectMemory": { "person": "MOCK-Q", "absent": "MOCK-MS2-{run}-马拉松" } }
+      ],
+      "finally": [
+        { "resume": {} }
+      ]
+    },
+    {
+      "id": "MS3",
+      "title": "a fact updated by id from a newer message: forgetting that message takes the new value out of memory and out of her next request, and the version it replaced comes back",
+      "model": [
+        { "match": "MOCK-MS3-{run}", "reply": "MOCK-REPLY-MS3 好" },
+        { "match": "MOCK-MS3-{run} 乙", "consolidate": { "summary": "MOCK-DIGEST-MS3-{run} 对方说搬家了", "ops": [{ "op": "update", "id": "@MOCK-MS3-{run}-旧城", "value": "MOCK-MS3-{run}-新城", "quote": "我搬到MOCK-MS3-{run}-新城了", "ref": "@我搬到MOCK-MS3-{run}-新城了" }] } },
+        { "match": "MOCK-MS3-{run} 甲", "consolidate": { "summary": "MOCK-DIGEST-MS3-{run} 对方说起住处", "facts": [{ "key": "MOCK-MS3 住处", "value": "MOCK-MS3-{run}-旧城", "quote": "我住在MOCK-MS3-{run}-旧城" }] } }
+      ],
+      "steps": [
+        { "say": { "from": "MOCK-R", "text": "MOCK-MS3-{run} 甲 说一件事：我住在MOCK-MS3-{run}-旧城" } },
+        { "expectReply": { "to": "MOCK-R", "contains": "MOCK-REPLY-MS3 好" } },
+        { "converse": { "from": "MOCK-R", "text": "MOCK-MS3-{run} 甲 第{n}轮", "times": 3, "reply": "MOCK-REPLY-MS3 好", "pad": 6000 } },
+        { "expectExtracted": { "person": "MOCK-R", "contains": "MOCK-MS3-{run}-旧城", "source": "我住在MOCK-MS3-{run}-旧城" } },
+        { "say": { "from": "MOCK-R", "text": "MOCK-MS3-{run} 乙 说一件事：我搬到MOCK-MS3-{run}-新城了" } },
+        { "expectReply": { "to": "MOCK-R", "contains": "MOCK-REPLY-MS3 好" } },
+        { "converse": { "from": "MOCK-R", "text": "MOCK-MS3-{run} 乙 第{n}轮", "times": 3, "reply": "MOCK-REPLY-MS3 好", "pad": 6000 } },
+        { "expectMemory": { "person": "MOCK-R", "contains": "MOCK-MS3-{run}-新城", "absent": "MOCK-MS3-{run}-旧城" } },
+        { "forgetSource": { "person": "MOCK-R", "contains": "MOCK-MS3-{run}-新城", "source": "我搬到MOCK-MS3-{run}-新城了", "removes": true, "restores": 1 } },
+        { "expectMemory": { "person": "MOCK-R", "contains": "MOCK-MS3-{run}-旧城", "absent": "MOCK-MS3-{run}-新城" } },
+        { "say": { "from": "MOCK-R", "text": "MOCK-MS3-{run} 丙 住处 MOCK-MS3-{run} 还记得吗" } },
+        { "expectReply": { "to": "MOCK-R", "contains": "MOCK-REPLY-MS3 好" } },
+        { "expectPrompt": { "userText": "MOCK-MS3-{run} 丙", "absent": "MOCK-MS3-{run}-新城" } }
+      ],
+      "finally": [
+        { "resume": {} }
       ]
     },
     {

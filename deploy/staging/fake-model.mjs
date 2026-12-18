@@ -33,6 +33,11 @@
 // script can point a quote at the wrong row or misquote it. Without such a rule the answer is a plain
 // valid digest. Rules with `consolidate` never answer a chat, and chat rules never answer a consolidation.
 // It is logged with `consolidation: true`, its user message as `maintenance`, and an empty `userText`.
+// With maintenance by id (the request carries `items`), `consolidate` may also give `ops` and `portrait` as the worker
+// prompt asks for them, where a value written "@text" stands for: in `ref`, the ref of the first row containing it; in
+// `id`/`ids` of an item op, the ref of the first offered fact (key or value) or open intent containing it; in `id` of a
+// portrait op, the ref of the first portrait sentence containing it; in `from`, the first offered fact containing it
+// (`d` stays the digest). One found nowhere becomes `x999` (an unusable answer, like a misquoted ref).
 // A diary request of the memory worker (not streamed; its user message is JSON with `day`, `digests` and `notes`)
 // is answered by the first rule that has `diary` and whose `match` occurs in one of its digest or note rows, or in one
 // of her own moods and essays of the day (`own.moods`, `own.essays`, from the release that hands them out):
@@ -80,6 +85,20 @@ export function reflectionRows(body, userText) {
 export function nightLines(body, userText) {
   if (body?.stream === true) return null;
   try { const input = JSON.parse(userText); return input && Object.keys(input).length === 1 && Array.isArray(input.lines) && input.lines.length && input.lines.every(line => typeof line === 'string') ? input.lines : null; } catch { return null; }
+}
+/** `ops` and `portrait` of a scripted consolidation with "@text" resolved against the request (see the header). */
+function maintenanceOf(scripted, rows, userText) {
+  let input = {};
+  try { input = JSON.parse(userText) ?? {}; } catch {}
+  const facts = input.items?.facts ?? [], intents = input.items?.intents ?? [], portrait = input.portrait ?? [];
+  const at = value => typeof value === 'string' && value.startsWith('@') ? value.slice(1) : null;
+  const ref = value => at(value) === null ? value : rows.find(row => row[3].includes(at(value)))?.[0] ?? 'x999';
+  const fact = value => at(value) === null ? value : facts.find(row => `${row.key} ${row.value}`.includes(at(value)))?.id ?? 'x999';
+  const item = value => at(value) === null ? value : facts.find(row => `${row.key} ${row.value}`.includes(at(value)))?.id ?? intents.find(row => row.text.includes(at(value)))?.id ?? 'x999';
+  const sentence = value => at(value) === null ? value : portrait.find(row => row.text.includes(at(value)))?.id ?? 'x999';
+  const ops = (scripted.ops ?? []).map(op => ({ ...op, ...(op.id !== undefined ? { id: item(op.id) } : {}), ...(Array.isArray(op.ids) ? { ids: op.ids.map(item) } : {}), ...(op.ref !== undefined ? { ref: ref(op.ref) } : {}) }));
+  const revised = (scripted.portrait ?? []).map(op => ({ ...op, ...(op.id !== undefined ? { id: sentence(op.id) } : {}), ...(Array.isArray(op.from) ? { from: op.from.map(fact) } : {}) }));
+  return { ...(scripted.ops ? { ops } : {}), ...(scripted.portrait ? { portrait: revised } : {}) };
 }
 /** The material rows of a portrait request of the memory worker (one person's facts and digests, each with a `ref`;
  * no day, unlike a diary), or null for any other request. */
@@ -132,7 +151,8 @@ export function planReply(body, rules = []) {
     const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.consolidate && rows.some(row => row[3].includes(item.match)))?.consolidate ?? DEFAULT_DIGEST;
     const facts = (scripted.facts ?? []).map(({ in: where, ...fact }) => ({ ...fact, ref: rows.find(row => row[3].includes(where ?? fact.quote))?.[0] ?? 'o999' }));
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
-    return { kind: 'text', consolidation: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify({ summary: scripted.summary, feeling: scripted.feeling ?? '', facts }) };
+    const maintained = scripted.ops || scripted.portrait ? maintenanceOf(scripted, rows, userText) : {};
+    return { kind: 'text', consolidation: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify({ summary: scripted.summary, feeling: scripted.feeling ?? '', facts, ...maintained }) };
   }
   // A reflection request is answered by the first rule that has `reflection` and whose `match` occurs in one of its
   // rows: { match, reflection: { add?, refresh?, drop?, doc?, docFrom? } }, the answer as Authority takes it, where a

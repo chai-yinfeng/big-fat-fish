@@ -26,7 +26,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX6', 'WX7', 'WX8', 'WX9', 'CT1', 'SR7', 'CT2']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX6', 'WX7', 'WX8', 'WX9', 'CT1', 'SR7', 'CT2']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -1142,10 +1142,10 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 // SR4 after SR1), and in the second replay what the whole file did in between: G10 and Z1 fail there unless S1-M8 ran
 // before them (their absent checks then see the first replay's turn of that conversation, which the persona change of
 // M6 apparently takes out of the replayed history). A new scenario goes into the shard of the scenarios it builds on.
-// (101 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
+// (104 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
 const SHARDS = [
   ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'Z1', 'B1'],
-  ['M9', 'M10', 'M12', 'M13', 'D1', 'QT1', 'PK1'],
+  ['M9', 'M10', 'M12', 'M13', 'D1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3'],
   ['H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'V1', 'V2', 'V3', 'V4', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2'],
   ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX6'],
   ['D2', 'SR1', 'SR3', 'SR4', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
@@ -1155,7 +1155,7 @@ const SHARDS = [
 ];
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const data = shipped();
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9'];
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9'];
   const ids = [...first, 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7', 'CT1', 'CT2'];
   assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7'], ['CT1'], ['CT2']]);
   // Each shard: its segments (lists of IDs, each in file order), in order. Every scenario is in exactly one shard.
@@ -1200,7 +1200,7 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   };
   const summary = await replay({ fresh: true, label: 'first replay' });
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '101/101 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '104/104 passed: ' + ids.map(id => id + ' PASS').join(', '));
   for (const [index, { files, fake, base, call }] of stacks.entries()) {
     // Nothing was ever typed on WeChat to a remark code outside the scenario file.
     const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
@@ -1409,6 +1409,50 @@ test('forget step: what of her own must go along is held against the preview by 
   await step({ items: 2 });
 });
 
+test('memory sources steps: the switch is posted as given; sources are counted; forgetting one source keeps or removes per the preview, an item itself goes with every source', async () => {
+  const data = shipped(), person = 'person:qq:' + data.people['MOCK-P'].qq;
+  const fact = { id: 'm1', type: 'facts', status: 'active', personId: person, key: 'MOCK 猫', value: 'MOCK-煤球', entityId: 'entity:test' };
+  let preview, posted = [], sources = [{ id: 'o1', role: 'user', text: '我家的猫叫MOCK-煤球' }, { id: 'o2', role: 'user', text: 'MOCK-煤球今天又睡了一天' }], paused = false;
+  const operator = async (method, route, body) => {
+    if (method === 'POST') posted.push([route, body]);
+    if (route === '/people') return { people: [{ personId: person, label: 'p-0a1b2c' }] };
+    if (route.startsWith('/memory/sources')) return { sources };
+    if (route === '/memory/forget-preview') return preview;
+    if (route === '/memory/forget') return {};
+    if (route === '/memory/settings') return body;
+    if (route === '/memory/cleanup/status') return { jobs: [] };
+    if (route === '/world') return { world: { paused, revision: 1 } };
+    if (route === '/world/pause') { paused = !paused; return {}; }
+    if (route === '/qq') return { paused: false };
+    return { items: [fact], more: false };
+  };
+  const run = new Runner({ data, operator, sleep: async () => {} });
+  run.poll = async (check, _ms, message) => { if (!await check()) throw new Error(message); };
+  await STEPS.memorySettings(run, {}, { maintainById: false });
+  assert.deepEqual(posted.at(-1), ['/memory/settings', { maintainById: false }]);
+  await STEPS.expectSources(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', count: 2 });
+  await assert.rejects(STEPS.expectSources(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', count: 1 }), /does not have 1 sources/);
+  // One source of two: the preview keeps it with a source fewer.
+  preview = { memoryEpoch: 3, memoryIds: [], sourceObservationIds: ['o1'], fewerSources: [{ id: 'm1', dropped: 1, left: 1 }], restored: [] };
+  posted = [];
+  await STEPS.forgetSource(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', source: '我家的猫叫', keeps: true });
+  assert.deepEqual(posted.find(([route]) => route === '/memory/forget')[1], { entityId: 'entity:test', ids: ['o1'], expectedMemoryEpoch: 3 });
+  await assert.rejects(STEPS.forgetSource(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', source: '我家的猫叫', removes: true }), /does not remove the memory/);
+  await assert.rejects(STEPS.forgetSource(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', source: '我家的猫叫', keeps: true, restores: 1 }), /brings back 0 earlier versions, expected 1/);
+  await assert.rejects(STEPS.forgetSource(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', source: '没说过' , keeps: true }), /has no source containing/);
+  // The last source, or the message an update rests on: removed, an earlier version coming back.
+  preview = { memoryEpoch: 4, memoryIds: ['m1'], sourceObservationIds: ['o2'], fewerSources: [], restored: [{ id: 'm0', replaces: 'm1' }] };
+  await STEPS.forgetSource(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', source: '又睡了', removes: true, restores: 1 });
+  await assert.rejects(STEPS.forgetSource(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', source: '又睡了', keeps: true, restores: 1 }), /does not keep the memory/);
+  // The item itself.
+  preview = { memoryEpoch: 5, memoryIds: ['m1'], sourceObservationIds: ['o1', 'o2'], fewerSources: [], restored: [] };
+  posted = [];
+  await STEPS.forgetItem(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', sources: 2 });
+  assert.deepEqual(posted.find(([route]) => route === '/memory/forget')[1].ids, ['m1']);
+  await assert.rejects(STEPS.forgetItem(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', sources: 3 }), /forgets 2 messages, expected 3/);
+  await assert.rejects(STEPS.forgetItem(run, {}, { person: 'MOCK-P', contains: '没有的', sources: 2 }), /no memory of MOCK-P/);
+});
+
 test('segments: a scenario names its segment (1 when not given); the replay runs the segments in order, each in file order, only those asked for', () => {
   const data = shipped();
   const ids = list => list.map(id => ({ id, title: id, steps: [{ pause: {} }] }));
@@ -1424,7 +1468,7 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
   }
   // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up,
   // WX6 a day without the fuse W5 leaves hit, and CT1 and CT2 fresh daily batches each after the segment before.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [91, 8, 1, 1]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [94, 8, 1, 1]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7']);
   assert.deepEqual(scenarioSegments(shipped())[2], ['CT1']);
   assert.deepEqual(scenarioSegments(shipped())[3], ['CT2']);

@@ -91,6 +91,23 @@ test('scripted model: a consolidation request is answered by a `consolidate` rul
   for (const content of ['Reply OK.', JSON.stringify({ persona: '', sources: [] }), JSON.stringify({ messages: [['o1', '对方']] })]) assert.deepEqual([consolidationRows({ stream: false }, content), planReply({ stream: false, messages: [{ role: 'user', content }] }, scripted).consolidation], [null, undefined]);
 });
 
+test('scripted model: with maintenance by id a `consolidate` rule gives ops and portrait changes, "@text" resolved against the rows, the offered items and the portrait', async () => {
+  const { consolidationMessages, parseConsolidation } = await import('../../capabilities/memory/consolidation.js');
+  const task = { taskId: 't', personaText: '', knownKeys: [], knownIntents: [], lastDigest: '', items: { facts: [{ id: 'f1', key: '住处', value: 'MOCK-旧城' }, { id: 'f2', key: '宠物', value: 'MOCK-煤球' }], intents: [{ id: 'i1', text: 'MOCK-推荐书' }] },
+    portrait: [{ id: 'p1', text: 'MOCK-画像 住在旧城。' }], observations: [{ ref: 'o1', role: 'user', time: '2026-11-10 21:03', text: 'MOCK-甲 我搬到MOCK-新城了' }] };
+  const body = { stream: false, messages: consolidationMessages(task) };
+  const scripted = [{ match: 'MOCK-甲', consolidate: { summary: 'MOCK-DIGEST', ops: [{ op: 'update', id: '@MOCK-旧城', value: 'MOCK-新城', ref: '@我搬到' }, { op: 'confirm', id: '@煤球', ref: 'o1' }, { op: 'settle', id: '@推荐书' }, { op: 'fade', id: '@没有这条' }],
+    portrait: [{ op: 'update', id: '@住在旧城', text: 'MOCK-画像 住在新城。', from: ['@住处', 'd'] }, { op: 'remove', id: '@没有这句' }] } }];
+  const answer = JSON.parse(planReply(body, scripted).text);
+  assert.deepEqual(answer.ops, [{ op: 'update', id: 'f1', value: 'MOCK-新城', ref: 'o1' }, { op: 'confirm', id: 'f2', ref: 'o1' }, { op: 'settle', id: 'i1' }, { op: 'fade', id: 'x999' }]);
+  assert.deepEqual(answer.portrait, [{ op: 'update', id: 'p1', text: 'MOCK-画像 住在新城。', from: ['f1', 'd'] }, { op: 'remove', id: 'x999' }]);
+  // The worker drops what names nothing it was offered and hands the rest to Authority.
+  const parsed = parseConsolidation(planReply(body, scripted).text, { byId: true });
+  assert.deepEqual([parsed.ops.length, parsed.portrait.length], [3, 1]);
+  // A rule without them answers as before.
+  assert.deepEqual(Object.keys(JSON.parse(planReply(body, [{ match: 'MOCK-甲', consolidate: { summary: 'MOCK-DIGEST' } }]).text)), ['summary', 'feeling', 'facts']);
+});
+
 function post(socketPath, token, route, body) {
   return new Promise((resolve, reject) => {
     const req = http.request({ socketPath, path: route, method: body === undefined ? 'GET' : 'POST', agent: false, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' } }, res => { let raw = ''; res.setEncoding('utf8'); res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, raw })); });
