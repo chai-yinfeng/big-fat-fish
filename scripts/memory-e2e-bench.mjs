@@ -5,7 +5,7 @@
 // DeepSeek) and the real conversation executor (createConversationExecutor on pi-agent-core, createGatewayStream), and
 // lets the model answer the labelled cases of scripts/recall-bench-data.mjs (4 invented people, 77 items, 94 cases).
 //   node scripts/memory-e2e-bench.mjs --key-file <file> [--sample N] [--only xm-01,cy-07] [--dry-run] [--label <name>]
-//        [--state-dir <dir>] [--model deepseek-flash] [--profile none|facts]
+//        [--state-dir <dir>] [--model deepseek-flash] [--profile none|facts] [--unified-recall on|off]
 // The key file (or $BENCH_DEEPSEEK_KEY_FILE) holds the bare API key with mode 600. The key is never printed or written
 // to a result. The gateway's settings file (which must hold the key) lives in the state directory outside the repo and
 // is removed when the run ends. The spend state stays there, so every run of a day shares this bench's daily cap (¥1);
@@ -19,7 +19,8 @@
 // (person, her, person; so the executor's `recent` lines are exactly them), the current message is observed by
 // Authority (its evidence ref is the run's) and sent as the run's input. The executor builds the context itself
 // (system text, note with the continuation block and at most 6 retrieved items, recent lines) and offers its real tools
-// (companion_scope search/read/recall and the rest); the model may call them over Authority's socket.
+// (with the operator's `unifiedRecall` on, the default: recall and remember, and the rest; `--unified-recall off`: the
+// old companion_scope search/read/recall/propose); the model may call them over Authority's socket.
 // Where it differs (gaps):
 //   - No channel: no QQ/WeChat adapter, no reply splitting, no delivery. The executor is called directly; its reply is
 //     the text the channel would have sent.
@@ -178,14 +179,16 @@ export function fakeAnswer({ text = '', tool = null, stream = true, usage }) {
 /** The text of the newest user message of a request (the note and the person's words). */
 export const lastUserText = body => { const message = body.messages.findLast(entry => entry.role === 'user'); return typeof message?.content === 'string' ? message.content : (message?.content ?? []).map(part => part.text ?? '').join(''); };
 const usageFor = (body, output) => { const prompt = estimateTokens(JSON.stringify(body.messages) + JSON.stringify(body.tools ?? [])); return { prompt_tokens: prompt, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: prompt, completion_tokens: output, total_tokens: prompt + output }; };
-/** The dry run's model: one memory search by the message, then a short reply; the judge says not used. */
+/** The dry run's model: one memory search by the message (recall when offered, else companion_scope), then a short
+ * reply; the judge says not used. */
 export function dryRunFetch() {
   return async (url, options) => {
     const body = JSON.parse(options.body);
     if (!body.stream) return fakeAnswer({ stream: false, text: JSON.stringify({ level: 'ignored', contradicts: false, which: [], note: 'dry run' }), usage: usageFor(body, 40) });
     if (body.messages.at(-1)?.role === 'tool') return fakeAnswer({ text: '（试运行的回复）嗯，我记得。', usage: usageFor(body, 80) });
     const said = lastUserText(body).split('\n').at(-1).slice(0, 200) || '记忆';
-    return fakeAnswer({ tool: { name: 'companion_scope', arguments: { action: 'search', query: said } }, usage: usageFor(body, 40) });
+    const unified = (body.tools ?? []).some(tool => tool?.function?.name === 'recall');
+    return fakeAnswer({ tool: unified ? { name: 'recall', arguments: { query: said } } : { name: 'companion_scope', arguments: { action: 'search', query: said } }, usage: usageFor(body, 40) });
   };
 }
 
@@ -201,6 +204,9 @@ async function readUsage(response, streaming) {
   return usage;
 }
 
+/** What a stored tool call did: companion_scope's `action`; recall's way (query, id or time); remember's `op` (add without one). */
+const toolAction = ({ name, arguments: args }) => name === 'recall' ? (args?.query !== undefined ? 'query' : args?.id !== undefined ? 'id' : args?.from !== undefined || args?.to !== undefined ? 'time' : null)
+  : name === 'remember' ? args?.op ?? 'add' : args?.action ?? null;
 /** The capability client the executor gets: the real AuthorityClient, with what the bench must see recorded and the two
  * context switches of the header (`profile`, `zest`) applied to the request. Nothing else is changed. */
 function observedClient(client, record, profileMode) {
@@ -217,15 +223,16 @@ function observedClient(client, record, profileMode) {
     memoryRead: tool('read', input => client.memoryRead(input)),
     memoryRecall: tool('recall', input => client.memoryRecall(input)),
     submit: async input => { record.proposals.push(input.type); return client.submit(input); },
+    memoryMaintain: async input => { record.proposals.push(input.op); return client.memoryMaintain(input); },
     getReceipt: id => client.getReceipt(id),
     selfRecord: input => client.selfRecord(input),
   };
 }
 
 /** One run over the chosen cases. Returns the result object (no key). `fetchImpl` is the upstream transport. */
-export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', sample = DEFAULT_SAMPLE, only = null, model = MODELS[0], profile = 'none', dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
+export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', sample = DEFAULT_SAMPLE, only = null, model = MODELS[0], profile = 'none', unifiedRecall = true, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
   const cases = only ? CASES.filter(item => only.includes(item.id)) : sampleCases(sample);
-  if (!MODELS.includes(model) || !['none', 'facts'].includes(profile) || !cases.length || only && cases.length !== new Set(only).size) throw new Error('Invalid bench options');
+  if (!MODELS.includes(model) || !['none', 'facts'].includes(profile) || typeof unifiedRecall !== 'boolean' || !cases.length || only && cases.length !== new Set(only).size) throw new Error('Invalid bench options');
   const apiKey = dryRun ? 'DRY-RUN-NO-KEY' : readKey(keyFile);
   const upstream = dryRun ? dryRunFetch() : fetchImpl;
   // Short base: Unix socket paths are limited to ~104 bytes on macOS.
@@ -237,7 +244,7 @@ export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'r
   const hash = value => createHash('sha256').update(value).digest('hex');
   const gatewayToken = randomBytes(32).toString('base64url'), gatewayTokenFile = path.join(temp, 'gateway.token');
   const authorityToken = randomBytes(32).toString('base64url'), authorityTokenFile = path.join(temp, 'authority.token');
-  const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, profile, priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, sampleSeed: SAMPLE_SEED, caseIds: cases.map(item => item.id), judge: 'model judgement (derived content): the same model, thinking off, strict JSON {level, contradicts, which, note}', cases: [], stopped: null };
+  const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, profile, unifiedRecall, priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, sampleSeed: SAMPLE_SEED, caseIds: cases.map(item => item.id), judge: 'model judgement (derived content): the same model, thinking off, strict JSON {level, contradicts, which, note}', cases: [], stopped: null };
   let gateway, authority, server, current = null, now = DAY0 - DAY;
   try {
     fs.writeFileSync(gatewayTokenFile, gatewayToken + '\n', { mode: 0o600 });
@@ -261,6 +268,7 @@ export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'r
     await gateway.start();
     authority = new Authority({ file: path.join(temp, 'authority.sqlite'), clock: () => now, persona: mockPersona('memory-e2e'), log: () => {} });
     authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+    if (!unifiedRecall) authority.setConversationSettings({ unifiedRecall: false });
     for (const person of PEOPLE) {
       authority.bindActor({ capabilityId: 'qq', externalActorId: actor(person.key), personId: personId(person.key) });
       authority.bindStream({ capabilityId: 'qq', streamId: stream(person.key), personId: personId(person.key), audience: 'private' });
@@ -294,7 +302,7 @@ export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'r
       let reply = '', error = null;
       try { reply = await executor.execute({ scope: { streamId: stream(item.person), memoryEpoch: 0 }, requestId: `bench-${item.id}`, input: { text: item.say, evidence: [{ ref: observationId, eventId, role: 'user' }] }, timeoutMs: 180000 }); }
       catch (failure) { error = typeof failure?.code === 'string' ? failure.code : 'ERROR'; }
-      const stored = store.load(sessionId).messages.filter(message => message.role === 'assistant').flatMap(message => message.content.filter(block => block.type === 'toolCall').map(block => ({ name: block.name, action: block.arguments?.action ?? null })));
+      const stored = store.load(sessionId).messages.filter(message => message.role === 'assistant').flatMap(message => message.content.filter(block => block.type === 'toolCall').map(block => ({ name: block.name, action: toolAction(block) })));
       const context = record.contexts[0] ?? null;
       const retrieved = context?.memoryIds ?? [], continuation = context?.continuationIds ?? [];
       const inProfile = context?.profileText ? item.expect.filter(id => BY_ID.get(id).kind === 'fact' && context.profileText.includes(BY_ID.get(id).value)) : [];
@@ -367,7 +375,7 @@ export function summarize(rows) {
 const cell = value => value === null ? '   -' : value.toFixed(2);
 /** Compact table, then one line per case. */
 export function formatResult(result) {
-  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}, profile ${result.profile}, ${result.cases.length}/${result.caseIds.length} cases, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens`,
+  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}, profile ${result.profile}, memory tools ${result.unifiedRecall === false ? 'companion_scope' : 'recall/remember'}, ${result.cases.length}/${result.caseIds.length} cases, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens`,
     'judge: a model judgement (derived content), not a measurement', '',
     'scope        cases answ  assoc  retr  tools  short rescue judged  expl  used contra leaks'];
   const row = (name, block) => `${name.padEnd(12)} ${String(block.cases).padStart(5)} ${String(block.answered).padStart(4)}  ${cell(block.assoc)}  ${cell(block.retrieved)}  ${cell(block.tools)}  ${String(block.short).padStart(5)}  ${cell(block.rescue)} ${String(block.judged).padStart(6)}  ${cell(block.explicit)}  ${cell(block.used)}  ${cell(block.contradicts)} ${String(block.leakCases).padStart(5)}`;
@@ -393,7 +401,7 @@ export function parseArgs(argv) {
   for (let index = 0; index < argv.length; index++) {
     const name = argv[index].replace(/^--/, '');
     if (name === 'dry-run') args.dryRun = true;
-    else if (['key-file', 'sample', 'only', 'label', 'state-dir', 'model', 'profile'].includes(name) && index + 1 < argv.length) args[name] = argv[++index];
+    else if (['key-file', 'sample', 'only', 'label', 'state-dir', 'model', 'profile', 'unified-recall'].includes(name) && index + 1 < argv.length) args[name] = argv[++index];
     else throw new Error('Unknown argument ' + argv[index]);
   }
   return args;
@@ -405,6 +413,7 @@ async function main(argv) {
   if (!args.dryRun && (!keyFile || !fs.existsSync(keyFile))) { console.log('memory-e2e-bench: no key file (--key-file or $BENCH_DEEPSEEK_KEY_FILE); skipped. --dry-run needs none.'); return 0; }
   const stateDir = path.resolve(args['state-dir'] ?? DEFAULT_STATE_DIR), label = args.label ?? (args.dryRun ? 'dry-run' : 'run');
   const result = await runE2E({ ...(args.dryRun ? { dryRun: true } : { keyFile: path.resolve(keyFile) }), stateDir, label, model: args.model ?? MODELS[0], profile: args.profile ?? 'none',
+    ...(args['unified-recall'] !== undefined ? { unifiedRecall: args['unified-recall'] === 'on' ? true : args['unified-recall'] === 'off' ? false : args['unified-recall'] } : {}),
     ...(args.sample !== undefined ? { sample: Number(args.sample) } : {}), ...(args.only ? { only: args.only.split(',') } : {}), log: line => console.log(line) });
   console.log(formatResult(result));
   if (!args.dryRun) {

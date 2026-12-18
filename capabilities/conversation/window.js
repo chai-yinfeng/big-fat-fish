@@ -5,6 +5,14 @@ export const ACTIVE_CONTEXT_CHARS = 16000;
 export const ACTIVE_CONTEXT_LOW_CHARS = 8000;
 const lowFor = limit => Math.floor(limit * ACTIVE_CONTEXT_LOW_CHARS / ACTIVE_CONTEXT_CHARS);
 export const WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Retrieve authoritative long-term memory with companion_scope search/read when needed.';
+/** The same marker where the memory tool is `recall` (the operator's `unifiedRecall`). Not longer than WINDOW_MARKER,
+ * so a window cut by WINDOW_MARKER's length still fits with it. */
+export const UNIFIED_WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Look up authoritative long-term memory with recall when needed.';
+/** `fitActiveWindow`'s output with UNIFIED_WINDOW_MARKER in place of WINDOW_MARKER (only where the cut put it). */
+export function withUnifiedMarker(messages) {
+  const [head, ...rest] = messages;
+  return head?.role === 'system' && typeof head.content === 'string' && head.content.endsWith('\n\n' + WINDOW_MARKER) ? [{ ...head, content: head.content.slice(0, -WINDOW_MARKER.length) + UNIFIED_WINDOW_MARKER }, ...rest] : messages;
+}
 
 /** Where the window starts: the leading system messages, the runs, and the index of the first kept run. */
 function cut(messages, limit, low) {

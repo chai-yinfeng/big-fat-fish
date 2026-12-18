@@ -18,6 +18,7 @@ const SCHEMAS = {
   '/v1/memory/search': ['streamId', 'query', 'limit', 'budgetChars', 'windowFromAt'],
   '/v1/memory/read': ['streamId', 'id', 'windowFromAt'],
   '/v1/memory/recall': ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'],
+  '/v1/memory/maintain': ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases'],
   '/v1/people/admit': ['uid', 'actorId', 'streamId'],
   '/v1/groups': [],
   '/v1/groups/members': ['streamId', 'members', 'complete'],
@@ -257,6 +258,8 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/memory/search') value = authority.memorySearch(grant.capabilityId, body);
         else if (route === '/v1/memory/read') value = authority.memoryRead(grant.capabilityId, body);
         else if (route === '/v1/memory/recall') value = authority.memoryRecall(grant.capabilityId, body);
+        // The conversation's `remember` with a target: one operation by id on this person's own items.
+        else if (route === '/v1/memory/maintain') value = authority.memoryMaintain(grant.capabilityId, body);
         else if (route === '/v1/people/admit') value = authority.admitPerson(grant.capabilityId, body);
         // Group chat: the caller's own channel only. Which of its groups she listens in (and the names she answers to),
         // and the bridge's report of who is in one of them.

@@ -73,7 +73,7 @@ test('end to end through the real Authority socket, executor and gateway with a 
       return fakeAnswer({ text: '团子又调皮啦，花盆还好吗？', usage: usage() });
     }
     if (body.messages.at(-1).role === 'tool') return fakeAnswer({ text: '每天早上练一小时毛笔字，手腕当然酸。', usage: usage() });
-    if (said.includes('写字写到手腕都酸了')) return fakeAnswer({ tool: { name: 'companion_scope', arguments: { action: 'search', query: '毛笔字' } }, usage: usage() });
+    if (said.includes('写字写到手腕都酸了')) return fakeAnswer({ tool: body.tools.some(tool => tool.function.name === 'recall') ? { name: 'recall', arguments: { query: '毛笔字' } } : { name: 'companion_scope', arguments: { action: 'search', query: '毛笔字' } }, usage: usage() });
     if (said.includes('团子是谁家的猫来着')) return fakeAnswer({ text: '是阿紫家的吧？', usage: usage() });
     if (said.includes('冰岛太贵了，我换地方了')) return fakeAnswer({ text: '最后定的哪儿呀？', usage: usage() });
     throw new Error('unexpected request');
@@ -85,7 +85,8 @@ test('end to end through the real Authority socket, executor and gateway with a 
   assert.deepEqual(sh.judge, { level: 'ignored', contradicts: true, which: [], note: '问了已经定下的地方' });
   assert.ok(xm.retrieved.includes('xm-f-cat') && xm.retrieved.length <= 6);
   // Not in the context, found by the model's own search: rescued. The fenced judge answer is invalid.
-  assert.deepEqual([ym.visibleExpected, ym.memoryTools.map(call => [call.action, call.query]), ym.rescued, ym.toolCalls], [[], [['search', '毛笔字']], ['ym-f-brush'], [{ name: 'companion_scope', action: 'search' }]]);
+  assert.deepEqual([ym.visibleExpected, ym.memoryTools.map(call => [call.action, call.query]), ym.rescued, ym.toolCalls], [[], [['search', '毛笔字']], ['ym-f-brush'], [{ name: 'recall', action: 'query' }]]);
+  assert.equal(result.unifiedRecall, true);
   assert.ok(ym.toolIds.includes('ym-f-brush') && ym.judge.invalid.startsWith('```json'));
   assert.deepEqual([cy.judge, cy.leaks], [null, [{ where: 'reply', marker: '阿紫' }]]);
   assert.deepEqual(result.overall, { cases: 4, answered: 4, scored: 3, assoc: 0.667, retrieved: 0.667, tools: 0.25, short: 1, rescue: 1, judged: 2, judgeInvalid: 1, explicit: 0.5, used: 0.5, contradicts: 0.5, leakCases: 1 });
@@ -101,6 +102,10 @@ test('end to end through the real Authority socket, executor and gateway with a 
   assert.match(formatResult(result), /LEAKS \(hard failure\): cy-24 reply 阿紫/);
   assert.ok(!fs.existsSync(path.join(f.stateDir, 'model-settings.json')));
   for (const name of fs.readdirSync(f.stateDir)) assert.ok(!fs.readFileSync(path.join(f.stateDir, name), 'utf8').includes(MOCK_KEY), name);
+  // The old tool set: the same search through companion_scope.
+  const old = await runE2E({ ...fixture(t), label: 'old', only: ['ym-02'], unifiedRecall: false, fetchImpl, clock });
+  assert.deepEqual([old.unifiedRecall, old.cases[0].memoryTools.map(call => [call.action, call.query]), old.cases[0].toolCalls], [false, [['search', '毛笔字']], [{ name: 'companion_scope', action: 'search' }]]);
+  await assert.rejects(runE2E({ ...f, only: ['xm-01'], unifiedRecall: 'off', fetchImpl, clock }), /Invalid bench options/);
   await assert.rejects(runE2E({ ...f, only: ['nope'], fetchImpl, clock }), /Invalid bench options/);
   await assert.rejects(runE2E({ ...f, only: ['xm-01'], profile: 'portrait', fetchImpl, clock }), /Invalid bench options/);
 });

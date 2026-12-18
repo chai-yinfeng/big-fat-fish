@@ -9,7 +9,9 @@ export function validatePayload(type, payload) {
   enumeration(type, TYPES);
   switch (type) {
     case 'fact.report':
-      closed(payload, ['key', 'value', 'quote']); text(payload.key, 128); text(payload.value, 1000); break;
+      // `aliases`: optional retrieval words (consolidation.js ALIASES; engine.js submit checks their bounds and drops a
+      // word the retention guard refuses).
+      closed(payload, ['key', 'value', 'quote', 'aliases'], ['key', 'value', 'quote']); text(payload.key, 128); text(payload.value, 1000); break;
     case 'experience.remember':
       closed(payload, ['summary', 'quote']); text(payload.summary, 2000); break;
     case 'appraisal.record':
@@ -82,7 +84,8 @@ export function review({ policy, proposal, observation, identity, state }) {
       // This records what the confirmed actor reported, as she understood it (a relative
       // date resolved, a wording normalised). It never verifies that claim, or accepts a
       // text identity claim as an actor alias registration.
-      // `aliases`: only in a fact consolidation extracted (consolidation.js ALIASES); tokens of the fact, not its body.
+      // `aliases`: in a fact consolidation extracted, or one the conversation's `remember` gave them (consolidation.js
+      // ALIASES); tokens of the fact, not its body.
       return { status: 'accepted', effects: [{ ...base, collection: 'facts', key: payload.key, value: payload.value, attribution: 'reported', ...(Array.isArray(payload.aliases) && payload.aliases.length ? { aliases: payload.aliases } : {}) }] };
     case 'experience.remember':
       return { status: 'accepted', effects: [{ ...base, collection: 'experiences', summary: payload.summary }] };

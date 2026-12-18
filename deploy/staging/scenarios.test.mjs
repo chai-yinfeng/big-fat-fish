@@ -1030,6 +1030,9 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   };
   for (const [what, leaked] of Object.entries(leaks)) await assert.rejects(check([wake(), leaked], { absent: [said] }), new RegExp('a wake-up request contains ' + what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await assert.rejects(check([wake({ tools: ['companion_self', 'companion_scope'] })]), /a wake-up request offers the tools/);
+  // With the unified memory tools on, `recall` beside companion_self, nothing else.
+  await check([wake({ tools: ['companion_self', 'recall'] })]);
+  await assert.rejects(check([wake({ tools: ['companion_self', 'recall', 'remember'] })]), /a wake-up request offers the tools/);
   await assert.rejects(check([entry(said)]), /the model received no wake-up request/);
   // The cards are those of the newest briefing: one that is missing, one that should not be there.
   await assert.rejects(check([wake()], { cards: ['MOCK-U'] }), /the briefing has no card for MOCK-U/);
@@ -1322,6 +1325,13 @@ test('zestMessages posts the lively-chat threshold alone and holds the answer to
   await STEPS.zestMessages(run, {}, { value: 3 });
   assert.deepEqual(posted, [['POST', '/conversation/settings', { zestMessages: 3 }]]);
   await assert.rejects(STEPS.zestMessages(run, {}, { value: 7 }), /threshold is 6, expected 7/);
+});
+
+test('unifiedRecall posts the unified memory tools switch alone and holds the answer to it', async () => {
+  const posted = [], run = { operator: async (method, route, body) => { posted.push([method, route, body]); return { unifiedRecall: body.unifiedRecall === false ? true : body.unifiedRecall }; } };
+  await STEPS.unifiedRecall(run, {}, { enabled: true });
+  assert.deepEqual(posted, [['POST', '/conversation/settings', { unifiedRecall: true }]]);
+  await assert.rejects(STEPS.unifiedRecall(run, {}, { enabled: false }), /switch is true, expected false/);
 });
 
 test('her self document steps: the document of the card now current, its lock and clear; a mood that should be gone; batches counted from a noted point; a reflection held back by the spend tier; a reflection settled on the running day', async () => {

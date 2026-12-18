@@ -43,7 +43,7 @@ test('context() records what it injected: entry IDs per block and sizes, for an 
   const other = tell(B, 'fact.report', { key: 'MOCK-代号', value: 'MOCK-蓝鲸队长二号' }, 'MOCK-蓝鲸队长二号');
   assert.deepEqual(a.contextTrace(), { capacity: TRACE_LIMIT, recorded: 0, traces: [] });
   const query = 'MOCK-蓝鲸队长 是谁', context = a.context('qq', { streamId: stream(A), query });
-  assert.deepEqual(Object.keys(context).sort(), ['capabilityId', 'chatThinking', 'continuationIds', 'continuationText', 'entityId', 'memoryEpoch', 'memoryIds', 'memoryText', 'personaRevision', 'personaText', 'profileText', 'revision', 'scope', 'selfText', 'text', 'world', 'zestIds', 'zestText']);
+  assert.deepEqual(Object.keys(context).sort(), ['capabilityId', 'chatThinking', 'continuationIds', 'continuationText', 'entityId', 'memoryEpoch', 'memoryIds', 'memoryText', 'personaRevision', 'personaText', 'profileText', 'revision', 'scope', 'selfText', 'text', 'unifiedRecall', 'world', 'zestIds', 'zestText']);
   assert.deepEqual([...context.memoryIds].sort(), [fact, experience].sort(), 'the response names the entries it rendered');
   const { traces: [trace], recorded } = a.contextTrace();
   assert.equal(recorded, 1);
@@ -398,7 +398,15 @@ test('recent: the earlier lines of a conversation are asked by below the current
   assert.throws(() => a.setConversationSettings({ recentTurns: 'no' }), { code: 'VALIDATION_ERROR' });
   assert.equal(a.setConversationSettings({ recentTurns: true }).recentTurns, true);
   assert.deepEqual(ask('它今天又把花盆打翻了', ['团子今天好调皮']).memoryIds, [cat]);
-  // A channel's own proposal cannot carry alias words (only consolidation's can).
+  // A channel's fact proposal may carry alias words (the conversation's `remember`) within consolidation's bounds; a word
+  // the retention guard refuses is left out alone; no other type carries them.
   const { observationId } = a.observe('qq', { eventId: 'e-alias', streamId: stream(A), actorId: `qq:999900000001:user:${A}`, role: 'user', text: 'MOCK 我喜欢狗', at: 1_800_000_000_000 });
-  assert.throws(() => a.submit('qq', { proposalId: 'p-alias', observationId, type: 'fact.report', payload: { key: 'k', value: 'v', quote: 'MOCK 我喜欢狗', aliases: ['狗狗'] } }), { code: 'VALIDATION_ERROR' });
+  for (const aliases of ['x', ['a', 'b', 'c', 'd', 'e', 'f', 'g'], ['x'.repeat(13)], [''], [7]]) assert.throws(() => a.submit('qq', { proposalId: 'p-alias-bad', observationId, type: 'fact.report', payload: { key: 'k', value: 'v', quote: 'MOCK 我喜欢狗', aliases } }), { code: 'VALIDATION_ERROR' }, JSON.stringify(aliases));
+  assert.throws(() => a.submit('qq', { proposalId: 'p-alias-exp', observationId, type: 'experience.remember', payload: { summary: 's', quote: 'MOCK 我喜欢狗', aliases: ['狗狗'] } }), { code: 'VALIDATION_ERROR' });
+  assert.equal(a.submit('qq', { proposalId: 'p-alias', observationId, type: 'fact.report', payload: { key: 'MOCK-喜欢', value: 'MOCK 喜欢狗', quote: 'MOCK 我喜欢狗', aliases: ['汪星人', '密码', ' 犬科 '] } }).status, 'pending');
+  a.processPending();
+  assert.equal(a.getReceipt('qq', 'p-alias').status, 'accepted');
+  const kept = JSON.parse(a.store.db.prepare("SELECT body FROM inbox WHERE proposal_id='p-alias'").get().body).payload.aliases;
+  assert.deepEqual(kept, ['汪星人', '犬科']);
+  assert.equal(a.memorySearch('qq', { streamId: stream(A), query: '汪星人' }).items.length, 1);
 });

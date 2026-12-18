@@ -172,8 +172,10 @@ export class MemoryDomain {
    * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
    * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
-   * For now no executor reaches them this way: her wake-up and work time have only companion_self and
-   * companion_workspace (capabilities/conversation/agent.js), and the chat memory tools run in a person's scope.
+   * Her wake-up and work time reach them by the `recall` tool (capabilities/conversation/tools.js, the operator's
+   * `unifiedRecall` switch), which runs in her own conversation's scope; a person's chat runs in that person's scope
+   * and never reaches them. In her work time (`selfReach`) only what she read or watched (`records: 'activity'`) and no
+   * diary: the work time holds nothing written with people's cards before her (work.js).
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
@@ -202,7 +204,7 @@ export class MemoryDomain {
     // through herself. `wonder`, `want` and `selfdoc` reach her through her briefing only, so none is shown twice.
     // Her records (moods, essays, what she read or watched) only to her memory tools (`records`).
     if(scope.personId===SELF_PERSON)return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','wonder','want','selfdoc'"+(records?'':','+SELF_RECORD_KINDS_SQL)+") AND "+LIVE_VIEW_SQL+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','wonder','want','selfdoc'"+(records===true?'':records==='activity'?",'mood','essay'":','+SELF_RECORD_KINDS_SQL)+") AND "+LIVE_VIEW_SQL+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
       args:[this.now(),SELF_PERSON]
     };
     if(digestsBefore!==undefined&&scope.audience==='private'&&policy==='conversation.v1'){
@@ -292,6 +294,14 @@ export class MemoryDomain {
     integer(windowFromAt);
     return policy==='conversation.v1'&&(scope.audience==='private'||groupScope(this.store,capabilityId,scope.streamId))?Math.min(windowFromAt,this.now()):undefined;
   }
+  /** What her memory tools reach of her own records in her own conversation (`self`): all of them and her private
+   * diaries (`diaries`) in a wake-up; in her work time (work.js, `workOut`) only what she read or watched and no diary.
+   * Elsewhere nothing of them. */
+  selfReach(scope,capabilityId,streamId){
+    if(scope.personId!==SELF_PERSON)return{self:false,records:false,diaries:false};
+    const work=this.workOut?.(capabilityId,streamId)===true;
+    return{self:true,records:work?'activity':true,diaries:!work};
+  }
   /** For a group digest read in a private conversation: the member label, in that digest's group, of the person the
    * conversation is with (their account that is there now), or null. */
   memberLabel(scope,memory){
@@ -324,11 +334,11 @@ export class MemoryDomain {
     text(input.query,2000,true);
     const limit=integer(input.limit??8,1,32),
     budget=integer(input.budgetChars??2400,0,16000),
-    self=scope.personId===SELF_PERSON,
-    found=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, records: self, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId) }),
+    {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
+    found=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, records, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId) }),
     // In her own conversation her private diaries of the current card are found too, by their tokens; merged by how
     // many query tokens each matched (the rest of the order kept).
-    rows=self?[...found,...this.#diaryHits(scope.entityId,input.query,limit)].map((row,index)=>({row,index})).sort((a,b)=>b.row.hits-a.row.hits||a.index-b.index).slice(0,limit).map(({row})=>row):found;
+    rows=diaries?[...found,...this.#diaryHits(scope.entityId,input.query,limit)].map((row,index)=>({row,index})).sort((a,b)=>b.row.hits-a.row.hits||a.index-b.index).slice(0,limit).map(({row})=>row):found;
     let remaining=budget;
     const items=[];
     for(const row of rows){
@@ -374,14 +384,14 @@ export class MemoryDomain {
     const policy=capability(this.store,capabilityId).policy,
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId),
-    self=scope.personId===SELF_PERSON,
-    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records:self}),
+    {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
+    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records}),
     cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
     const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('facts','notes','experiences')`).get(input.id,e.id,...v.args);
     const memory = row ? this.store.memory(row) : null;
     // Her own records, and (her own conversation only) one of her private diaries of the current card.
     if(isRecord(memory))return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:recordItem(memory,2000)};
-    const diary=!row&&self?this.#privateDiaries(e.id).get(input.id):null;
+    const diary=!row&&diaries?this.#privateDiaries(e.id).get(input.id):null;
     if(diary)return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:diaryItem(diary,2000)};
     // A digest is read as its safe fields only.
     if(memory?.kind==='digest')return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:digestItem(memory,1000,this.currentCardId(e.id),this.memberLabel(scope,memory))};
@@ -1023,26 +1033,30 @@ export class MemoryDomain {
     });
   }
   /** Date recall: facts and experiences of that time, whatever their importance (background consolidation writes
-   * facts at 0.7); pinned first, then by importance, newest first, bounded by `limit` and `budgetChars`. */
+   * facts at 0.7); pinned first, then by importance, newest first, bounded by `limit` and `budgetChars`. In her own
+   * conversation also her own records of that time (by when each was written; in her work time only what she read or
+   * watched, selfReach), newest first, then her private diaries, each as her memory tools show them. */
   memoryRecall(capabilityId, input) {
     closed(input, ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'], ['streamId', 'fromAt', 'toAt']);
     const policy = capability(this.store, capabilityId).policy;
     const scope = contextScope(this.store, capabilityId, input.streamId);
     const entity = this.entity(scope.entityId),
-    visible = this.visibility(scope, policy, { digestsBefore: this.toolDigestsBefore(scope, policy, input.windowFromAt, capabilityId) }),
-    self = scope.personId === SELF_PERSON;
+    { records, diaries } = this.selfReach(scope, capabilityId, input.streamId),
+    visible = this.visibility(scope, policy, { digestsBefore: this.toolDigestsBefore(scope, policy, input.windowFromAt, capabilityId), records });
     integer(input.fromAt);
     integer(input.toAt, input.fromAt);
     const limit = integer(input.limit ?? 8, 1, 16),
     budget = integer(input.budgetChars ?? 2400, 0, 16000);
     const rows = this.store.db.prepare(`SELECT m.* FROM memory_items m
       WHERE m.entity_id=? AND ${visible.sql} AND m.status='active'
-      AND m.collection IN ('facts','experiences')
-      AND COALESCE(json_extract(m.body,'$.eventAt'),json_extract(m.body,'$.evidence.at'),m.created_world_at) BETWEEN ? AND ?
-      ORDER BY m.pinned DESC,m.importance DESC,m.revision DESC LIMIT ?`) .all(entity.id, ...visible.args, input.fromAt, input.toAt, limit);
+      AND (m.collection IN ('facts','experiences')${records ? ` OR (m.collection='notes' AND m.kind IN (${SELF_RECORD_KINDS_SQL}) AND m.person_id='${SELF_PERSON}')` : ''})
+      AND COALESCE(json_extract(m.body,'$.eventAt'),json_extract(m.body,'$.evidence.at'),${records ? `CASE WHEN m.collection='notes' THEN json_extract(m.body,'$.at') END,` : ''}m.created_world_at) BETWEEN ? AND ?
+      ORDER BY ${records ? "(m.collection='notes') DESC,COALESCE(json_extract(m.body,'$.at'),0) DESC," : ''}m.pinned DESC,m.importance DESC,m.revision DESC LIMIT ?`) .all(entity.id, ...visible.args, input.fromAt, input.toAt, limit);
     let remaining = budget;
     const items = rows.map(row => {
       const memory = this.store.memory(row);
+      // One of her own records (her own conversation only): as search and read show it.
+      if (isRecord(memory)) { const item = recordItem(memory, Math.min(1000, remaining)); remaining -= item.text.length; return item.text ? item : null; }
       // A digest (dated by the end of its dialogue, which is its eventAt): its safe fields only.
       if (memory.kind === 'digest') { const item = digestItem(memory, Math.min(1000, remaining), this.currentCardId(entity.id), this.memberLabel(scope, memory)); remaining -= item.summary.length; return item.summary ? item : null; }
       const content = memoryContent(memory).slice(0, Math.min(1000, remaining));
@@ -1052,7 +1066,7 @@ export class MemoryDomain {
       };
     }).filter(item => item?.text || item?.summary);
     // In her own conversation her private diaries of the current card written in that time come after, newest first.
-    if (self) for (const row of this.#privateDiaries(entity.id).between(input.fromAt, input.toAt, Math.max(0, limit - items.length))) {
+    if (diaries) for (const row of this.#privateDiaries(entity.id).between(input.fromAt, input.toAt, Math.max(0, limit - items.length))) {
       const item = diaryItem(row, Math.min(1000, remaining));
       if (!item.text) break;
       remaining -= item.text.length; items.push(item);

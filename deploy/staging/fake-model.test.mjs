@@ -223,6 +223,25 @@ test('scripted model: `scope` is a companion_scope call with the scripted argume
   assert.deepEqual([second.kind, second.text, second.toolResult], ['text', 'MOCK-查到了', '{"items":[]}']);
 });
 
+test('scripted model: with the unified memory tools on offer, `propose` and `retry` are remember calls and `scope` a recall call', () => {
+  const unified = [{ type: 'function', function: { name: 'recall' } }, { type: 'function', function: { name: 'remember' } }, { type: 'function', function: { name: 'companion_activity' } }];
+  const result = content => [{ role: 'assistant', tool_calls: [] }, { role: 'tool', content }];
+  const propose = { type: 'learning.note', payload: { text: 'MOCK 笔记', quote: '我是蓝鲸' } }, retry = { type: 'fact.report', payload: { key: '代号', value: '蓝鲸', quote: '我是蓝鲸' } };
+  const turn = [{ role: 'system', content: system }, user('记住 我是蓝鲸')];
+  const once = [{ match: '记住', propose: retry, reply: 'MOCK-记住了' }], twice = [{ match: '记住', propose, retry, reply: 'MOCK-记住了' }];
+  assert.deepEqual(planReply({ stream: true, tools: unified, messages: turn }, once).call, { name: 'remember', arguments: { ref: 'obs-1', ...retry } });
+  assert.equal(planReply({ stream: true, tools: unified, messages: [...turn, ...result('{"status":"accepted"}')] }, once).text, 'MOCK-记住了');
+  assert.deepEqual(planReply({ stream: true, tools: unified, messages: turn }, twice).call.arguments.type, 'learning.note');
+  assert.deepEqual(planReply({ stream: true, tools: unified, messages: [...turn, ...result('{"status":"rejected"}')] }, twice).call, { name: 'remember', arguments: { ref: 'obs-1', ...retry } });
+  assert.equal(planReply({ stream: true, tools: unified, messages: [...turn, ...result('{"status":"rejected"}'), ...result('{"status":"accepted"}')] }, twice).text, 'MOCK-记住了');
+  const look = scope => planReply({ stream: true, tools: unified, messages: [{ role: 'system', content: system }, user('查一查')] }, [{ match: '查一查', scope, reply: 'MOCK-查到了' }]).call;
+  assert.deepEqual(look({ action: 'search', query: 'MOCK 仓鼠' }), { name: 'recall', arguments: { query: 'MOCK 仓鼠' } });
+  assert.deepEqual(look({ action: 'read', id: 'mem-1' }), { name: 'recall', arguments: { id: 'mem-1' } });
+  assert.deepEqual(look({ action: 'recall', from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' }), { name: 'recall', arguments: { from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' } });
+  // companion_scope on offer: as before.
+  assert.equal(planReply({ stream: true, tools: [...tools, ...unified], messages: turn }, once).call.name, 'companion_scope');
+});
+
 test('scripted model: `content` is a companion_content call with the scripted arguments, then the reply; the fake web has one long page', async () => {
   const content = { action: 'read', url: MOCK_LONG_PAGE.url, page: 2 };
   const script = [{ match: '读第二页', content, reply: 'MOCK-读完了' }], offered = [...tools, { type: 'function', function: { name: 'companion_content' } }];

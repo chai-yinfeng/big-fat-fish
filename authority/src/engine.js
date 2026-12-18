@@ -5,7 +5,7 @@ import { POLICIES, validatePayload, review } from './policies.js';
 import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, RECENT_LINES, RECENT_CHARS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
-import { BACKGROUND_PROPOSAL } from './consolidation.js';
+import { BACKGROUND_PROPOSAL, keptAliases, validAliases } from './consolidation.js';
 import { INTENT } from './intents.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
@@ -715,6 +715,13 @@ export class Authority extends PortraitDomain {
     if(input.proposalId.startsWith(BACKGROUND_PROPOSAL))fail('VALIDATION_ERROR','Reserved proposal identifier');
     identifier(input.observationId);
     validated(()=>validatePayload(input.type,input.payload));
+    // A fact's alias words (the conversation's `remember`): within consolidation's bounds, and each word the retention
+    // guard refuses left out alone (none left: no field), so the proposal is reviewed on what it would store.
+    if(Object.hasOwn(input.payload,'aliases')){
+      if(input.type!=='fact.report'||!validAliases(input.payload.aliases))fail('VALIDATION_ERROR','aliases are out of bounds');
+      const{aliases,...rest}=input.payload,kept=[...new Set(keptAliases(aliases))];
+      input={...input,payload:kept.length?{...rest,aliases:kept}:rest};
+    }
     const encoded=canonical(input);
     return this.store.transaction(()=>{
       const previous=this.store.db.prepare('SELECT * FROM inbox WHERE capability_id=? AND proposal_id=?').get(capabilityId,input.proposalId);
@@ -788,7 +795,7 @@ export class Authority extends PortraitDomain {
             this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(entry.id,old.id);
             this.store.db.prepare('DELETE FROM memory_tokens WHERE memory_id=?').run(old.id);
           }
-          this.store.insertMemory(row.entity_id,collection,entry,worldAt,{...(background&&collection==='facts'?{importance:0.7}:{}),...(background&&aliases?{aliases}:{})});
+          this.store.insertMemory(row.entity_id,collection,entry,worldAt,{...(background&&collection==='facts'?{importance:0.7}:{}),...(aliases?{aliases}:{})});
           return{
             collection,id:entry.id
           };
@@ -919,6 +926,9 @@ export class Authority extends PortraitDomain {
       // Whether everyday chat thinks (the console's switch, off by default). The executor decides each run's thinking
       // with it; runs she starts herself think regardless.
       chatThinking:this.conversationSettings().chatThinking,
+      // Whether the executor offers the unified memory tools (`recall`, `remember`) in place of companion_scope (the
+      // console's switch, on by default; kept for one release).
+      unifiedRecall:this.conversationSettings().unifiedRecall,
       // With the tag the person's paid calls are counted under, when they have one (spendTag).
       scope:this.tagged(scope),
       world:this.worldStatus()
@@ -1020,22 +1030,25 @@ export class Authority extends PortraitDomain {
   }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages,recentTurns:stored.recentTurns!==false};
+    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages,recentTurns:stored.recentTurns!==false,unifiedRecall:stored.unifiedRecall!==false};
   }
-  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer,recentTurns?:boolean}`, at least one. `zestMessages`:
-   * how many lines of the person within `recentMinutes` make a private conversation lively (zest.js). `recentTurns`:
-   * whether retrieval also asks by the earlier lines a context() call sends (`recent`); on unless turned off, kept for
-   * one release to go back to asking by the current message alone. Applies from the next run on; no pause needed (it
-   * changes no stored text). */
+  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer,recentTurns?:boolean,unifiedRecall?:boolean}`, at
+   * least one. `zestMessages`: how many lines of the person within `recentMinutes` make a private conversation lively
+   * (zest.js). `recentTurns`: whether retrieval also asks by the earlier lines a context() call sends (`recent`); on
+   * unless turned off, kept for one release to go back to asking by the current message alone. `unifiedRecall`: whether
+   * the executor offers the memory tools `recall` and `remember` (in her wake-up and work time `recall` too) in place of
+   * companion_scope; on unless turned off, kept for one release to go back to the old tools byte for byte. Applies from
+   * the next run on; no pause needed (it changes no stored text). */
   setConversationSettings(input){
-    closed(input,['chatThinking','zestMessages','recentTurns'],[]);
-    if(input.chatThinking===undefined&&input.zestMessages===undefined&&input.recentTurns===undefined)fail('VALIDATION_ERROR','chatThinking, zestMessages or recentTurns is required');
+    closed(input,['chatThinking','zestMessages','recentTurns','unifiedRecall'],[]);
+    if(input.chatThinking===undefined&&input.zestMessages===undefined&&input.recentTurns===undefined&&input.unifiedRecall===undefined)fail('VALIDATION_ERROR','chatThinking, zestMessages, recentTurns or unifiedRecall is required');
     if(input.chatThinking!==undefined&&typeof input.chatThinking!=='boolean')fail('VALIDATION_ERROR','chatThinking must be boolean');
     if(input.recentTurns!==undefined&&typeof input.recentTurns!=='boolean')fail('VALIDATION_ERROR','recentTurns must be boolean');
+    if(input.unifiedRecall!==undefined&&typeof input.unifiedRecall!=='boolean')fail('VALIDATION_ERROR','unifiedRecall must be boolean');
     if(input.zestMessages!==undefined&&!validZestMessages(input.zestMessages))fail('VALIDATION_ERROR','zestMessages is out of range');
     return this.store.transaction(()=>{
       const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-      for(const key of ['chatThinking','zestMessages','recentTurns'])if(input[key]!==undefined)stored[key]=input[key];
+      for(const key of ['chatThinking','zestMessages','recentTurns','unifiedRecall'])if(input[key]!==undefined)stored[key]=input[key];
       this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(CONVERSATION_SETTINGS_KEY,JSON.stringify(stored));
       return this.conversationSettings();
     });

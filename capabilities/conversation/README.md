@@ -146,5 +146,17 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   一起）。执行器在这次 run 之前清空（`workspace.js` `clear`：`files/` 下的文件、子目录全删，`files/` 本身留着，链接只删链接本身、不跟随，
   `state.json` 重置），再经 `/v1/self` 报 `workspaceCleared: {files, dirs}`（失败时带 `failed` 错误码）和清空后的概况。清空失败或没报上去都不
   拦这次 run，Authority 留着请求下次再带。
+- 统一的记忆工具（记忆重做第 4 步；运维的 `unifiedRecall`，默认开，Authority 的 `context` 带回）：开着时聊天的工具是 `recall`、
+  `remember`、`companion_content`、`companion_activity`（`companion_scope` 不再提供；后两个定义逐字节不变），醒来是 `companion_self` 加
+  `recall`，工作区时间是 `companion_workspace` 加 `recall`；system 文本不变，重放窗口的说明多一句（`window.js` `UNIFIED_WINDOW_MARKER`）。
+  关着时工具和提示的字节与上一版一样（`unified-recall.test.js` 钉住两边的哈希）。切换一次，每段对话的提示缓存前缀失效一次。
+  - `recall {query | from,to | id}`：一次只用一种方式，三处是同一个定义；作用域由执行请求绑定（聊天是这个人的，醒来和工作区时间是她自己的，
+    Authority 的 `selfReach` 决定能看到什么：她自己的会话能找到自己的心情、随笔、读过看过的和私密日记，工作区时间只有读过看过的；人的聊天
+    找不到这些）。每次最多 4 条、1600 字，只读不写。工作区时间里结果有外部内容（读过看过的）时，这一轮之后写的文件同样标成外部内容。
+  - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`，同 `companion_scope propose`，去掉了 `learning.note`；
+    `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，敏感词 Authority 单个丢掉）；带 `target`/`targets`
+    加 `op`（`confirm`/`update`/`fade`/`merge`）是改 recall 给过的、关于对方本人的一条，走 Authority 的 `/v1/memory/maintain`（和整理同一套
+    校验）。`ref` 都必须是本轮证据里对方的话。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
+    `companion_self` 写。
 - 估算：两个模型工具的 schema 按 4chars/token 估计比旧 memory-only 多约 252 tokens（估算，非 provider 实测）。第三个工具
   `companion_activity` 的 schema 约 1100 字符，同样估算约 275 tokens；加它使每段对话的提示缓存失效一次。

@@ -70,7 +70,11 @@ companion-conversation QQ delivery adapter → 实际回执
 - 默认对话执行器是 companion-conversation（pi-agent-core 的 Agent/tool loop），只经私有 model-gateway 访问 DeepSeek；不手写 agent loop。
 - 模型使用的模型工具的作用域由执行请求绑定：模型不能指定 entity/person/stream/path/epoch，不能选择路径、QQ 号、平台凭据、entity 或
   requestId；evidence 只返回本回合渠道桥传入的 observation ref。`companion_scope`、`companion_content` 的定义是冻结的（哈希钉住），
-  新工具只能排在它们之后。
+  新工具只能排在它们之后。运维的 `unifiedRecall`（默认开）把聊天里的 `companion_scope` 换成 `recall`、`remember`，醒来和工作区时间
+  各加一个 `recall`；关着时与上一版逐字节相同，两边都钉住哈希。
+- 记忆的读写只经 Authority：`recall` 能看到什么由 Authority 按会话决定（人的会话看不到她自己的记录和日记，她自己的会话看不到任何人的
+  私有内容，工作区时间只看到她读过看过的）；`remember` 改已有的一条走 `/v1/memory/maintain`，和整理共用同一套按 ID 的校验，只能改
+  对方本人、私有、有效的事实或打算，依据必须是对方在这个会话里的话。
 - 她先开口的回合（`input.initiated`）、轻量回合（`light`）、戳一戳（`poke`）只能由渠道设置，模型不能。
 - 写入的规则审核在 Authority（`policies.js` `review()`）：每条事实必须指向这个人、这个私聊里一条真实存在的观察；她自己的 observation
   是 role assistant，事实仍只能引用对方的话（`real_user_required`）。

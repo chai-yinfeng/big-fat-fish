@@ -16,6 +16,9 @@
 // A rule with both `propose` and `activity` makes the propose call first and the activity call after its result.
 // `scope` makes the first answer a companion_scope call with exactly these arguments (a search, read or recall);
 // the answer after its result is `reply`.
+// When the request offers `remember` and `recall` instead of companion_scope (the operator's `unifiedRecall`, on by
+// default), `propose` and `retry` are a remember call { ref, type, payload } and `scope` a recall call (search: query;
+// read: id; recall: from and to).
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
 // that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
 // call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
@@ -205,7 +208,19 @@ export function planReply(body, rules = []) {
   const users = messages.filter(message => message?.role === 'user');
   const shape = { notes: users.map(message => splitUser(message.content).context).filter(Boolean), turns: users.length, hashes: messages.map(message => createHash('sha256').update(JSON.stringify(message)).digest('hex').slice(0, 16)) };
   const base = { userText, system, context, rest, ...shape, afterTool, ...(afterTool ? { toolResult: textOf(toolResult.content) } : {}), usage, stream: body?.stream === true, ...(Number.isInteger(rule.delayMs) && rule.delayMs >= 1 && rule.delayMs <= 10000 ? { delayMs: rule.delayMs } : {}) };
-  const ref = evidenceRef(context);
+  const ref = evidenceRef(context), offers = name => body.tools?.some(tool => tool?.function?.name === name);
+  // The unified memory tools in place of companion_scope.
+  if (base.stream && !offers('companion_scope') && offers('remember')) {
+    const tools = messages.slice(last + 1).filter(message => message?.role === 'tool').length;
+    if (rule.propose && ref && (!afterTool || rule.retry && tools === 1)) {
+      const { type, payload } = afterTool ? rule.retry : rule.propose;
+      return { ...base, kind: 'tool', call: { name: 'remember', arguments: { ref, type, payload } } };
+    }
+  }
+  if (base.stream && rule.scope && !afterTool && !offers('companion_scope') && offers('recall')) {
+    const { action, query, id, from, to } = rule.scope;
+    return { ...base, kind: 'tool', call: { name: 'recall', arguments: action === 'search' ? { query } : action === 'read' ? { id } : { from, to } } };
+  }
   if (base.stream && rule.propose && !afterTool && ref && body.tools?.some(tool => tool?.function?.name === 'companion_scope')) {
     const id = 'mock-' + createHash('sha256').update(ref).digest('hex').slice(0, 16);
     return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: { action: 'propose', id, ref, type: rule.propose.type, payload: rule.propose.payload } } };

@@ -78,6 +78,15 @@ export class AuthorityClient {
     if (!text(value.streamId) || !Number.isSafeInteger(value.fromAt) || !Number.isSafeInteger(value.toAt) || value.fromAt < 0 || value.toAt < value.fromAt) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/memory/recall', value);
   }
+  /** The conversation's `remember` with a target (Authority memoryMaintain): `{status, id|reason}`. */
+  async memoryMaintain(value) {
+    closed(value, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases'], ['streamId', 'op', 'observationId']);
+    if (!text(value.streamId) || !text(value.observationId) || !['confirm', 'update', 'merge', 'fade'].includes(value.op)) throw fail('INVALID_REQUEST');
+    if (value.op === 'merge' ? !Array.isArray(value.targets) || value.targets.length > 8 || !value.targets.every(id => text(id)) || value.target !== undefined : !text(value.target) || value.targets !== undefined) throw fail('INVALID_REQUEST');
+    for (const key of ['value', 'key', 'quote']) if (value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 2000)) throw fail('INVALID_REQUEST');
+    if (value.aliases !== undefined && (!Array.isArray(value.aliases) || value.aliases.length > 6 || !value.aliases.every(word => typeof word === 'string' && word.length <= 64))) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/memory/maintain', value);
+  }
   async admitPerson(value) {
     closed(value, ['uid', 'actorId', 'streamId'], ['uid', 'actorId', 'streamId']);
     if (![value.uid, value.actorId, value.streamId].every(item => typeof item === 'string' && item && item.length <= 128)) throw fail('INVALID_REQUEST');

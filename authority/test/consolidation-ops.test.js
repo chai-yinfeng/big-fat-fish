@@ -343,3 +343,20 @@ test('forget cannot bring back what was asked to be forgotten: the old message f
   forget([cat]);
   assert.deepEqual(active(A).map(item => item.value), ['MOCK-煤球']);
 });
+
+test('a locked portrait with sentences is never offered: the batch carries no portrait key at all, and its task ID differs from the unlocked one', t => {
+  const { a, batch, say, rollOut, next, commit, answer } = fixture(t);
+  batch(A, ['我家的猫叫MOCK-煤球'], () => catFact('o1'));
+  batch(A, ['我周末常去MOCK-海边'], () => ({ portrait: [{ op: 'add', text: 'MOCK-画像：周末常去海边。', from: ['d'] }] }));
+  assert.equal(a.currentPortrait(DEFAULT_ENTITY_ID, person(A)).sentences.length, 1);
+  say(A, 'MOCK-再聊一句'); rollOut(A);
+  const open = next();
+  assert.deepEqual(open.portrait, [{ id: 'p1', text: 'MOCK-画像：周末常去海边。' }]);
+  commit({ taskId: open.taskId, outcome: 'invalid' });
+  a.setPortraitLock({ person: opaquePerson(person(A)), locked: true });
+  const locked = next();
+  assert.ok(!Object.hasOwn(locked, 'portrait'));
+  assert.doesNotMatch(JSON.stringify(locked), /画像/);
+  assert.notEqual(locked.taskId, open.taskId);
+  assert.deepEqual(commit(answer(locked.taskId, { portrait: [{ op: 'add', text: 'MOCK-画像：锁住时写的。', from: ['d'] }] })).portrait.written, 'locked');
+});

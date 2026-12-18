@@ -18,7 +18,7 @@
 // goes through) and the floors (SENSITIVE, lengths, counts). A refused operation is dropped alone with its reason code;
 // an answer out of shape is unusable as a whole. Off: the batch carries known keys and intents only, as before.
 import { createHash, randomUUID } from 'node:crypto';
-import { SELF_PERSON, canonical, closed, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
+import { SELF_PERSON, canonical, closed, contextScope, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
 import { MemoryDomain, valueFrom } from './memory.js';
 import { SENSITIVE, review } from './policies.js';
 import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
@@ -47,8 +47,8 @@ export const CONSOLIDATION = Object.freeze({
  * (store.insertMemory `aliases`): never shown, gone with the item. Out of these bounds the answer is unusable; a word
  * that the retention guard or the digest's text rule refuses is left out alone. */
 export const ALIASES = Object.freeze({ words: 6, chars: 12 });
-const validAliases = value => value === undefined || Array.isArray(value) && value.length <= ALIASES.words && value.every(word => bounded(word, ALIASES.chars));
-const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !SENSITIVE.test(word) && !UNSAFE_DIGEST.test(word));
+export const validAliases = value => value === undefined || Array.isArray(value) && value.length <= ALIASES.words && value.every(word => bounded(word, ALIASES.chars));
+export const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !SENSITIVE.test(word) && !UNSAFE_DIGEST.test(word));
 /** Metadata key of the memory maintenance settings (no schema change): `{ maintainById }`. */
 export const MEMORY_SETTINGS_KEY = 'memory.settings';
 /** Maintenance by id: what a batch carries of this person's items (serialized characters of the fact rows and of the
@@ -421,8 +421,10 @@ export class ConsolidationDomain extends MemoryDomain {
    * supersede the old ones and carry all their sources over; `fade` marks a fact faded (still recalled and searched,
    * ranked lower by association); `settle` closes an intent. A pinned fact is never updated, merged or faded.
    * Returns the counts, the refused ones, and `replaced` (the short ref of a superseded fact -> the row that replaced
-   * it, for the portrait's citations). */
-  #applyOps(e, task, stream, taskId, ops, policy, world, now) {
+   * it, for the portrait's citations). `origin`: who wrote a new row (`via`, and its proposal ID by the op's index);
+   * `cite`: a fade and a merge too must name this person's words (`ref`), held to the same review (the conversation's
+   * `remember`, memoryMaintain). */
+  #applyOps(e, task, stream, taskId, ops, policy, world, now, { origin = { via: 'consolidation', proposalId: index => `${BACKGROUND_PROPOSAL}${taskId.slice(0, 24)}:u${index}` }, cite = false } = {}) {
     const db = this.store.db, counts = Object.fromEntries(OPS.map(name => [name, 0])), dropped = [], replaced = {};
     const item = (ref, collection) => {
       const id = task.items?.[ref];
@@ -452,7 +454,7 @@ export class ConsolidationDomain extends MemoryDomain {
       }
       this.store.insertMemory(e.id, 'facts', {
         personId: stream.personId, visibility: 'private', policy, attribution: 'reported', ...fields, id, capabilityId: task.capabilityId,
-        proposalId: `${BACKGROUND_PROPOSAL}${taskId.slice(0, 24)}:u${index}`, via: 'consolidation', previousIds: olds.map(old => old.row.id), revision: this.store.nextRevision(), at: now,
+        proposalId: origin.proposalId(index), via: origin.via, previousIds: olds.map(old => old.row.id), revision: this.store.nextRevision(), at: now,
       }, world.worldNow, { importance, ...(aliases.length ? { aliases } : {}) });
       for (const old of olds) db.prepare('INSERT OR IGNORE INTO memory_sources(memory_id,observation_id) SELECT ?,observation_id FROM memory_sources WHERE memory_id=?').run(id, old.row.id);
       for (const [ref, mapped] of Object.entries(task.items)) if (olds.some(old => old.row.id === mapped)) replaced[ref] = id;
@@ -465,6 +467,7 @@ export class ConsolidationDomain extends MemoryDomain {
         if (found.some(entry => entry.row.pinned)) return refuse('pinned');
         const newest = found.reduce((a, b) => b.row.revision > a.row.revision ? b : a), key = (op.key ?? String(newest.body.key ?? '')).trim(), value = op.value.trim();
         let evidence = newest.body.evidence, cited = [];
+        if (cite && op.ref === undefined) return refuse('ref_unavailable');
         if (op.ref !== undefined) {
           const words = this.#ownWords(task, op.ref, stream.personId, policy, { key, value, ...(op.quote !== undefined ? { quote: op.quote } : {}) });
           if (words.reason) return refuse(words.reason);
@@ -493,6 +496,7 @@ export class ConsolidationDomain extends MemoryDomain {
       if (op.op === 'fade') {
         if (found.row.pinned) return refuse('pinned');
         if (found.body.faded) return refuse('already_faded');
+        if (cite) { const words = this.#ownWords(task, op.ref, stream.personId, policy, { key: String(found.body.key ?? ''), value: String(found.body.value ?? '') }); if (words.reason) return refuse(words.reason); }
         db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify({ ...found.body, faded: true, fadedAt: now }), this.store.nextRevision(), found.row.id);
         counts.fade++;
         return;
@@ -502,6 +506,46 @@ export class ConsolidationDomain extends MemoryDomain {
       counts.settle++;
     });
     return { counts, dropped, replaced };
+  }
+  /** The conversation's `remember` with a target (capabilities/conversation/tools.js): one maintenance operation by id
+   * on this person's own items, from inside their private conversation, under the same rules as consolidation's
+   * (#applyOps): `confirm` a fact or an open intent, `update` or `fade` a fact, `merge` 2 to ITEMS.mergeIds facts. Each
+   * named item must be this person's, private and active (anything else, whoever's it is or whether it exists, is
+   * `not_visible`); `observationId` must be a message of this very conversation, and the person's own words there
+   * (the same review() as a proposal, for every operation, a fade and a merge included). `{op, target|targets,
+   * observationId, value?, key?, quote?, aliases?}` -> `{status:'accepted', id}` (the item that now holds it) or
+   * `{status:'rejected', reason}`. The new row of an update or a merge is the conversation's, ranked as one it proposed. */
+  memoryMaintain(capabilityId, input) {
+    closed(input, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases'], ['streamId', 'op', 'observationId']);
+    identifier(input.observationId);
+    enumeration(input.op, ['confirm', 'update', 'merge', 'fade']);
+    const policy = this.store.db.prepare('SELECT policy FROM capabilities WHERE id=?').get(capabilityId)?.policy;
+    const scope = contextScope(this.store, capabilityId, input.streamId);
+    const targets = input.op === 'merge' ? input.targets : [input.target];
+    if (input.op === 'merge' ? input.target !== undefined || !Array.isArray(targets) : input.targets !== undefined) fail('VALIDATION_ERROR', 'merge names targets, any other op one target');
+    if (!targets.every(id => typeof id === 'string' && id.length > 0 && id.length <= 256)) fail('VALIDATION_ERROR', 'Invalid target');
+    return this.store.transaction(() => {
+      const e = this.entity(scope.entityId), world = this.worldStatus(), now = this.now();
+      const rejected = reason => ({ status: 'rejected', reason });
+      if (world.paused) return rejected('world_paused');
+      const stream = policy === 'conversation.v1' && scope.audience === 'private' && scope.personId !== SELF_PERSON ? this.store.db.prepare("SELECT person_id AS personId FROM streams WHERE capability_id=? AND stream_id=? AND entity_id=? AND audience='private' AND person_id<>?").get(capabilityId, input.streamId, e.id, SELF_PERSON) : undefined;
+      if (!stream) return rejected('private_binding_required');
+      const observation = this.store.db.prepare('SELECT capability_id,stream_id,forgotten FROM observations WHERE id=?').get(input.observationId);
+      if (!observation || observation.capability_id !== capabilityId || observation.stream_id !== input.streamId || observation.forgotten) return rejected('ref_unavailable');
+      // The same short refs consolidation's operations use: f… a fact, i… an intent (by what each row is now), o1 the message.
+      const items = {}, refs = targets.map((id, index) => { const row = this.store.db.prepare("SELECT collection,kind FROM memory_items WHERE id=? AND entity_id=?").get(id, e.id), ref = (row?.collection === 'notes' && row.kind === 'intent' ? 'i' : 'f') + (index + 1); items[ref] = id; return ref; });
+      const { target: _t, targets: _ts, streamId: _s, observationId: _o, ...fields } = input;
+      const op = { ...fields, ...(input.op === 'merge' ? { ids: refs } : { id: refs[0] }), ref: 'o1' };
+      const { ref: _ref, ...shape } = op;
+      if (!validOp(input.op === 'fade' ? shape : op)) return rejected(refs.some(ref => ref.startsWith('i')) ? 'not_maintainable' : 'invalid_op');
+      const task = { capabilityId, items, refs: { o1: input.observationId } }, taskId = createHash('sha256').update(canonical({ capabilityId, ...input })).digest('hex');
+      const { counts, dropped, replaced } = this.#applyOps(e, task, stream, taskId, [op], policy, world, now, { origin: { via: 'conversation', proposalId: () => `conv-op:${taskId.slice(0, 32)}` }, cite: true });
+      if (dropped.length) return rejected(dropped[0].reason);
+      const id = replaced[refs[0]] ?? items[refs[0]];
+      // IDs, labels and the operation only: no text.
+      this.store.audit({ type: 'memory.maintained', entityId: e.id, capabilityId, stream: opaqueStream(capabilityId, input.streamId), person: opaquePerson(stream.personId), op: input.op, targets, id, counts, revision: this.store.get('revision'), at: now });
+      return { status: 'accepted', id };
+    });
   }
   /** Operator-only, read-only: counters, per-conversation backlog (opaque labels) and leftovers. No text. */
   consolidationStatus(input = {}) {
