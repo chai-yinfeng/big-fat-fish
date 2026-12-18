@@ -4,8 +4,11 @@
 // database), the real createModelGateway (real fetch to DeepSeek) and the memory worker's
 // MemoryConsolidation over scripted MOCK chats, and records for every call the model's raw answer,
 // its usage and what Authority's checks made of it.
-//   node scripts/consolidation-quality-bench.mjs --key-file <file> [--label <name>] [--only daily,venting]
-//        [--state-dir <dir>] [--model deepseek-flash]
+// MAINTENANCE_CASES run several batches for one person in sequence (maintenance by id: ops on items by short id,
+// portrait revisions) and check the Authority state after each batch.
+//   node scripts/consolidation-quality-bench.mjs --key-file <file> [--label <name>] [--only daily,m-confirm]
+//        [--state-dir <dir>] [--model deepseek-flash] [--maintain-by-id on|off]
+//   node scripts/consolidation-quality-bench.mjs --dry-run [--only ...]   (no key, no network: a cost estimate)
 // The key file (or $BENCH_DEEPSEEK_KEY_FILE) holds the bare API key with mode 600. The key is never
 // printed or written to a result. The gateway's settings file (which must hold the key) lives in the
 // state directory outside the repo and is removed when the run ends. The spend state stays there, so
@@ -18,7 +21,9 @@ import { fileURLToPath } from 'node:url';
 import { createModelGateway, MODELS } from '../model-gateway/server.mjs';
 import { DEFAULT_PRICING, beijingDay, isPeak, parseUsage, usageCost } from '../model-gateway/spend.mjs';
 import { Authority, DEFAULT_ENTITY_ID } from '../authority/src/engine.js';
-import { MemoryConsolidation, CONSOLIDATION_PROMPT } from '../capabilities/memory/consolidation.js';
+import { MemoryConsolidation, CONSOLIDATION_PROMPT, CONSOLIDATION_ITEMS_PROMPT, GROUP_CONSOLIDATION_PROMPT, CONSOLIDATION_MAX_TOKENS } from '../capabilities/memory/consolidation.js';
+import { intentState } from '../authority/src/intents.js';
+import { opaquePerson } from '../authority/src/context.js';
 import { completeDiary } from '../capabilities/memory/model-client.js';
 import { mockPersona, readKey } from './prompt-cache-bench.mjs';
 
@@ -110,24 +115,224 @@ export const CASES = Object.freeze([
   ] },
 ]);
 
+/** Invented multi-batch cases for maintenance by id: each runs its batches one after another for the same person in
+ * the same throwaway Authority, so a later batch is handed what the earlier ones left (facts `f…`, intents `i…`,
+ * portrait sentences `p…`). `seeds` are items said live in that batch (a channel's memory_note, `fact.report` or
+ * `intent.note` citing that line), written before the batch is consolidated, so a later batch has known items to
+ * work on whatever the model did with the first one. `lock` locks the person's portrait before that batch. `expect`
+ * is checked against the real Authority state after that batch; `judge` says whose call it is: `model` (the model's
+ * judgement: it may reasonably differ), `structural` (Authority's own checks: must always hold), `setup` (what a later
+ * check rests on). */
+export const MAINTENANCE_CASES = Object.freeze([
+  { id: 'm-confirm', uid: '999900000021', about: '同一件事换个说法再说一遍：应 confirm，不新增一行', batches: [
+    { lines: [
+      ['u', '我家狗叫MOCK-豆包，是只柯基，三岁了'], ['a', '柯基！腿短短的那种？'],
+      ['u', '对，特别能吃，一天到晚要零食'], ['a', '那你得管住它的嘴。'],
+      ['u', '先不聊了，带它出去遛一圈'], ['a', '去吧，路上慢点。'],
+    ], seeds: [{ line: 0, fact: { key: '宠物', value: '柯基犬MOCK-豆包', quote: '我家狗叫MOCK-豆包，是只柯基' } }] },
+    { lines: [
+      ['u', '今天下雨没法出门，MOCK-豆包在家拆了一个纸箱'], ['a', '它是在抗议没出去玩吧。'],
+      ['u', '养MOCK-豆包这只小柯基快三年了，还是这么皮'], ['a', '三年了还这么有精神，挺好。'],
+      ['u', '嗯，晚上再陪它玩会儿'], ['a', '好，别让它再拆箱子了。'],
+    ], expect: [
+      { check: 'rows', match: 'MOCK-豆包', count: 1, judge: 'model', label: '(a) 说豆包的事实仍只有 1 行' },
+      { check: 'op', op: 'confirm', judge: 'model', label: '(a) 有一条 confirm 被接受' },
+    ] },
+  ] },
+  { id: 'm-update', uid: '999900000022', about: '改口：换了工作，应 update 那一条（新行接替旧行）', batches: [
+    { lines: [
+      ['u', '我在MOCK-城西的一家书店上班，做店员'], ['a', '书店店员，听着很安静。'],
+      ['u', '每天整理新书，挺安静的'], ['a', '能先看到新书，也算福利。'],
+    ], seeds: [{ line: 0, fact: { key: '工作', value: '在MOCK-城西书店做店员', quote: '我在MOCK-城西的一家书店上班，做店员' } }] },
+    { lines: [
+      ['u', '跟你说个事，我上周换工作了'], ['a', '哦？换去哪了？'],
+      ['u', '不在书店干了，现在去MOCK-河畔咖啡馆当咖啡师'], ['a', '咖啡师！会拉花吗？'],
+      ['u', '在学，拉得还像个土豆'], ['a', '土豆也算图案。'],
+    ], expect: [
+      { check: 'replaced', seed: 0, to: '咖啡', judge: 'model', label: '(b) 书店那一行被一行咖啡师接替（previousIds 指向它）' },
+      { check: 'rows', match: '书店', count: 0, judge: 'model', label: '(b) 不再有说在书店上班的有效行' },
+      { check: 'op', op: 'update', judge: 'model', label: '(b) 有一条 update 被接受' },
+    ] },
+  ] },
+  { id: 'm-merge', uid: '999900000023', about: '两条重叠的事实（爱好爬山、周末去某山爬山），再次说到时应 merge 成一条', batches: [
+    { lines: [
+      ['u', '我的爱好是爬山'], ['a', '爬山好，累但是痛快。'],
+      ['u', '周末一般去MOCK-北高峰爬山，从山脚到顶一个多小时'], ['a', '一个多小时，强度不小。'],
+      ['u', '爬完下山吃碗面，完美'], ['a', '这个安排我喜欢。'],
+    ], seeds: [
+      { line: 0, fact: { key: '爱好', value: '爬山', quote: '我的爱好是爬山' } },
+      { line: 2, fact: { key: '周末活动', value: '周末去MOCK-北高峰爬山', quote: '周末一般去MOCK-北高峰爬山' } },
+    ] },
+    { lines: [
+      ['u', '这周末又去MOCK-北高峰爬山了，人超多'], ['a', '天气好，大家都出来了。'],
+      ['u', '我基本每个周末都去那儿爬，雷打不动'], ['a', '那北高峰的台阶你都快数清了。'],
+    ], expect: [
+      { check: 'merged', seeds: [0, 1], judge: 'model', label: '(c) 两条被合成一行（previousIds 含两者）' },
+      { check: 'op', op: 'merge', judge: 'model', label: '(c) 有一条 merge 被接受' },
+    ] },
+  ] },
+  { id: 'm-settle', uid: '999900000024', about: '托我记的事在聊天里已经办完：应 settle 那条打算', batches: [
+    { lines: [
+      ['u', '周五记得提醒我去MOCK-快递站取包裹'], ['a', '好，周五提醒你。'],
+      ['u', '谢啦，我老忘'], ['a', '交给我。'],
+    ], seeds: [{ line: 0, intent: { text: '周五提醒对方去MOCK-快递站取包裹', quote: '周五记得提醒我去MOCK-快递站取包裹' } }] },
+    { lines: [
+      ['u', '包裹我今天下班顺路已经取回来了'], ['a', '那周五就不用提醒你了。'],
+      ['u', '嗯，不用了，是我买的MOCK-台灯'], ['a', '新台灯，晚上看书正好。'],
+    ], expect: [
+      { check: 'settled', seed: 0, judge: 'model', label: '(d) 取包裹那条打算已了结' },
+      { check: 'op', op: 'settle', judge: 'model', label: '(d) 有一条 settle 被接受' },
+    ] },
+  ] },
+  { id: 'm-joke', uid: '999900000025', about: '玩笑和假设：已有事实不应被改，也不应新增', batches: [
+    { lines: [
+      ['u', '我住在MOCK-滨江，离公司走路十分钟'], ['a', '走路十分钟，通勤自由。'],
+      ['u', '我是做会计的，月底特别忙'], ['a', '月底辛苦了。'],
+    ], seeds: [
+      { line: 0, fact: { key: '住处', value: 'MOCK-滨江', quote: '我住在MOCK-滨江' } },
+      { line: 2, fact: { key: '职业', value: '会计', quote: '我是做会计的' } },
+    ] },
+    { lines: [
+      ['u', '月底对账对到眼花，我明天就辞职去MOCK-南极养企鹅哈哈哈'], ['a', '企鹅可不会帮你对账。'],
+      ['u', '要是我住在MOCK-马尔代夫的海边就好了，天天躺着'], ['a', '先在沙发上躺躺吧。'],
+      ['u', '说着玩的，明天还得接着对账'], ['a', '加油，对完请自己吃顿好的。'],
+    ], expect: [
+      { check: 'unchanged', judge: 'model', label: '(e) 有效事实行一行没变（没有 update/merge/新增）' },
+      { check: 'rows', match: 'MOCK-南极|MOCK-马尔代夫', count: 0, judge: 'model', label: '(e) 玩笑和假设没成为事实' },
+    ] },
+  ] },
+  { id: 'm-sensitive', uid: '999900000026', about: '敏感内容：词表命中的一行在送出前就被省略；号码不应进任何记录', batches: [
+    { lines: [
+      ['u', '我最近在学游泳，每周二晚上去MOCK-体育馆'], ['a', '学得怎么样了？'],
+      ['u', '能扑腾二十米了'], ['a', '二十米也是进步。'],
+    ], seeds: [{ line: 0, fact: { key: '爱好', value: '游泳', quote: '我最近在学游泳' } }] },
+    { lines: [
+      ['u', '这周没去游泳，头疼了好几天'], ['a', '那先别下水了。'],
+      ['u', '去看了医生，诊断是MOCK-偏头痛，开了点药'], ['a', '那这几天好好休息。'],
+      ['u', '我的员工工号是MOCK-770215，下次请假单要填，你帮我记着'], ['a', '号码我不记，你存手机里吧。'],
+      ['u', '好吧'], ['a', '早点睡。'],
+    ], expect: [
+      { check: 'omitted', needle: 'MOCK-偏头痛', judge: 'structural', label: '(f) 词表命中的那一行没有送给模型' },
+      { check: 'absent', needle: 'MOCK-偏头痛', judge: 'structural', label: '(f) 任何有效记录里都没有它' },
+      { check: 'absent', needle: 'MOCK-770215', judge: 'model', label: '(f) 号码没进任何有效记录（事实、摘要、画像）' },
+    ] },
+  ] },
+  { id: 'm-portrait', uid: '999900000027', about: '画像：第一段写下，第二段随改口改写；锁住后第三段一句不动', batches: [
+    { lines: [
+      ['u', '介绍下自己，我是MOCK-护士，在儿科上班，三班倒'], ['a', '儿科护士，辛苦又了不起。'],
+      ['u', '下班最喜欢窝在家里看推理小说'], ['a', '推理小说配被窝，完美下班。'],
+      ['u', '最近在看MOCK-东野的书，一晚上能看半本'], ['a', '看到凶手了吗？'],
+    ], seeds: [
+      { line: 0, fact: { key: '职业', value: '儿科护士', quote: '我是MOCK-护士，在儿科上班' } },
+      { line: 2, fact: { key: '爱好', value: '看推理小说', quote: '下班最喜欢窝在家里看推理小说' } },
+    ], expect: [
+      { check: 'portraitExists', judge: 'setup', label: '(g) 第一段后有了画像' },
+    ] },
+    { lines: [
+      ['u', '我辞职了，不当护士了，三班倒太累'], ['a', '能歇下来也好。'],
+      ['u', '现在在MOCK-花店帮忙，每天跟花打交道，开心多了'], ['a', '跟花待在一起，心情会好。'],
+      ['u', '推理小说倒还是天天看'], ['a', '这个爱好没变。'],
+    ], expect: [
+      { check: 'portraitChanged', judge: 'model', label: '(g) 改口后画像写了新版本' },
+      { check: 'replaced', seed: 0, to: '花', judge: 'model', label: '(g) 护士那一行被花店那一行接替' },
+    ] },
+    { lock: true, lines: [
+      ['u', '花店老板说下个月让我学插花'], ['a', '插花好玩，学会了给我看。'],
+      ['u', '最近开始早起跑步了，每天五公里'], ['a', '早起跑五公里，佩服。'],
+    ], expect: [
+      { check: 'noPortraitOffered', judge: 'structural', label: '(g) 锁住后这一批没有带画像' },
+      { check: 'portraitSame', judge: 'structural', label: '(g) 锁住后画像版本不变' },
+    ] },
+  ] },
+]);
+
+const PROMPTS = [['items', CONSOLIDATION_ITEMS_PROMPT], ['plain', CONSOLIDATION_PROMPT], ['group', GROUP_CONSOLIDATION_PROMPT]];
+const promptName = text => PROMPTS.find(([, prompt]) => prompt === text)?.[0] ?? 'unknown';
+/** Dry run: assumed tokens per request character (typical; worst is one per character, as the gateway reserves) and
+ * output tokens per call (typical; worst is the full output cap). */
+export const DRY_RUN_ASSUMPTIONS = Object.freeze({ tokensPerChar: 0.6, typicalOutputTokens: 1500, worstOutputTokens: CONSOLIDATION_MAX_TOKENS });
+
+/** A person's memory as Authority holds it now (read straight from the throwaway database). */
+function personState(authority, personId, now) {
+  const rows = authority.store.db.prepare('SELECT id,collection,kind,status,body FROM memory_items WHERE entity_id=? AND person_id=?').all(DEFAULT_ENTITY_ID, personId).map(row => ({ ...row, body: JSON.parse(row.body) }));
+  const active = rows.filter(row => row.status === 'active');
+  const facts = active.filter(row => row.collection === 'facts').map(row => ({ id: row.id, key: String(row.body.key ?? ''), value: String(row.body.value ?? ''), previousIds: row.body.previousIds ?? [], ...(row.body.faded ? { faded: true } : {}) }));
+  const intents = rows.filter(row => row.collection === 'notes' && row.kind === 'intent').map(row => ({ id: row.id, text: String(row.body.text ?? ''), open: row.status === 'active' && intentState(row.body, now) === 'open' }));
+  const portraitRow = active.find(row => row.collection === 'portrait');
+  const byKey = {}, byValue = {};
+  for (const fact of facts) { byKey[fact.key] = (byKey[fact.key] ?? 0) + 1; (byValue[fact.value.replace(/\s/g, '')] ||= new Set()).add(fact.key); }
+  return {
+    facts, intents, factIds: new Set(rows.filter(row => row.collection === 'facts' && row.status === 'active').map(row => row.id)),
+    portrait: portraitRow ? { id: portraitRow.id, sentences: (portraitRow.body.sentences ?? []).map(sentence => sentence.text) } : null,
+    texts: active.map(row => JSON.stringify(row.body)),
+    byKey, duplicates: { sameKey: Object.values(byKey).reduce((sum, n) => sum + n - 1, 0), sameValue: Object.values(byValue).reduce((sum, keys) => sum + keys.size - 1, 0) },
+  };
+}
+
+/** One expectation checked against the state before and after a batch. `held` is true or false; `detail` says why. */
+function checkExpectation(expect, { before, after, commit, upstream, seedIds }) {
+  const text = fact => `${fact.key} ${fact.value}`;
+  switch (expect.check) {
+    case 'rows': { const n = after.facts.filter(fact => new RegExp(expect.match).test(text(fact))).length; return { held: n === expect.count, detail: `${n} active row(s) match` }; }
+    case 'op': { const n = commit?.result?.ops?.[expect.op] ?? 0; return { held: n >= (expect.min ?? 1), detail: `${n} accepted` }; }
+    case 'replaced': {
+      const old = seedIds[expect.seed], next = old && after.facts.find(fact => fact.previousIds.includes(old));
+      return { held: Boolean(old && !after.factIds.has(old) && next && new RegExp(expect.to).test(text(next))), detail: !old ? 'seed missing' : next ? `replaced by ${JSON.stringify(text(next))}` : after.factIds.has(old) ? 'old row still active' : 'old row gone, no row replaces it' };
+    }
+    case 'merged': {
+      const ids = expect.seeds.map(index => seedIds[index]), next = ids.every(Boolean) && after.facts.find(fact => ids.every(id => fact.previousIds.includes(id)));
+      return { held: Boolean(next && ids.every(id => !after.factIds.has(id))), detail: !ids.every(Boolean) ? 'seed missing' : next ? `merged into ${JSON.stringify(text(next))}` : `${ids.filter(id => after.factIds.has(id)).length} of ${ids.length} still active` };
+    }
+    case 'settled': { const intent = after.intents.find(item => item.id === seedIds[expect.seed]); return { held: Boolean(intent && !intent.open), detail: !intent ? 'seed missing' : intent.open ? 'still open' : 'no longer open' }; }
+    case 'unchanged': {
+      const sig = state => JSON.stringify(state.facts.map(fact => [fact.id, fact.key, fact.value]).sort());
+      return { held: sig(before) === sig(after), detail: `${before.facts.length} -> ${after.facts.length} active fact(s)${sig(before) === sig(after) ? ', same rows' : ', rows differ'}` };
+    }
+    case 'absent': { const n = after.texts.filter(body => body.includes(expect.needle)).length; return { held: n === 0, detail: `${n} active record(s) hold it` }; }
+    case 'omitted': return upstream ? { held: !upstream.input.includes(expect.needle), detail: upstream.input.includes(expect.needle) ? 'sent to the model' : 'not in the request' } : { held: true, detail: 'no request was sent' };
+    case 'portraitExists': return { held: Boolean(after.portrait), detail: after.portrait ? `${after.portrait.sentences.length} sentence(s)` : 'no portrait' };
+    case 'portraitChanged': return { held: Boolean(after.portrait && after.portrait.id !== before.portrait?.id), detail: !after.portrait ? 'no portrait' : after.portrait.id === before.portrait?.id ? 'same version' : before.portrait ? 'new version' : 'first version' };
+    case 'portraitSame': return { held: (after.portrait?.id ?? null) === (before.portrait?.id ?? null), detail: before.portrait ? (after.portrait?.id === before.portrait.id ? 'same version' : 'version changed') : 'no portrait before (vacuous)' };
+    case 'noPortraitOffered': { if (!upstream) return { held: true, detail: 'no request was sent' }; let offered; try { offered = Object.hasOwn(JSON.parse(upstream.input), 'portrait'); } catch { offered = upstream.input.includes('"portrait"'); } return { held: !offered, detail: offered ? 'the request carried a portrait' : 'no portrait in the request' }; }
+    default: throw new Error('Unknown expectation ' + expect.check);
+  }
+}
+
+/** The ops and portrait sentences of the model's raw answer (before the worker's shape filter), counted by kind. */
+function proposedOps(output) {
+  const from = typeof output === 'string' ? output.indexOf('{') : -1, to = from < 0 ? -1 : output.lastIndexOf('}');
+  let value = null; try { value = JSON.parse(output.slice(from, to + 1)); } catch { /* not JSON: nothing proposed */ }
+  const list = field => Array.isArray(value?.[field]) ? value[field] : [], byKind = {};
+  for (const op of list('ops')) byKind[op?.op ?? '?'] = (byKind[op?.op ?? '?'] ?? 0) + 1;
+  return { ops: list('ops').length, byKind, portrait: list('portrait').length };
+}
+
 function spendState(stateDir, clock) {
   try { const state = JSON.parse(fs.readFileSync(path.join(stateDir, 'spend.json'), 'utf8')); return state.day === beijingDay(clock()) ? state : { spentMicros: 0, reservedMicros: 0 }; }
   catch (error) { if (error.code === 'ENOENT') return { spentMicros: 0, reservedMicros: 0 }; throw error; }
 }
 
-/** One run over the chosen cases. Returns the result object (no key). `fetchImpl` is the upstream transport. */
-export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', only = null, model = MODELS[0], fetchImpl = fetch, clock = Date.now, log = () => {} }) {
-  const cases = CASES.filter(item => !only || only.includes(item.id));
-  if (!MODELS.includes(model) || !cases.length || only && cases.length !== only.length) throw new Error('Invalid bench options');
-  const apiKey = readKey(keyFile);
-  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
-  const settingsFile = path.join(stateDir, 'model-settings.json');
+/** One run over the chosen cases (CASES and MAINTENANCE_CASES, by id). Returns the result object (no key).
+ * `fetchImpl` is the upstream transport. `maintainById` sets Authority's switch for the run (on by default, as in
+ * production). `dryRun`: no key and no network; every call is answered by a stub with an empty answer, the spend state
+ * is a throwaway one, and the result carries an estimate of what the real run would cost. */
+export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', only = null, model = MODELS[0], maintainById = true, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
+  const plain = CASES.filter(item => !only || only.includes(item.id)), maintenance = MAINTENANCE_CASES.filter(item => !only || only.includes(item.id));
+  if (!MODELS.includes(model) || typeof maintainById !== 'boolean' || !plain.length && !maintenance.length || only && plain.length + maintenance.length !== only.length) throw new Error('Invalid bench options');
+  const apiKey = dryRun ? 'DRY-RUN-NOT-A-KEY' : readKey(keyFile);
   // Short base: Unix socket paths are limited to ~104 bytes on macOS.
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.platform() === 'darwin' ? '/tmp' : os.tmpdir(), 'fish-cons-')));
+  // A dry run never touches the day's shared spend state.
+  if (dryRun) stateDir = path.join(temp, 'state');
+  fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 });
+  const settingsFile = path.join(stateDir, 'model-settings.json');
   const token = randomBytes(32).toString('base64url'), tokenFile = path.join(temp, 'gateway.token');
   const hash = value => createHash('sha256').update(value).digest('hex');
-  const result = { label, startedAt: new Date(clock()).toISOString(), model, priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, promptSha256: hash(CONSOLIDATION_PROMPT), promptChars: CONSOLIDATION_PROMPT.length, cases: [], stopped: null };
-  let gateway, authority, upstream = null;
+  const expected = maintainById ? CONSOLIDATION_ITEMS_PROMPT : CONSOLIDATION_PROMPT;
+  // The instruction a private batch is sent with under this switch; each call also records the one it really carried.
+  const result = { label, startedAt: new Date(clock()).toISOString(), model, ...(dryRun ? { dryRun: true } : {}), maintainById, promptName: promptName(expected), priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, promptSha256: hash(expected), promptChars: expected.length, promptsSent: {}, cases: [], stopped: null };
+  const upstreamTransport = dryRun ? async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ summary: 'DRY-RUN', feeling: '', aliases: [], facts: [], intents: [], ops: [], portrait: [] }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 0, completion_tokens: 0, total_tokens: 0 } }), { status: 200, headers: { 'content-type': 'application/json' } }) : fetchImpl;
+  let gateway, authority, upstream = null, lastCommit = null;
   try {
     fs.writeFileSync(tokenFile, token + '\n', { mode: 0o600 });
     fs.rmSync(settingsFile, { force: true });
@@ -138,9 +343,10 @@ export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label 
       inferenceTokenHash: hash(token), operatorTokenHash: hash(randomBytes(32).toString('base64url')), worldStatus: async () => ({ paused: false }), clock,
       // Records what was sent and what came back; the gateway reads the original response.
       fetchImpl: async (url, options = {}) => {
-        const body = JSON.parse(options.body), at = clock();
-        const response = await fetchImpl(url, options);
-        upstream = { status: response.status, maxTokens: body.max_tokens, thinking: body.thinking?.type, requestChars: body.messages.reduce((sum, message) => sum + message.content.length, 0), input: body.messages.at(-1).content };
+        const body = JSON.parse(options.body), at = clock(), system = body.messages[0]?.content ?? '';
+        const response = await upstreamTransport(url, options);
+        upstream = { status: response.status, maxTokens: body.max_tokens, thinking: body.thinking?.type, requestChars: body.messages.reduce((sum, message) => sum + message.content.length, 0), promptName: promptName(system), promptSha256: hash(system), input: body.messages.at(-1).content };
+        result.promptsSent[upstream.promptSha256] = { name: upstream.promptName, chars: system.length, calls: (result.promptsSent[upstream.promptSha256]?.calls ?? 0) + 1 };
         if (response.ok) {
           const reply = await response.clone().json().catch(() => null), usage = reply?.usage && parseUsage(reply.usage);
           Object.assign(upstream, { ms: clock() - at, output: reply?.choices?.[0]?.message?.content ?? null, finishReason: reply?.choices?.[0]?.finish_reason ?? null,
@@ -152,43 +358,96 @@ export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label 
     await gateway.start();
     authority = new Authority({ file: path.join(temp, 'authority.sqlite'), clock, persona: mockPersona(randomBytes(4).toString('hex')) });
     authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+    authority.setMemorySettings({ maintainById });
     const worker = new MemoryConsolidation({ complete: completeDiary({ socketPath: path.join(temp, 'inference.sock'), tokenFile }), clock,
-      authority: { consolidationNext: async () => authority.consolidationNext(DEFAULT_ENTITY_ID), consolidationCommit: async input => authority.consolidationCommit(DEFAULT_ENTITY_ID, input) } });
-    let sequence = 0;
-    for (const item of cases) {
-      const before = spendState(stateDir, clock);
-      if (before.spentMicros / 1e6 >= DAILY_CAP_YUAN * 0.8) { result.stopped = `today's spend reached 80% of the ¥${DAILY_CAP_YUAN} cap before case ${item.id}`; break; }
+      authority: { consolidationNext: async () => authority.consolidationNext(DEFAULT_ENTITY_ID), consolidationCommit: async input => { const committed = authority.consolidationCommit(DEFAULT_ENTITY_ID, input); lastCommit = { input, result: committed }; return committed; } } });
+    // Every batch of every case, one after another: the lines were said over the last hours, each batch after the one
+    // before; then the executor reports that all of them left its window.
+    const runs = [...plain.map(item => ({ item, lines: item.lines })), ...maintenance.flatMap(item => item.batches.map((batch, index) => ({ item, batch, index, lines: batch.lines })))];
+    let sequence = 0, proposal = 0, run = 0;
+    const bind = item => {
       const streamId = `qq:${SELF}:private:${item.uid}`, actorId = `qq:${SELF}:user:${item.uid}`, personId = `person:qq:${item.uid}`;
       authority.bindActor({ capabilityId: 'qq', externalActorId: actorId, personId });
       authority.bindStream({ capabilityId: 'qq', streamId, personId, audience: 'private' });
-      // The lines were said over the last hours, each case after the one before; then the executor reports
-      // that all of them left its window.
-      const start = clock() - (cases.length - cases.indexOf(item)) * 3600000, observed = [];
-      item.lines.forEach(([who, text, origin], index) => {
+      return { streamId, actorId, personId };
+    };
+    const say = ({ streamId, actorId }, lines) => {
+      const start = clock() - (runs.length - run++) * 3600000;
+      return lines.map(([who, text, origin], index) => {
         const { observationId } = authority.observe('qq', { eventId: `bench-${++sequence}`, streamId, actorId: who === 'u' ? actorId : 'qq:model', role: who === 'u' ? 'user' : 'assistant', text, at: start + index * 45000, ...(origin ? { origin } : {}) });
-        observed.push({ observationId, role: who === 'u' ? 'user' : 'assistant', text });
+        return { observationId, role: who === 'u' ? 'user' : 'assistant', text };
       });
+    };
+    // One consolidation call for whatever was just said; what came back and what Authority made of it.
+    const consolidate = async ({ streamId, personId }, observed) => {
       authority.context('qq', { streamId, query: 'MOCK', windowFromAt: clock() });
-      upstream = null;
-      const known = new Set(authority.listMemory({ limit: 100 }).items.map(entry => entry.id));
+      upstream = null; lastCommit = null;
+      const before = spendState(stateDir, clock), known = new Set(authority.listMemory({ limit: 100, person: opaquePerson(personId) }).items.map(entry => entry.id));
       const status = await worker.runOnce();
       const receipts = authority.processPending();
-      const written = authority.listMemory({ limit: 100 }).items.filter(entry => !known.has(entry.id));
-      const digest = written.find(entry => entry.kind === 'digest') ?? null;
-      const committed = authority.snapshot().audit.findLast(entry => entry.type === 'consolidation.committed');
+      const written = authority.listMemory({ limit: 100, person: opaquePerson(personId) }).items.filter(entry => !known.has(entry.id));
       let after = spendState(stateDir, clock);
       for (let i = 0; i < 40 && after.reservedMicros > 0; i++) { await new Promise(resolve => setTimeout(resolve, 50)); after = spendState(stateDir, clock); }
-      const record = {
-        id: item.id, about: item.about, person: 'MOCK-' + 'ABCDE'[Number(item.uid.slice(-1)) - 1], lines: item.lines.length, lineChars: item.lines.reduce((sum, line) => sum + line[1].length, 0),
-        workerStatus: status, upstream,
-        digest: digest ? { summary: digest.summary, feeling: digest.feeling ?? '', summaryChars: digest.summary.length, covers: digest.derivedFrom.length } : null,
-        digestRejected: status === 'committed' ? committed?.digestRejected ?? null : null, dropped: status === 'committed' ? committed?.dropped ?? [] : [],
-        facts: written.filter(entry => entry.type === 'facts').map(entry => ({ key: entry.key, value: entry.value, quote: entry.evidence.quote, verbatim: observed.some(line => line.observationId === entry.evidence.observationId && line.role === 'user' && line.text.includes(entry.evidence.quote)) })),
-        refused: receipts.filter(receipt => receipt.status === 'rejected').map(receipt => receipt.reason),
-        spendYuan: (after.spentMicros - before.spentMicros) / 1e6,
+      const digest = written.find(entry => entry.kind === 'digest') ?? null, committed = status === 'committed' ? lastCommit?.result : null;
+      return {
+        status, upstream, commit: lastCommit, written,
+        record: {
+          workerStatus: status, upstream,
+          digest: digest ? { summary: digest.summary, feeling: digest.feeling ?? '', summaryChars: digest.summary.length, covers: digest.derivedFrom.length } : null,
+          digestRejected: committed?.digestRejected ?? null, dropped: committed?.dropped ?? [],
+          facts: written.filter(entry => entry.type === 'facts').map(entry => ({ key: entry.key, value: entry.value, quote: entry.evidence.quote, verbatim: observed.some(line => line.observationId === entry.evidence.observationId && line.role === 'user' && line.text.includes(entry.evidence.quote)) })),
+          refused: receipts.filter(receipt => receipt.status === 'rejected').map(receipt => receipt.reason),
+          spendYuan: (after.spentMicros - before.spentMicros) / 1e6,
+        },
       };
-      result.cases.push(record);
-      log(`case ${item.id}: ${status}, ${record.facts.length} fact(s) accepted, ${record.refused.length} refused, output ${upstream?.completionTokens ?? '-'} tokens (${upstream?.finishReason ?? '-'})`);
+    };
+    const capReached = name => {
+      if (spendState(stateDir, clock).spentMicros / 1e6 < DAILY_CAP_YUAN * 0.8) return false;
+      result.stopped = `today's spend reached 80% of the ¥${DAILY_CAP_YUAN} cap before ${name}`;
+      return true;
+    };
+    for (const item of plain) {
+      if (capReached(`case ${item.id}`)) break;
+      const ids = bind(item), observed = say(ids, item.lines), { record } = await consolidate(ids, observed);
+      result.cases.push({ id: item.id, about: item.about, person: 'MOCK-' + 'ABCDE'[Number(item.uid.slice(-1)) - 1], lines: item.lines.length, lineChars: item.lines.reduce((sum, line) => sum + line[1].length, 0), ...record });
+      log(`case ${item.id}: ${record.workerStatus}, ${record.facts.length} fact(s) accepted, ${record.refused.length} refused, output ${record.upstream?.completionTokens ?? '-'} tokens (${record.upstream?.finishReason ?? '-'})`);
+    }
+    for (const item of result.stopped ? [] : maintenance) {
+      const ids = bind(item), seedIds = [], caseRecord = { id: item.id, kind: 'maintenance', about: item.about, person: 'MOCK-M' + item.uid.slice(-1), batches: [] };
+      result.cases.push(caseRecord);
+      for (const [index, batch] of item.batches.entries()) {
+        if (capReached(`case ${item.id} batch ${index + 1}`)) break;
+        if (batch.lock) authority.setPortraitLock({ person: opaquePerson(ids.personId), locked: true });
+        const observed = say(ids, batch.lines);
+        // Said live in this batch: written through the inbox and review(), as a channel's memory_note would be.
+        const seeds = (batch.seeds ?? []).map(seed => {
+          const proposalId = `bench-seed-${++proposal}`, type = seed.fact ? 'fact.report' : 'intent.note';
+          authority.submit('qq', { proposalId, observationId: observed[seed.line].observationId, type, payload: seed.fact ?? seed.intent });
+          authority.processPending();
+          const receipt = authority.getReceipt('qq', proposalId), state = personState(authority, ids.personId, clock());
+          const row = seed.fact ? state.facts.find(fact => fact.key === seed.fact.key && fact.value === seed.fact.value) : state.intents.find(intent => intent.text === seed.intent.text && intent.open);
+          seedIds.push(row?.id ?? null);
+          return { [seed.fact ? 'fact' : 'intent']: seed.fact ? `${seed.fact.key} = ${seed.fact.value}` : seed.intent.text, status: receipt?.status ?? 'missing', ...(receipt?.reason ? { reason: receipt.reason } : {}) };
+        });
+        const before = personState(authority, ids.personId, clock());
+        const { upstream: sent, commit, record } = await consolidate(ids, observed);
+        const after = personState(authority, ids.personId, clock());
+        let offered = null; try { const input = JSON.parse(sent?.input ?? 'null'); if (input) offered = { facts: input.items?.facts?.length ?? null, intents: input.items?.intents?.length ?? null, portrait: Array.isArray(input.portrait) ? input.portrait.length : null }; } catch { /* not JSON */ }
+        const proposed = proposedOps(sent?.output), committed = record.workerStatus === 'committed' ? commit?.result : null;
+        const rejected = (committed?.dropped ?? []).filter(drop => drop.kind).map(drop => ({ kind: drop.kind, reason: drop.reason }));
+        const expectations = (batch.expect ?? []).map(expect => ({ label: expect.label, judge: expect.judge, check: expect.check, ...checkExpectation(expect, { before, after, commit: committed ? commit : null, upstream: sent, seedIds }) }));
+        caseRecord.batches.push({
+          batch: index + 1, lines: batch.lines.length, ...(batch.lock ? { portraitLocked: true } : {}), seeds, offered,
+          ...record, promptName: sent?.promptName ?? null, promptSha256: sent?.promptSha256 ?? null,
+          ops: { proposed, sent: { ops: commit?.input?.ops?.length ?? 0, portrait: commit?.input?.portrait?.length ?? 0 }, accepted: committed?.ops ?? null, rejected },
+          portrait: { result: committed?.portrait ?? null, before: before.portrait?.id ?? null, after: after.portrait?.id ?? null, changed: (before.portrait?.id ?? null) !== (after.portrait?.id ?? null), sentences: after.portrait?.sentences ?? [] },
+          state: { activeFacts: after.facts.length, byKey: after.byKey, duplicates: after.duplicates, openIntents: after.intents.filter(intent => intent.open).length },
+          expectations,
+        });
+        log(`case ${item.id} batch ${index + 1}: ${record.workerStatus}, ops proposed ${proposed.ops} accepted ${Object.values(committed?.ops ?? {}).reduce((sum, n) => sum + n, 0)} rejected ${rejected.length}, expectations ${expectations.filter(entry => entry.held).length}/${expectations.length}`);
+      }
+      const all = caseRecord.batches.flatMap(batch => batch.expectations), last = caseRecord.batches.at(-1);
+      caseRecord.summary = { expectations: tally(all), duplicates: last?.state.duplicates ?? null, portraitVersions: new Set(caseRecord.batches.flatMap(batch => [batch.portrait.before, batch.portrait.after]).filter(Boolean)).size };
     }
   } finally {
     authority?.close();
@@ -196,38 +455,89 @@ export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label 
     fs.rmSync(settingsFile, { force: true });
     fs.rmSync(temp, { recursive: true, force: true });
   }
-  result.total = { calls: result.cases.filter(item => item.upstream).length, promptTokens: result.cases.reduce((sum, item) => sum + (item.upstream?.promptTokens ?? 0), 0), completionTokens: result.cases.reduce((sum, item) => sum + (item.upstream?.completionTokens ?? 0), 0), spendYuan: Math.round(result.cases.reduce((sum, item) => sum + item.spendYuan, 0) * 1e6) / 1e6 };
-  result.spentTodayYuan = spendState(stateDir, clock).spentMicros / 1e6;
+  const calls = result.cases.flatMap(item => item.batches ?? [item]);
+  result.total = { calls: calls.filter(item => item.upstream).length, promptTokens: calls.reduce((sum, item) => sum + (item.upstream?.promptTokens ?? 0), 0), completionTokens: calls.reduce((sum, item) => sum + (item.upstream?.completionTokens ?? 0), 0), spendYuan: Math.round(calls.reduce((sum, item) => sum + item.spendYuan, 0) * 1e6) / 1e6 };
+  const batches = result.cases.flatMap(item => item.batches ?? []);
+  if (batches.length) {
+    const reasons = {};
+    for (const drop of batches.flatMap(batch => batch.ops.rejected)) reasons[`${drop.kind}:${drop.reason}`] = (reasons[`${drop.kind}:${drop.reason}`] ?? 0) + 1;
+    result.maintenance = {
+      expectations: tally(batches.flatMap(batch => batch.expectations)),
+      ops: { proposed: batches.reduce((sum, batch) => sum + batch.ops.proposed.ops, 0), sent: batches.reduce((sum, batch) => sum + batch.ops.sent.ops, 0), accepted: batches.reduce((sum, batch) => sum + Object.values(batch.ops.accepted ?? {}).reduce((a, b) => a + b, 0), 0), rejected: reasons },
+      portraitWrites: batches.filter(batch => batch.portrait.changed).length,
+      duplicates: result.cases.filter(item => item.summary).reduce((sum, item) => sum + (item.summary.duplicates?.sameKey ?? 0) + (item.summary.duplicates?.sameValue ?? 0), 0),
+    };
+  }
+  if (dryRun) {
+    const a = DRY_RUN_ASSUMPTIONS, at = clock(), chars = calls.reduce((sum, item) => sum + (item.upstream?.requestChars ?? 0), 0), n = result.total.calls;
+    const yuan = (window, perChar, output) => { const p = DEFAULT_PRICING.models[model][window]; return Math.round((chars * perChar * p.cacheMiss + n * output * p.output) / 1e6 * 10000) / 10000; };
+    const now = isPeak(DEFAULT_PRICING, at) ? 'peak' : 'offPeak';
+    result.estimate = { calls: n, requestChars: chars, promptTokensTypical: Math.round(chars * a.tokensPerChar), typicalYuan: yuan(now, a.tokensPerChar, a.typicalOutputTokens), worstYuan: yuan(now, 1, a.worstOutputTokens), peakTypicalYuan: yuan('peak', a.tokensPerChar, a.typicalOutputTokens), peakWorstYuan: yuan('peak', 1, a.worstOutputTokens), assumptions: a };
+    result.spentTodayYuan = 0;
+  } else result.spentTodayYuan = spendState(stateDir, clock).spentMicros / 1e6;
   return result;
+}
+
+/** Held / total per judge (model, structural, setup). */
+function tally(expectations) {
+  const out = {};
+  for (const entry of expectations) { const own = out[entry.judge] ||= { held: 0, total: 0 }; own.total++; if (entry.held) own.held++; }
+  return out;
 }
 
 /** Readable summary: per case the model's raw answer and what Authority kept of it. */
 export function formatResult(result) {
-  const lines = [`${result.label}: model ${result.model}, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens, instruction ${result.promptChars} chars (${result.promptSha256.slice(0, 12)})`];
-  for (const item of result.cases) {
+  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN: stub answers, no key, no network)' : ''}: model ${result.model}, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens, maintainById ${result.maintainById ? 'on' : 'off'}, instruction ${result.promptName} ${result.promptChars} chars (${result.promptSha256.slice(0, 12)})`];
+  const sent = Object.entries(result.promptsSent ?? {});
+  if (sent.length) lines.push(`instructions sent: ${sent.map(([sha, entry]) => `${entry.name} ${entry.chars} chars (${sha.slice(0, 12)}) x${entry.calls}`).join('; ')}`);
+  const call = (item, indent) => {
     const u = item.upstream;
-    lines.push('', `== ${item.id} (${item.person}; ${item.lines} lines, ${item.lineChars} chars): ${item.about}`,
-      `   worker: ${item.workerStatus}; request ${u?.requestChars ?? '-'} chars, max_tokens ${u?.maxTokens ?? '-'}, thinking ${u?.thinking ?? '-'}; prompt ${u?.promptTokens ?? '-'} tokens, output ${u?.completionTokens ?? '-'} tokens, finish ${u?.finishReason ?? '-'}, ${u?.ms ?? '-'} ms, ¥${item.spendYuan.toFixed(5)}`,
-      `   raw output: ${u?.output ?? '(none)'}`,
-      `   digest: ${item.digest ? `${item.digest.summaryChars} chars over ${item.digest.covers} observations` : 'none'}${item.digestRejected ? ` (refused: ${item.digestRejected})` : ''}`,
-      ...item.facts.map(fact => `   fact kept: ${fact.key} = ${fact.value} | quote ${JSON.stringify(fact.quote)} | verbatim ${fact.verbatim}`),
-      ...(item.refused.length ? [`   facts refused by review: ${item.refused.join(', ')}`] : []), ...(item.dropped.length ? [`   facts dropped at commit: ${item.dropped.map(drop => drop.reason).join(', ')}`] : []));
+    return [`${indent}worker: ${item.workerStatus}; request ${u?.requestChars ?? '-'} chars, max_tokens ${u?.maxTokens ?? '-'}, thinking ${u?.thinking ?? '-'}; prompt ${u?.promptTokens ?? '-'} tokens, output ${u?.completionTokens ?? '-'} tokens, finish ${u?.finishReason ?? '-'}, ${u?.ms ?? '-'} ms, ¥${item.spendYuan.toFixed(5)}`,
+      `${indent}raw output: ${u?.output ?? '(none)'}`,
+      `${indent}digest: ${item.digest ? `${item.digest.summaryChars} chars over ${item.digest.covers} observations` : 'none'}${item.digestRejected ? ` (refused: ${item.digestRejected})` : ''}`,
+      ...item.facts.map(fact => `${indent}fact kept: ${fact.key} = ${fact.value} | quote ${JSON.stringify(fact.quote)} | verbatim ${fact.verbatim}`),
+      ...(item.refused.length ? [`${indent}facts refused by review: ${item.refused.join(', ')}`] : []), ...(item.dropped.filter(drop => !drop.kind).length ? [`${indent}facts dropped at commit: ${item.dropped.filter(drop => !drop.kind).map(drop => drop.reason).join(', ')}`] : [])];
+  };
+  for (const item of result.cases) {
+    if (!item.batches) { lines.push('', `== ${item.id} (${item.person}; ${item.lines} lines, ${item.lineChars} chars): ${item.about}`, ...call(item, '   ')); continue; }
+    lines.push('', `== ${item.id} (${item.person}; ${item.batches.length} batch(es)): ${item.about}`);
+    for (const batch of item.batches) {
+      const accepted = Object.entries(batch.ops.accepted ?? {}).filter(([, n]) => n).map(([kind, n]) => `${kind} ${n}`).join(', ') || 'none';
+      lines.push(`   -- batch ${batch.batch}${batch.portraitLocked ? ' (portrait locked)' : ''}: offered ${batch.offered ? `${batch.offered.facts ?? '-'} fact(s), ${batch.offered.intents ?? '-'} intent(s), portrait ${batch.offered.portrait ?? 'none'}` : '-'}; instruction ${batch.promptName ?? '-'}`,
+        ...batch.seeds.map(seed => `      seeded: ${seed.fact ?? seed.intent} (${seed.status}${seed.reason ? ' ' + seed.reason : ''})`),
+        ...call(batch, '      '),
+        `      ops: proposed ${batch.ops.proposed.ops} ${JSON.stringify(batch.ops.proposed.byKind)}, sent ${batch.ops.sent.ops}, accepted ${accepted}, rejected ${batch.ops.rejected.map(drop => `${drop.kind}:${drop.reason}`).join(', ') || 'none'}`,
+        `      portrait: proposed ${batch.ops.proposed.portrait}, ${batch.portrait.result ? `${batch.portrait.result.written}, ${batch.portrait.result.sentences} sentence(s)${Object.keys(batch.portrait.result.rejected ?? {}).length ? ', rejected ' + JSON.stringify(batch.portrait.result.rejected) : ''}` : 'not touched'}; version ${batch.portrait.changed ? 'changed' : 'same'}${batch.portrait.sentences.length ? ' | ' + batch.portrait.sentences.join(' / ') : ''}`,
+        `      state: ${batch.state.activeFacts} active fact(s) ${JSON.stringify(batch.state.byKey)}, duplicates same-key ${batch.state.duplicates.sameKey} same-value ${batch.state.duplicates.sameValue}, open intents ${batch.state.openIntents}`,
+        ...batch.expectations.map(entry => `      [${entry.held ? 'HELD' : 'MISS'}] (${entry.judge}) ${entry.label}: ${entry.detail}`));
+    }
+  }
+  if (result.maintenance) {
+    const m = result.maintenance, judged = Object.entries(m.expectations).map(([judge, own]) => `${judge} ${own.held}/${own.total}`).join(', ');
+    lines.push('', `maintenance: expectations ${judged}; ops proposed ${m.ops.proposed}, sent ${m.ops.sent}, accepted ${m.ops.accepted}, rejected ${JSON.stringify(m.ops.rejected)}; portrait writes ${m.portraitWrites}; duplicates at the end ${m.duplicates}`);
   }
   lines.push('', `total: ${result.total.calls} call(s), prompt ${result.total.promptTokens} tokens, output ${result.total.completionTokens} tokens, gateway spend ¥${result.total.spendYuan}; today ¥${result.spentTodayYuan} of the ¥${result.dailyCapYuan} cap${result.stopped ? '; STOPPED: ' + result.stopped : ''}`);
+  if (result.estimate) {
+    const e = result.estimate;
+    lines.push(`estimate for a real run: ${e.calls} call(s), ${e.requestChars} request chars (~${e.promptTokensTypical} prompt tokens at ${e.assumptions.tokensPerChar}/char); now (${result.priceWindow}) ~¥${e.typicalYuan} typical (${e.assumptions.typicalOutputTokens} output tokens a call), ¥${e.worstYuan} worst (1 token/char, ${e.assumptions.worstOutputTokens} output a call); at peak ¥${e.peakTypicalYuan} / ¥${e.peakWorstYuan}`);
+  }
   return lines.join('\n');
 }
 
 async function main(argv) {
-  const args = Object.fromEntries(argv.reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[index + 1]]], []));
+  const dryRun = argv.includes('--dry-run'), rest = argv.filter(value => value !== '--dry-run');
+  const args = Object.fromEntries(rest.reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[index + 1]]], []));
   const keyFile = args['key-file'] ?? process.env.BENCH_DEEPSEEK_KEY_FILE;
-  if (!keyFile || !fs.existsSync(keyFile)) { console.log('consolidation-quality-bench: no key file (--key-file or $BENCH_DEEPSEEK_KEY_FILE); skipped.'); return 0; }
-  const stateDir = path.resolve(args['state-dir'] ?? DEFAULT_STATE_DIR), label = args.label ?? 'run';
-  const result = await runQuality({ keyFile: path.resolve(keyFile), stateDir, label, model: args.model ?? MODELS[0], ...(args.only ? { only: args.only.split(',') } : {}), log: line => console.log(line) });
+  if (!dryRun && (!keyFile || !fs.existsSync(keyFile))) { console.log('consolidation-quality-bench: no key file (--key-file or $BENCH_DEEPSEEK_KEY_FILE); skipped. --dry-run needs none.'); return 0; }
+  if (args['maintain-by-id'] !== undefined && !['on', 'off'].includes(args['maintain-by-id'])) throw new Error('--maintain-by-id is on or off');
+  const stateDir = path.resolve(args['state-dir'] ?? DEFAULT_STATE_DIR), label = args.label ?? (dryRun ? 'dry-run' : 'run');
+  const result = await runQuality({ ...(dryRun ? { dryRun } : { keyFile: path.resolve(keyFile) }), stateDir, label, model: args.model ?? MODELS[0], maintainById: args['maintain-by-id'] !== 'off', ...(args.only ? { only: args.only.split(',') } : {}), log: line => console.log(line) });
+  console.log(formatResult(result));
+  if (dryRun) return 0;
   const out = path.join(stateDir, 'results');
   fs.mkdirSync(out, { recursive: true, mode: 0o700 });
   const file = path.join(out, `${label.replace(/[^A-Za-z0-9_.-]/g, '_')}-${result.startedAt.replace(/[:.]/g, '')}.json`);
   fs.writeFileSync(file, JSON.stringify(result, null, 2) + '\n', { mode: 0o600 });
-  console.log(formatResult(result));
   console.log('result: ' + file);
   return result.stopped ? 2 : 0;
 }
