@@ -200,3 +200,11 @@ test('the operator\'s clear (input.workspaceClear, only with wake): emptied befo
   assert.equal(await bare.executor.execute({ ...request, input: { ...request.input, workspaceClear: true } }), REST_MARK);
   assert.deepEqual(bare.authority.state.requests.filter(r => r.route === '/v1/self').map(r => r.body), [{ streamId: OWN.streamId, workspaceCleared: { files: 0, dirs: 0, failed: 'WORKSPACE_UNAVAILABLE' } }]);
 });
+
+test('work time asks Authority by the files she changed lately and what she thinks about, from its briefing', async t => {
+  const f = await setup(t);
+  f.gateway.state.script.push(reply(REST_MARK));
+  await f.executor.execute(workRequest('qq:init:work-assoc', `${BRIEFING}\n你的工作区里有 2 个文件，一共 10 字节（最多能放 1.0 KB）；最近动过的：notes/极光.md、swim-plan.txt。`));
+  const asked = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body).find(body => body.budgetChars === 4000);
+  assert.deepEqual([asked.query, asked.recent], ['', ['notes/极光.md swim-plan.txt']]);
+});

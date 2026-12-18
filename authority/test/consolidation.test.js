@@ -498,6 +498,39 @@ test('a sensitive line is withheld from the batch and cannot be quoted; long lin
   assert.ok(next().task.observations[0].text.startsWith('MOCK-第'));
 });
 
+test('alias words: only retrieval tokens of the digest and of the extracted fact, never shown; out of bounds the answer is unusable, a refused word is left out alone; a forget takes them with the item', t => {
+  const { a, say, rollOut, next, commit, digests } = fixture(t);
+  const said = say(A, '我家的猫叫MOCK-煤球，是只橘猫');
+  rollOut(A);
+  const { task } = next();
+  const tokens = id => a.store.db.prepare('SELECT token FROM memory_tokens WHERE memory_id=?').all(id).map(row => row.token);
+  const fact = { key: '猫的名字', value: 'MOCK-煤球', quote: '我家的猫叫MOCK-煤球', ref: 'o1' };
+  // The floor: at most 6 words of at most 12 characters, strings, in a list; a fact has no other field.
+  for (const extra of [{ digest: { summary: 'MOCK-摘要', aliases: ['甲', '乙', '丙', '丁', '戊', '己', '庚'] } }, { digest: { summary: 'MOCK-摘要', aliases: ['一二三四五六七八九十一二三'] } },
+    { digest: { summary: 'MOCK-摘要', aliases: [1] } }, { digest: { summary: 'MOCK-摘要', aliases: '猫咪' } }, { digest: { summary: 'MOCK-摘要', aliases: [' '] } },
+    { facts: [{ ...fact, aliases: ['猫咪', '宠物', '甲', '乙', '丙', '丁', '戊'] }] }, { facts: [{ ...fact, aliases: [''] }] }, { facts: [{ ...fact, tags: ['猫咪'] }] }]) assert.equal(commit(answer(task.taskId, extra)).status, 'invalid', JSON.stringify(extra));
+  // A word the retention guard or the digest's text rule refuses is left out; the rest are kept, the item is written.
+  const result = commit(answer(task.taskId, { digest: { summary: 'MOCK-摘要：对方说起自己的猫。', aliases: ['猫咪', '铲屎官', '密码', '999900000011'] }, facts: [{ ...fact, aliases: ['宠物', '橘猫咪'] }] }));
+  assert.equal(result.status, 'committed');
+  assert.deepEqual(a.processPending().map(receipt => receipt.status), ['accepted']);
+  const [digest] = digests(A), stored = a.listMemory({ limit: 100 }).items.find(item => item.type === 'facts');
+  assert.ok(['猫咪', '铲屎', '屎官'].every(token => tokens(digest.id).includes(token)));
+  assert.ok(!tokens(digest.id).includes('密码') && !tokens(digest.id).some(token => token.includes('9999')));
+  assert.ok(['宠物', '橘猫', '猫咪'].every(token => tokens(stored.id).includes(token)));
+  // Nowhere else: not in either body, nor in what the model is shown, but a word of them retrieves the fact.
+  for (const item of [digest, stored]) assert.ok(!JSON.stringify(a.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(item.id)).includes('铲屎官') && !JSON.stringify(item).includes('宠物'));
+  const context = a.context('qq', { streamId: stream(A), query: '宠物' });
+  assert.deepEqual(context.memoryIds, [stored.id]);
+  assert.ok(context.memoryText.includes('MOCK-煤球') && !context.memoryText.includes('宠物'));
+  // A forget takes the item, and its alias tokens with it.
+  const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [said] });
+  assert.ok(preview.memoryIds.includes(digest.id) && preview.memoryIds.includes(stored.id));
+  a.setWorldPaused({ paused: true });
+  a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: [said], expectedMemoryEpoch: preview.memoryEpoch });
+  assert.deepEqual([tokens(digest.id), tokens(stored.id)], [[], []]);
+  assert.equal(a.store.db.prepare("SELECT COUNT(*) AS n FROM memory_tokens WHERE token IN ('铲屎','宠物','橘猫')").get().n, 0);
+});
+
 test('forgetting a line removes the digest derived from it and restarts only that person; an open batch is void', t => {
   const { a, clock, say, rollOut, next, commit, digests } = fixture(t);
   const said = say(A, 'MOCK-A 想被忘掉的一句'), kept = say(A, 'MOCK-A 的另一句');

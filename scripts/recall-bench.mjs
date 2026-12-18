@@ -25,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 import { Authority, DEFAULT_ENTITY_ID } from '../authority/src/engine.js';
 import { SELF_PERSON, GROUP_PREFIX } from '../authority/src/identity.js';
 import { RETRIEVED_ITEMS } from '../authority/src/context.js';
-import { PEOPLE, ITEMS, DECOYS, CASES, TAGS } from './recall-bench-data.mjs';
+import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES } from './recall-bench-data.mjs';
 
 const SELF = '999900000001', DAY = 86400000, MINUTE = 60000;
 /** World day 0: 2026-09-01 20:00 Beijing. A case is at 20:00 of its day; an item is written at 22:30 of its day. */
@@ -36,11 +36,17 @@ const QUERY_CHARS = 512;
 const GROUP_PERSON = `${GROUP_PREFIX}qq:999900000099`;
 
 /** How the query of a case is made. To try something new, add a config here: `query` builds the text sent to
- * context(). A later step that needs work when items are written (alias or topic words) or another ranker (semantic
- * search merged by RRF) adds a field for it here and reads it in runConfig(); none exists yet. */
+ * context(); `recent` (optional) the earlier lines sent beside it, oldest first (context() `recent`, as the executor
+ * sends them); `aliases` (optional) which items are written with the alias or topic words of the dataset (`aliases` on
+ * `ALIASES`), as consolidation would give them: 'consolidation' only the items it writes (digests and the facts it
+ * extracted, `bg`), 'all' every item that has some. Another ranker (semantic search merged by RRF) would add a field
+ * here and read it in runConfig(); none exists yet. */
 export const CONFIGS = Object.freeze([
-  { id: 'a', about: 'current message only (as now)', query: item => item.say },
-  { id: 'b', about: 'last 3–4 lines + current message', query: item => [...item.recent, item.say].join('\n') },
+  { id: 'a', about: 'current message only (before step 2)', query: item => item.say },
+  { id: 'b', about: 'last 3–4 lines + current message as one text', query: item => [...item.recent, item.say].join('\n') },
+  { id: 'c', about: 'current message + earlier lines apart (weighted, as the executor sends them)', query: item => item.say, recent: item => item.recent },
+  { id: 'd', about: 'c + alias words on what consolidation writes', query: item => item.say, recent: item => item.recent, aliases: 'consolidation' },
+  { id: 'e', about: 'c + alias words on every item (if chat proposals had them too)', query: item => item.say, recent: item => item.recent, aliases: 'all' },
 ]);
 
 const stream = person => `qq:${SELF}:private:${PEOPLE.find(p => p.key === person).uid}`;
@@ -54,22 +60,24 @@ function allItems() {
 }
 
 /** Writes one item as the store holds it (store.insertMemory), superseding the fact it replaces as the reviewer does. */
-function write(authority, item) {
+function write(authority, item, aliasesOf = 'none') {
   const store = authority.store, at = itemAt(item.day), revision = store.nextRevision();
   const evidence = { quote: item.value ?? item.summary, role: 'user', at: at - 30 * MINUTE };
+  const written = aliasesOf === 'all' || aliasesOf === 'consolidation' && (item.bg || item.kind === 'digest');
+  const aliases = written && ALIASES[item.id] ? { aliases: ALIASES[item.id] } : {};
   store.transaction(() => {
     if (item.kind === 'fact') {
       if (item.replaces) {
         store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(item.id, item.replaces);
         store.db.prepare('DELETE FROM memory_tokens WHERE memory_id=?').run(item.replaces);
       }
-      store.insertMemory(DEFAULT_ENTITY_ID, 'facts', { id: item.id, personId: item.owner, visibility: 'private', policy: 'conversation.v1', evidence, key: item.key, value: item.value, attribution: 'reported', capabilityId: 'qq', proposalId: (item.bg ? 'cons:bench:' : 'bench:') + item.id, revision, at }, at, item.bg ? { importance: 0.7 } : {});
+      store.insertMemory(DEFAULT_ENTITY_ID, 'facts', { id: item.id, personId: item.owner, visibility: 'private', policy: 'conversation.v1', evidence, key: item.key, value: item.value, attribution: 'reported', capabilityId: 'qq', proposalId: (item.bg ? 'cons:bench:' : 'bench:') + item.id, revision, at }, at, { ...(item.bg ? { importance: 0.7 } : {}), ...aliases });
     } else if (item.kind === 'experience') {
-      store.insertMemory(DEFAULT_ENTITY_ID, 'experiences', { id: item.id, personId: item.owner, visibility: 'private', policy: 'conversation.v1', evidence, summary: item.summary, capabilityId: 'qq', proposalId: 'bench:' + item.id, revision, at }, at);
+      store.insertMemory(DEFAULT_ENTITY_ID, 'experiences', { id: item.id, personId: item.owner, visibility: 'private', policy: 'conversation.v1', evidence, summary: item.summary, capabilityId: 'qq', proposalId: 'bench:' + item.id, revision, at }, at, aliases);
     } else if (item.kind === 'digest' || item.kind === 'group-digest') {
       const group = item.kind === 'group-digest';
       store.insertMemory(DEFAULT_ENTITY_ID, 'experiences', { id: item.id, personId: item.owner, visibility: 'private', kind: 'digest', via: 'consolidation', summary: item.summary, ...(item.feeling ? { feeling: item.feeling, cardId: 'card:default' } : {}),
-        derivedFrom: [], fromAt: at - 120 * MINUTE, toAt: at - 30 * MINUTE, eventAt: at - 30 * MINUTE, capabilityId: 'qq', streamId: group ? 'qq:999900000001:group:999900000099' : stream(item.person), taskId: 'bench-' + item.id, scope: { kind: group ? 'group' : 'person' }, revision, at }, at);
+        derivedFrom: [], fromAt: at - 120 * MINUTE, toAt: at - 30 * MINUTE, eventAt: at - 30 * MINUTE, capabilityId: 'qq', streamId: group ? 'qq:999900000001:group:999900000099' : stream(item.person), taskId: 'bench-' + item.id, scope: { kind: group ? 'group' : 'person' }, revision, at }, at, aliases);
     } else if (item.kind === 'view') {
       store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: item.id, kind: 'view', text: item.text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, expiresAt: caseAt(1000), revision }, at, { importance: 0.5 });
     } else throw new Error('Unknown bench item kind ' + item.kind);
@@ -95,10 +103,11 @@ export function runConfig(config, { cases = CASES } = {}) {
     let written = 0;
     const results = [];
     for (const item of ordered) {
-      for (; written < items.length && items[written].day < item.day; written++) { now = itemAt(items[written].day); write(authority, items[written]); }
+      for (; written < items.length && items[written].day < item.day; written++) { now = itemAt(items[written].day); write(authority, items[written], config.aliases); }
       now = caseAt(item.day);
       const query = config.query(item).trim().slice(-QUERY_CHARS);
-      const context = authority.context('qq', { streamId: stream(item.person), query, budgetChars: 4000, profile: false, selfDoc: true, zest: false, windowFromAt: now - (item.recent.length + 1) * MINUTE });
+      const recent = config.recent ? config.recent(item) : undefined;
+      const context = authority.context('qq', { streamId: stream(item.person), query, ...(recent ? { recent } : {}), budgetChars: 4000, profile: false, selfDoc: true, zest: false, windowFromAt: now - (item.recent.length + 1) * MINUTE });
       // The injection trace keeps the rank order of what was injected (its `hits` follow the ranked list).
       const trace = authority.contextTrace({ limit: 1 }).traces[0];
       const retrieved = Object.keys(trace?.hits ?? {});

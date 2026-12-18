@@ -3,7 +3,7 @@ import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope,
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
-import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, beijingDated } from './context.js';
+import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, intentState } from './intents.js';
@@ -55,6 +55,20 @@ const NOT_REPLAYED="(json_extract(m.body,'$.toAt')<? OR json_extract(m.body,'$.s
  * conversation. Such a row is private and nobody else's, so the rules below leave it out already; this states it. */
 const NOT_SELF=`COALESCE(m.person_id,'')<>'${SELF_PERSON}'`;
 const placeholders=values=>values.map(()=>'?').join(',');
+/** The tokens a retrieval asks by, each with its weight: the query's own (at most 64) weigh 1; then those of the
+ * earlier lines (`recent`, oldest first; at most 64 more), newest line first, each at RECENT_WEIGHTS of its age, a
+ * token already asked by keeping its higher weight. `own`: how many are the query's own. `norm`: what a full match of
+ * the query's own tokens weighs (the earlier lines' weight when the query has none), so earlier lines add to a match
+ * of the query and never dilute it. */
+export function queryWeights(query,recent=[]){
+  const weights=new Map();
+  for(const token of new Set(tokenize(query)))if(weights.size<64)weights.set(token,1);
+  const own=weights.size;let extra=0,added=0;
+  [...recent].reverse().forEach((line,age)=>{
+    for(const token of new Set(tokenize(line)))if(!weights.has(token)&&added<64){weights.set(token,RECENT_WEIGHTS[age]??0);added+=1;extra+=RECENT_WEIGHTS[age]??0;}
+  });
+  return{weights,own,norm:own||extra};
+}
 const uniqueIds=ids=>{
   if(!Array.isArray(ids)||!ids.length||ids.length>100)fail('VALIDATION_ERROR','Select 1 to 100 source IDs');
   ids.forEach(identifier);
@@ -201,23 +215,29 @@ export class MemoryDomain {
   }
   /** `exclude`: memory IDs that are never candidates (already in front of the model).
    * `digestsBefore`: see visibility(). Each entry carries `hits`, the number of query tokens it matched. */
-  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false } = {}){
+  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false, recent = [] } = {}){
     const e=this.entity(scope.entityId),
     v=this.visibility(scope,policy,{digestsBefore,records}),
-    tokens=[...new Set(tokenize(query))].slice(0,64),
+    {weights,own,norm}=queryWeights(query,recent),
+    tokens=[...weights.keys()],
     now=this.worldStatus().worldNow,
     cutoff=now-e.retention_days*DAY*4;
-    if(query.trim()&&!tokens.length)return[];
+    if((query.trim()||recent.some(line=>line.trim()))&&!tokens.length)return[];
     const args = [scope.entityId, ...v.args, ...(includeArchived ? [] : [cutoff]), ...exclude];
     const filter = `m.entity_id=? AND ${v.sql} AND m.status='active'
       AND m.collection IN ('facts','notes','experiences')
       ${includeArchived ? '' : 'AND (m.pinned=1 OR m.created_world_at>=?)'}
       ${exclude.length ? `AND m.id NOT IN (${placeholders(exclude)})` : ''}`;
     let rows;
-    if(tokens.length)rows=this.store.db.prepare(`SELECT m.*,COUNT(t.token) AS hits FROM memory_items m JOIN memory_tokens t ON t.memory_id=m.id AND t.entity_id=m.entity_id WHERE ${filter} AND t.token IN (${placeholders(tokens)}) GROUP BY m.id ORDER BY hits DESC,m.pinned DESC,m.revision DESC LIMIT ?`).all(...args,...tokens,Math.min(128,limit*4));
+    // `hits`: how many of the asked tokens an entry holds; `weight`: what they weigh together (queryWeights); `direct`:
+    // how many of them are the query's own.
+    if(tokens.length)rows=this.store.db.prepare(`WITH q(token,w) AS (VALUES ${tokens.map(()=>'(?,?)').join(',')}) SELECT m.*,COUNT(t.token) AS hits,SUM(q.w) AS weight,SUM(q.w>=1) AS direct FROM memory_items m JOIN memory_tokens t ON t.memory_id=m.id AND t.entity_id=m.entity_id JOIN q ON q.token=t.token WHERE ${filter} GROUP BY m.id ORDER BY weight DESC,m.pinned DESC,m.revision DESC LIMIT ?`).all(...tokens.flatMap(token=>[token,weights.get(token)]),...args,Math.min(128,limit*4));
     else rows=this.store.db.prepare(`SELECT m.*,0 AS hits FROM memory_items m WHERE ${filter} ORDER BY m.pinned DESC,m.revision DESC LIMIT ?`).all(...args,Math.min(128,limit*4));
+    // An entry that only the earlier lines match, while the query has words of its own, keeps a share of its standing
+    // (importance and freshness): otherwise a fresh item that shares one word of an earlier line would rank above one
+    // the current message names.
     const ranked=rows.map(row=>({
-      row,score:(tokens.length?row.hits/tokens.length:1)+(row.pinned?2:0)+row.importance*Math.pow(0.5,Math.max(0,now-row.created_world_at)/(e.retention_days*DAY))
+      row,score:(tokens.length?row.weight/norm:1)+(row.pinned?2:0)+(own&&!row.direct?RECENT_ONLY_STANDING:1)*row.importance*Math.pow(0.5,Math.max(0,now-row.created_world_at)/(e.retention_days*DAY))
     })).sort((a,b)=>b.score-a.score||b.row.revision-a.row.revision).slice(0,limit);
     return ranked.map(({
       row

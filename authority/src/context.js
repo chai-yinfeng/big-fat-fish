@@ -74,6 +74,14 @@ export const beijingDated = at => validAt(at) ? { date: new Date(at + 8 * 360000
 /** Retrieved memory in one context: at most this many entries (the best-ranked) and this many characters. */
 export const RETRIEVED_ITEMS = 6;
 export const RETRIEVED_CHARS = 900;
+/** The earlier lines a context() call may send with its query (`recent`, oldest first): how many, the length of each,
+ * and the weight of a token that is in an earlier line only, by age (the newest earlier line first). A token of the
+ * query itself weighs 1, so what the current message says ranks above what was said before it. */
+export const RECENT_LINES = 4, RECENT_CHARS = 512;
+export const RECENT_WEIGHTS = Object.freeze([0.5, 0.35, 0.25, 0.15]);
+/** The share of its standing (importance and freshness) an entry keeps in the ranking when only earlier lines match it
+ * and the query has words of its own (memory.js candidates). */
+export const RECENT_ONLY_STANDING = 0.5;
 /** Size of a person's standing profile: present on every run, whatever is asked. */
 export const PROFILE_CHARS = 1000;
 /** The standing profile block for `entries` (already in priority order): whole lines until the budget

@@ -1139,3 +1139,25 @@ test('a run too long for its window by its own tool results: the oldest are fold
   // The hit is reported fire-and-forget; by now it has reached the authority.
   assert.ok(f.authority.state.requests.some(r => r.route === '/v1/ceilings/hit'));
 });
+
+test('recent: a run asks Authority by its own words and, apart, the conversation\'s last lines of both sides (typed words and her words only); a run she starts herself does not', async t => {
+  const f = await setup(t);
+  f.gateway.state.script.push(reply('团子又闹了？'), reply('[笑] 它精力真好'), reply('那就让它睡吧'), reply('嗯嗯 <不说>'), reply('好'), reply('<不说>'));
+  const asked = () => contexts(f.authority.state).map(r => r.body).filter(body => body.budgetChars === 4000).at(-1);
+  await f.executor.execute(request('团子今天又把花盆打翻了'));
+  assert.equal(asked().query, '团子今天又把花盆打翻了');
+  assert.equal(asked().recent, undefined, 'nothing before the first run');
+  await f.executor.execute(request('[图片]\n还咬了我一口'));
+  assert.deepEqual(asked().recent, ['团子今天又把花盆打翻了', '团子又闹了？']);
+  await f.executor.execute(request('现在趴着睡了'));
+  // Her bracketed aside is not asked by; the query stays this run's own words.
+  assert.deepEqual(asked().recent, ['团子今天又把花盆打翻了', '团子又闹了？', '还咬了我一口', '它精力真好']);
+  assert.equal(asked().query, '现在趴着睡了');
+  await f.executor.execute(request('晚安'));
+  assert.deepEqual(asked().recent, ['还咬了我一口', '它精力真好', '现在趴着睡了', '那就让它睡吧']);
+  await f.executor.execute(request('明天见'));
+  assert.deepEqual(asked().recent, ['现在趴着睡了', '那就让它睡吧', '晚安', '嗯嗯']);
+  // A run she starts herself has no input of the person: asked by nothing but what the channel names, as before.
+  await f.executor.execute({ scope, requestId: 'qq-init-1', input: { text: 'MOCK 定时问候', initiated: true }, timeoutMs: 10000 });
+  assert.deepEqual([asked().query, asked().recent], ['', undefined]);
+});

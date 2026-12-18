@@ -33,6 +33,7 @@ test('restricted client sends bearer only in header and encoded receipt id', asy
 test('rejects unknown request fields before transport', async t => {
   const { client } = await fixture(t, () => assert.fail('must not request'));
   await assert.rejects(client.context({ streamId: 's', personId: 'victim' }), /INVALID_REQUEST/);
+  for (const recent of ['x', [1], [''], ['x'.repeat(513)], ['a', 'b', 'c', 'd', 'e']]) await assert.rejects(client.context({ streamId: 's', recent }), /INVALID_REQUEST/);
   await assert.rejects(client.observe({ eventId: 'e', streamId: 's', actorId: 'a', role: 'user', text: 'x', at: 1, capabilityId: 'admin' }), /INVALID_REQUEST/);
 });
 

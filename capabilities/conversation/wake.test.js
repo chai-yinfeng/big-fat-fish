@@ -8,7 +8,9 @@ import { AuthorityClient } from '../../authority/src/client.js';
 import { ContentClient } from '../media/client.js';
 import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
-import { createConversationExecutor, thinkingFor, NOTE_OPEN, NOTE_CLOSE, EVENT_OPEN, WAKE_OPEN } from './agent.js';
+import { createConversationExecutor, thinkingFor, briefingRecall, NOTE_OPEN, NOTE_CLOSE, EVENT_OPEN, WAKE_OPEN } from './agent.js';
+import { renderBriefing, renderCard } from '../../authority/src/wake.js';
+import { renderWorkBriefing } from '../../authority/src/work.js';
 import { REST_MARK } from './executor.js';
 import { SELF_TOOL_SCHEMA, SCOPE_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createWorkTools } from './tools.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
@@ -304,4 +306,24 @@ test('wake-up with an activity: the searches and the read of one run, through Au
   assert.ok(JSON.stringify(f.gateway.state.bodies.at(-1).messages).includes(URL_A), 'the link is in the session she replays');
   assert.deepEqual(routes(), []);
   assert.match(f.gateway.state.bodies.at(-1).messages.findLast(m => m.role === 'tool').content, /必须是这次醒来里你自己 search 返回的结果中的一个链接/);
+});
+
+test('association at a wake-up and at work time: retrieval asks by her briefing as Authority wrote it (cards, essays, what she thinks about, her mood; files and what she thinks about), weakest first', async t => {
+  const now = Date.parse('2027-01-15T08:00:00Z'), DAY = 86400000;
+  const card = renderCard({ label: 'p-0a1b2c', stats: { lastAt: now - DAY }, intents: [{ text: 'MOCK 问问游泳课', dueDate: null }], digests: [{ day: '2027-01-14', summary: 'MOCK 对方说起第一节游泳课' }] }, now);
+  const items = [{ ref: 'i1', kind: 'wonder', text: 'MOCK 想知道极光怎么形成', sourceType: 'self', at: now - DAY }];
+  const briefing = renderBriefing({ now, reason: 'schedule', diary: { day: '2027-01-14', text: 'MOCK 日记不算' }, mood: { text: 'MOCK 有点想出去走走', at: now - DAY }, cards: [card], essays: [{ text: 'MOCK 写过一篇关于雪的随笔', at: now - DAY }], items });
+  assert.deepEqual(briefingRecall(briefing), ['MOCK 问问游泳课 MOCK 对方说起第一节游泳课', 'MOCK 写过一篇关于雪的随笔', 'MOCK 想知道极光怎么形成', 'MOCK 有点想出去走走']);
+  // Her own time: no card; nothing at all to ask by in a bare briefing.
+  assert.deepEqual(briefingRecall(renderBriefing({ now, reason: 'schedule', ownTime: true, mood: { text: 'MOCK 很安静', at: now - DAY } })), ['MOCK 很安静']);
+  assert.deepEqual(briefingRecall(BRIEFING), []);
+  const work = renderWorkBriefing({ now, workspace: { bytes: 10, files: 2, maxBytes: 1000, list: [{ path: 'notes/极光.md', bytes: 5, at: now }, { path: 'swim-plan.txt', bytes: 5, at: now }] }, items });
+  assert.deepEqual(briefingRecall(work, true), ['notes/极光.md swim-plan.txt', 'MOCK 想知道极光怎么形成']);
+  assert.deepEqual(briefingRecall(renderWorkBriefing({ now }), true), []);
+  // The run sends them beside its empty query; Authority decides what her own conversation may see by them.
+  const f = await setup(t);
+  f.gateway.state.script.push(reply(REST_MARK));
+  await f.executor.execute(wakeRequest('qq:init:wake-assoc', briefing));
+  const asked = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body).find(body => body.budgetChars === 4000);
+  assert.deepEqual([asked.query, asked.recent], ['', briefingRecall(briefing)]);
 });

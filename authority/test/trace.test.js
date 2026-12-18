@@ -7,7 +7,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { Authority, TRACE_LIMIT, MAX_CONTEXT_EXCLUDE } from '../src/engine.js';
 import { createOperatorServer } from '../src/operator.js';
-import { opaquePerson, renderContextParts, renderProfile, personaBudget, PERSONA_CHARS, PROFILE_CHARS, RETRIEVED_ITEMS, RETRIEVED_CHARS } from '../src/context.js';
+import { opaquePerson, renderContextParts, renderProfile, personaBudget, PERSONA_CHARS, PROFILE_CHARS, RETRIEVED_ITEMS, RETRIEVED_CHARS, RECENT_LINES, RECENT_CHARS } from '../src/context.js';
 import { MIGRATIONS } from '../src/migrations.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
@@ -50,7 +50,7 @@ test('context() records what it injected: entry IDs per block and sizes, for an 
   assert.deepEqual(trace, {
     seq: 1, at: 1_800_000_000_000, capabilityId: 'qq', stream: trace.stream, person: opaquePerson(`person:qq:${A}`), owner: false, audience: 'private',
     entityId: 'entity:big-fat-fish', memoryEpoch: context.memoryEpoch, revision: context.revision, personaRevision: context.personaRevision,
-    queryChars: query.length, budgetChars: 4000, candidates: 2,
+    queryChars: query.length, recentLines: 0, budgetChars: 4000, candidates: 2,
     chars: { total: context.text.length, persona: context.personaText.length, memory: context.memoryText.length, profile: 0, continuation: 0, self: 0, zest: 0 },
     sections: trace.sections, profile: [], continuation: [], self: [], zest: [], queryTokens: trace.queryTokens, hits: trace.hits,
   });
@@ -370,4 +370,35 @@ test('the spend tag: a keyed hash of a person and the Beijing day for everyone b
   assert.equal(tag(A), first);
   now = Date.parse('2026-11-29T16:01:00Z');
   assert.notEqual(tag(A), first);
+});
+
+test('recent: the earlier lines of a conversation are asked by below the current message; closed and bounded; the operator\'s switch turns them off', t => {
+  const { a, tell, stream } = fixture(t);
+  const cat = tell(A, 'fact.report', { key: 'MOCK-宠物', value: 'MOCK 养了一只叫团子的橘猫' }, 'MOCK 我养了一只叫团子的橘猫');
+  const job = tell(A, 'fact.report', { key: 'MOCK-工作', value: 'MOCK 在广告公司做文案' }, 'MOCK 我在广告公司做文案');
+  const other = tell(B, 'fact.report', { key: 'MOCK-宠物', value: 'MOCK 团子是一只橘猫' }, 'MOCK 团子是一只橘猫');
+  const ask = (query, recent) => a.context('qq', { streamId: stream(A), query, ...(recent ? { recent } : {}) });
+  const ranked = () => Object.keys(a.contextTrace({ limit: 1 }).traces[0]?.hits ?? {});
+  // The message alone names neither; an earlier line about the cat brings the cat, never B's.
+  assert.deepEqual(ask('它今天又把花盆打翻了').memoryIds, []);
+  assert.deepEqual(ask('它今天又把花盆打翻了', ['团子今天好调皮', '怎么啦', '你猜']).memoryIds, [cat]);
+  assert.equal(a.contextTrace({ limit: 1 }).traces[0].recentLines, 3);
+  // What the current message names ranks first, even below a better match of an earlier line.
+  assert.deepEqual(ask('工作好累', ['团子 橘猫 团子', '怎么啦']).memoryIds.sort(), [cat, job].sort());
+  assert.deepEqual(ranked(), [job, cat]);
+  assert.ok(!ask('MOCK 团子', ['橘猫']).memoryIds.includes(other));
+  // Closed and bounded: a list of at most RECENT_LINES strings, each non-blank and at most RECENT_CHARS long.
+  for (const recent of ['x', {}, null, [1], [null], [''], ['  '], ['x'.repeat(RECENT_CHARS + 1)], Array(RECENT_LINES + 1).fill('x')]) assert.throws(() => a.context('qq', { streamId: stream(A), query: 'x', recent }), { code: 'VALIDATION_ERROR' }, JSON.stringify(recent));
+  assert.deepEqual(ask('x', Array(RECENT_LINES).fill('x'.repeat(RECENT_CHARS))).memoryIds, []);
+  assert.deepEqual(ask('x', []).memoryIds, []);
+  // Off: asked by the current message alone, as before; on again by default for nothing else.
+  assert.equal(a.setConversationSettings({ recentTurns: false }).recentTurns, false);
+  assert.deepEqual(ask('它今天又把花盆打翻了', ['团子今天好调皮']).memoryIds, []);
+  assert.equal(a.contextTrace({ limit: 1 }).traces[0]?.recentLines ?? 0, 0);
+  assert.throws(() => a.setConversationSettings({ recentTurns: 'no' }), { code: 'VALIDATION_ERROR' });
+  assert.equal(a.setConversationSettings({ recentTurns: true }).recentTurns, true);
+  assert.deepEqual(ask('它今天又把花盆打翻了', ['团子今天好调皮']).memoryIds, [cat]);
+  // A channel's own proposal cannot carry alias words (only consolidation's can).
+  const { observationId } = a.observe('qq', { eventId: 'e-alias', streamId: stream(A), actorId: `qq:999900000001:user:${A}`, role: 'user', text: 'MOCK 我喜欢狗', at: 1_800_000_000_000 });
+  assert.throws(() => a.submit('qq', { proposalId: 'p-alias', observationId, type: 'fact.report', payload: { key: 'k', value: 'v', quote: 'MOCK 我喜欢狗', aliases: ['狗狗'] } }), { code: 'VALIDATION_ERROR' });
 });

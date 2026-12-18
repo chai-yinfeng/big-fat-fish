@@ -4,7 +4,7 @@ import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope,
 import { POLICIES, validatePayload, review } from './policies.js';
 import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
-import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
+import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, RECENT_LINES, RECENT_CHARS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL } from './consolidation.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
@@ -773,7 +773,7 @@ export class Authority extends PortraitDomain {
         };
         const revision=this.store.nextRevision(),at=this.now(),worldAt=this.worldStatus().worldNow;
          const effects=decision.effects.map(({
-          collection,...effect
+          collection,aliases,...effect
         })=>{
           const entry={
             ...effect,id:randomUUID(),capabilityId:row.capability_id,proposalId:row.proposal_id,revision,at,
@@ -784,7 +784,7 @@ export class Authority extends PortraitDomain {
             this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(entry.id,old.id);
             this.store.db.prepare('DELETE FROM memory_tokens WHERE memory_id=?').run(old.id);
           }
-          this.store.insertMemory(row.entity_id,collection,entry,worldAt,background&&collection==='facts'?{importance:0.7}:{});
+          this.store.insertMemory(row.entity_id,collection,entry,worldAt,{...(background&&collection==='facts'?{importance:0.7}:{}),...(background&&aliases?{aliases}:{})});
           return{
             collection,id:entry.id
           };
@@ -810,7 +810,11 @@ export class Authority extends PortraitDomain {
     }
   }
   context(capabilityId,input){
-    closed(input,['streamId','query','budgetChars','exclude','profile','selfDoc','zest','windowFromAt'],['streamId']);
+    closed(input,['streamId','query','recent','budgetChars','exclude','profile','selfDoc','zest','windowFromAt'],['streamId']);
+    // `recent`: the conversation's earlier lines before the query, oldest first (both sides, as the executor has them).
+    // Their words are asked by too, below the query's own (memory.js queryWeights).
+    if(input.recent!==undefined&&(!Array.isArray(input.recent)||input.recent.length>RECENT_LINES))fail('VALIDATION_ERROR','recent must be a list of at most '+RECENT_LINES+' lines');
+    for(const line of input.recent??[])text(line,RECENT_CHARS);
     if(input.profile!==undefined&&typeof input.profile!=='boolean')fail('VALIDATION_ERROR','profile must be boolean');
     if(input.selfDoc!==undefined&&typeof input.selfDoc!=='boolean')fail('VALIDATION_ERROR','selfDoc must be boolean');
     if(input.zest!==undefined&&typeof input.zest!=='boolean')fail('VALIDATION_ERROR','zest must be boolean');
@@ -868,7 +872,9 @@ export class Authority extends PortraitDomain {
     // run it begins and when a new one appears; '' otherwise. Never while the world is paused.
     const zest=input.zest===true&&personal&&!this.worldStatus().paused?this.#zest(e,capabilityId,input.streamId,scope.personId):{text:'',ids:[]};
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
-    rows=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt}),
+    // The operator's switch (`recentTurns`, on unless turned off): off, the earlier lines are not asked by (as before them).
+    recent=this.conversationSettings().recentTurns?input.recent??[]:[],
+    rows=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent}),
     // The best-ranked few only; what is left out was not injected and can come in on a later call.
     // A group digest shown in a member's private conversation says which member label in it is that person (`you`).
     shown=rows.slice(0,RETRIEVED_ITEMS).map(row=>{const you=this.memberLabel(scope,row);return you?{...row,you}:row;}),
@@ -917,7 +923,7 @@ export class Authority extends PortraitDomain {
       this.traces.push({
         seq:++this.traceSeq,at:this.now(),capabilityId,stream:opaqueStream(capabilityId,input.streamId),person:opaquePerson(scope.personId),owner:scope.personId==='person:owner',audience:scope.audience,
         entityId:e.id,memoryEpoch:result.memoryEpoch,revision:result.revision,personaRevision:result.personaRevision,
-        queryChars:query.length,budgetChars:budget,candidates:rows.length,
+        queryChars:query.length,recentLines:recent.length,budgetChars:budget,candidates:rows.length,
         chars:{total:rendered.text.length,persona:rendered.personaText.length,memory:rendered.memoryText.length,profile:profile.text.length,continuation:continuation.text.length,self:selfDoc.text.length,zest:zest.text.length},
         sections,profile:profile.ids,continuation:continuation.ids,self:selfDoc.id?[selfDoc.id]:[],zest:zest.ids,
         // How well each injected entry matched: the distinct query tokens, and how many of them each entry holds.
@@ -1007,19 +1013,22 @@ export class Authority extends PortraitDomain {
   }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages};
+    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages,recentTurns:stored.recentTurns!==false};
   }
-  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer}`, at least one. `zestMessages`: how many lines of
-   * the person within `recentMinutes` make a private conversation lively (zest.js). Applies from the next run on; no
-   * pause needed (it changes no stored text). */
+  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer,recentTurns?:boolean}`, at least one. `zestMessages`:
+   * how many lines of the person within `recentMinutes` make a private conversation lively (zest.js). `recentTurns`:
+   * whether retrieval also asks by the earlier lines a context() call sends (`recent`); on unless turned off, kept for
+   * one release to go back to asking by the current message alone. Applies from the next run on; no pause needed (it
+   * changes no stored text). */
   setConversationSettings(input){
-    closed(input,['chatThinking','zestMessages'],[]);
-    if(input.chatThinking===undefined&&input.zestMessages===undefined)fail('VALIDATION_ERROR','chatThinking or zestMessages is required');
+    closed(input,['chatThinking','zestMessages','recentTurns'],[]);
+    if(input.chatThinking===undefined&&input.zestMessages===undefined&&input.recentTurns===undefined)fail('VALIDATION_ERROR','chatThinking, zestMessages or recentTurns is required');
     if(input.chatThinking!==undefined&&typeof input.chatThinking!=='boolean')fail('VALIDATION_ERROR','chatThinking must be boolean');
+    if(input.recentTurns!==undefined&&typeof input.recentTurns!=='boolean')fail('VALIDATION_ERROR','recentTurns must be boolean');
     if(input.zestMessages!==undefined&&!validZestMessages(input.zestMessages))fail('VALIDATION_ERROR','zestMessages is out of range');
     return this.store.transaction(()=>{
       const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-      for(const key of ['chatThinking','zestMessages'])if(input[key]!==undefined)stored[key]=input[key];
+      for(const key of ['chatThinking','zestMessages','recentTurns'])if(input[key]!==undefined)stored[key]=input[key];
       this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(CONVERSATION_SETTINGS_KEY,JSON.stringify(stored));
       return this.conversationSettings();
     });

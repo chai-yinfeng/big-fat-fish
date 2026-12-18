@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runBench, formatResult, CONFIGS } from './recall-bench.mjs';
-import { PEOPLE, ITEMS, DECOYS, CASES, TAGS } from './recall-bench-data.mjs';
+import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES } from './recall-bench-data.mjs';
+import { ALIASES as BOUNDS } from '../authority/src/consolidation.js';
 
 test('the invented data is consistent: fake accounts, unique IDs, labels that exist, belong to the person and are older than the case', () => {
   assert.ok(PEOPLE.length >= 3 && CASES.length >= 60 && CASES.length <= 100);
@@ -13,6 +14,8 @@ test('the invented data is consistent: fake accounts, unique IDs, labels that ex
     assert.ok(item.id.startsWith(person + '-'), item.id);
     if (item.replaces) assert.equal(byId.get(item.replaces).key, item.key, item.id);
   }
+  // Alias words as consolidation may give them: items that exist, within Authority's floor.
+  for (const [id, words] of Object.entries(ALIASES)) assert.ok(byId.has(id) && words.length <= BOUNDS.words && words.every(word => word.length <= BOUNDS.chars), id);
   for (const item of CASES) {
     assert.ok(item.tags.length && item.tags.every(tag => TAGS.includes(tag)), item.id);
     assert.ok(item.recent.length >= 3 && item.recent.length <= 4 && item.say, item.id);
@@ -35,6 +38,10 @@ test('the bench runs every configuration over the real Authority: no leak, metri
     assert.equal(typeof config.overall.recall6, 'number');
     for (const row of config.results) assert.ok(row.retrieved.length <= result.retrievedItems, row.id);
   }
+  // The earlier lines asked by apart (c) never rank what the message names lower than the message alone (a).
+  const [a, c] = ['a', 'c'].map(id => result.configs.find(config => config.id === id));
+  for (const tag of ['literal', 'temporal']) assert.ok(c.byTag[tag].mrr >= a.byTag[tag].mrr && c.byTag[tag].recall6 >= a.byTag[tag].recall6, tag);
+  assert.ok(c.overall.recall6 >= a.overall.recall6);
   assert.match(formatResult(result, { misses: true }), /^recall bench: \d+ cases/);
   assert.throws(() => runBench({ configs: ['nope'] }), /Invalid bench options/);
 });

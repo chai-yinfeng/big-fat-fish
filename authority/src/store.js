@@ -139,10 +139,12 @@ export class Store {
   insertMemory(entityId,collection,entry,worldAt,options={}){
     const importance=options.importance??(collection==='facts'?0.8:collection==='experiences'?0.65:0.45);
     this.db.prepare('INSERT INTO memory_items(id,entity_id,collection,person_id,visibility,kind,status,importance,pinned,created_world_at,revision,superseded_by,body) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').run(entry.id,entityId,collection,entry.personId??null,entry.visibility??'private',entry.kind??null,options.status??'active',importance,options.pinned?1:0,worldAt,entry.revision,null,JSON.stringify(entry));
+    // `options.aliases`: alias or topic words consolidation gave the item (consolidation.js ALIASES). They are only
+    // tokens, kept nowhere else: never shown, gone with the item (its tokens go with it) and with its supersession.
     const content=[entry.key,
     entry.value,
     entry.summary,
-    entry.text].filter(v=>typeof v==='string').join(' '),
+    entry.text,...(Array.isArray(options.aliases)?options.aliases:[])].filter(v=>typeof v==='string').join(' '),
     insert=this.db.prepare('INSERT OR IGNORE INTO memory_tokens(entity_id,token,memory_id) VALUES(?,?,?)');
     for(const token of new Set(tokenize(content)))insert.run(entityId,token,entry.id);
     if(entry.evidence?.observationId&&this.db.prepare('SELECT id FROM observations WHERE id=?').get(entry.evidence.observationId))this.db.prepare('INSERT INTO memory_sources(memory_id,observation_id) VALUES(?,?)').run(entry.id,entry.evidence.observationId);

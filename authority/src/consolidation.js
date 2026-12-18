@@ -35,6 +35,13 @@ export const CONSOLIDATION = Object.freeze({
   nightlyFromHour: 3, nightlyToHour: 6, nightlyObservations: 4, nightlyStaleDays: 7,
   summaryChars: 300, feelingChars: 120, facts: 4,
 });
+/** Alias or topic words the model may give the digest and each fact (nicknames said in the chat, category words,
+ * synonyms): at most `words`, each at most `chars` characters. They are only retrieval tokens of that item
+ * (store.insertMemory `aliases`): never shown, gone with the item. Out of these bounds the answer is unusable; a word
+ * that the retention guard or the digest's text rule refuses is left out alone. */
+export const ALIASES = Object.freeze({ words: 6, chars: 12 });
+const validAliases = value => value === undefined || Array.isArray(value) && value.length <= ALIASES.words && value.every(word => bounded(word, ALIASES.chars));
+const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !SENSITIVE.test(word) && !UNSAFE_DIGEST.test(word));
 /** Proposal IDs of facts extracted by consolidation. Capabilities cannot submit under this prefix. */
 export const BACKGROUND_PROPOSAL = 'cons:';
 const OMITTED = '[一条内容已省略]', CUT = '…[截断]';
@@ -277,13 +284,14 @@ export class ConsolidationDomain extends MemoryDomain {
         const toAt = Math.max(...shown.map(source => source.at));
         // No `evidence`: a digest is a paraphrase. Its sources are `derivedFrom` (forgetting one of them removes
         // the digest, see forgetPreview); it never joins the evidence closure and is never evidence itself.
+        const aliases = task.group ? [] : keptAliases(answer.aliases);
         this.store.insertMemory(e.id, 'experiences', {
           id: digestId, personId: stream.personId, visibility: 'private', kind: 'digest', via: 'consolidation',
           // Her feeling is subjective: it carries the card it was written under and is read back to that card only.
           summary: answer.summary, ...(answer.feeling ? { feeling: answer.feeling, cardId: task.cardId ?? this.currentCardId(e.id) } : {}),
           derivedFrom: shown.map(source => source.id), fromAt: Math.min(...shown.map(source => source.at)), toAt, eventAt: toAt,
           capabilityId: task.capabilityId, streamId: task.streamId, taskId: input.taskId, ...(task.group ? { scope: { kind: 'group' }, speakers: task.speakers } : { scope: { kind: 'person' } }), revision, at: now,
-        }, world.worldNow);
+        }, world.worldNow, aliases.length ? { aliases } : {});
         state.digests = (state.digests ?? 0) + 1;
       }
       // Facts go through the ordinary inbox and review(): the cited observation must be this person's own words;
@@ -293,7 +301,10 @@ export class ConsolidationDomain extends MemoryDomain {
       answer.facts.forEach((fact, index) => {
         const observationId = task.refs[fact.ref];
         if (!observationId) { dropped.push({ index, reason: 'ref_unavailable' }); return; }
-        const proposal = { proposalId: `${BACKGROUND_PROPOSAL}${input.taskId.slice(0, 24)}:${index}`, observationId, type: 'fact.report', payload: { key: fact.key, value: fact.value, quote: fact.quote } };
+        // Its alias words ride in the proposal (only consolidation's: a channel's proposal cannot carry them) and become
+        // tokens of the fact if review() accepts it.
+        const aliases = keptAliases(fact.aliases);
+        const proposal = { proposalId: `${BACKGROUND_PROPOSAL}${input.taskId.slice(0, 24)}:${index}`, observationId, type: 'fact.report', payload: { key: fact.key, value: fact.value, quote: fact.quote, ...(aliases.length ? { aliases } : {}) } };
         this.store.db.prepare('INSERT INTO inbox(capability_id,proposal_id,observation_id,canonical,body,policy,status,receipt,entity_id) VALUES(?,?,?,?,?,?,?,?,?)')
           .run(task.capabilityId, proposal.proposalId, observationId, canonical(proposal), JSON.stringify(proposal), policy, 'pending', JSON.stringify({ proposalId: proposal.proposalId, status: 'pending', policy }), e.id);
         proposals.push(proposal.proposalId);
@@ -374,15 +385,15 @@ export class ConsolidationDomain extends MemoryDomain {
 function validAnswer(input) {
   const plain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const { digest, facts = [], intents = [] } = input;
-  if (!plain(digest) || Object.keys(digest).some(name => !['summary', 'feeling'].includes(name)) || !bounded(digest.summary, CONSOLIDATION.summaryChars)) return null;
+  if (!plain(digest) || Object.keys(digest).some(name => !['summary', 'feeling', 'aliases'].includes(name)) || !bounded(digest.summary, CONSOLIDATION.summaryChars) || !validAliases(digest.aliases)) return null;
   if (digest.feeling !== undefined && (typeof digest.feeling !== 'string' || digest.feeling.length > CONSOLIDATION.feelingChars || digest.feeling.includes('\0'))) return null;
   if (!Array.isArray(facts) || facts.length > CONSOLIDATION.facts) return null;
   for (const fact of facts) {
-    if (!plain(fact) || Object.keys(fact).length !== 4 || !bounded(fact.key, 128) || !bounded(fact.value, 1000) || !bounded(fact.quote, 2000) || typeof fact.ref !== 'string' || !/^o\d{1,3}$/.test(fact.ref)) return null;
+    if (!plain(fact) || Object.keys(fact).some(name => !['key', 'value', 'quote', 'ref', 'aliases'].includes(name)) || !validAliases(fact.aliases) || !bounded(fact.key, 128) || !bounded(fact.value, 1000) || !bounded(fact.quote, 2000) || typeof fact.ref !== 'string' || !/^o\d{1,3}$/.test(fact.ref)) return null;
   }
   if (!Array.isArray(intents) || intents.length > INTENT.perBatch) return null;
   for (const intent of intents) {
     if (!plain(intent) || Object.keys(intent).some(name => !['text', 'quote', 'ref', 'due'].includes(name)) || !bounded(intent.text, INTENT.chars) || !bounded(intent.quote, 2000) || typeof intent.ref !== 'string' || !/^o\d{1,3}$/.test(intent.ref) || intent.due !== undefined && !validDueDate(intent.due)) return null;
   }
-  return { summary: digest.summary.trim(), feeling: (digest.feeling ?? '').trim(), facts, intents };
+  return { summary: digest.summary.trim(), feeling: (digest.feeling ?? '').trim(), aliases: digest.aliases ?? [], facts, intents };
 }

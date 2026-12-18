@@ -82,7 +82,8 @@ export function review({ policy, proposal, observation, identity, state }) {
       // This records what the confirmed actor reported, as she understood it (a relative
       // date resolved, a wording normalised). It never verifies that claim, or accepts a
       // text identity claim as an actor alias registration.
-      return { status: 'accepted', effects: [{ ...base, collection: 'facts', key: payload.key, value: payload.value, attribution: 'reported' }] };
+      // `aliases`: only in a fact consolidation extracted (consolidation.js ALIASES); tokens of the fact, not its body.
+      return { status: 'accepted', effects: [{ ...base, collection: 'facts', key: payload.key, value: payload.value, attribution: 'reported', ...(Array.isArray(payload.aliases) && payload.aliases.length ? { aliases: payload.aliases } : {}) }] };
     case 'experience.remember':
       return { status: 'accepted', effects: [{ ...base, collection: 'experiences', summary: payload.summary }] };
     case 'self.note':

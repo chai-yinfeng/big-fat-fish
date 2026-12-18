@@ -1213,3 +1213,20 @@ test('in a real briefing: a due intent puts its person first, her unanswered las
   assert.match(cardA, /\n  今天你们聊过：对方说了 2 句，你说了 1 句。\n  你发的最后一条对方还没回，是 2 小时前发的。/);
   assert.doesNotMatch(briefing.slice(at(B), at(OWNER)), /还没回，是/);
 });
+
+test('association in her own conversation: earlier lines sent with no query find her own live views by their words, and nothing of any person, however well it matches', t => {
+  const { a, say, propose, enable, wakeNow } = fixture(t);
+  enable(A);
+  assert.equal(propose(say(A, '我养了一只叫MOCK团子的橘猫'), 'fact.report', { key: '宠物', value: '养了一只叫MOCK团子的橘猫', quote: '我养了一只叫MOCK团子的橘猫' }).status, 'accepted');
+  const view = 'view-mock-cat';
+  a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: view, kind: 'view', text: 'MOCK 我觉得橘猫最黏人', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, expiresAt: a.now() + 10 * DAY, revision: a.store.nextRevision() }, a.worldStatus().worldNow, { importance: 0.5 }));
+  assert.ok(wakeNow());
+  const own = recent => a.context('qq', { streamId: OWN, query: '', recent, budgetChars: 4000 });
+  const found = own(['MOCK 最近在想 橘猫 团子', 'MOCK 心情 还不错']);
+  assert.equal(found.own, true);
+  assert.deepEqual(found.memoryIds, [view]);
+  assert.ok(!found.memoryText.includes('团子') && found.memoryText.includes('橘猫最黏人'));
+  // Words that match nothing of hers: nothing (not her newest items, as an empty query would give).
+  assert.deepEqual(own(['团子在哪']).memoryIds, []);
+  assert.deepEqual(a.context('qq', { streamId: OWN, query: '', budgetChars: 4000 }).memoryIds, [view]);
+});
