@@ -874,7 +874,10 @@ export class Authority extends PortraitDomain {
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     // The operator's switch (`recentTurns`, on unless turned off): off, the earlier lines are not asked by (as before them).
     recent=this.conversationSettings().recentTurns?input.recent??[]:[],
-    rows=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent}),
+    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent}),
+    // Asked by earlier lines alone (her wake-up or work time, her own next line in a lively chat): what they match first,
+    // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
+    rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt})]:matched,
     // The best-ranked few only; what is left out was not injected and can come in on a later call.
     // A group digest shown in a member's private conversation says which member label in it is that person (`you`).
     shown=rows.slice(0,RETRIEVED_ITEMS).map(row=>{const you=this.memberLabel(scope,row);return you?{...row,you}:row;}),

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { runBench, formatResult, CONFIGS } from './recall-bench.mjs';
-import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES } from './recall-bench-data.mjs';
+import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES, noiseItems } from './recall-bench-data.mjs';
 import { ALIASES as BOUNDS } from '../authority/src/consolidation.js';
 
 test('the invented data is consistent: fake accounts, unique IDs, labels that exist, belong to the person and are older than the case', () => {
@@ -44,4 +44,17 @@ test('the bench runs every configuration over the real Authority: no leak, metri
   assert.ok(c.overall.recall6 >= a.overall.recall6);
   assert.match(formatResult(result, { misses: true }), /^recall bench: \d+ cases/);
   assert.throws(() => runBench({ configs: ['nope'] }), /Invalid bench options/);
+});
+
+test('noise and simulated single-character tokens: the same distractors every run, of no real key or name, expected by no case; still no leak', () => {
+  assert.deepEqual(noiseItems('xm', 30), noiseItems('xm', 30));
+  const keys = new Set(Object.values(ITEMS).flat().map(item => item.key).filter(Boolean));
+  for (const item of PEOPLE.flatMap(person => noiseItems(person.key, 30))) {
+    assert.ok(!keys.has(item.key) && !CASES.some(entry => entry.expect.includes(item.id)), item.id);
+    assert.doesNotMatch([item.value, item.summary].join(' '), /团子|老周|韩老板|May姐|豆包|年年|阿紫|阿杏/);
+  }
+  const result = runBench({ configs: ['a', 'c'], noise: 5, unigrams: true });
+  assert.deepEqual([result.items, result.noise, result.unigrams], [77 + 4 * 5, 5, true]);
+  for (const config of result.configs) assert.equal(config.leaks, 0, config.id);
+  for (const bad of [{ noise: -1 }, { noise: 1.5 }, { noise: 6000 }, { unigrams: 'yes' }]) assert.throws(() => runBench({ configs: ['a'], ...bad }), /Invalid bench options/);
 });

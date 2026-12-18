@@ -3,7 +3,12 @@
 // network, no spend. It writes the invented items of scripts/recall-bench-data.mjs into a real Authority (a throwaway
 // database), walks the world day by day, and at every labelled case asks Authority's context() the way the
 // conversation executor does (capabilities/conversation/agent.js runPrompt), then scores what came back.
-//   node scripts/recall-bench.mjs [--json] [--config a,b] [--misses]
+//   node scripts/recall-bench.mjs [--json] [--config a,b] [--misses] [--noise N] [--unigrams]
+// `--noise N`: N invented everyday distractors per person besides the real items (recall-bench-data.mjs noiseItems),
+// to see how ranking holds up in a longer history. `--unigrams`: what single-character tokens would do, simulated in
+// the bench's throwaway database only (every CJK character of an item is added to its memory_tokens rows, and the
+// query and earlier lines are sent with their characters spaced out, which the tokenizer reads as single characters);
+// production tokenization and memory_tokens are untouched.
 //
 // What is scored: the retrieved items (`memoryIds`, at most RETRIEVED_ITEMS) in their rank order (the injection
 // trace's order), plus the continuation block (the person's newest digests, shown without a query). An expected item
@@ -25,7 +30,8 @@ import { fileURLToPath } from 'node:url';
 import { Authority, DEFAULT_ENTITY_ID } from '../authority/src/engine.js';
 import { SELF_PERSON, GROUP_PREFIX } from '../authority/src/identity.js';
 import { RETRIEVED_ITEMS } from '../authority/src/context.js';
-import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES } from './recall-bench-data.mjs';
+import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES, noiseItems } from './recall-bench-data.mjs';
+import { tokenize } from '../authority/src/util.js';
 
 const SELF = '999900000001', DAY = 86400000, MINUTE = 60000;
 /** World day 0: 2026-09-01 20:00 Beijing. A case is at 20:00 of its day; an item is written at 22:30 of its day. */
@@ -53,14 +59,14 @@ const stream = person => `qq:${SELF}:private:${PEOPLE.find(p => p.key === person
 const personId = person => `person:qq:${PEOPLE.find(p => p.key === person).uid}`;
 
 /** Every item with its owner, the order it is written in and the store entry. */
-function allItems() {
-  const owned = Object.entries(ITEMS).flatMap(([person, items]) => items.map(item => ({ ...item, owner: personId(person), person })));
+function allItems(noise = 0) {
+  const owned = Object.entries(ITEMS).flatMap(([person, items]) => [...items, ...noiseItems(person, noise)].map(item => ({ ...item, owner: personId(person), person })));
   const decoys = DECOYS.map(item => ({ ...item, owner: item.kind === 'view' ? SELF_PERSON : GROUP_PERSON }));
   return [...owned, ...decoys].sort((x, y) => x.day - y.day);
 }
 
 /** Writes one item as the store holds it (store.insertMemory), superseding the fact it replaces as the reviewer does. */
-function write(authority, item, aliasesOf = 'none') {
+function write(authority, item, aliasesOf = 'none', unigrams = false) {
   const store = authority.store, at = itemAt(item.day), revision = store.nextRevision();
   const evidence = { quote: item.value ?? item.summary, role: 'user', at: at - 30 * MINUTE };
   const written = aliasesOf === 'all' || aliasesOf === 'consolidation' && (item.bg || item.kind === 'digest');
@@ -81,6 +87,10 @@ function write(authority, item, aliasesOf = 'none') {
     } else if (item.kind === 'view') {
       store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: item.id, kind: 'view', text: item.text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, expiresAt: caseAt(1000), revision }, at, { importance: 0.5 });
     } else throw new Error('Unknown bench item kind ' + item.kind);
+    if (unigrams) {
+      const insert = store.db.prepare('INSERT OR IGNORE INTO memory_tokens(entity_id,token,memory_id) VALUES(?,?,?)');
+      for (const token of tokenize(spaced([item.key, item.value, item.summary, item.text, ...(aliases.aliases ?? [])].filter(Boolean).join(' ')))) insert.run(DEFAULT_ENTITY_ID, token, item.id);
+    }
   });
 }
 
@@ -88,7 +98,10 @@ const mean = values => values.length ? values.reduce((sum, value) => sum + value
 const round = value => value === null ? null : Math.round(value * 1000) / 1000;
 
 /** One configuration over every case, in a fresh Authority. Returns per-case results. */
-export function runConfig(config, { cases = CASES } = {}) {
+/** A text's CJK characters one by one, spaced (each a run of one, which the tokenizer keeps as a single character). */
+const spaced = text => [...String(text).normalize('NFKC')].filter(char => /[\u3400-\u9fff]/u.test(char)).join(' ');
+const withChars = text => `${text} ${spaced(text)}`.slice(0, QUERY_CHARS);
+export function runConfig(config, { cases = CASES, noise = 0, unigrams = false } = {}) {
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-recall-')));
   let now = DAY0 - DAY, authority;
   try {
@@ -98,15 +111,15 @@ export function runConfig(config, { cases = CASES } = {}) {
       authority.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:${person.uid}`, personId: personId(person.key) });
       authority.bindStream({ capabilityId: 'qq', streamId: stream(person.key), personId: personId(person.key), audience: 'private' });
     }
-    const items = allItems(), owners = new Map(items.map(item => [item.id, item.owner]));
+    const items = allItems(noise), owners = new Map(items.map(item => [item.id, item.owner]));
     const ordered = [...cases].sort((x, y) => x.day - y.day || CASES.indexOf(x) - CASES.indexOf(y));
     let written = 0;
     const results = [];
     for (const item of ordered) {
-      for (; written < items.length && items[written].day < item.day; written++) { now = itemAt(items[written].day); write(authority, items[written], config.aliases); }
+      for (; written < items.length && items[written].day < item.day; written++) { now = itemAt(items[written].day); write(authority, items[written], config.aliases, unigrams); }
       now = caseAt(item.day);
-      const query = config.query(item).trim().slice(-QUERY_CHARS);
-      const recent = config.recent ? config.recent(item) : undefined;
+      let query = config.query(item).trim().slice(-QUERY_CHARS), recent = config.recent ? config.recent(item) : undefined;
+      if (unigrams) { query = withChars(query); recent = recent?.map(withChars); }
       const context = authority.context('qq', { streamId: stream(item.person), query, ...(recent ? { recent } : {}), budgetChars: 4000, profile: false, selfDoc: true, zest: false, windowFromAt: now - (item.recent.length + 1) * MINUTE });
       // The injection trace keeps the rank order of what was injected (its `hits` follow the ranked list).
       const trace = authority.contextTrace({ limit: 1 }).traces[0];
@@ -142,18 +155,18 @@ function summarize(results) {
 }
 
 /** Every chosen configuration. `--json` prints this. */
-export function runBench({ configs = CONFIGS.map(config => config.id) } = {}) {
+export function runBench({ configs = CONFIGS.map(config => config.id), noise = 0, unigrams = false } = {}) {
   const chosen = configs.map(id => CONFIGS.find(config => config.id === id));
-  if (!chosen.length || chosen.some(config => !config)) throw new Error('Invalid bench options');
+  if (!chosen.length || chosen.some(config => !config) || !Number.isSafeInteger(noise) || noise < 0 || noise > 5000 || typeof unigrams !== 'boolean') throw new Error('Invalid bench options');
   return {
-    cases: CASES.length, people: PEOPLE.length, items: allItems().length, retrievedItems: RETRIEVED_ITEMS,
-    configs: chosen.map(config => { const results = runConfig(config); return { id: config.id, about: config.about, ...summarize(results), results }; }),
+    cases: CASES.length, people: PEOPLE.length, items: allItems(noise).length, noise, unigrams, retrievedItems: RETRIEVED_ITEMS,
+    configs: chosen.map(config => { const results = runConfig(config, { noise, unigrams }); return { id: config.id, about: config.about, ...summarize(results), results }; }),
   };
 }
 
 const cell = value => value === null ? '   -' : value.toFixed(2);
 export function formatResult(result, { misses = false } = {}) {
-  const lines = [`recall bench: ${result.cases} cases, ${result.people} people, ${result.items} items, top ${result.retrievedItems}`, ''];
+  const lines = [`recall bench: ${result.cases} cases, ${result.people} people, ${result.items} items (noise ${result.noise} a person${result.unigrams ? ', single-character tokens simulated' : ''}), top ${result.retrievedItems}`, ''];
   lines.push('config  scope        cases scored  R@6   MRR   visible');
   for (const config of result.configs) {
     const row = (name, block) => `${config.id.padEnd(7)} ${name.padEnd(12)} ${String(block.cases).padStart(5)} ${String(block.scored).padStart(6)}  ${cell(block.recall6)}  ${cell(block.mrr)}  ${cell(block.visible)}`;
@@ -174,7 +187,8 @@ export function formatResult(result, { misses = false } = {}) {
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2), json = args.includes('--json'), misses = args.includes('--misses');
   const at = args.indexOf('--config'), configs = at >= 0 ? String(args[at + 1] ?? '').split(',') : undefined;
-  const result = runBench(configs ? { configs } : {});
+  const noiseAt = args.indexOf('--noise'), noise = noiseAt >= 0 ? Number(args[noiseAt + 1]) : 0;
+  const result = runBench({ ...(configs ? { configs } : {}), noise, unigrams: args.includes('--unigrams') });
   process.stdout.write((json ? JSON.stringify(result, null, 2) : formatResult(result, { misses })) + '\n');
   if (result.configs.some(config => config.leaks)) process.exitCode = 1;
 }

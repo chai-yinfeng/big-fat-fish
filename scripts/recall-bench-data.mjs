@@ -307,3 +307,38 @@ export const ALIASES = Object.freeze({
   'ym-d-d25': ['年年', '走丢', '黑猫'],
   'ym-f-photo': ['摄影', '拍照', '相机', '老年大学'],
 });
+
+// Distractors for `--noise N` (scripts/recall-bench.mjs): N invented everyday items per person, made by a seeded
+// generator (the same items on every run), no case expects any. They share the common words and characters of the real
+// items (猫, 游泳, 医院, 老人, 面包, 跑步, 花, 工作…) but no name of them (团子, 老周, 韩老板, May姐, 豆包, 年年, 阿紫, 阿杏…),
+// so they compete with the real items the way a long chat history does.
+const NOISE = Object.freeze({
+  when: ['今天', '昨天', '周末', '上周', '早上', '晚上', '下班后', '中午', '前天', '月初'],
+  did: ['去超市买了水果', '和同事吃了火锅', '在家看了一部电影', '去公园散步', '做了一顿红烧肉', '整理了衣柜', '去医院复查', '陪家里人逛街', '学做蛋糕', '给花浇水',
+    '去健身房跑步', '坐地铁去上班', '在咖啡店看书', '和朋友打羽毛球', '去游泳馆游了几圈', '带邻居的猫去打疫苗', '修好了自行车', '加班到很晚', '给老人打电话', '逛了花鸟市场',
+    '网购了一双跑鞋', '煮了一锅汤', '去银行办事', '参加同学聚会', '画了一幅水彩', '听了一场音乐会', '看了一场球赛', '打扫了厨房', '去书店买书', '帮朋友遛狗',
+    '烤了一盘面包', '去菜市场买菜', '在阳台晒被子', '陪孩子写作业', '去理发店剪头发', '换了新手机', '去看了牙医', '在网上报了个课', '给植物换盆', '写了一篇工作总结'],
+  felt: ['觉得很累', '心情不错', '有点烦', '挺开心的', '有点无聊', '很满足', '睡得很晚', '胃口很好', '有点感冒', '腰有点酸'],
+  // No key of a real item (a fact of the same key would replace it).
+  keys: ['通勤', '周末安排', '购物', '作息', '饮食习惯', '休闲', '出行', '追剧', '运动习惯', '社交'],
+  likes: ['看纪录片', '喝奶茶', '吃辣', '拍照', '养多肉', '听播客', '骑车', '做饭', '逛展', '打游戏', '看小说', '爬山', '喝咖啡', '吃甜食', '下棋'],
+  places: ['地铁站', '菜市场', '医院', '公园', '学校', '商场', '江边', '图书馆'],
+});
+function seeded(seed) {
+  let state = seed >>> 0;
+  return () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+/** `count` distractor items of `person` over world days 0..`days`, in day order (ids `<person>-n-<i>`). */
+export function noiseItems(person, count, days = 55) {
+  const random = seeded([...person].reduce((sum, char) => sum * 31 + char.charCodeAt(0), 7)), pick = list => list[Math.floor(random() * list.length)];
+  const items = [];
+  for (let index = 0; index < count; index++) {
+    const id = `${person}-n-${index}`, day = Math.floor(random() * days), roll = random();
+    if (roll < 0.5) {
+      const key = pick(NOISE.keys), value = random() < 0.5 ? `喜欢${pick(NOISE.likes)}` : random() < 0.5 ? `常去${pick(NOISE.places)}附近，${pick(NOISE.did)}` : `每周${1 + Math.floor(random() * 4)}次${pick(NOISE.likes)}`;
+      items.push(F(id, day, key, value, random() < 0.5 ? { bg: true } : {}));
+    } else if (roll < 0.8) items.push(E(id, day, `${pick(NOISE.when)}${pick(NOISE.did)}，${pick(NOISE.felt)}`));
+    else items.push(D(id, day, `聊到${pick(NOISE.when)}${pick(NOISE.did)}，又说起${pick(NOISE.did)}，${pick(NOISE.felt)}。`));
+  }
+  return items.sort((x, y) => x.day - y.day);
+}

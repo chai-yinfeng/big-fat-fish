@@ -1226,7 +1226,25 @@ test('association in her own conversation: earlier lines sent with no query find
   assert.equal(found.own, true);
   assert.deepEqual(found.memoryIds, [view]);
   assert.ok(!found.memoryText.includes('团子') && found.memoryText.includes('橘猫最黏人'));
-  // Words that match nothing of hers: nothing (not her newest items, as an empty query would give).
-  assert.deepEqual(own(['团子在哪']).memoryIds, []);
+  // Words that match nothing of hers: what an empty query gives (her newest), as before.
+  assert.deepEqual(own(['团子在哪']).memoryIds, [view]);
   assert.deepEqual(a.context('qq', { streamId: OWN, query: '', budgetChars: 4000 }).memoryIds, [view]);
+});
+
+test('association at a wake-up keeps the empty query\'s answer as its floor: what the briefing\'s words match first, the rest of the six filled with her newest, once each, nothing of any person', t => {
+  const { a, say, propose, enable, wakeNow } = fixture(t);
+  enable(A);
+  assert.equal(propose(say(A, '我在学游泳MOCK'), 'fact.report', { key: '计划', value: '在学游泳MOCK', quote: '我在学游泳MOCK' }).status, 'accepted');
+  const views = Array.from({ length: 8 }, (_, index) => `view-${index}`);
+  for (const [index, id] of views.entries()) a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: index === 0 ? '我觉得游泳的人都很自律' : `MOCK 第${index}条看法`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, expiresAt: a.now() + 10 * DAY, revision: a.store.nextRevision() }, a.worldStatus().worldNow, { importance: 0.5 }));
+  assert.ok(wakeNow());
+  const empty = a.context('qq', { streamId: OWN, query: '', budgetChars: 4000 }).memoryIds;
+  assert.equal(empty.length, 6);
+  assert.ok(!empty.includes(views[0]), 'the oldest is not among the newest six');
+  const asked = a.context('qq', { streamId: OWN, query: '', recent: ['游泳'], budgetChars: 4000 }).memoryIds;
+  assert.deepEqual(asked, [views[0], ...empty.slice(0, 5)]);
+  assert.equal(new Set(asked).size, asked.length);
+  assert.ok(!a.contextTrace({ limit: 1 }).traces[0].sections.some(section => section.kind === 'reported'));
+  // A chat query is not filled: what it matches, and nothing else.
+  assert.deepEqual(a.context('qq', { streamId: stream(A), query: '游泳', recent: ['你好'], budgetChars: 4000 }).memoryIds.length, 1);
 });
