@@ -57,12 +57,17 @@ function fixture(t) {
   };
   const item = id => a.store.db.prepare('SELECT * FROM memory_items WHERE id=?').get(id);
   const factId = (personId, key) => a.store.db.prepare("SELECT id FROM memory_items WHERE person_id=? AND collection='facts' AND status='active' AND json_extract(body,'$.key')=?").all(personId, key).map(row => row.id);
-  return { a, clock, root, file, say, sayA, sayB, digest, rows, item, factId };
+  /** A relationship row as reviews wrote them before they stopped writing scores (the table is kept). */
+  const legacyRelationship = (personId, body) => a.store.db.prepare('INSERT OR REPLACE INTO relationships(entity_id,person_id,body) VALUES(?,?,?)').run(DEFAULT_ENTITY_ID, personId, JSON.stringify(body));
+  return { a, clock, root, file, say, sayA, sayB, digest, rows, item, factId, legacyRelationship };
 }
 
-/** A and B each with facts (one key in common with different values, one with the same value), an appraisal, an intent and a digest. */
+/** A and B each with facts (one key in common with different values, one with the same value), an appraisal, an intent
+ * and a digest; and each a relationship row of score 1 written before reviews stopped writing them. */
 function populate(f) {
-  const { sayA, sayB, digest } = f;
+  const { sayA, sayB, digest, legacyRelationship } = f;
+  legacyRelationship(A, { score: 1, revision: 1 });
+  legacyRelationship(B, { score: 1, revision: 2 });
   sayA('我住在 MOCK-北京', 'fact.report', { key: 'MOCK-城市', value: 'MOCK-北京' });
   sayA('我养了一只 MOCK-年糕', 'fact.report', { key: 'MOCK-宠物', value: 'MOCK-猫' });
   sayA('谢谢你陪我聊天', 'appraisal.record', { kind: 'gratitude' });
@@ -165,7 +170,8 @@ test('after a merge she keeps talking; undo gives back what came from B\'s forme
   // The new city replaced both marked ones (the ordinary same-key rule).
   const [hangzhou] = factId(A, 'MOCK-城市');
   assert.equal(JSON.parse(item(hangzhou).body).value, 'MOCK-杭州');
-  assert.equal(a.snapshot().relationships[A].score, 4);
+  // Appraisals no longer add to a score.
+  assert.equal(a.snapshot().relationships[A].score, 2);
   const undone = a.undoPersonMerge({ id });
   assert.equal(undone.returned, 3, 'the new city, its digest and the appraisal from the mock conversation');
   assert.equal(item(hangzhou).person_id, B); assert.equal(JSON.parse(item(hangzhou).body).personId, B);
@@ -177,9 +183,9 @@ test('after a merge she keeps talking; undo gives back what came from B\'s forme
   assert.ok(a.memorySearch('qq', { streamId: qq.stream(A_UID), query: 'MOCK-北京' }).items.some(found => found.id === factId(A, 'MOCK-城市')[0]), 'retrievable again');
   // No mark is left by this merge.
   assert.equal(a.store.db.prepare("SELECT COUNT(*) AS n FROM memory_items WHERE json_extract(body,'$.mergeConflict') IS NOT NULL").get().n, 0);
-  // Relationships: as they were, plus what was appraised since, to whose it now is.
+  // Relationships: as they were.
   const relationships = a.snapshot().relationships;
-  assert.deepEqual([relationships[A].score, relationships[B].score], [2, 2]);
+  assert.deepEqual([relationships[A].score, relationships[B].score], [1, 1]);
   // Each conversation is its own person's again.
   assert.equal(a.context('mock', { streamId: mock.stream('MOCK-B') }).scope.personId, B);
 });
@@ -206,6 +212,7 @@ test('forgetting B\'s words after a merge removes what was made of them, from me
   const quote = '我对 MOCK-花生 过敏';
   const said = sayB(quote, 'fact.report', { key: 'MOCK-过敏', value: 'MOCK-花生' });
   const thanks = sayB('MOCK-谢谢你记得', 'appraisal.record', { kind: 'gratitude' });
+  f.legacyRelationship(B, { score: 2, revision: 3, evidence: { observationId: thanks, quote: 'MOCK-谢谢你记得' } });
   const derived = digest(B, 'mock', mock.stream('MOCK-B'), [said], 'MOCK-花生 过敏');
   const { id } = a.mergePeople({ from: B, into: A });
   const recordText = () => a.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MERGES_KEY).value;

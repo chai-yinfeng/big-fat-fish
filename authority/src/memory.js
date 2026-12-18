@@ -153,6 +153,8 @@ export class MemoryDomain {
    * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
    * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
+   * For now no executor reaches them this way: her wake-up and work time have only companion_self and
+   * companion_workspace (capabilities/conversation/agent.js), and the chat memory tools run in a person's scope.
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
@@ -932,7 +934,8 @@ export class MemoryDomain {
       };
     });
   }
-  /** Date recall: pinned items, important facts (>=0.8) and experiences from their default importance (0.65) up. */
+  /** Date recall: facts and experiences of that time, whatever their importance (background consolidation writes
+   * facts at 0.7); pinned first, then by importance, newest first, bounded by `limit` and `budgetChars`. */
   memoryRecall(capabilityId, input) {
     closed(input, ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'], ['streamId', 'fromAt', 'toAt']);
     const policy = capability(this.store, capabilityId).policy;
@@ -946,7 +949,7 @@ export class MemoryDomain {
     budget = integer(input.budgetChars ?? 2400, 0, 16000);
     const rows = this.store.db.prepare(`SELECT m.* FROM memory_items m
       WHERE m.entity_id=? AND ${visible.sql} AND m.status='active'
-      AND m.collection IN ('facts','experiences') AND (m.pinned=1 OR m.importance>=0.8 OR (m.collection='experiences' AND m.importance>=0.65))
+      AND m.collection IN ('facts','experiences')
       AND COALESCE(json_extract(m.body,'$.eventAt'),json_extract(m.body,'$.evidence.at'),m.created_world_at) BETWEEN ? AND ?
       ORDER BY m.pinned DESC,m.importance DESC,m.revision DESC LIMIT ?`) .all(entity.id, ...visible.args, input.fromAt, input.toAt, limit);
     let remaining = budget;

@@ -52,7 +52,7 @@ companion-conversation QQ delivery adapter → 实际回执
   拿回执。渠道只是入口，人和记忆不属于任何渠道。
 - **内容服务**（`capabilities/media/`、`capabilities/speech/`、`capabilities/providers/`）：看图、听语音、合成语音、联网、
   看视频、她的表情库、后台任务。它们只产出“机器派生内容”，不直接写记忆。
-- **记忆 worker**（`capabilities/memory/`）：在后台做四件需要模型的事：后台整理、写日记、夜间自省、写画像。它只搬运文字，判断和写入都在
+- **记忆 worker**（`capabilities/memory/`）：在后台做五件需要模型的事：夜里消息的摘要、后台整理、写日记（私密日记和明面日记）、夜间自省、写画像。它只搬运文字，判断和写入都在
   Authority。
 - **模型网关**（`model-gateway/`）：唯一能连付费模型的出口，持有所有供应商 Key，按每日花费上限管花费。分开是为了让 Key 和钱只在一处。
 - **主动行为**（在 Authority 里）：让她不只是被动回话：定时醒来、在自己的空间里想事情，再决定要不要去找某个人。
@@ -98,7 +98,7 @@ companion-conversation QQ delivery adapter → 实际回执
 
 渠道（QQ、微信小号，以后其它由外部操作官方客户端的渠道）只是适配器；人、记忆、人格属于 Authority，不属于任何渠道。
 
-- **渠道端口**：一个渠道 = Authority 里一个 `conversation.v1` capability（id 即渠道 id，生产只有 `qq`）+ 一个桥。桥只走两个入口：用本渠道的
+- **渠道端口**：一个渠道 = Authority 里一个 `conversation.v1` capability（id 即渠道 id，生产上是 `qq` 和 `wechat`）+ 一个桥。桥只走两个入口：用本渠道的
   凭据调 Authority capability API（observe / context / admit / initiations），和调一个对话执行器的 `/execute`。
 - **渠道说明书**（`capabilities/channels/`，单入口 `index.js`，每个渠道一份无依赖的静态声明）：能否发语音/图片/小表情、长回复是否拆条、
   有没有好友关系及账号名的形状、平台回执是否可靠（不可靠的渠道沿用“状态不明不重发”）、系统提示里的“渠道段”、桥每回合可加的固定策略行。
@@ -277,8 +277,8 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 ### 当前限制
 
 - 渠道说明书里的表达能力目前只有小表情开关（`expression.faces`）由声明驱动；语音、图片、拆条 QQ 桥的发送路径仍按自己的实现走。
-- 微信渠道（桥和读官方 Linux 客户端屏幕的驱动，`capabilities/wechat`）在仓库里，还没进发行包，生产没接；控制台只有 QQ 有接入配置卡片
-  （`/qq`，绑定主人）；别的渠道的主人账号用“认成同一个人”挂到主人身上。
+- QQ 开发暂停：QQ 桥仍在生产上运行，但新功能先做微信。控制台的接入配置卡片只有 QQ（`/qq`）和微信（`/wechat`）的主人绑定；
+  别的渠道的主人账号用“认成同一个人”挂到主人身上。
 - 执行器以 companion 用户运行、没有文件系统隔离（home-agent 的非特权 user manager 会静默跳过挂载/命名空间类选项）；网络经 seccomp 限制为
   Unix socket；模型平时只能调用三个受限工具，它们不访问文件系统（看视频时的 yt-dlp 和 ffmpeg 是内容服务的子进程，装了 bubblewrap 就在里面跑，见
   [capabilities/providers/video/README.md](capabilities/providers/video/README.md)）。工作区时间的 `companion_workspace` 是唯一碰文件的工具：

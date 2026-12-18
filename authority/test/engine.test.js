@@ -123,7 +123,9 @@ test('learning cannot change relationships, appraisal once per observation, cap 
   submit(a, chat, { proposalId: 'persona', type: 'persona.change', payload: { patch: { name: 'forged' }, reason: 'request' } });
   const results = a.processPending();
   assert.deepEqual(results.map(r => r.status), ['accepted','rejected','rejected','accepted','rejected']);
-  assert.equal(a.snapshot().relationships.p1.score, 1);
+  assert.deepEqual(a.snapshot().appraisals.map(entry => entry.personId), ['p1']);
+  // A review no longer writes a relationship score.
+  assert.deepEqual(a.snapshot().relationships, {});
   assert.match(a.context('read', { streamId: 'two' }).text, /LEARNING_MARKER/);
   for (const streamId of ['two', 'group']) assert.doesNotMatch(a.context('chat', { streamId }).text, /LEARNING_MARKER/);
   const rev = a.snapshot().personaRevision;
@@ -143,8 +145,7 @@ test('relationships are person-specific and text identity cannot override operat
   for (const [id, proposalId] of [[alice, 'a-appraisal'], [bob, 'b-appraisal']]) submit(a, id, { proposalId, type: 'appraisal.record', payload: { kind: 'support', quote: 'Thank you.' } });
   a.processPending();
   assert.equal(a.snapshot().facts[0].personId, 'p1');
-  assert.equal(a.snapshot().relationships.p1.score, 1);
-  assert.equal(a.snapshot().relationships.p2.score, 1);
+  assert.deepEqual(a.snapshot().appraisals.map(entry => entry.personId).sort(), ['p1', 'p2']);
   assert.doesNotMatch(a.context('chat', { streamId: 'bob' }).text, /claimed identity/);
   rejection(() => a.bindActor({ capabilityId: 'chat', externalActorId: 'alice', personId: 'p2' }), 'CONFLICT');
   rejection(() => a.bindStream({ capabilityId: 'chat', streamId: 'one', personId: 'p2', audience: 'private' }), 'CONFLICT');
@@ -292,7 +293,7 @@ test('audit write failure rolls back state, relationship, receipt and revision t
   f.reopen(); assert.deepEqual(f.a.snapshot(), before);
   f.a.store.db.exec('DROP TRIGGER fail_audit');
   assert.equal(f.a.processPending()[0].status, 'accepted');
-  assert.equal(f.a.snapshot().relationships.p1.score, 1);
+  assert.deepEqual(f.a.snapshot().appraisals.map(entry => entry.personId), ['p1']);
 });
 
 test('bounded drain is FIFO and reentrant reviewer is refused', t => {

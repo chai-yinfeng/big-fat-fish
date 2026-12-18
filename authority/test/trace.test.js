@@ -192,7 +192,7 @@ test('cap and exclusion together: every call adds at most 6 new entries and 900 
   assert.ok(rounds.length >= 3 && rounds.length < 20, rounds.join(','));
 });
 
-test('date recall returns experiences at their default importance, the asking person\'s only, within the budget', t => {
+test('date recall returns facts and experiences whatever their importance, the asking person\'s only, within the budget', t => {
   const { a, tell, stream } = fixture(t);
   const now = 1_800_000_000_000;
   const picnic = tell(A, 'experience.remember', { summary: 'MOCK-A 在 MOCK-灯塔 下野餐' }, 'MOCK-灯塔 下野餐');
@@ -208,9 +208,11 @@ test('date recall returns experiences at their default importance, the asking pe
   // The existing character budget and limit still bound the answer.
   assert.ok(recall(A, { budgetChars: 20 }).reduce((sum, item) => sum + item.text.length, 0) <= 20);
   assert.equal(recall(A, { limit: 1 }).length, 1);
-  // An experience the operator marked less important than the default is not recalled; pinning brings it back.
+  // Importance only orders the answer: a fact at the background consolidation's 0.7 and an experience marked down
+  // to 0.3 are still recalled, the more important first; pinning puts an item first.
+  a.setMemoryRetention({ entityId: 'entity:big-fat-fish', id: fact, importance: 0.7 });
   a.setMemoryRetention({ entityId: 'entity:big-fat-fish', id: picnic, importance: 0.3 });
-  assert.deepEqual(recall(A).map(item => item.id), [fact]);
+  assert.deepEqual(recall(A).map(item => item.id), [fact, picnic]);
   a.setMemoryRetention({ entityId: 'entity:big-fat-fish', id: picnic, pinned: true });
   assert.deepEqual(recall(A).map(item => item.id), [picnic, fact]);
 });

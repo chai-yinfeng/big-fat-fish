@@ -812,8 +812,7 @@ export function WorldConsole({ t, standalone = false }) {
         h('tbody', null,
           h('tr', { key: 'accounts' }, h('td', null, t('peoplePanel.account')), ...[preview.from, preview.into].map((side, index) => h('td', { key: index, className: 'bff-mono' }, side.actors.map(actor => `${actor.capabilityId} ${maskAccount(actor.externalActorId)}`).join(', ')))),
           ...kinds.map(kind => h('tr', { key: kind }, h('td', null, t(`peoplePanel.merge.kinds.${kind}`)), sideCell(String(preview.from.counts[kind])), sideCell(String(preview.into.counts[kind])))),
-          h('tr', { key: 'diaries' }, h('td', null, t('peoplePanel.merge.diaries')), sideCell(String(preview.from.diaries)), sideCell(String(preview.into.diaries))),
-          h('tr', { key: 'relationship' }, h('td', null, t('peoplePanel.merge.relationship')), sideCell(String(preview.from.relationship)), sideCell(String(preview.into.relationship)))))),
+          h('tr', { key: 'diaries' }, h('td', null, t('peoplePanel.merge.diaries')), sideCell(String(preview.from.diaries)), sideCell(String(preview.into.diaries)))))),
       h('p', { className: 'bff-small' }, `${t('peoplePanel.merge.reach')}: ${t(preview.settings.reach.merged ? 'peoplePanel.merge.on' : 'peoplePanel.merge.off')} · ${t('peoplePanel.merge.openDiary')}: ${t(preview.settings.openDiary.merged ? 'peoplePanel.merge.listed' : 'peoplePanel.merge.unlisted')}`),
       // Same key, different value: both stay and are marked to be checked; nothing waits on it.
       preview.conflicts.length ? h('div', null, h('p', { className: 'bff-small' }, badge(t('peoplePanel.merge.conflict'), 'warn'), ` ${t('peoplePanel.merge.conflictsHint')}`),

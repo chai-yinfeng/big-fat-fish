@@ -69,7 +69,7 @@ test('paused proposals reject durably without effects; pre-pause pending waits f
   assert.deepEqual(f.a.processPending(), []);
   f.a.setWorldPaused({ paused: false, expectedRevision: 3 });
   assert.equal(f.a.processPending()[0].status, 'accepted');
-  assert.equal(f.a.snapshot().relationships.p1.score, 1);
+  assert.deepEqual(f.a.snapshot().appraisals.map(entry => entry.personId), ['p1']);
   assert.equal(f.a.snapshot().observations[0].at, 900);
   assert.equal(f.a.snapshot().audit.filter(entry => entry.proposalId === 'paused').length, 1);
 });

@@ -14,7 +14,7 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 整库备份到数据库旁的 `merge-backups/`（0600，留最近 3 份，只作最后保险，撤销不用它）。
 
 - 搬什么：B 的每个账号连同私聊会话改挂到 A（等于对每个账号做一次 `attachAccount`）；`memory_items` 的 `person_id` 和 body 的
-  `personId`（所有状态的行都搬）；`relationships` 两行合成 A 一行，分数相加、截到 100；明面日记 body 的 `personId`；metadata 里她主动找人
+  `personId`（所有状态的行都搬）；`relationships` 两行（审核不再写关系分，只剩之前写下的行）合成 A 一行，分数相加、截到 100；明面日记 body 的 `personId`；metadata 里她主动找人
   的记录 `initiative.reach.people`、明面日记名单 `openDiary`、`consolidation.<实体>.openDiary.people`。原话、出处、会话窗口、整合游标、
   会话代次、群成员都不动（按会话或账号存的，自动跟过去）。
 - 两边设置不一致：主动找人的开关任一边关就关（A 是主人时留主人自己的）；明面日记任一边在名单上 A 就在，口令留 A 的，A 没有才用 B 的；
@@ -24,7 +24,7 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 - 记录与撤销：metadata 键 `person.merges`（最近 10 条，只有最新一条带撤销数据 `undo`：搬过的账号、会话、记忆和日记的 id，打过的标记，
   合并前的两行关系，metadata 各项合并前的原值）。只能撤销最新一次、只能一次。撤销时搬过的都还给 B；合并之后写给 A 的，出处原话
   （`memory_sources`、证据所在会话、摘要所在会话）在 B 原来会话里的回到 B，其余留在 A；跨两人互相取代的事实，若本人这个 key 已没有在用的，
-  恢复为在用；关系两行恢复原样，合并后的评价分数加到现在归属的人；metadata 各项恢复合并前的值（合并之后她找 A 的记录不再分开）。
+  恢复为在用；关系两行恢复原样（审核不再写关系分，合并后的评价不加分）；metadata 各项恢复合并前的值（合并之后她找 A 的记录不再分开）。
   任一被搬的账号或会话合并后又改挂过，409 `changed`。
 - 忘记：搬过去的行就是 A 的普通行，忘记照常顺着出处找到它们，会话代次按 A 的所有会话（含 B 原来的）退。整库备份含被忘记的内容，所以任何
   一次忘记（`forgetApply`，在删除前调 `forgetInMerges`）都删掉 `merge-backups/` 下全部备份，并去掉所有合并记录的撤销数据（记 `forgottenAt`），

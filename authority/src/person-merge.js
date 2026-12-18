@@ -4,7 +4,8 @@
 //   - memory_items.person_id and the body's `personId` (facts, experiences and digests, notes and intents, appraisals,
 //     and the portrait versions, portrait.js: A then holds both current versions, the newer one is shown, and the next
 //     night writes one portrait from both people's material; the lock of a portrait stays with its person);
-//   - relationships (entity + person): the two rows become A's one row, the scores added and held to 100;
+//   - relationships (entity + person; rows written before reviews stopped writing scores): the two rows become A's
+//     one row, the scores added and held to 100;
 //   - the open diaries (diaries kind 'open', body `personId`);
 //   - metadata: `initiative.reach.people` (her switch to reach out and the record of her reach-outs), `openDiary`
 //     (the open diary's list and passcodes) and `consolidation.<entity>.openDiary.people` (open diary days done).
@@ -26,7 +27,7 @@
 //     former conversations (its evidence or the dialogue a digest covers); everything else stays A's;
 //   - a fact superseded across the two (one of A's by one that goes back to B, or the other way) is active again if
 //     its person has no other active fact of that key;
-//   - restores the two relationship rows and adds what was appraised after the merge to whose it now is;
+//   - restores the two relationship rows as they were;
 //   - restores the metadata entries as they were before the merge (her reach-outs to A since then are not kept apart);
 //   - B's portrait is current again: when every version that went back to B was replaced on A's side since (a night
 //     wrote A's portrait from both), the newest one written for B is made current again.
@@ -316,19 +317,10 @@ export function undoMerge(authority, input) {
       const insert = db.prepare('INSERT OR IGNORE INTO memory_tokens(entity_id,token,memory_id) VALUES(?,?,?)');
       for (const token of new Set(tokenize([body.key, body.value, body.summary, body.text].filter(value => typeof value === 'string').join(' ')))) insert.run(row.entityId, token, row.id);
     }
-    // Relationships as they were; then what was appraised since the merge, to whose it now is.
+    // Relationships as they were (no score is written after the merge: a review no longer writes one).
     for (const [entityId, pair] of Object.entries(undo.relationships)) for (const [personId, body] of [[into, pair.into], [from, pair.from]]) {
       if (body === null) db.prepare('DELETE FROM relationships WHERE entity_id=? AND person_id=?').run(entityId, personId);
       else db.prepare('INSERT OR REPLACE INTO relationships(entity_id,person_id,body) VALUES(?,?,?)').run(entityId, personId, body);
-    }
-    const setScore = (entityId, personId, score) => {
-      const row = db.prepare('SELECT body FROM relationships WHERE entity_id=? AND person_id=?').get(entityId, personId);
-      db.prepare('INSERT OR REPLACE INTO relationships(entity_id,person_id,body) VALUES(?,?,?)').run(entityId, personId, JSON.stringify({ ...(row ? JSON.parse(row.body) : {}), score: Math.min(100, score) }));
-    };
-    for (const row of db.prepare("SELECT id,entity_id AS entityId,person_id AS personId,json_extract(body,'$.delta') AS delta FROM memory_items WHERE collection='appraisals' AND person_id IN (?,?) AND revision>? ORDER BY revision").all(into, from, record.revision)) {
-      if (moved.has(row.id) || !Number(row.delta)) continue;
-      const current = db.prepare('SELECT body FROM relationships WHERE entity_id=? AND person_id=?').get(row.entityId, row.personId);
-      setScore(row.entityId, row.personId, (current ? Number(JSON.parse(current.body).score) || 0 : 0) + Number(row.delta));
     }
     for (const diaryId of undo.diaries) {
       const row = db.prepare('SELECT body FROM diaries WHERE id=?').get(diaryId);

@@ -785,14 +785,6 @@ export class Authority extends PortraitDomain {
             this.store.db.prepare('DELETE FROM memory_tokens WHERE memory_id=?').run(old.id);
           }
           this.store.insertMemory(row.entity_id,collection,entry,worldAt,background&&collection==='facts'?{importance:0.7}:{});
-          if(collection==='appraisals'){
-            const p=this.store.db.prepare('SELECT body FROM relationships WHERE entity_id=? AND person_id=?').get(row.entity_id,entry.personId),previous=p?JSON.parse(p.body):{
-              score:0
-            };
-            this.store.db.prepare('INSERT OR REPLACE INTO relationships(entity_id,person_id,body) VALUES(?,?,?)').run(row.entity_id,entry.personId,JSON.stringify({
-              score:Math.min(100,previous.score+entry.delta),revision,policy:row.policy,evidence:entry.evidence
-            }));
-          }
           return{
             collection,id:entry.id
           };

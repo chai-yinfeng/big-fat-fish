@@ -5,7 +5,7 @@ This internal component is part of the Companion Service, not another persona or
 ## Bounded work
 
 - Authority grants its credential one fixed entity. The model never receives this token, an operator token, files, or tools.
-- Maintenance uses non-streaming, toolless completions with reasoning disabled. Normal conversation inference keeps its existing reasoning configuration.
+- Maintenance uses non-streaming, toolless completions with reasoning on: the gateway's memory entry always thinks (high) and the worker cannot turn it off. Only the answer is read, never the reasoning.
 
 ## Per-person consolidation
 
@@ -93,7 +93,7 @@ A sixth task of the same worker (`portrait.js`), run after the reflection in the
   （来自哪些材料的 ref，也要在 `usedIds` 里）。Authority 只看前 5 个：`from` 为空（`no_from`）或指向这篇日记没用到的材料（`from`）的整条丢掉，
   这样话题的出处都在日记的 `diary_sources` 里，忘记其中任何一份都会整篇删掉日记连同话题；再过她自有条目的过滤（`refusedSelfText`：≤20 字、敏感词与类别、标签、近 14 天原话 8 字连续相同、已知名字）、和前面留下的不重复，
   不过的整条丢弃、只在审计里记拒绝码；留下的存进日记 body 的 `topics`（一个都没留就没有这个字段，旧日记也没有），只进夜间自省的输入。
-- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `topics` 和 `topicMeta`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到；来源链用 `diary_sources`，位置标记“最后写完的北京日”
+- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `topics` 和 `topicMeta`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到（目前那里的执行器不提供记忆工具，只在 Authority 一侧生效）；来源链用 `diary_sources`，位置标记“最后写完的北京日”
   在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 200 批里的一批，网关到每日花费上限时暂停，00:00–06:00 后台整理
   给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
   （`finish_reason: length`）不计入三次无效、不提交，下一拍重试。
