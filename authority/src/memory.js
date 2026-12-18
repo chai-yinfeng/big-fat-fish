@@ -326,8 +326,23 @@ export class MemoryDomain {
     return this.store.db.prepare(`SELECT d.id,d.world_at,d.body,COUNT(t.token) AS hits FROM diaries d JOIN diary_tokens t ON t.diary_id=d.id AND t.entity_id=d.entity_id WHERE d.entity_id=? AND d.kind='private' AND COALESCE(json_extract(d.body,'$.cardId'),?)=? AND t.token IN (${placeholders(tokens)}) GROUP BY d.id ORDER BY hits DESC,d.revision DESC LIMIT ?`)
       .all(entityId,DEFAULT_CARD_ID,this.currentCardId(entityId),...tokens,limit).map(row=>({id:row.id,kind:'diary',hits:row.hits,diary:row}));
   }
+  /** What her memory tools gave back in her own conversation is told to the wake-up or work time out there
+   * (initiations.js `recalledInRun`), as what its briefing showed her: by IDs, and whether any of it was made from
+   * outside content (what she read or watched; a mood or an essay written after a read; a view of a page or a video). */
+  #recalled(capabilityId,streamId,scope,value){
+    if(scope.personId!==SELF_PERSON||typeof this.recalledInRun!=='function')return value;
+    const ids=[...(Array.isArray(value?.items)?value.items:[]),...(value?.item?[value.item]:[])].map(item=>item?.id).filter(id=>typeof id==='string');
+    if(!ids.length)return value;
+    const outside=this.store.db.prepare(`SELECT 1 FROM memory_items WHERE entity_id=? AND person_id=? AND id IN (${placeholders(ids)}) AND (kind='activity' OR (kind IN ('mood','essay') AND json_extract(body,'$.afterRead')=1) OR (kind='view' AND (json_extract(body,'$.taint')=1 OR json_extract(body,'$.sourceType') IN ('web','video')))) LIMIT 1`).get(scope.entityId,SELF_PERSON,...ids)!==undefined;
+    this.recalledInRun(capabilityId,streamId,ids,outside);
+    return value;
+  }
   memorySearch(capabilityId,input){
     closed(input,['streamId','query','limit','budgetChars','windowFromAt'],['streamId','query']);
+    const scope=contextScope(this.store,capabilityId,input.streamId);
+    return this.#recalled(capabilityId,input.streamId,scope,this.#memorySearch(capabilityId,input));
+  }
+  #memorySearch(capabilityId,input){
     const policy=capability(this.store,capabilityId).policy,
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId);
@@ -381,6 +396,10 @@ export class MemoryDomain {
   memoryRead(capabilityId,input){
     closed(input,['streamId','id','windowFromAt'],['streamId','id']);
     identifier(input.id);
+    const scope=contextScope(this.store,capabilityId,input.streamId);
+    return this.#recalled(capabilityId,input.streamId,scope,this.#memoryRead(capabilityId,input));
+  }
+  #memoryRead(capabilityId,input){
     const policy=capability(this.store,capabilityId).policy,
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId),
@@ -1038,6 +1057,10 @@ export class MemoryDomain {
    * watched, selfReach), newest first, then her private diaries, each as her memory tools show them. */
   memoryRecall(capabilityId, input) {
     closed(input, ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'], ['streamId', 'fromAt', 'toAt']);
+    const scope = contextScope(this.store, capabilityId, input.streamId);
+    return this.#recalled(capabilityId, input.streamId, scope, this.#memoryRecall(capabilityId, input));
+  }
+  #memoryRecall(capabilityId, input) {
     const policy = capability(this.store, capabilityId).policy;
     const scope = contextScope(this.store, capabilityId, input.streamId);
     const entity = this.entity(scope.entityId),

@@ -1078,6 +1078,41 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   assert.deepEqual([page.length, page.at(-1).id, metadata(a, 'initiative').activities.length, metadata(a, 'initiative').activities.some(item => item.id === 'old-0')], [before + 31, 'old-0', 30, false]);
 });
 
+test('what her memory tools give back in a wake-up counts as what its briefing showed: something she read makes the rest of it after a read (a reason refused, a mood marked); her own words alone do not', t => {
+  const { a, clock, say, enable, wakeNow, done, reach } = fixture(t);
+  say(A, 'MOCK-A 随便聊聊'); clock.now += HOUR; enable(A);
+  const record = input => a.selfRecord('qq', { streamId: OWN, ...input });
+  const out = () => metadata(a, 'initiative').out;
+  // A wake-up that writes a mood before it reads a page, and reaches nobody.
+  const first = wakeNow();
+  record({ mood: 'MOCK 心情 晴天' });
+  const read = record({ activity: { action: 'read', url: 'https://example.com/MOCK/lighthouse' } });
+  record({ activityResult: { id: read.activityId, title: 'MOCK 灯塔的历史', excerpt: 'MOCK 灯塔守护人' } });
+  done(first.id);
+  const mood = a.store.db.prepare("SELECT id FROM memory_items WHERE kind='mood'").get().id;
+  clock.now += HOUR;
+  // Her own mood read back (no outside content): its ID is kept as shown, a reason passes.
+  const second = wakeNow();
+  assert.equal(a.memoryRead('qq', { streamId: OWN, id: mood }).item.kind, 'mood');
+  assert.ok(out().shownIds.includes(mood) && !out().afterRead);
+  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['accepted']);
+  // Then the page she read, by a search: from now on the wake-up is after a read, as if she had read it now.
+  assert.ok(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 4 }).items.some(item => item.kind === 'activity'));
+  assert.ok(out().afterRead && out().shownIds.includes(read.activityId));
+  assert.deepEqual(reach([A, 'MOCK 想聊聊灯塔']), ['rejected:after_read']);
+  assert.deepEqual(record({ mood: 'MOCK 心情 想起灯塔' }), { mood: 'accepted' });
+  done(second.id);
+  assert.equal(metadata(a, 'initiative').moods.at(-1).afterRead, true);
+  // By time as well; and a person's conversation reading memory changes nothing of a wake-up out.
+  clock.now += HOUR;
+  const third = wakeNow();
+  a.memorySearch('qq', { streamId: stream(A), query: '灯塔' });
+  assert.ok(!out().afterRead);
+  assert.ok(a.memoryRecall('qq', { streamId: OWN, fromAt: 0, toAt: clock.now, limit: 8 }).items.some(item => item.kind === 'activity'));
+  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['rejected:after_read']);
+  done(third.id);
+});
+
 test('what she writes in a wake-up after a page she read in it is marked as such, and no reason to reach out is kept after it; what came before the read is not marked', t => {
   const { a, clock, say, enable, wakeNow, done, reach, view } = fixture(t);
   say(A, 'MOCK-A 随便聊聊'); clock.now += HOUR; enable(A);

@@ -1298,6 +1298,20 @@ export class InitiationDomain extends OpenDiaryDomain {
     return { id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, timeoutMs: WORK.timeoutMs, ...(clear ? { workspaceClear: true } : {}),
       briefing: renderWorkBriefing({ now, workspace: clear ? null : own.workspace ?? null, items: items.map(({ id, ...shown }) => shown), reads: reads.map(read => ({ kind: read.kind, host: read.host, title: read.title, excerpt: read.excerpt, at: read.at })), doc: selfDoc?.text ?? null }) };
   }
+  /** What her memory tools (memory.js: search, read, recall) gave back in her own conversation `streamId` while a
+   * wake-up or a work time is out there counts as what its briefing showed her: the IDs join its `shownIds` (so a
+   * forget of any of them removes what she made in it), and when any was made from outside content the run is after a
+   * read from now on (`afterRead`: a mood or a note marked, a `reach` refused with `after_read`), as after a page she
+   * read in it. Nothing else changes; no run out there: nothing. */
+  recalledInRun(capabilityId, streamId, ids, outside) {
+    const own = this.#initiative(), out = own.out;
+    if (!out || out.capabilityId !== capabilityId || out.streamId !== streamId) return;
+    const before = Array.isArray(out.shownIds) ? out.shownIds : [], shown = [...new Set([...before, ...ids])];
+    if (shown.length === before.length && (!outside || out.afterRead)) return;
+    out.shownIds = shown;
+    if (outside) out.afterRead = true;
+    this.#saveInitiative(own);
+  }
   /** Is her work time out on this channel's conversation `streamId` now? (engine.js context: `work`.) */
   workOut(capabilityId, streamId) {
     const out = this.#initiative().out;
