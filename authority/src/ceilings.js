@@ -16,7 +16,7 @@ export const CEILINGS = Object.freeze({
   // Met inside Authority.
   authority: Object.freeze([
     'context.profile', 'context.profile_pinned', 'context.portrait', 'context.continuation', 'context.window_gap',
-    'portrait.input', 'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents',
+    'portrait.input', 'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents', 'consolidation.items',
     'diary.input', 'reflection.input', 'wake.thoughts', 'wake.essays', 'wake.card_digests',
     // Videos she starts on her own: a wake-up's one, the day's fault guard.
     'wake.videos', 'wake.videos_day',
@@ -25,6 +25,7 @@ export const CEILINGS = Object.freeze({
   // Met by the memory worker (capabilities/memory).
   maintenance: Object.freeze([
     'consolidation.summary', 'consolidation.feeling', 'consolidation.facts', 'consolidation.intents', 'consolidation.malformed',
+    'consolidation.malformed_ops', 'consolidation.ops', 'consolidation.portrait_ops',
     'memory.persona',
   ]),
   // Met by a channel's bridge or conversation executor.

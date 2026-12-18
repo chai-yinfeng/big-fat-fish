@@ -82,7 +82,10 @@ test('forget preview: counts on top, then each category item by item with date, 
   const items = Array.from({ length: 25 }, (_, index) => ({ category: 'message', id: `o${index}`, at: 1_800_000_000_000, head: `原话${index}`, why: index ? { via: { category: 'facts', id: 'm1', head: '喜欢:海' } } : { direct: true } }));
   const forgetPreview = { entityId: 'entity:test', memoryEpoch: 0, revision: 4, ids: ['o0'], expandedIds: ['m1'], sourceObservationIds: items.map(item => item.id),
     groups: [{ category: 'facts', total: 1, items: [{ category: 'facts', id: 'm1', at: 1_800_000_000_000, head: '喜欢 海', why: { via: { category: 'message', id: 'o0', head: '原话0' } } }] }, { category: 'message', total: 25, items },
-      { category: 'portraitEdit', total: 1, items: [{ category: 'portraitEdit', id: 'pt1', at: null, head: '喜欢海边。', removed: 1, left: 2, why: { via: { category: 'facts', id: 'm1', head: '喜欢 海' } } }] }] };
+      { category: 'portraitEdit', total: 1, items: [{ category: 'portraitEdit', id: 'pt1', at: null, head: '喜欢海边。', removed: 1, left: 2, why: { via: { category: 'facts', id: 'm1', head: '喜欢 海' } } }] },
+      // A memory that stays with a source fewer, and an earlier version that is current again.
+      { category: 'fewerSources', total: 1, items: [{ category: 'fewerSources', id: 'm2', at: 1_800_000_000_000, head: '猫 煤球', dropped: 1, left: 1, why: { via: { category: 'message', id: 'o0', head: '原话0' } } }] },
+      { category: 'restored', total: 1, items: [{ category: 'restored', id: 'm3', at: 1_800_000_000_000, head: '住处 旧城', why: { via: { category: 'facts', id: 'm1', head: '喜欢 海' } } }] }] };
   const memory = { entityId: 'entity:test', memoryEpoch: 0, items: [], diaries: [], people: [], unowned: 0, more: false };
   const h = await harness({ tab: 'memory', memory, forgetPreview }, () => world);
   let text = h.textOf(h.render()).replace(/\s+/g, ' ');
@@ -91,6 +94,10 @@ test('forget preview: counts on top, then each category item by item with date, 
   assert.match(text, /喜欢 海 — forgetItems\.via forgetItems\.category\.message「原话0」/);
   assert.match(text, /原话0 — forgetItems\.direct/);
   assert.match(text, /forgetItems\.sentences/);
+  assert.match(text, /forgetItems\.category\.fewerSources · 1 forgetItems\.action\.fewerSources/);
+  assert.match(text, /猫 煤球 forgetItems\.sources — forgetItems\.via/);
+  assert.match(text, /forgetItems\.category\.restored · 1/);
+  assert.match(text, /住处 旧城 — forgetItems\.via/);
   assert.match(text, /原话9/);
   assert.doesNotMatch(text, /原话10/);
   await h.press('forgetItems.more');

@@ -27,6 +27,9 @@ function fixture(t) {
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now, random: () => 0.5 });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   for (const id of ['qq', 'mock']) a.registerCapability({ id, policy: 'conversation.v1' });
+  // The nightly portrait task: what runs with maintenance by id switched off (on, consolidation revises the portrait
+  // and the nightly task hands nothing out: consolidation-ops.test.js).
+  a.setMemorySettings({ maintainById: false });
   a.bindActor({ capabilityId: 'qq', externalActorId: actor(OWNER_UID), personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER_UID), personId: 'person:owner', audience: 'private' });
   a.attachAccount({ capabilityId: 'mock', actorId: 'mock:user:MOCK-OWNER', streamId: 'mock:private:MOCK-OWNER', personId: 'person:owner' });

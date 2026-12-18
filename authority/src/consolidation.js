@@ -10,13 +10,20 @@
 // the cursor and the daily counters live under the metadata key 'consolidation', an admitted batch
 // is a maintenance_tasks row (mode 'consolidation') and a commit leaves a diary_receipts row
 // (kind 'consolidation') holding a hash only.
+// Maintenance by id (the operator's `maintainById`, metadata key 'memory.settings', on unless turned off; kept for one
+// release): a private batch also carries this person's current facts and open intents by short ref, and their
+// portrait's sentences. The model may answer operations on them (`ops`: confirm, update, merge, fade, settle) and on
+// the portrait (`portrait`: update, add, remove); Authority checks only that each names an item it offered that is
+// still this person's and active, that a `ref` is this person's own words in this batch (the same review() a fact
+// goes through) and the floors (SENSITIVE, lengths, counts). A refused operation is dropped alone with its reason code;
+// an answer out of shape is unusable as a whole. Off: the batch carries known keys and intents only, as before.
 import { createHash, randomUUID } from 'node:crypto';
-import { SELF_PERSON, canonical, closed, enumeration, fail, groupKey, groupScope, identifier } from './identity.js';
-import { MemoryDomain } from './memory.js';
-import { SENSITIVE } from './policies.js';
+import { SELF_PERSON, canonical, closed, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
+import { MemoryDomain, valueFrom } from './memory.js';
+import { SENSITIVE, review } from './policies.js';
 import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { renderPersona } from './persona.js';
-import { INTENT, OPEN_INTENT_SQL, validDueDate } from './intents.js';
+import { INTENT, OPEN_INTENT_SQL, intentState, validDueDate } from './intents.js';
 
 const HOUR = 3600000, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export const CONSOLIDATION = Object.freeze({
@@ -42,6 +49,14 @@ export const CONSOLIDATION = Object.freeze({
 export const ALIASES = Object.freeze({ words: 6, chars: 12 });
 const validAliases = value => value === undefined || Array.isArray(value) && value.length <= ALIASES.words && value.every(word => bounded(word, ALIASES.chars));
 const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !SENSITIVE.test(word) && !UNSAFE_DIGEST.test(word));
+/** Metadata key of the memory maintenance settings (no schema change): `{ maintainById }`. */
+export const MEMORY_SETTINGS_KEY = 'memory.settings';
+/** Maintenance by id: what a batch carries of this person's items (serialized characters of the fact rows and of the
+ * intent rows; what does not fit is left out, its keys or texts go in `knownKeys`/`knownIntents` as before), and how
+ * many operations an answer may hold (more is an unusable answer). */
+export const ITEMS = Object.freeze({ facts: 64, factChars: 2000, intentChars: 1200, ops: 16, mergeIds: 6, portraitOps: 12 });
+export const OPS = Object.freeze(['confirm', 'update', 'merge', 'fade', 'settle']);
+const ITEM_REF = /^[fi]\d{1,3}$/, FACT_REF = /^f\d{1,3}$/, INTENT_REF = /^i\d{1,3}$/, OBS_REF = /^o\d{1,3}$/;
 /** Proposal IDs of facts extracted by consolidation. Capabilities cannot submit under this prefix. */
 export const BACKGROUND_PROPOSAL = 'cons:';
 const OMITTED = '[一条内容已省略]', CUT = '…[截断]';
@@ -69,6 +84,25 @@ export class ConsolidationDomain extends MemoryDomain {
   }
   #save(all) {
     this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('consolidation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
+  }
+  /** The memory maintenance settings: `maintainById` (on unless the operator turned it off). */
+  memorySettings() {
+    const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY), stored = row ? JSON.parse(row.value) : {};
+    return { maintainById: stored.maintainById !== false };
+  }
+  /** Operator only: `{maintainById:boolean}`. On, consolidation maintains this person's items by id and revises their
+   * portrait, the nightly portrait task hands nothing out, and an intent without a date lapses after
+   * INTENT.settledFallbackDays; off, all of it is as before (kept for one release). Applies from the next batch on; no
+   * pause needed (it changes no stored text). */
+  setMemorySettings(input) {
+    closed(input, ['maintainById'], ['maintainById']);
+    if (typeof input.maintainById !== 'boolean') fail('VALIDATION_ERROR', 'maintainById must be boolean');
+    return this.store.transaction(() => {
+      const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY), stored = row ? JSON.parse(row.value) : {};
+      stored.maintainById = input.maintainById;
+      this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(MEMORY_SETTINGS_KEY, JSON.stringify(stored));
+      return this.memorySettings();
+    });
   }
   /** This entity's state for today (Beijing): the daily counters start again on a new day. */
   #today(all, entityId, now) {
@@ -151,6 +185,22 @@ export class ConsolidationDomain extends MemoryDomain {
     }
     return { reason };
   }
+  /** What a batch offers of this person's items for maintenance by id: their active facts (pinned first, newest
+   * first, at most ITEMS.facts, within ITEMS.factChars as serialized rows; one that does not fit is left out and the
+   * rest still tried) and their open intents (newest first, within ITEMS.intentChars), each with a short ref (f…, i…).
+   * `refs` maps the refs back (kept in the task row); `left` counts what was left out (null when nothing was). */
+  #offeredItems(e, personId, now) {
+    const refs = {}, factIds = new Set(), intentIds = new Set(), fit = (rows, budget, shape) => { const kept = []; let used = 0; for (const row of rows) { const size = JSON.stringify(shape(row, 'x00')).length + 1; if (used + size > budget) continue; used += size; kept.push(row); } return kept; };
+    const factRows = this.store.db.prepare("SELECT id,body FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active' ORDER BY pinned DESC,revision DESC,id LIMIT ?").all(e.id, personId, ITEMS.facts).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
+    const factShape = (row, ref) => ({ id: ref, key: String(row.body.key ?? ''), value: String(row.body.value ?? ''), ...(row.body.faded ? { faded: true } : {}) });
+    const facts = fit(factRows, ITEMS.factChars, factShape).map((row, index) => { const ref = 'f' + (index + 1); refs[ref] = row.id; factIds.add(row.id); return factShape(row, ref); });
+    const intentRows = this.store.db.prepare(`SELECT m.id,m.body FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC,m.id`).all(e.id, personId, now).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
+    const intentShape = (row, ref) => ({ id: ref, text: String(row.body.text ?? ''), ...(row.body.dueDate ? { due: row.body.dueDate } : {}) });
+    const intents = fit(intentRows, ITEMS.intentChars, intentShape).map((row, index) => { const ref = 'i' + (index + 1); refs[ref] = row.id; intentIds.add(row.id); return intentShape(row, ref); });
+    const total = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active'").get(e.id, personId).n;
+    const left = { facts: total - facts.length, intents: intentRows.length - intents.length };
+    return { facts, intents, refs, factIds, intentIds, left: left.facts || left.intents ? left : null };
+  }
   /** context(): how many lines of a conversation have left its replay window (before `windowFromAt`) and are not
    * consolidated yet (at most the 400 rows read after its cursor). Read-only. */
   windowGap(entityId, capabilityId, streamId, windowFromAt) {
@@ -178,7 +228,15 @@ export class ConsolidationDomain extends MemoryDomain {
       const { stream, key, state, found, reason } = this.#pick(e, own, now);
       if (found) {
         const shown = found.batch.filter(row => row.ref), epoch = this.streamEpoch(e, stream.capabilityId, stream.streamId), base = state.lastObservationId ?? null, ids = found.batch.map(row => row.id);
-        const taskId = sha256(canonical({ entityId: e.id, capabilityId: stream.capabilityId, streamId: stream.streamId, base, ids, epoch, worldRevision: world.revision }));
+        // Maintenance by id (memorySettings): a private batch carries this person's items by short ref (`items`,
+        // mapped back in the task row, never handed out) and their portrait. A group's scope key owns no fact, no
+        // intent and no portrait, so a group batch carries none of it and both lists below are empty.
+        const byId = !stream.group && this.memorySettings().maintainById;
+        const offered = byId ? this.#offeredItems(e, stream.personId, now) : { facts: [], intents: [], refs: {}, factIds: new Set(), intentIds: new Set(), left: null };
+        const portrait = byId ? this.portraitForConsolidation?.(e.id, stream.personId) ?? null : null;
+        const maintained = byId ? { byId: true, items: offered.refs, portrait: portrait && { currentId: portrait.currentId, refs: portrait.refs } } : {};
+        // (What it offers is part of the batch: the same lines with other items are another batch.)
+        const taskId = sha256(canonical({ entityId: e.id, capabilityId: stream.capabilityId, streamId: stream.streamId, base, ids, epoch, worldRevision: world.revision, ...maintained }));
         // A group batch: who said each line, as the member's kept card and its label in this group. No account, no person.
         const speaker = row => {
           const label = opaqueMember(stream.capabilityId, stream.streamId, row.actorId);
@@ -193,15 +251,18 @@ export class ConsolidationDomain extends MemoryDomain {
           // A group batch says so, with the member labels its digest may name.
           // (A label written in a line itself, where the bridge named a mentioned member, is one of them too.)
           ...(stream.group ? { group: true, speakers: [...new Set([...[...speakers.values()].map(item => item.label), ...shown.filter(row => !row.omitted).flatMap(row => row.text.match(MEMBER_LABEL) ?? [])])] } : {}),
+          ...maintained,
         }));
         // Counted when handed out: a worker that dies after the model call has still spent it.
         own.calls++; state.calls++; state.issued = taskId; own.lastIssuedAt = now;
-        // (A group's scope key owns no fact and no intent, so both lists are empty for a group.)
-        const facts = this.store.db.prepare("SELECT DISTINCT json_extract(body,'$.key') AS key FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active' ORDER BY revision DESC LIMIT 64").all(e.id, stream.personId);
+        // The names of this person's facts (not offered by id), so the same one is written under the same key.
+        const facts = this.store.db.prepare("SELECT id,json_extract(body,'$.key') AS key FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active' ORDER BY revision DESC").all(e.id, stream.personId)
+          .filter(row => !offered.factIds.has(row.id)).filter((row, index, rows) => rows.findIndex(other => other.key === row.key) === index).slice(0, 64);
         const knownKeys = []; let keyChars = 0;
         for (const { key: name } of facts) if (typeof name === 'string' && keyChars + name.length + 1 <= 400) { knownKeys.push(name); keyChars += name.length + 1; }
         // Her intents for this person still open, so the same one is not proposed twice (text only, newest first).
-        const intents = this.store.db.prepare(`SELECT json_extract(m.body,'$.text') AS text FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC`).all(e.id, stream.personId, now);
+        const intents = this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC`).all(e.id, stream.personId, now)
+          .filter(row => !offered.intentIds.has(row.id));
         const knownIntents = []; let intentChars = 0;
         for (const { text: written } of intents) if (typeof written === 'string' && intentChars + written.length + 1 <= 300) { knownIntents.push(written); intentChars += written.length + 1; }
         const last = this.store.db.prepare("SELECT body FROM memory_items WHERE entity_id=? AND person_id=? AND kind='digest' AND status='active' AND json_extract(body,'$.streamId')=? ORDER BY revision DESC LIMIT 1").get(e.id, stream.personId, stream.streamId);
@@ -210,11 +271,14 @@ export class ConsolidationDomain extends MemoryDomain {
         if (cutLines) this.ceilingHit('consolidation.input_line', { lines: cutLines, max: CONSOLIDATION.observationChars });
         if (keysLeft) this.ceilingHit('consolidation.known_keys', { left: keysLeft, kept: knownKeys.length });
         if (intentsLeft) this.ceilingHit('consolidation.known_intents', { left: intentsLeft, kept: knownIntents.length });
+        if (offered.left) this.ceilingHit('consolidation.items', offered.left);
         task = {
           taskId, trigger: found.trigger,
           // A group digest has no feeling of hers, so its batch carries no persona.
           ...(stream.group ? { scope: { kind: 'group' }, personaText: '' } : { personaText: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, 1000) }),
           knownKeys, knownIntents, lastDigest: last ? String(JSON.parse(last.body).summary ?? '').slice(0, CONSOLIDATION.summaryChars) : '',
+          // Short refs only: f… facts, i… intents, p… portrait sentences. No portrait while the owner has it locked.
+          ...(byId ? { items: { facts: offered.facts, intents: offered.intents }, ...(portrait ? { portrait: portrait.rows } : {}) } : {}),
           // Short refs and Beijing minutes only: no observation, stream or person ID leaves Authority here.
           observations: shown.map(row => ({ ref: row.ref, role: row.role, time: beijingMinute(row.at), text: row.text, ...(speakers?.has(row.id) ? { speaker: speakers.get(row.id).text } : {}) })),
         };
@@ -227,7 +291,7 @@ export class ConsolidationDomain extends MemoryDomain {
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer, 'invalid' (unusable answer)
    * or 'deferred' (the gateway's daily spend cap refused the call: the reservation is returned). */
   consolidationCommit(entityId, input) {
-    closed(input, ['taskId', 'outcome', 'digest', 'facts', 'intents'], ['taskId', 'outcome']);
+    closed(input, ['taskId', 'outcome', 'digest', 'facts', 'intents', 'ops', 'portrait'], ['taskId', 'outcome']);
     identifier(input.taskId);
     enumeration(input.outcome, ['ok', 'invalid', 'deferred']);
     const encoding = sha256(canonical(input));
@@ -256,6 +320,8 @@ export class ConsolidationDomain extends MemoryDomain {
       // contain is an unusable answer.
       const groupDropped = task.group ? { facts: Array.isArray(input.facts) ? input.facts.length : 0, intents: Array.isArray(input.intents) ? input.intents.length : 0 } : null;
       let answer = input.outcome === 'ok' ? validAnswer(task.group ? { digest: input.digest, facts: [], intents: [] } : input) : null;
+      // Operations on items a batch did not offer (a group's, or one handed out with maintenance by id off) are dropped.
+      const opsDropped = answer && !task.byId && (input.ops?.length || input.portrait?.length) ? { ops: input.ops?.length ?? 0, portrait: input.portrait?.length ?? 0 } : null;
       if (answer && task.group) answer = (answer.summary.match(MEMBER_LABEL) ?? []).every(label => task.speakers.includes(label)) ? { ...answer, feeling: '' } : null;
       if (input.outcome === 'deferred') {
         // Only the batch that is out: a repeated report returns nothing twice.
@@ -298,6 +364,11 @@ export class ConsolidationDomain extends MemoryDomain {
       // a quote that is not word for word is stored marked (evidence.quoteVerbatim false).
       const policy = this.store.db.prepare('SELECT policy FROM capabilities WHERE id=?').get(task.capabilityId).policy, proposals = [], dropped = [];
       if (groupDropped && (groupDropped.facts || groupDropped.intents)) dropped.push({ reason: 'group_scope', ...groupDropped });
+      if (opsDropped) dropped.push({ reason: 'not_by_id', ...opsDropped });
+      // Maintenance by id: the operations on the items this batch offered, one by one, then the portrait's.
+      const maintained = task.byId ? this.#applyOps(e, task, stream, input.taskId, answer.ops, policy, world, now) : null;
+      if (maintained) dropped.push(...maintained.dropped);
+      const portrait = task.byId && answer.portrait.length ? this.portraitFromConsolidation?.({ entityId: e.id, personId: stream.personId, offered: task.portrait ?? null, ops: answer.portrait, refs: { ...task.items, ...maintained.replaced }, digestId, taskId: input.taskId, worldAt: world.worldNow, now }) ?? null : null;
       answer.facts.forEach((fact, index) => {
         const observationId = task.refs[fact.ref];
         if (!observationId) { dropped.push({ index, reason: 'ref_unavailable' }); return; }
@@ -322,10 +393,115 @@ export class ConsolidationDomain extends MemoryDomain {
       advance(); state.lastAt = now; own.lastCommittedAt = now; delete own.deferredAt;
       this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(input.taskId, 'consolidation', digestId ?? '', encoding);
       // IDs, labels and counts only: no dialogue, digest or fact text.
-      this.store.audit({ type: 'consolidation.committed', entityId: e.id, ...label, observations: task.ids.length, digestId, ...(digestRejected ? { digestRejected } : {}), proposals, dropped, revision, at: now });
+      const upkeep = { ...(maintained ? { ops: maintained.counts } : {}), ...(portrait ? { portrait } : {}) };
+      this.store.audit({ type: 'consolidation.committed', entityId: e.id, ...label, observations: task.ids.length, digestId, ...(digestRejected ? { digestRejected } : {}), proposals, dropped, ...upkeep, revision, at: now });
       this.#save(all);
-      return { status: 'committed', digestId, ...(digestRejected ? { digestRejected } : {}), proposals, dropped };
+      return { status: 'committed', digestId, ...(digestRejected ? { digestRejected } : {}), proposals, dropped, ...upkeep };
     });
+  }
+  /** The source an operation cites: the observation `ref` names in this batch, held to the same review() as a fact a
+   * batch proposes (this person's own words in their private conversation from a confirmed account, not an attachment
+   * or a screen line read below the confidence floor, nothing SENSITIVE in it or in `payload`). `{evidence}` (without
+   * a quote when none was given), or `{reason}`. */
+  #ownWords(task, ref, personId, policy, payload) {
+    const observationId = task.refs[ref];
+    if (!observationId) return { reason: 'ref_unavailable' };
+    const row = this.store.db.prepare('SELECT id,body,forgotten FROM observations WHERE id=?').get(observationId);
+    if (!row || row.forgotten) return { reason: 'source_forgotten' };
+    const observation = { ...JSON.parse(row.body), id: row.id }, identity = resolveIdentity(this.store, task.capabilityId, observation);
+    if (identity.stream?.personId !== personId) return { reason: 'source_person_mismatch' };
+    const decision = review({ policy, proposal: { type: 'fact.report', payload: { ...payload, quote: payload.quote ?? '' } }, observation, identity, state: {} });
+    if (decision.status !== 'accepted') return { reason: decision.reason };
+    const { quote: _quote, quoteVerbatim: _verbatim, ...unquoted } = decision.effects[0].evidence;
+    return { evidence: payload.quote === undefined ? unquoted : decision.effects[0].evidence };
+  }
+  /** Maintenance by id: applies a batch's operations in order. Each names items the batch offered (by short ref) that
+   * must still be this person's, private and active (an intent: still open); a refused one is dropped alone with its
+   * reason code. `confirm` adds a source (memory_sources) and writes no row; `update` and `merge` write one new row,
+   * supersede the old ones and carry all their sources over; `fade` marks a fact faded (still recalled and searched,
+   * ranked lower by association); `settle` closes an intent. A pinned fact is never updated, merged or faded.
+   * Returns the counts, the refused ones, and `replaced` (the short ref of a superseded fact -> the row that replaced
+   * it, for the portrait's citations). */
+  #applyOps(e, task, stream, taskId, ops, policy, world, now) {
+    const db = this.store.db, counts = Object.fromEntries(OPS.map(name => [name, 0])), dropped = [], replaced = {};
+    const item = (ref, collection) => {
+      const id = task.items?.[ref];
+      if (!id) return { reason: 'unknown_id' };
+      const row = db.prepare('SELECT * FROM memory_items WHERE id=? AND entity_id=?').get(id, e.id);
+      if (!row || row.person_id !== stream.personId || row.visibility !== 'private' || (collection === 'facts' ? row.collection !== 'facts' : row.collection !== 'notes' || row.kind !== 'intent')) return { reason: 'not_visible' };
+      if (row.status !== 'active') return { reason: 'not_active' };
+      const body = JSON.parse(row.body);
+      if (collection === 'intents' && intentState(body, now) !== 'open') return { reason: 'not_open' };
+      return { row, body };
+    };
+    // Said again: one more source, no new row; a faded item is no longer faded.
+    const confirm = (found, observationId) => {
+      if (db.prepare('SELECT 1 FROM memory_sources WHERE memory_id=? AND observation_id=?').get(found.row.id, observationId)) return 'already_source';
+      db.prepare('INSERT INTO memory_sources(memory_id,observation_id) VALUES(?,?)').run(found.row.id, observationId);
+      // Its text now also rests on this message: every part of it is said here too (memory.js valueFrom).
+      const { faded: _faded, fadedAt: _at, ...body } = found.body;
+      db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify({ ...body, valueFrom: valueFrom(found.body).map(part => [...new Set([...part, observationId])]) }), this.store.nextRevision(), found.row.id);
+      counts.confirm++;
+      return null;
+    };
+    const write = (index, fields, olds, importance, aliases) => {
+      const id = randomUUID();
+      for (const old of olds) {
+        db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(id, old.row.id);
+        db.prepare('DELETE FROM memory_tokens WHERE memory_id=?').run(old.row.id);
+      }
+      this.store.insertMemory(e.id, 'facts', {
+        personId: stream.personId, visibility: 'private', policy, attribution: 'reported', ...fields, id, capabilityId: task.capabilityId,
+        proposalId: `${BACKGROUND_PROPOSAL}${taskId.slice(0, 24)}:u${index}`, via: 'consolidation', previousIds: olds.map(old => old.row.id), revision: this.store.nextRevision(), at: now,
+      }, world.worldNow, { importance, ...(aliases.length ? { aliases } : {}) });
+      for (const old of olds) db.prepare('INSERT OR IGNORE INTO memory_sources(memory_id,observation_id) SELECT ?,observation_id FROM memory_sources WHERE memory_id=?').run(id, old.row.id);
+      for (const [ref, mapped] of Object.entries(task.items)) if (olds.some(old => old.row.id === mapped)) replaced[ref] = id;
+    };
+    ops.forEach((op, index) => {
+      const refuse = reason => { dropped.push({ op: index, kind: op.op, reason }); };
+      if (op.op === 'merge') {
+        const found = op.ids.map(ref => item(ref, 'facts')), bad = found.find(entry => entry.reason);
+        if (bad) return refuse(bad.reason);
+        if (found.some(entry => entry.row.pinned)) return refuse('pinned');
+        const newest = found.reduce((a, b) => b.row.revision > a.row.revision ? b : a), key = (op.key ?? String(newest.body.key ?? '')).trim(), value = op.value.trim();
+        let evidence = newest.body.evidence, cited = [];
+        if (op.ref !== undefined) {
+          const words = this.#ownWords(task, op.ref, stream.personId, policy, { key, value, ...(op.quote !== undefined ? { quote: op.quote } : {}) });
+          if (words.reason) return refuse(words.reason);
+          evidence = words.evidence; cited = [words.evidence.observationId];
+        } else if (SENSITIVE.test(`${key}\n${value}`)) return refuse('sensitive_retention_denied');
+        // Its text rests on everything the merged ones rested on (a forget of any of it takes the text, memory.js).
+        const parts = [...found.flatMap(entry => valueFrom(entry.body)), ...(cited.length ? [cited] : [])];
+        write(index, { key, value, ...(evidence ? { evidence } : {}), valueFrom: parts.filter((part, at) => parts.findIndex(other => JSON.stringify(other) === JSON.stringify(part)) === at) }, found, Math.max(...found.map(entry => entry.row.importance)), keptAliases(op.aliases));
+        counts.merge++;
+        return;
+      }
+      const found = item(op.id, op.op === 'settle' || INTENT_REF.test(op.id) ? 'intents' : 'facts');
+      if (found.reason) return refuse(found.reason);
+      if (op.op === 'confirm' || op.op === 'update') {
+        const value = op.op === 'update' ? op.value.trim() : String(found.body.value ?? found.body.text ?? '');
+        const words = this.#ownWords(task, op.ref, stream.personId, policy, { key: String(found.body.key ?? ''), value, ...(op.op === 'update' && op.quote !== undefined ? { quote: op.quote } : {}) });
+        if (words.reason) return refuse(words.reason);
+        // The same value said again is a confirmation, not a new version.
+        if (op.op === 'confirm' || value === found.body.value) { const reason = confirm(found, words.evidence.observationId); return reason ? refuse(reason) : undefined; }
+        if (found.row.pinned) return refuse('pinned');
+        // Its text rests on this newer message alone.
+        write(index, { key: found.body.key, value, evidence: words.evidence, valueFrom: [[words.evidence.observationId]] }, [found], found.row.importance, keptAliases(op.aliases));
+        counts.update++;
+        return;
+      }
+      if (op.op === 'fade') {
+        if (found.row.pinned) return refuse('pinned');
+        if (found.body.faded) return refuse('already_faded');
+        db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify({ ...found.body, faded: true, fadedAt: now }), this.store.nextRevision(), found.row.id);
+        counts.fade++;
+        return;
+      }
+      // settle
+      if (!this.settleIntentNow(e.id, found.row.id).settled) return refuse('not_open');
+      counts.settle++;
+    });
+    return { counts, dropped, replaced };
   }
   /** Operator-only, read-only: counters, per-conversation backlog (opaque labels) and leftovers. No text. */
   consolidationStatus(input = {}) {
@@ -395,5 +571,32 @@ function validAnswer(input) {
   for (const intent of intents) {
     if (!plain(intent) || Object.keys(intent).some(name => !['text', 'quote', 'ref', 'due'].includes(name)) || !bounded(intent.text, INTENT.chars) || !bounded(intent.quote, 2000) || typeof intent.ref !== 'string' || !/^o\d{1,3}$/.test(intent.ref) || intent.due !== undefined && !validDueDate(intent.due)) return null;
   }
-  return { summary: digest.summary.trim(), feeling: (digest.feeling ?? '').trim(), aliases: digest.aliases ?? [], facts, intents };
+  const { ops = [], portrait = [] } = input;
+  if (!Array.isArray(ops) || ops.length > ITEMS.ops || !ops.every(validOp)) return null;
+  if (!Array.isArray(portrait) || portrait.length > ITEMS.portraitOps || !portrait.every(validPortraitOp)) return null;
+  return { summary: digest.summary.trim(), feeling: (digest.feeling ?? '').trim(), aliases: digest.aliases ?? [], facts, intents, ops, portrait };
+}
+const plainObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+const OP_FIELDS = Object.freeze({ confirm: ['op', 'id', 'ref'], update: ['op', 'id', 'value', 'quote', 'ref', 'aliases'], merge: ['op', 'ids', 'key', 'value', 'quote', 'ref', 'aliases'], fade: ['op', 'id'], settle: ['op', 'id'] });
+/** One operation in shape (what it names is checked when it is applied): confirm{id,ref} of a fact or an intent,
+ * update{id,value,ref,quote?,aliases?} and fade{id} of a fact, merge{ids,value,key?,ref?,quote?,aliases?} of 2 to
+ * ITEMS.mergeIds facts, settle{id} of an intent. */
+function validOp(op) {
+  if (!plainObject(op) || !OPS.includes(op.op) || Object.keys(op).some(name => !OP_FIELDS[op.op].includes(name))) return false;
+  const obs = value => typeof value === 'string' && OBS_REF.test(value);
+  if (op.op === 'merge') {
+    if (!Array.isArray(op.ids) || op.ids.length < 2 || op.ids.length > ITEMS.mergeIds || !op.ids.every(id => typeof id === 'string' && FACT_REF.test(id)) || new Set(op.ids).size !== op.ids.length) return false;
+    if (op.key !== undefined && !bounded(op.key, 128) || op.ref !== undefined && !obs(op.ref)) return false;
+  } else if (typeof op.id !== 'string' || !(op.op === 'confirm' ? ITEM_REF : op.op === 'settle' ? INTENT_REF : FACT_REF).test(op.id)) return false;
+  if (['confirm', 'update'].includes(op.op) && !obs(op.ref)) return false;
+  if (['update', 'merge'].includes(op.op) && (!bounded(op.value, 1000) || op.quote !== undefined && !bounded(op.quote, 2000) || !validAliases(op.aliases))) return false;
+  return true;
+}
+/** One portrait operation in shape: update{id,text,from}, add{text,from}, remove{id}; `from` 0 to 8 refs (a sentence
+ * without one is refused alone when it is applied, as is one too long). */
+function validPortraitOp(op) {
+  const fields = { update: ['op', 'id', 'text', 'from'], add: ['op', 'text', 'from'], remove: ['op', 'id'] }[op?.op];
+  if (!plainObject(op) || !fields || Object.keys(op).some(name => !fields.includes(name))) return false;
+  if (op.op !== 'add' && (typeof op.id !== 'string' || !/^p\d{1,2}$/.test(op.id))) return false;
+  return op.op === 'remove' || typeof op.text === 'string' && !op.text.includes('\0') && Array.isArray(op.from) && op.from.length <= 8 && op.from.every(ref => typeof ref === 'string');
 }

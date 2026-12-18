@@ -3,7 +3,7 @@ import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope,
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
-import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, beijingDated } from './context.js';
+import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, intentState } from './intents.js';
@@ -13,6 +13,11 @@ import { ZEST_KEY } from './zest.js';
 import { channel } from '../../capabilities/channels/index.js';
 
 const DAY=86400000;
+/** What a memory item's current text rests on, as a list of parts, each a list of observations any one of which
+ * says it: `valueFrom` where consolidation maintained the item (consolidation.js: an update rests on its newer message,
+ * a merge on every part of what it merged, a confirmation adds its message to every part), otherwise its evidence
+ * alone. When every observation of one part is forgotten, the text has nothing left to stand on (forgetPreview). */
+export const valueFrom=body=>Array.isArray(body?.valueFrom)?body.valueFrom.map(part=>Array.isArray(part)?part:[part]):body?.evidence?.observationId?[[body.evidence.observationId]]:[];
 /** Closed cleanup jobs whose confirmations stay listed for the operator. */
 const CLEANUP_KEPT=20;
 /** The parties of a cleanup job that are processes of a channel (each asks with that channel's credential). */
@@ -237,7 +242,7 @@ export class MemoryDomain {
     // (importance and freshness): otherwise a fresh item that shares one word of an earlier line would rank above one
     // the current message names.
     const ranked=rows.map(row=>({
-      row,score:(tokens.length?row.weight/norm:1)+(row.pinned?2:0)+(own&&!row.direct?RECENT_ONLY_STANDING:1)*row.importance*Math.pow(0.5,Math.max(0,now-row.created_world_at)/(e.retention_days*DAY))
+      row,score:((tokens.length?row.weight/norm:1)+(row.pinned?2:0)+(own&&!row.direct?RECENT_ONLY_STANDING:1)*row.importance*Math.pow(0.5,Math.max(0,now-row.created_world_at)/(e.retention_days*DAY)))*(JSON.parse(row.body).faded?FADED_WEIGHT:1)
     })).sort((a,b)=>b.score-a.score||b.row.revision-a.row.revision).slice(0,limit);
     return ranked.map(({
       row
@@ -577,22 +582,32 @@ export class MemoryDomain {
     fromDiary=selfDerived('diaries'),fromMemory=selfDerived('memories'),fromInitiative=selfDerived('initiative'),
     laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?"),
     legacyName=this.store.db.prepare(`SELECT json_extract(body,'$.legacyId') AS legacyId FROM memory_items WHERE id=? AND person_id='${SELF_PERSON}' AND kind IN (${SELF_RECORD_KINDS_SQL}) AND json_extract(body,'$.legacyId') IS NOT NULL`);
+    // Sources and memories (memory_sources; owner rule): a memory selected itself goes with every source it has (its
+    // messages are forgotten too), and so does one of her own reached below. A memory reached only through forgotten
+    // messages goes when every one of its sources is forgotten, or when its current text has nothing left to stand on
+    // (`valueFrom`: every message one part of it was said in is forgotten); it then forgets nothing more itself.
+    // Otherwise it stays, with the forgotten ones taken off its sources (`fewerSources`, below), and evidence quoting a
+    // forgotten message is replaced by a remaining source without a quote (forgetApply).
+    const pulling=new Set(memoryIds),pull=id=>{memoryIds.add(id);pulling.add(id);},
+    sourcesOf=this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=?'),
+    holders=this.store.db.prepare('SELECT m.id,m.body FROM memory_items m JOIN memory_sources s ON s.memory_id=m.id WHERE m.entity_id=? AND s.observation_id=?'),
+    complete=id=>sourcesOf.all(id).every(r=>sources.has(r.observation_id));
     const expand=()=>{
       let changed=true;
       while(changed){
         const n=memoryIds.size+sources.size+diaryIds.size;
-        for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=?').all(id))sources.add(r.observation_id);
-        for(const source of sources)for(const r of this.store.db.prepare('SELECT m.id FROM memory_items m JOIN memory_sources s ON s.memory_id=m.id WHERE m.entity_id=? AND s.observation_id=?').all(e.id,source))memoryIds.add(r.id);
+        for(const id of pulling)for(const r of sourcesOf.all(id))sources.add(r.observation_id);
+        for(const source of sources)for(const r of holders.all(e.id,source))if(!memoryIds.has(r.id)&&(complete(r.id)||valueFrom(JSON.parse(r.body)).some(part=>part.every(id=>sources.has(id)))))memoryIds.add(r.id);
         // One way: a digest derived from a forgotten observation goes with it. A digest has no evidence
         // row, so it pulls in neither the other observations it covers nor their memories.
         for(const source of sources)for(const r of this.store.db.prepare("SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom') j WHERE m.entity_id=? AND m.kind='digest' AND j.value=?").all(e.id,source))memoryIds.add(r.id);
         for(const id of memoryIds)for(const r of this.store.db.prepare('SELECT d.id FROM diaries d JOIN diary_sources s ON s.diary_id=d.id WHERE d.entity_id=? AND s.memory_id=?').all(e.id,id))diaryIds.add(r.id);
-        for(const id of diaryIds)for(const r of fromDiary.all(e.id,id))memoryIds.add(r.id);
-        for(const id of memoryIds)for(const r of [...fromMemory.all(e.id,id),...laterDoc.all(e.id,id)])memoryIds.add(r.id);
+        for(const id of diaryIds)for(const r of fromDiary.all(e.id,id))pull(r.id);
+        for(const id of memoryIds)for(const r of [...fromMemory.all(e.id,id),...laterDoc.all(e.id,id)])pull(r.id);
         // One of her records (self-records.js) takes along her own items made from it (a diary written from it is
         // reached above, by its diary_sources row).
         // (One written by a release before records had IDs is named by its old name in what was made from it.)
-        for(const id of memoryIds)for(const name of [id,legacyName.get(id)?.legacyId].filter(Boolean))for(const r of fromInitiative.all(e.id,name))memoryIds.add(r.id);
+        for(const id of memoryIds)for(const name of [id,legacyName.get(id)?.legacyId].filter(Boolean))for(const r of fromInitiative.all(e.id,name))pull(r.id);
         changed=n!==memoryIds.size+sources.size+diaryIds.size;
       }
     };
@@ -617,7 +632,7 @@ export class MemoryDomain {
     }
     if(initiative.activityIds?.length===0)delete initiative.activityIds;
     const before=new Set(diaryIds);
-    for(const id of [...initiative.moodIds,...initiative.noteIds,...(initiative.activityIds??[])])memoryIds.add(id);
+    for(const id of [...initiative.moodIds,...initiative.noteIds,...(initiative.activityIds??[])])pull(id);
     expand();
     // The one hop of readers above, for a diary that goes only now (written from a record that goes).
     const lateReaders=this.store.db.prepare("SELECT DISTINCT d.id,j.value AS readId FROM diaries d,json_each(d.body,'$.readDiaryIds') j WHERE d.entity_id=?").all(e.id).filter(row=>diaryIds.has(row.readId)&&!before.has(row.readId)&&!diaryIds.has(row.id)).map(row=>row.id);
@@ -626,6 +641,27 @@ export class MemoryDomain {
     // A diary that holds more than what is being forgotten (it used other material too) is removed whole.
     const mixedDiaryIds=new Set([...diaryIds].filter(id=>this.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(id).some(source=>!memoryIds.has(source.memory_id))));
     for(const id of readerDiaryIds)mixedDiaryIds.add(id);
+    // Memories that stay with fewer sources: each with how many of its sources are forgotten and how many are left.
+    const fewerSources=[];
+    for(const source of sources)for(const r of holders.all(e.id,source))if(!memoryIds.has(r.id)&&!fewerSources.some(row=>row.id===r.id)){
+      const all=sourcesOf.all(r.id).map(row=>row.observation_id);
+      fewerSources.push({id:r.id,dropped:all.filter(id=>sources.has(id)).length,left:all.filter(id=>!sources.has(id)).length});
+    }
+    // A current memory that goes only because its text was written from a forgotten message (not every source of it is
+    // forgotten, and it was not selected) gives way to what it replaced: the versions it superseded that stay (one
+    // that goes too is passed over for the ones it superseded). They are active again with their own sources and
+    // text, which never came from what is forgotten. A memory that goes with every source, or that was selected,
+    // brings nothing back (a superseded version only comes back by this path).
+    const restored=[],statusOf=this.store.db.prepare('SELECT status FROM memory_items WHERE id=?'),replacedBy=this.store.db.prepare('SELECT id FROM memory_items WHERE entity_id=? AND superseded_by=? ORDER BY revision,id');
+    const restore=(id,replaces,seen=new Set())=>{
+      for(const r of replacedBy.all(e.id,id)){
+        if(seen.has(r.id))continue;
+        seen.add(r.id);
+        if(memoryIds.has(r.id))restore(r.id,replaces,seen);
+        else if(!restored.some(row=>row.id===r.id))restored.push({id:r.id,replaces});
+      }
+    };
+    for(const id of memoryIds)if(!pulling.has(id)&&statusOf.get(id)?.status==='active'&&sourcesOf.all(id).length&&!complete(id))restore(id,id);
     // Diaries that stay but may still speak of what is forgotten: the retrieval tokens of the forgotten text,
     // looked for in every remaining diary. A hint for the owner, who decides diary by diary; nothing is removed.
     // (Her records that go are not part of it: they are what was written after, not what is forgotten.)
@@ -701,6 +737,10 @@ export class MemoryDomain {
       mentionInitiative,
       // Portrait versions that lose sentences (`removed`, how many; `left`, how many stay: none, and the version goes).
       portraits,
+      // Memories that stay, with their forgotten sources taken off (`dropped` of them; `left` still stand), and earlier
+      // versions that are current again in place of one that goes (`replaces`: which).
+      fewerSources,
+      restored,
       sourceObservationIds:[...sources],
       sourceEvents,
       affectedStreams:(entityWide?allStreams:scoped).map(({capabilityId,streamId})=>({capabilityId,streamId})),
@@ -736,6 +776,34 @@ export class MemoryDomain {
         body.sentences=(body.sentences??[]).filter(sentence=>!(sentence.from??[]).some(id=>gone.has(id)));
         if(body.sentences.length)this.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify(body),portrait.id);
         else this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(portrait.id);
+      }
+      // Memories that stay: the forgotten sources come off, and nothing of a forgotten message stays in the body (its
+      // parts in `valueFrom`; evidence that quoted it gives way to a remaining source, unquoted).
+      const gone=new Set(preview.sourceObservationIds);
+      for(const {id} of preview.fewerSources){
+        for(const source of gone)this.store.db.prepare('DELETE FROM memory_sources WHERE memory_id=? AND observation_id=?').run(id,source);
+        const row=this.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(id);
+        if(!row)continue;
+        const body=JSON.parse(row.body);let changed=false;
+        if(Array.isArray(body.valueFrom)){body.valueFrom=valueFrom(body).map(part=>part.filter(source=>!gone.has(source)));changed=true;}
+        if(body.evidence?.observationId&&gone.has(body.evidence.observationId)){
+          const left=this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=? ORDER BY observation_id').all(id).map(r=>r.observation_id),
+          wanted=valueFrom(body).flat().find(source=>left.includes(source))??left[0],
+          source=wanted&&this.store.db.prepare('SELECT id,body FROM observations WHERE id=?').get(wanted);
+          if(source){const o=JSON.parse(source.body);body.evidence={observationId:source.id,role:o.role,actorId:o.actorId,streamId:o.streamId,at:o.at};}
+          else delete body.evidence;
+          changed=true;
+        }
+        if(changed)this.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify(body),id);
+      }
+      // Earlier versions current again in place of one that went (their retrieval tokens are made again from their
+      // text; alias words given with them are not kept anywhere and do not come back).
+      for(const {id} of preview.restored){
+        const row=this.store.db.prepare("SELECT body FROM memory_items WHERE id=? AND status='superseded'").get(id);
+        if(!row)continue;
+        this.store.db.prepare("UPDATE memory_items SET status='active',superseded_by=NULL,revision=? WHERE id=?").run(this.store.nextRevision(),id);
+        const body=JSON.parse(row.body),insert=this.store.db.prepare('INSERT OR IGNORE INTO memory_tokens(entity_id,token,memory_id) VALUES(?,?,?)');
+        for(const token of new Set(tokenize([body.key,body.value,body.summary,body.text].filter(v=>typeof v==='string').join(' '))))insert.run(input.entityId,token,id);
       }
       for(const id of preview.diaryIds){
         this.store.db.prepare('DELETE FROM diary_receipts WHERE diary_id=?').run(id);

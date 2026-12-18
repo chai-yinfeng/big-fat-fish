@@ -134,4 +134,11 @@ test('the everyday-chat thinking switch: off by default, changed only by the ope
   assert.deepEqual((await call('POST', '/conversation/settings', { chatThinking: false })).body.value, { chatThinking: false, zestMessages: 4, recentTurns: true });
   assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: false, zestMessages: 4, recentTurns: true });
   assert.equal(authority.context('source', { streamId: 'private', query: 'x' }).chatThinking, false);
+  // Maintenance by id (on by default, kept for one release): switched off and on again, nothing else changes.
+  assert.deepEqual((await call('GET', '/world')).body.value.memory, { maintainById: true });
+  assert.deepEqual((await call('POST', '/memory/settings', { maintainById: false })).body.value, { maintainById: false });
+  assert.deepEqual((await call('GET', '/world')).body.value.memory, { maintainById: false });
+  for (const body of [{}, { maintainById: 'no' }, { maintainById: true, extra: 1 }]) assert.equal((await call('POST', '/memory/settings', body)).status, 400);
+  assert.deepEqual((await call('POST', '/memory/settings', { maintainById: true })).body.value, { maintainById: true });
+  assert.equal(authority.worldStatus().revision, revision);
 });

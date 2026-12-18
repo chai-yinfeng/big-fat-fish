@@ -115,6 +115,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       channels, bindings, model: modelControl ? await modelControl('/model', undefined, authorization) : { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' },
       // The world's conversation settings (whether everyday chat thinks).
       conversation: authority.conversationSettings(),
+      // Memory maintenance (whether consolidation maintains items by id and revises portraits).
+      memory: authority.memorySettings(),
       // Today's spend (Beijing day) from the model gateway; null when unavailable.
       spend: modelControl ? untagged(await modelControl('/spend', undefined, authorization).catch(() => null)) : null,
     };
@@ -412,6 +414,10 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // a private conversation lively (zestMessages), whether retrieval also asks by the earlier lines (recentTurns).
         // Applies from the next run on.
         value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages', 'recentTurns']));
+      } else if (req.url === '/memory/settings') {
+        // Whether consolidation maintains this person's items by id and revises their portrait (on unless turned off;
+        // kept for one release). Applies from the next batch on.
+        value = authority.setMemorySettings(object(body, ['maintainById']));
       } else if (req.url === '/initiative/settings') {
         value = authority.initiationSettings(object(body, ['wake', 'reach', 'followup']));
       } else if (req.url === '/initiative/wake') {

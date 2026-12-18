@@ -15,7 +15,7 @@ export const FORGET_ITEMS = Object.freeze({
   perCategory: 200,
   headChars: 40,
   /** Categories in the order the preview shows them. */
-  order: Object.freeze(['facts', 'experiences', 'notes', 'appraisals', 'digest', 'self', 'portrait', 'diary', 'message', 'mood', 'note', 'activity', 'wake', 'request', 'portraitEdit']),
+  order: Object.freeze(['facts', 'experiences', 'notes', 'appraisals', 'digest', 'self', 'portrait', 'diary', 'message', 'mood', 'note', 'activity', 'wake', 'request', 'portraitEdit', 'fewerSources', 'restored']),
 });
 const head = value => { const chars = [...String(value ?? '').replace(/\s+/g, ' ').trim()]; return chars.length > FORGET_ITEMS.headChars ? chars.slice(0, FORGET_ITEMS.headChars).join('') + '…' : chars.join(''); };
 const recordId = item => item.id ?? `${item.wakeId}:${item.at}`;
@@ -45,7 +45,11 @@ function forgetGroups(domain, preview) {
     m: new Set(preview.memoryIds), d: new Set(preview.diaryIds), o: new Set(preview.sourceObservationIds),
     mood: new Set(list(initiative.moodIds)), note: new Set(list(initiative.noteIds)), act: new Set(list(initiative.activityIds)),
     w: new Set(list(initiative.wakeIds)), req: new Set(list(initiative.requestIds)), pe: new Set(list(preview.portraits).map(row => row.id)),
+    // What stays, changed: memories that keep their other sources (one that also comes back is listed as that), and
+    // earlier versions that are current again.
+    rs: new Set(list(preview.restored).map(row => row.id)),
   };
+  sets.fs = new Set(list(preview.fewerSources).map(row => row.id).filter(id => !sets.rs.has(id)));
   // Everything shown, by node key (`<set>:<id>`): its category, time and text.
   const info = new Map();
   for (const id of sets.m) {
@@ -73,6 +77,14 @@ function forgetGroups(domain, preview) {
     info.set(`w:${entry.id}`, { category: 'wake', id: entry.id, at: entry.at ?? entry.issuedAt ?? null, text: reasons.join(' / '), reasons: reasons.length });
   }
   for (const item of requests) if (sets.req.has(item.id)) info.set(`req:${item.id}`, { category: 'request', id: item.id, at: item.createdAt ?? null, text: '' });
+  const stays = (set, category, extra) => { for (const row of list(set === 'fs' ? preview.fewerSources : preview.restored)) if (sets[set].has(row.id)) {
+    const item = db.prepare('SELECT created_world_at,body FROM memory_items WHERE id=?').get(row.id);
+    if (item) { const body = JSON.parse(item.body); info.set(`${set}:${row.id}`, { category, id: row.id, at: body.at ?? body.evidence?.at ?? item.created_world_at, text: memoryContent(body), ...extra(row) }); }
+  } };
+  // `dropped`: its sources forgotten; `left`: those that stay. A version that comes back: the source counts as well.
+  const counts = id => { const row = list(preview.fewerSources).find(entry => entry.id === id); return row ? { dropped: row.dropped, left: row.left } : {}; };
+  stays('fs', 'fewerSources', row => ({ dropped: row.dropped, left: row.left }));
+  stays('rs', 'restored', row => counts(row.id));
   for (const portrait of list(preview.portraits)) {
     const row = db.prepare('SELECT body FROM memory_items WHERE id=?').get(portrait.id);
     const gone = list(row ? JSON.parse(row.body).sentences : []).filter(sentence => list(sentence?.from).some(id => sets.m.has(id)));
@@ -94,9 +106,11 @@ function forgetGroups(domain, preview) {
       ...db.prepare('SELECT observation_id AS id FROM memory_sources WHERE memory_id=?').all(id).map(row => `o:${row.id}`),
       ...db.prepare('SELECT diary_id AS id FROM diary_sources WHERE memory_id=?').all(id).map(row => `d:${row.id}`),
       ...madeFrom('memories', id), ...selfRows.filter(row => row.body.kind === 'selfdoc' && row.body.previousId === id).map(row => `m:${row.id}`),
-      ...shownBy(id), ...portraitsCiting(id)];
+      ...shownBy(id), ...portraitsCiting(id),
+      // The versions a memory that goes had replaced (one of them may go too, and lead on to the ones it replaced).
+      ...db.prepare('SELECT id FROM memory_items WHERE superseded_by=?').all(id).flatMap(row => [`m:${row.id}`, `rs:${row.id}`])];
     if (set === 'o') return [
-      ...db.prepare('SELECT memory_id AS id FROM memory_sources WHERE observation_id=?').all(id).map(row => `m:${row.id}`),
+      ...db.prepare('SELECT memory_id AS id FROM memory_sources WHERE observation_id=?').all(id).flatMap(row => [`m:${row.id}`, `fs:${row.id}`]),
       ...db.prepare("SELECT m.id AS id FROM memory_items m,json_each(m.body,'$.derivedFrom') j WHERE m.kind='digest' AND j.value=?").all(id).map(row => `m:${row.id}`)];
     if (set === 'd') return [...madeFrom('diaries', id), ...readers.filter(row => row.readId === id).map(row => `d:${row.id}`), ...shownBy(id)];
     if (set === 'w') return [...records.filter(({ item }) => item.wakeId === id).map(({ set: kind, item }) => `${kind}:${recordId(item)}`), ...requests.filter(item => item.wakeId === id).map(item => `req:${item.id}`)];

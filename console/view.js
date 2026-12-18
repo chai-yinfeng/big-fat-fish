@@ -1974,6 +1974,8 @@ export function WorldConsole({ t, standalone = false }) {
           h('ul', { className: 'bff-list' }, ...rows.map(row => h('li', { key: row.id, className: 'bff-small' },
             h('span', { className: 'bff-mono' }, row.at ? time(row.at) : '—'), ' ', h('span', { style: { whiteSpace: 'pre-wrap' } }, row.head || '—'),
             group.category === 'portraitEdit' ? h('span', { className: 'bff-muted' }, ` ${t('forgetItems.sentences').replace('{removed}', String(row.removed ?? 0)).replace('{left}', String(row.left ?? 0))}`) : null,
+            // A memory that stays with fewer sources (or comes back with them): how many are forgotten, how many left.
+            ['fewerSources', 'restored'].includes(group.category) && row.dropped !== undefined ? h('span', { className: 'bff-muted' }, ` ${t('forgetItems.sources').replace('{dropped}', String(row.dropped ?? 0)).replace('{left}', String(row.left ?? 0))}`) : null,
             h('span', { className: 'bff-muted' }, ` — ${whyOf(row)}`)))),
           group.items.length > shown ? button('forgetItems.more', () => setForgetShown({ ...forgetShown, [group.category]: shown + FORGET_MORE }), { className: 'bff-ghost bff-sm', key: 'more' }) : null,
           group.total > group.items.length && group.items.length <= shown ? h('p', { className: 'bff-muted bff-small' }, t('forgetItems.capped').replace('{shown}', String(group.items.length)).replace('{total}', String(group.total))) : null);

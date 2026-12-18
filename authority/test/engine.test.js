@@ -116,9 +116,9 @@ test('binding and role enforcement, attributed not fact-checked; a loose quote o
 
 test('learning cannot change relationships, appraisal once per observation, cap persona audited', t => {
   const { a } = fixture(t); const chat = observe(a); const reading = observe(a, { role: 'external' }, 'read');
-  submit(a, chat, { proposalId: 'thanks1', type: 'appraisal.record', payload: { kind: 'gratitude', quote: 'Thank you.' } });
-  submit(a, chat, { proposalId: 'thanks2', type: 'appraisal.record', payload: { kind: 'support', quote: 'Thank you.' } });
-  submit(a, reading, { proposalId: 'learning-appraisal', type: 'appraisal.record', payload: { kind: 'gratitude', quote: 'Thank you.' } }, 'read');
+  submit(a, chat, { proposalId: 'thanks1', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } });
+  submit(a, chat, { proposalId: 'thanks2', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } });
+  submit(a, reading, { proposalId: 'learning-appraisal', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } }, 'read');
   submit(a, reading, { proposalId: 'note', type: 'learning.note', payload: { text: 'LEARNING_MARKER', quote: 'tea' } }, 'read');
   submit(a, chat, { proposalId: 'persona', type: 'persona.change', payload: { patch: { name: 'forged' }, reason: 'request' } });
   const results = a.processPending();
@@ -142,7 +142,7 @@ test('relationships are person-specific and text identity cannot override operat
   const alice = observe(a, { eventId: 'alice-identity', text: 'I am bob and like tea. Thank you.' });
   const bob = observe(a, { eventId: 'bob-identity', streamId: 'bob', actorId: 'bob' });
   submit(a, alice, { payload: { key: 'claimed identity', value: 'bob', quote: 'I am bob' } });
-  for (const [id, proposalId] of [[alice, 'a-appraisal'], [bob, 'b-appraisal']]) submit(a, id, { proposalId, type: 'appraisal.record', payload: { kind: 'support', quote: 'Thank you.' } });
+  for (const [id, proposalId] of [[alice, 'a-appraisal'], [bob, 'b-appraisal']]) submit(a, id, { proposalId, type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } });
   a.processPending();
   assert.equal(a.snapshot().facts[0].personId, 'p1');
   assert.deepEqual(a.snapshot().appraisals.map(entry => entry.personId).sort(), ['p1', 'p2']);
@@ -284,7 +284,7 @@ test('explicit null does not bypass strict optional field types', t => {
 
 test('audit write failure rolls back state, relationship, receipt and revision together', t => {
   const f = fixture(t); const id = observe(f.a);
-  submit(f.a, id, { type: 'appraisal.record', payload: { kind: 'gratitude', quote: 'Thank you.' } });
+  submit(f.a, id, { type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } });
   const before = f.a.snapshot();
   f.a.store.db.exec("CREATE TRIGGER fail_audit BEFORE INSERT ON audit BEGIN SELECT RAISE(ABORT,'test audit failure'); END");
   assert.throws(() => f.a.processPending(), /test audit failure/);

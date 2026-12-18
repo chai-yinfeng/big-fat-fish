@@ -50,11 +50,17 @@ test('an intent from the person\'s own words in their private chat is stored as 
   const [undated, dated] = intents();
   assert.deepEqual([dated.type, dated.kind, dated.visibility, dated.personId, dated.text, dated.dueDate, dated.state, dated.evidence.observationId, dated.source.proposal],
     ['notes', 'intent', 'private', person(A), 'MOCK 明天问问面试怎么样', '2027-01-16', 'open', line, 'intent.note']);
-  // The end of the Beijing due day plus three days; fourteen days without a date.
+  // The end of the Beijing due day plus three days; without a date, ninety days while consolidation settles intents
+  // (maintenance by id, the default), fourteen with it off.
   assert.equal(dated.expiresAt, Date.parse('2027-01-19T16:00:00Z'));
-  assert.deepEqual([undated.dueDate, undated.state, undated.expiresAt], [null, 'open', clock.now + 14 * DAY]);
+  assert.deepEqual([undated.dueDate, undated.state, undated.expiresAt], [null, 'open', clock.now + INTENT.settledFallbackDays * DAY]);
+  assert.equal(INTENT.settledFallbackDays, 90);
+  a.setMemorySettings({ maintainById: false });
+  assert.equal(intend(line, { text: 'MOCK 关掉之后的打算', quote: 'MOCK 我明天下午面试' }).status, 'accepted');
+  assert.equal(intents().find(item => item.text === 'MOCK 关掉之后的打算').expiresAt, clock.now + 14 * DAY);
+  a.setMemorySettings({ maintainById: true });
   assert.deepEqual([undated.personLabel, undated.personIsOwner], [opaquePerson(person(A)), false]);
-  assert.deepEqual(a.openIntentCounts(), { [person(A)]: 2 });
+  assert.deepEqual(a.openIntentCounts(), { [person(A)]: 3 });
 });
 
 test('review: only a private chat, only the person\'s own words, nothing sensitive, at most five unsettled per person', t => {
@@ -84,6 +90,8 @@ test('review: only a private chat, only the person\'s own words, nothing sensiti
 
 test('expiry: three days after the due day, fourteen days without one; a lapsed intent leaves every conversation and frees its place', t => {
   const { a, clock, say, intend, intents, context } = fixture(t);
+  // The fourteen days are those of maintenance by id switched off (with it on, ninety: see the first test).
+  a.setMemorySettings({ maintainById: false });
   const line = say(A, 'MOCK 我明天下午面试');
   intend(line, { text: 'MOCK 明天问问面试怎么样', quote: 'MOCK 我明天下午面试', due: '2027-01-16' });
   intend(line, { text: 'MOCK 记得问问面试的城市', quote: 'MOCK 我明天下午面试' });

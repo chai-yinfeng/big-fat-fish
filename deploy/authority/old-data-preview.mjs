@@ -24,7 +24,7 @@ export const DEFAULT_BASE = path.join(os.homedir(), '.local/share/companion-worl
 const BEIJING = 8 * 3600_000;
 /** Metadata keys the current release reads or writes (authority/src). Anything else is not read by anyone. */
 export const KNOWN_METADATA_KEYS = Object.freeze(['state', 'revision', 'streamEpochs', 'reflection', 'initiative', 'initiative.log', 'initiations',
-  'consolidation', 'cleanupAcks', 'personaCards', 'openDiary', 'spend.tagKey', 'conversation.settings', 'groups.settings', 'personaInbox.imported']);
+  'consolidation', 'cleanupAcks', 'personaCards', 'openDiary', 'spend.tagKey', 'conversation.settings', 'groups.settings', 'personaInbox.imported', 'memory.settings']);
 const OLD_SPEND_SETTINGS = Object.freeze(['reducedPercent', 'restrictedPercent', 'personPercent']);
 const OLD_INITIATIVE = Object.freeze(['outreach', 'due', 'nextReason']);
 const OLD_FUSES = Object.freeze(['per_person_day', 'per_person_week', 'per_hour']);

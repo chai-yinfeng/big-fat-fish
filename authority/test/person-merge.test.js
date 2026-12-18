@@ -70,11 +70,11 @@ function populate(f) {
   legacyRelationship(B, { score: 1, revision: 2 });
   sayA('我住在 MOCK-北京', 'fact.report', { key: 'MOCK-城市', value: 'MOCK-北京' });
   sayA('我养了一只 MOCK-年糕', 'fact.report', { key: 'MOCK-宠物', value: 'MOCK-猫' });
-  sayA('谢谢你陪我聊天', 'appraisal.record', { kind: 'gratitude' });
+  sayA('谢谢你陪我聊天', 'appraisal.record', { kind: 'boundary' });
   const bCity = sayB('我搬到 MOCK-上海 了', 'fact.report', { key: 'MOCK-城市', value: 'MOCK-上海' });
   sayB('我也养了 MOCK-年糕', 'fact.report', { key: 'MOCK-宠物', value: 'MOCK-猫' });
   sayB('我喜欢 MOCK-爬山', 'fact.report', { key: 'MOCK-爱好', value: 'MOCK-爬山' });
-  sayB('谢谢你', 'appraisal.record', { kind: 'support' });
+  sayB('谢谢你', 'appraisal.record', { kind: 'boundary' });
   sayB('下周提醒我去 MOCK-体检', 'intent.note', { text: '提醒 MOCK-体检' });
   digest(B, 'mock', mock.stream('MOCK-B'), [bCity], 'MOCK-B 聊到搬家');
   return { bCity };
@@ -165,8 +165,8 @@ test('after a merge she keeps talking; undo gives back what came from B\'s forme
   const reads = (capabilityId, streamId) => a.memoryRead(capabilityId, { streamId, id: bDigest, windowFromAt: 1 }).item?.summary;
   assert.deepEqual([reads('qq', qq.stream(A_UID)), reads('mock', mock.stream('MOCK-B'))], ['聊到换工作', undefined]);
   sayA('我开始学 MOCK-吉他', 'fact.report', { key: 'MOCK-乐器', value: 'MOCK-吉他' });
-  sayB('谢谢', 'appraisal.record', { kind: 'gratitude' });
-  sayA('谢谢你', 'appraisal.record', { kind: 'support' });
+  sayB('谢谢', 'appraisal.record', { kind: 'boundary' });
+  sayA('谢谢你', 'appraisal.record', { kind: 'boundary' });
   // The new city replaced both marked ones (the ordinary same-key rule).
   const [hangzhou] = factId(A, 'MOCK-城市');
   assert.equal(JSON.parse(item(hangzhou).body).value, 'MOCK-杭州');
@@ -211,7 +211,7 @@ test('forgetting B\'s words after a merge removes what was made of them, from me
   populate(f);
   const quote = '我对 MOCK-花生 过敏';
   const said = sayB(quote, 'fact.report', { key: 'MOCK-过敏', value: 'MOCK-花生' });
-  const thanks = sayB('MOCK-谢谢你记得', 'appraisal.record', { kind: 'gratitude' });
+  const thanks = sayB('MOCK-谢谢你记得', 'appraisal.record', { kind: 'boundary' });
   f.legacyRelationship(B, { score: 2, revision: 3, evidence: { observationId: thanks, quote: 'MOCK-谢谢你记得' } });
   const derived = digest(B, 'mock', mock.stream('MOCK-B'), [said], 'MOCK-花生 过敏');
   const { id } = a.mergePeople({ from: B, into: A });

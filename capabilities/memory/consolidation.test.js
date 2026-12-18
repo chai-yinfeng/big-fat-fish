@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MemoryConsolidation, consolidationMessages, parseConsolidation, CONSOLIDATION_PROMPT, CONSOLIDATION_MAX_TOKENS, MAX_ALIASES, ALIAS_CHARS } from './consolidation.js';
+import { MemoryConsolidation, consolidationMessages, parseConsolidation, CONSOLIDATION_PROMPT, CONSOLIDATION_ITEMS_PROMPT, CONSOLIDATION_MAX_TOKENS, MAX_ALIASES, ALIAS_CHARS, MAX_OPS, MAX_PORTRAIT_OPS } from './consolidation.js';
 import { ALIASES } from '../../authority/src/consolidation.js';
 
 const task = (extra = {}) => ({ taskId: 'task-1', trigger: 'rollout', personaText: 'MOCK 人设', knownKeys: ['MOCK-键'], lastDigest: 'MOCK-上一段', observations: [
@@ -191,4 +191,47 @@ test('alias words: optional, asked for the digest and each fact, shaped to Autho
   assert.deepEqual(parseConsolidation(JSON.stringify({ summary: 'MOCK', facts: [fact] })), { digest: { summary: 'MOCK', feeling: '' }, facts: [fact], intents: [] });
   // A group answer takes the summary only.
   assert.deepEqual(parseConsolidation(JSON.stringify({ summary: 'MOCK', aliases: ['猫咪'] }), { group: true }).digest, { summary: 'MOCK' });
+});
+
+test('maintenance by id: a batch with items is sent with the items prompt, its items and portrait in the input; ops and portrait changes are shaped, a malformed one dropped alone', async () => {
+  const items = { facts: [{ id: 'f1', key: '住处', value: 'MOCK-旧城' }, { id: 'f2', key: '宠物', value: 'MOCK-煤球', faded: true }], intents: [{ id: 'i1', text: 'MOCK-推荐书', due: '2026-11-12' }] };
+  const byId = task({ items, portrait: [{ id: 'p1', text: 'MOCK-画像。' }], knownKeys: [], knownIntents: [] });
+  const messages = consolidationMessages(byId);
+  assert.equal(messages[0].content, CONSOLIDATION_ITEMS_PROMPT);
+  assert.ok(!CONSOLIDATION_ITEMS_PROMPT.includes('MOCK'));
+  assert.match(CONSOLIDATION_ITEMS_PROMPT, /恰好有 summary、feeling、aliases、facts、intents、ops、portrait 七个键/);
+  const input = JSON.parse(messages[1].content);
+  assert.deepEqual(Object.keys(input), ['persona', 'items', 'knownKeys', 'knownIntents', 'portrait', 'lastDigest', 'date', 'messages']);
+  assert.deepEqual([input.items, input.portrait], [items, [{ id: 'p1', text: 'MOCK-画像。' }]]);
+  // No portrait key (locked): none in the input; a malformed items list is a malformed batch.
+  assert.ok(!('portrait' in JSON.parse(consolidationMessages(task({ items }))[1].content)));
+  assert.throws(() => consolidationMessages(task({ items: { facts: 'x', intents: [] } })), { code: 'INVALID_MEMORY_BATCH' });
+  // Without items: the old prompt and input, unchanged.
+  assert.equal(consolidationMessages(task())[0].content, CONSOLIDATION_PROMPT);
+  const hits = [];
+  const ops = [
+    { op: 'confirm', id: 'f1', ref: 'o1' }, { op: 'update', id: 'f1', value: 'MOCK-新城', ref: 'o1', quote: '我搬到MOCK-新城', aliases: ['新家'], extra: 1 },
+    { op: 'merge', ids: ['f1', 'f2', 'f1'], value: 'MOCK-合并', key: '住处' }, { op: 'fade', id: 'f2' }, { op: 'settle', id: 'i1' },
+    { op: 'settle', id: 'f1' }, { op: 'merge', ids: ['f1'], value: 'x' }, { op: 'update', id: 'f1', value: 'x', ref: 'd' }, { op: 'delete', id: 'f1' }, 'x',
+  ];
+  const portrait = [{ op: 'update', id: 'p1', text: 'MOCK-画像二。', from: ['f1', 'd'] }, { op: 'add', text: 'MOCK-画像三。', from: ['d'] }, { op: 'remove', id: 'p1' }, { op: 'add', text: 'MOCK-没有依据', from: [] }];
+  const parsed = parseConsolidation(JSON.stringify({ summary: 'MOCK-摘要', feeling: '', facts: [], intents: [], ops, portrait }), { byId: true, hits });
+  assert.deepEqual(parsed.ops, [
+    { op: 'confirm', id: 'f1', ref: 'o1' }, { op: 'update', id: 'f1', value: 'MOCK-新城', ref: 'o1', quote: '我搬到MOCK-新城', aliases: ['新家'] },
+    { op: 'merge', ids: ['f1', 'f2'], value: 'MOCK-合并', key: '住处' }, { op: 'fade', id: 'f2' }, { op: 'settle', id: 'i1' }]);
+  assert.deepEqual(parsed.portrait, portrait.slice(0, 3));
+  assert.deepEqual(hits, [{ name: 'consolidation.malformed_ops', numbers: { ops: 5, portrait: 1 } }]);
+  // Past the counts: the rest is left out and counted.
+  const many = [];
+  const cut = parseConsolidation(JSON.stringify({ summary: 'MOCK-摘要', ops: Array.from({ length: MAX_OPS + 2 }, () => ({ op: 'fade', id: 'f1' })), portrait: Array.from({ length: MAX_PORTRAIT_OPS + 1 }, () => ({ op: 'remove', id: 'p1' })) }), { byId: true, hits: many });
+  assert.deepEqual([cut.ops.length, cut.portrait.length], [MAX_OPS, MAX_PORTRAIT_OPS]);
+  assert.deepEqual(many.map(hit => hit.name), ['consolidation.ops', 'consolidation.portrait_ops']);
+  // Without items the answer carries no ops, whatever the model wrote.
+  assert.deepEqual(Object.keys(parseConsolidation(JSON.stringify({ summary: 'MOCK-摘要', ops }))), ['digest', 'facts', 'intents']);
+  // The worker passes the shaped ops on to Authority.
+  const commits = [];
+  const authority = { consolidationNext: async () => ({ task: byId }), consolidationCommit: async input => { commits.push(input); return { status: 'committed' }; } };
+  const worker = new MemoryConsolidation({ authority, complete: async () => ({ content: JSON.stringify({ summary: 'MOCK-摘要', ops: [{ op: 'fade', id: 'f2' }], portrait: [] }) }) });
+  assert.equal(await worker.runOnce(), 'committed');
+  assert.deepEqual([commits[0].ops, commits[0].portrait], [[{ op: 'fade', id: 'f2' }], []]);
 });

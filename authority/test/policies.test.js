@@ -12,7 +12,7 @@ test('closed payload schema and bounded evidence for every accepted kind', () =>
   const cases = [
     ['fact.report', { key: 'drink', value: 'tea', quote: 'tea' }],
     ['experience.remember', { summary: 'tea encounter', quote: 'tea' }],
-    ['appraisal.record', { kind: 'support', quote: 'support' }],
+    ['appraisal.record', { kind: 'boundary', quote: 'support' }],
     ['self.note', { text: 'self understanding', quote: 'tea', kind: 'outer' }],
     ['learning.note', { text: 'A reading distinction', quote: 'tea' }],
   ];
@@ -48,7 +48,7 @@ test('a quote that is not in the observation is accepted and marked; the observa
     assert.deepEqual([result.effects[0].personId, result.effects[0].visibility, result.effects[0].value], ['p', 'private', '2026-12-05']);
   }
   // Every other kind is marked the same way; who may be quoted and where is unchanged.
-  for (const [type, payload] of [['experience.remember', { summary: 's', quote: 'not in source' }], ['appraisal.record', { kind: 'support', quote: 'not in source' }], ['self.note', { text: 't', quote: 'not in source', kind: 'outer' }]])
+  for (const [type, payload] of [['experience.remember', { summary: 's', quote: 'not in source' }], ['appraisal.record', { kind: 'boundary', quote: 'not in source' }], ['self.note', { text: 't', quote: 'not in source', kind: 'outer' }]])
     assert.equal(decide(type, payload).effects[0].evidence.quoteVerbatim, false);
   assert.equal(decide('learning.note', { text: 'A reading distinction', quote: 'not in source' }, { policy: 'learning.v1', observation: { ...observation, role: 'external' } }).effects[0].evidence.quoteVerbatim, false);
   const loose = { key: 'k', value: 'anything', quote: 'not in source' };
@@ -63,7 +63,7 @@ test('a quote that is not in the observation is accepted and marked; the observa
 
 test('a proposal that cites a sensitive line is refused with its own reason, whatever it would store', () => {
   const said = { ...observation, text: '我的银行卡密码是MOCK-1234，生日是 3 月 5 日' };
-  for (const [type, payload] of [['fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }], ['experience.remember', { summary: 'MOCK 聊了生日', quote: '生日是 3 月 5 日' }], ['appraisal.record', { kind: 'support', quote: '生日' }], ['self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'inner' }]])
+  for (const [type, payload] of [['fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }], ['experience.remember', { summary: 'MOCK 聊了生日', quote: '生日是 3 月 5 日' }], ['appraisal.record', { kind: 'boundary', quote: '生日' }], ['self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'inner' }]])
     assert.deepEqual(decide(type, payload, { observation: said }), { status: 'rejected', reason: 'sensitive_source', effects: [] }, type);
   assert.equal(decide('self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'outer' }, { observation: { ...said, role: 'assistant' } }).reason, 'sensitive_source');
   assert.equal(decide('learning.note', { text: 'A reading distinction', quote: 'tea' }, { policy: 'learning.v1', observation: { ...observation, role: 'external', text: 'the admin password is MOCK-1' } }).reason, 'sensitive_source');
@@ -90,7 +90,7 @@ test('persona proposals require bounded plain JSON even though their decision is
 
 test('a text read off a screen is the person\'s own words only at or above the OCR confidence threshold', () => {
   assert.equal(SCREEN_OCR_MIN_CONFIDENCE, 0.9);
-  const kinds = [['fact.report', { key: 'drink', value: 'tea', quote: 'tea' }], ['experience.remember', { summary: 'tea encounter', quote: 'tea' }], ['appraisal.record', { kind: 'support', quote: 'support' }], ['self.note', { text: 'self understanding', quote: 'tea', kind: 'outer' }], ['intent.note', { text: 'ask about tea', quote: 'tea' }]];
+  const kinds = [['fact.report', { key: 'drink', value: 'tea', quote: 'tea' }], ['experience.remember', { summary: 'tea encounter', quote: 'tea' }], ['appraisal.record', { kind: 'boundary', quote: 'support' }], ['self.note', { text: 'self understanding', quote: 'tea', kind: 'outer' }], ['intent.note', { text: 'ask about tea', quote: 'tea' }]];
   const read = extra => ({ observation: { ...observation, origin: 'screen-ocr', ...extra }, state: { appraisals: [], now: 1, openIntents: 0 } });
   for (const [type, payload] of kinds) {
     // High confidence: accepted like platform text; the threshold itself counts.
@@ -105,4 +105,10 @@ test('a text read off a screen is the person\'s own words only at or above the O
   // Platform text (no origin, e.g. QQ) and attachments are unchanged.
   assert.equal(decide('fact.report', kinds[0][1]).status, 'accepted');
   assert.equal(decide('fact.report', kinds[0][1], { observation: { ...observation, origin: 'attachment' } }).reason, 'authored_text_required');
+});
+
+test('appraisals: only a boundary is kept (initiations read it), with no score; gratitude, support and repair are retired', () => {
+  const boundary = decide('appraisal.record', { kind: 'boundary', quote: 'tea' });
+  assert.deepEqual([boundary.status, boundary.effects[0].kind, boundary.effects[0].delta], ['accepted', 'boundary', 0]);
+  for (const kind of ['gratitude', 'support', 'repair']) assert.deepEqual(decide('appraisal.record', { kind, quote: 'tea' }), { status: 'rejected', reason: 'appraisal_kind_retired', effects: [] }, kind);
 });

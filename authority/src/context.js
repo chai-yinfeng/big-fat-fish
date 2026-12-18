@@ -82,6 +82,9 @@ export const RECENT_WEIGHTS = Object.freeze([0.5, 0.35, 0.25, 0.15]);
 /** The share of its standing (importance and freshness) an entry keeps in the ranking when only earlier lines match it
  * and the query has words of its own (memory.js candidates). */
 export const RECENT_ONLY_STANDING = 0.5;
+/** A fact consolidation marked faded (`body.faded`, maintenance by id) is still recalled, searched and read; association
+ * (context() retrieval) ranks it at this share of its score. */
+export const FADED_WEIGHT = 0.5;
 /** Size of a person's standing profile: present on every run, whatever is asked. */
 export const PROFILE_CHARS = 1000;
 /** The standing profile block for `entries` (already in priority order): whole lines until the budget

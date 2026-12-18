@@ -64,7 +64,7 @@ test('listMemory marks where each item came from; unowned items and diaries are 
   const { a, tell, propose } = fixture(t);
   const fact = tell(A, 'fact.report', { key: 'MOCK-键', value: 'MOCK-值' }, 'MOCK-值');
   const experience = tell(A, 'experience.remember', { summary: 'MOCK-经历' }, 'MOCK-经历原话');
-  const appraisal = tell(A, 'appraisal.record', { kind: 'gratitude' }, 'MOCK-谢谢');
+  const appraisal = tell(A, 'appraisal.record', { kind: 'boundary' }, 'MOCK-谢谢');
   const note = propose('qq', { streamId: `qq:${SELF}:private:${A}`, actorId: `qq:${SELF}:self`, role: 'assistant', text: 'MOCK-助手说的话' }, 'self.note', { text: 'MOCK-自述', kind: 'outer' });
   const learning = propose('reader', { streamId: 'reader:mock', actorId: 'reader:author', role: 'external', text: 'MOCK-外部资料原文' }, 'learning.note', { text: 'MOCK-学习笔记' });
   a.writePrivateDiary({ entityId: 'entity:big-fat-fish', text: 'MOCK-私密日记' });

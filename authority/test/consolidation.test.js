@@ -303,6 +303,8 @@ test('a fact needs an observation of the person in this batch; a loose quote or 
 
 test('intents: at most two a batch, reviewed like one proposed in the chat, that person\'s alone; the next batch knows the open ones', t => {
   const { a, say, rollOut, next, commit } = fixture(t);
+  // Maintenance by id off: the batch knows open intents by their text only (on, it lists them by id: consolidation-ops.test.js).
+  a.setMemorySettings({ maintainById: false });
   say(A, 'MOCK-我明天下午面试'); say(A, 'MOCK-REPLY 加油', { she: true }); say(B, 'MOCK-B 下周考试');
   rollOut(A);
   let { task } = next();
@@ -336,6 +338,8 @@ test('intents: at most two a batch, reviewed like one proposed in the chat, that
 
 test('an extracted fact never replaces a pinned fact or one recorded from words at least as recent', t => {
   const { a, clock, say, rollOut, next, commit } = fixture(t);
+  // Maintenance by id off: facts are known by key only and written by key (on: consolidation-ops.test.js).
+  a.setMemorySettings({ maintainById: false });
   const facts = () => Object.fromEntries(a.listMemory({ limit: 100 }).items.filter(item => item.type === 'facts' && item.status === 'active').map(item => [item.key, item.value]));
   const live = (key, value, text) => { const observationId = say(A, text); a.submit('qq', { proposalId: `live-${key}`, observationId, type: 'fact.report', payload: { key, value, quote: text } }); a.processPending(); };
   say(A, '我住在MOCK-旧城'); say(A, '我养MOCK-金鱼'); say(A, '我爱喝MOCK-红茶');
@@ -662,7 +666,8 @@ test('transport: consolidation is the maintenance credential only, a commit is r
   await assert.rejects(clients.conversation.consolidationNext(), { status: 403 });
   await assert.rejects(clients.conversation.consolidationCommit({ taskId: 'x', outcome: 'invalid' }), { status: 403 });
   const { task } = await clients.maintenance.consolidationNext();
-  assert.deepEqual(Object.keys(task).sort(), ['knownIntents', 'knownKeys', 'lastDigest', 'observations', 'personaText', 'taskId', 'trigger']);
+  assert.deepEqual(Object.keys(task).sort(), ['items', 'knownIntents', 'knownKeys', 'lastDigest', 'observations', 'personaText', 'portrait', 'taskId', 'trigger']);
+  assert.deepEqual([task.items, task.portrait], [{ facts: [], intents: [] }, []]);
   const result = await clients.maintenance.consolidationCommit(answer(task.taskId, { facts: [{ key: '花', value: 'MOCK-山茶', quote: '我最喜欢的花是MOCK-山茶', ref: 'o1' }] }));
   assert.equal(result.status, 'committed');
   await new Promise(resolve => setTimeout(resolve, 50));

@@ -45,7 +45,7 @@ test('paused proposals reject durably without effects; pre-pause pending waits f
   a.bindActor({ capabilityId: 'chat', externalActorId: 'alice', personId: 'p1' });
   a.bindStream({ capabilityId: 'chat', streamId: 'one', personId: 'p1', audience: 'private' });
   const { observationId } = a.observe('chat', { eventId: 'e', streamId: 'one', actorId: 'alice', role: 'user', text: 'I like tea. Thank you.', at: 900 });
-  const proposal = { proposalId: 'paused', observationId, type: 'appraisal.record', payload: { kind: 'gratitude', quote: 'Thank you.' } };
+  const proposal = { proposalId: 'paused', observationId, type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } };
   const rejected = a.submit('chat', proposal);
   assert.equal(rejected.status, 'rejected');
   assert.equal(rejected.reason, 'world_paused');

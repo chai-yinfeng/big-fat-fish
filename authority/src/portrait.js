@@ -29,7 +29,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
 import { ReflectionDomain } from './reflection.js';
-import { CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
+import { CONSOLIDATION, UNSAFE_DIGEST, beijingDay, beijingHour } from './consolidation.js';
+import { SENSITIVE } from './policies.js';
 import { DIARY } from './diary.js';
 import { beijingDated, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
@@ -139,6 +140,9 @@ export class PortraitDomain extends ReflectionDomain {
     return this.store.transaction(() => {
       const e = this.entity(entityId), world = this.worldStatus(), now = this.now();
       if (world.paused) return { entityId: e.id, task: null, reason: 'paused' };
+      // With maintenance by id the portrait is revised during consolidation (portraitFromConsolidation): the nightly
+      // task hands nothing out.
+      if (this.memorySettings().maintainById) return { entityId: e.id, task: null, reason: 'idle' };
       const all = this.consolidationState(), stored = JSON.stringify(all), own = this.consolidationOwn(all, e.id, now), portrait = own.portrait ||= {}, people = portrait.people ||= {};
       const done = value => { if (JSON.stringify(all) !== stored) this.saveConsolidationState(all); return value; };
       const idle = reason => done({ entityId: e.id, task: null, reason });
@@ -250,6 +254,73 @@ export class PortraitDomain extends ReflectionDomain {
       this.saveConsolidationState(all);
       return { status: 'committed', ...result, portraitId };
     });
+  }
+  /** Maintenance by id (consolidation.js): what a private batch offers of this person's portrait, or null while the
+   * owner has it locked (then it carries none and no portrait operation is taken). `rows`: the sentences shown now,
+   * each with a short ref (p…); `refs` maps a ref to its index in the current version (`currentId`, null when there
+   * is none yet). */
+  portraitForConsolidation(entityId, personId) {
+    if (this.portraitLocked(entityId, personId)) return null;
+    const current = this.currentPortrait(entityId, personId), citable = this.#citable(entityId, personId), refs = {}, rows = [];
+    (current?.sentences ?? []).forEach((sentence, index) => {
+      if (!(Array.isArray(sentence.from) && sentence.from.length && sentence.from.every(citable))) return;
+      const ref = 'p' + (rows.length + 1); refs[ref] = index; rows.push({ id: ref, text: sentence.text });
+    });
+    return { currentId: current?.id ?? null, refs, rows };
+  }
+  /** Maintenance by id, inside the consolidation commit: the batch's portrait operations (update{id,text,from},
+   * add{text,from}, remove{id}) applied to the version it was offered. Checked as a nightly portrait's sentences are,
+   * each on its own (a refused one is dropped, its reason counted): `from` 1 to PORTRAIT.refs refs, each a fact the
+   * batch offered (`refs`, short ref -> memory ID, a fact this commit replaced already mapped to its new row) or `d`,
+   * the digest this commit wrote, still citable; a text of 1 to PORTRAIT.sentenceChars characters with nothing
+   * SENSITIVE; at most PORTRAIT.sentences sentences and PORTRAIT.chars characters (what goes past is refused as
+   * over_budget). The owner's lock as it stands now: locked, nothing is written. A version is written when the text
+   * changed and something is left, like the nightly one (`by: 'consolidation'`). */
+  portraitFromConsolidation({ entityId, personId, offered, ops, refs, digestId, taskId, worldAt, now }) {
+    const rejected = {}, refuse = code => { rejected[code] = (rejected[code] ?? 0) + 1; }, citable = this.#citable(entityId, personId);
+    const current = this.currentPortrait(entityId, personId);
+    // Locked now or when handed out; or another version was written since (the refs no longer point where they did).
+    if (!offered || this.portraitLocked(entityId, personId) || (current?.id ?? null) !== offered.currentId) {
+      const written = !offered || this.portraitLocked(entityId, personId) ? 'locked' : 'stale';
+      for (let index = 0; index < ops.length; index++) refuse(written);
+      return { written, sentences: 0, rejected };
+    }
+    const sentences = (current?.sentences ?? []).map(sentence => ({ ...sentence })), added = [], removed = new Set();
+    const shaped = op => {
+      const text = op.text.trim(), from = [...new Set(op.from)].map(ref => ref === 'd' ? digestId : /^f\d{1,3}$/.test(ref) ? refs[ref] : undefined);
+      if (!from.length || from.length > PORTRAIT.refs || from.some(id => !id)) return refuse('uncited');
+      if (!text || [...text].length > PORTRAIT.sentenceChars) return refuse('length');
+      if (SENSITIVE.test(text) || UNSAFE_DIGEST.test(text)) return refuse('sensitive');
+      if (!from.every(citable)) return refuse('source_gone');
+      return { text, from };
+    };
+    for (const op of ops) {
+      const index = op.op === 'add' ? undefined : offered.refs[op.id];
+      if (op.op !== 'add' && (index === undefined || removed.has(index))) { refuse('unknown_id'); continue; }
+      if (op.op === 'remove') { removed.add(index); continue; }
+      const sentence = shaped(op);
+      if (!sentence) continue;
+      if (op.op === 'update') sentences[index] = sentence; else added.push(sentence);
+    }
+    const kept = []; let used = 0;
+    for (const sentence of [...sentences.filter((_, index) => !removed.has(index)), ...added]) {
+      const size = [...sentence.text].length;
+      if (kept.length >= PORTRAIT.sentences || used + size > PORTRAIT.chars) { refuse('over_budget'); continue; }
+      used += size; kept.push({ text: sentence.text, from: sentence.from });
+    }
+    const written = !kept.length ? 'empty' : current && portraitText(current.sentences ?? []) === portraitText(kept) && JSON.stringify(current.sentences.map(sentence => sentence.from)) === JSON.stringify(kept.map(sentence => sentence.from)) ? 'same' : 'written';
+    let portraitId = null;
+    if (written === 'written') {
+      portraitId = randomUUID();
+      for (const old of this.portraitVersions(entityId, personId).filter(item => item.status === 'active')) this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=? WHERE id=?").run(portraitId, old.id);
+      this.store.insertMemory(entityId, 'portrait', {
+        id: portraitId, kind: 'portrait', personId, portraitOf: personId, visibility: 'private', sentences: kept,
+        ...(current ? { previousId: current.id } : {}), day: beijingDay(now), at: now, taskId, by: 'consolidation', via: 'consolidation', revision: this.store.nextRevision(),
+      }, worldAt, { importance: 0.5 });
+      const old = this.portraitVersions(entityId, personId).filter(item => item.status !== 'active' && item.portraitOf === personId);
+      for (const item of old.slice(0, Math.max(0, old.length - PORTRAIT.versions))) this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(item.id);
+    }
+    return { written, sentences: kept.length, rejected, ...(portraitId ? { portraitId } : {}) };
   }
   /** Staging and tests only (the operator route exists only with `allowDiaryTrigger`): the running Beijing day is
    * handed out by portraitNext as if it had ended, once for each person with something new. */

@@ -91,17 +91,20 @@ export function review({ policy, proposal, observation, identity, state }) {
     case 'intent.note': {
       // Her own to-do about this person (intents.js): their words in their private chat are the source, and it is
       // theirs alone. `state.now` and `state.openIntents` (this person's unsettled ones) come from the reviewer.
-      const dueDate = payload.due ?? null, expiresAt = intentExpiresAt(dueDate, state.now);
+      // `state.undatedDays`: how long one without a date stays open (longer when consolidation settles intents).
+      const dueDate = payload.due ?? null, expiresAt = intentExpiresAt(dueDate, state.now, state.undatedDays);
       if (expiresAt <= state.now) return rejected('intent_due_passed');
       if (state.openIntents >= INTENT.openPerPerson) return rejected('intent_limit_reached');
       return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt }] };
     }
     case 'appraisal.record': {
+      // Only a boundary is kept (initiations.js reads it before she reaches out); gratitude, support and repair were
+      // written and never read, and are no longer written.
+      if (payload.kind !== 'boundary') return rejected('appraisal_kind_retired');
       if (state.alreadyAppraised || state.appraisals?.some(entry => entry.evidence.observationId === observation.id)) return rejected('observation_already_appraised');
       // Enum indicates proposed interpretation, not objectively proven sentiment.
       // No intimacy jumps, punishment, or client-selected numerical deltas.
-      const delta = payload.kind === 'boundary' ? 0 : 1;
-      return { status: 'accepted', effects: [{ ...base, collection: 'appraisals', kind: payload.kind, delta }] };
+      return { status: 'accepted', effects: [{ ...base, collection: 'appraisals', kind: payload.kind, delta: 0 }] };
     }
     default: return rejected('unknown_kind');
   }

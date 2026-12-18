@@ -11,6 +11,9 @@ export const INTENT = Object.freeze({
   openPerPerson: 5,
   /** An intent with a date lapses this many days after that day; one without a date this many days after it was written. */
   graceDays: 3, undatedDays: 14,
+  /** With maintenance by id (consolidation.js memorySettings) consolidation settles intents itself; one without a date
+   * that it never settles lapses this many days after it was written instead (shown as expired, as any lapsed one). */
+  settledFallbackDays: 90,
   /** Its text. */
   chars: 500,
   /** Intents consolidation may propose from one batch. */
@@ -25,8 +28,8 @@ export function validDueDate(value) {
   return Number.isFinite(at) && new Date(at).toISOString().slice(0, 10) === value;
 }
 /** When an intent written at `at` lapses: the end of its Beijing due day plus the grace days, or `undatedDays` after `at`. */
-export function intentExpiresAt(dueDate, at) {
-  if (dueDate == null) return at + INTENT.undatedDays * DAY;
+export function intentExpiresAt(dueDate, at, undatedDays = INTENT.undatedDays) {
+  if (dueDate == null) return at + undatedDays * DAY;
   return Date.parse(dueDate + 'T00:00:00Z') - BEIJING + (1 + INTENT.graceDays) * DAY;
 }
 /** What an intent is at `now`: its stored state, except that an open one past its `expiresAt` has expired. */
