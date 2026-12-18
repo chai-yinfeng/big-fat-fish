@@ -334,6 +334,40 @@ test('privacy: when a member joined, leaving, switching the group off, and movin
   assert.equal(sees('qq', stream(OWNER)), 'BEFORE,ACROSS,AFTER');
 });
 
+test('privacy: a platform join time earlier than a leave Authority saw never gives a member back what was said before they came back', t => {
+  const { a, clock, roster, reads, groupDigest, members } = fixture(t);
+  a.enableGroup({ capabilityId: 'qq', streamId: G1 });
+  roster(G1, [OWNER, B], 1);
+  const before = groupDigest(G1, 'MOCK-EARLY 离开之前的一段', { fromAt: clock.now - 2 * HOUR, toAt: clock.now - HOUR });
+  const query = 'MOCK-EARLY MOCK-AWAY MOCK-BACK 一段';
+  const sees = () => ['EARLY', 'AWAY', 'BACK'].filter(word => reads('qq', stream(B), query).text.includes(word)).join(',');
+  assert.equal(sees(), 'EARLY');
+  // B leaves; while B is away the group talks on.
+  clock.now += HOUR;
+  const leftAt = clock.now;
+  roster(G1, [OWNER], 1);
+  groupDigest(G1, 'MOCK-AWAY 不在群里时的一段', { fromAt: clock.now + 1, toAt: clock.now + HOUR });
+  // B comes back, and the platform reports B's join time as the old one (a cached or stale roster): B is in the group
+  // from no earlier than the leave Authority saw.
+  clock.now += 2 * HOUR;
+  roster(G1, [OWNER, B], 1);
+  assert.equal(sees(), '');
+  assert.ok(members(G1).find(row => row.actorId === actor(B)).joinedAt > leftAt);
+  groupDigest(G1, 'MOCK-BACK 回来之后的一段', { fromAt: clock.now + 1, toAt: clock.now + 2 });
+  clock.now += HOUR;
+  assert.equal(sees(), 'BACK');
+  // A later roster that again reports the old join time, while B stays: still nothing from before B came back.
+  clock.now += HOUR;
+  roster(G1, [OWNER, B], 1);
+  assert.equal(sees(), 'BACK');
+  assert.equal(reads('qq', stream(B), query, before).read, null);
+  // A later platform join time narrows it (B left and came back without Authority seeing it).
+  const rejoined = clock.now;
+  roster(G1, [OWNER, B], rejoined);
+  assert.equal(members(G1).find(row => row.actorId === actor(B)).joinedAt, rejoined);
+  assert.equal(sees(), '');
+});
+
 test('forgetting a line said in a group removes the group digest made from it and retires the group, every bound member\'s conversations (those who left too) and her own', t => {
   const { a, clock, say, roster, groupDigest } = fixture(t);
   for (const streamId of [G1, G2]) a.enableGroup({ capabilityId: 'qq', streamId });

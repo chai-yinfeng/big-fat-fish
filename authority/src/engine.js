@@ -417,8 +417,11 @@ export class Authority extends PortraitDomain {
           changed++;
           continue;
         }
-        // Back after leaving: in the group from now (or from when the platform says), not from the first time.
-        const joinedAt=old.leftAt!==null?given??now:given??old.joinedAt,kept=member.name===undefined?old.name:name;
+        // Back after leaving: in the group from now (or from when the platform says), not from the first time. The
+        // platform's time never reaches back past what Authority saw (a stale roster may report the old join time):
+        // back after a leave, it counts only when it is after that leave (otherwise now); still there, it may move the
+        // time kept later, never earlier.
+        const joinedAt=old.leftAt!==null?given!==null&&given>old.leftAt?given:now:Math.max(given??old.joinedAt,old.joinedAt),kept=member.name===undefined?old.name:name;
         if(old.leftAt!==null||joinedAt!==old.joinedAt||kept!==old.name){
           this.store.db.prepare('UPDATE group_members SET name=?,joined_at=?,left_at=NULL WHERE capability_id=? AND stream_id=? AND actor_id=?').run(kept,joinedAt,capabilityId,streamId,member.actorId);
           changed++;
