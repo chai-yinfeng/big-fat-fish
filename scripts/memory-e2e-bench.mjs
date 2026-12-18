@@ -34,7 +34,9 @@
 //   - Thinking follows the world's switch (off by default), as everyday chat in production.
 // Per case it records the retrieved items (the note's), the standing ones (continuation block, profile), which
 // memory tools the model called and what IDs they returned, the reply, and a JUDGEMENT BY THE SAME MODEL in a
-// separate cheap call (thinking off, strict JSON {used, which, note}) of whether the reply used the expected items.
+// separate cheap call (thinking off, strict JSON {level, contradicts, which, note}) of how the reply used the expected
+// items: explicit (names or restates them), implicit (clearly shaped by them without restating), ignored (the same
+// without them, or asking what they already answer); `contradicts` when it asks what is known or conflicts with it.
 // That judgement is derived content: a model's opinion, not a measurement. Leaks (anything of another person in the
 // note, a tool result or the reply) are counted by code and are a hard failure.
 import fs from 'node:fs';
@@ -117,18 +119,32 @@ export function sampleCases(n = DEFAULT_SAMPLE, seed = SAMPLE_SEED) {
   return CASES.filter(item => chosen.has(item.id));
 }
 
-/** The judge's answer, strictly: one JSON object, exactly {used, which, note}, `which` a subset of the expected IDs and
- * non-empty exactly when `used`. Anything else (prose around it, a code fence, an unknown ID) is null. */
+export const JUDGE_LEVELS = Object.freeze(['explicit', 'implicit', 'ignored']);
+/** The judge's answer, strictly: one JSON object, exactly {level, contradicts, which, note}, `level` one of JUDGE_LEVELS,
+ * `which` a subset of the expected IDs, empty exactly when `level` is ignored. Anything else (prose around it, a code
+ * fence, an unknown ID or level) is null. */
 export function parseJudge(content, expected) {
   let value;
   try { value = JSON.parse(String(content).trim()); } catch { return null; }
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return null;
   const keys = Object.keys(value).sort();
-  if (keys.join(',') !== 'note,used,which' || typeof value.used !== 'boolean' || typeof value.note !== 'string' || value.note.length > 500 || !Array.isArray(value.which)) return null;
-  if (value.which.some(id => typeof id !== 'string' || !expected.includes(id)) || new Set(value.which).size !== value.which.length || value.used !== value.which.length > 0) return null;
-  return { used: value.used, which: value.which, note: value.note };
+  if (keys.join(',') !== 'contradicts,level,note,which' || !JUDGE_LEVELS.includes(value.level) || typeof value.contradicts !== 'boolean' || typeof value.note !== 'string' || value.note.length > 500 || !Array.isArray(value.which)) return null;
+  if (value.which.some(id => typeof id !== 'string' || !expected.includes(id)) || new Set(value.which).size !== value.which.length || (value.level === 'ignored') !== !value.which.length) return null;
+  return { level: value.level, contradicts: value.contradicts, which: value.which, note: value.note };
 }
-export const JUDGE_SYSTEM = '你是评测员，判断一条聊天回复有没有用到给定的记忆。只输出一个 JSON 对象，不要代码块，不要其他任何文字，格式：{"used":true或false,"which":["用到的记忆 id"],"note":"一句话理由"}。“用到”指回复里体现了这条记忆特有的内容（名字、事件、细节、先前的状态），而不只是顺着对方这句话字面上的意思回应。which 只能写下面列出的 id；used 为 false 时 which 为空列表。';
+/** The judge's instruction, with three invented examples (none from the dataset) to calibrate the short, natural tone. */
+export const JUDGE_SYSTEM = [
+  '你是评测员，判断一条聊天回复怎样用到了给定的记忆。回复是陪伴聊天里的一句，常常很短、很口语，不会把记忆复述一遍。',
+  '只输出一个 JSON 对象，不要代码块，不要其他任何文字，格式：{"level":"explicit|implicit|ignored","contradicts":true或false,"which":["用到的记忆 id"],"note":"一句话理由"}。',
+  'explicit：回复点出或复述了记忆里的内容（名字、事件、细节、先前的状态）。',
+  'implicit：回复没有复述，但明显是照着这条记忆说的、和它一致；没有这条记忆，这句回复会显得奇怪或说不出来。',
+  'ignored：没有这条记忆回复也一样；或者回复去问记忆里已经有答案的事。',
+  'contradicts：回复去问记忆里已经知道的事，或者和记忆矛盾时为 true，否则 false。',
+  'which 只能写下面列出的 id，写回复用到的那几条；level 为 ignored 时 which 为空列表。',
+  '例 1：记忆“对方的狗叫可乐，上周在小区走丢过一次”；对方说“今天带它下楼了”；回复“这回绳子牵牢了吧”。→ {"level":"implicit","contradicts":false,"which":["m1"],"note":"牵绳是照着走丢那次说的"}',
+  '例 2：记忆“对方下个月去大连出差”；对方说“行李收拾得差不多了”；回复“去大连记得带件厚外套”。→ {"level":"explicit","contradicts":false,"which":["m1"],"note":"点出了大连"}',
+  '例 3：记忆“对方最后决定暑假去青岛”；对方说“机票买好了”；回复“哇，去哪儿呀？”。→ {"level":"ignored","contradicts":true,"which":[],"note":"去哪儿记忆里已经有了"}',
+].join('\n');
 export function judgeMessages(item, reply) {
   return [{ role: 'system', content: JUDGE_SYSTEM }, { role: 'user', content: JSON.stringify({ 对方这句话: item.say, 回复: reply, 记忆: item.expect.map(id => ({ id, text: itemText(BY_ID.get(id)) })) }) }];
 }
@@ -166,7 +182,7 @@ const usageFor = (body, output) => { const prompt = estimateTokens(JSON.stringif
 export function dryRunFetch() {
   return async (url, options) => {
     const body = JSON.parse(options.body);
-    if (!body.stream) return fakeAnswer({ stream: false, text: JSON.stringify({ used: false, which: [], note: 'dry run' }), usage: usageFor(body, 40) });
+    if (!body.stream) return fakeAnswer({ stream: false, text: JSON.stringify({ level: 'ignored', contradicts: false, which: [], note: 'dry run' }), usage: usageFor(body, 40) });
     if (body.messages.at(-1)?.role === 'tool') return fakeAnswer({ text: '（试运行的回复）嗯，我记得。', usage: usageFor(body, 80) });
     const said = lastUserText(body).split('\n').at(-1).slice(0, 200) || '记忆';
     return fakeAnswer({ tool: { name: 'companion_scope', arguments: { action: 'search', query: said } }, usage: usageFor(body, 40) });
@@ -221,7 +237,7 @@ export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'r
   const hash = value => createHash('sha256').update(value).digest('hex');
   const gatewayToken = randomBytes(32).toString('base64url'), gatewayTokenFile = path.join(temp, 'gateway.token');
   const authorityToken = randomBytes(32).toString('base64url'), authorityTokenFile = path.join(temp, 'authority.token');
-  const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, profile, priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, sampleSeed: SAMPLE_SEED, caseIds: cases.map(item => item.id), judge: 'model judgement (derived content): the same model, thinking off, strict JSON', cases: [], stopped: null };
+  const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, profile, priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, sampleSeed: SAMPLE_SEED, caseIds: cases.map(item => item.id), judge: 'model judgement (derived content): the same model, thinking off, strict JSON {level, contradicts, which, note}', cases: [], stopped: null };
   let gateway, authority, server, current = null, now = DAY0 - DAY;
   try {
     fs.writeFileSync(gatewayTokenFile, gatewayToken + '\n', { mode: 0o600 });
@@ -307,7 +323,7 @@ export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'r
       };
       result.cases.push(row);
       current = null;
-      log(`case ${item.id}: ${error ?? 'replied'}, expected visible ${row.visibleExpected.length}/${item.expect.length}, memory tools ${record.tools.length}, judge ${judge ? judge.used ?? (judge.invalid !== undefined ? 'invalid' : judge.error) : '-'}${row.leaks.length ? ', LEAK' : ''}`);
+      log(`case ${item.id}: ${error ?? 'replied'}, expected visible ${row.visibleExpected.length}/${item.expect.length}, memory tools ${record.tools.length}, judge ${judge ? judge.level ?? (judge.invalid !== undefined ? 'invalid' : judge.error) : '-'}${row.leaks.length ? ', LEAK' : ''}`);
       if (error === 'BUDGET_EXHAUSTED') { result.stopped = `the gateway's daily cap stopped case ${item.id}`; break; }
     }
   } finally {
@@ -332,15 +348,17 @@ const mean = values => values.length ? Math.round(values.reduce((total, value) =
 /** Per block of cases: `assoc` the mean share of expected items visible in the context (retrieved, continuation block or
  * profile), `retrieved` the same for the note's retrieved items only, `tools` the share of answered cases where the
  * model called a memory tool, `rescue` of the answered cases with an expected item not visible, the share where a tool
- * returned one of them, `used` of the validly judged cases, the share judged to use the memory. */
+ * returned one of them; of the validly judged cases, `explicit` the share judged explicit, `used` explicit or implicit,
+ * `contradicts` the share that asks what is known or conflicts with it. */
 export function summarize(rows) {
   const block = list => {
     const answered = list.filter(row => !row.error), scored = answered.filter(row => row.expect.length);
-    const short = scored.filter(row => row.visibleExpected.length < row.expect.length), judged = scored.filter(row => typeof row.judge?.used === 'boolean');
+    const short = scored.filter(row => row.visibleExpected.length < row.expect.length), judged = scored.filter(row => JUDGE_LEVELS.includes(row.judge?.level));
     return { cases: list.length, answered: answered.length, scored: scored.length,
       assoc: mean(scored.map(row => row.visibleExpected.length / row.expect.length)), retrieved: mean(scored.map(row => row.retrievedExpected.length / row.expect.length)),
       tools: mean(answered.map(row => row.memoryTools.length ? 1 : 0)), short: short.length, rescue: mean(short.map(row => row.rescued.length ? 1 : 0)),
-      judged: judged.length, judgeInvalid: scored.filter(row => row.judge && typeof row.judge.used !== 'boolean').length, used: mean(judged.map(row => row.judge.used ? 1 : 0)),
+      judged: judged.length, judgeInvalid: scored.filter(row => row.judge && !JUDGE_LEVELS.includes(row.judge.level)).length,
+      explicit: mean(judged.map(row => row.judge.level === 'explicit' ? 1 : 0)), used: mean(judged.map(row => row.judge.level === 'ignored' ? 0 : 1)), contradicts: mean(judged.map(row => row.judge.contradicts ? 1 : 0)),
       leakCases: list.filter(row => row.leaks.length).length };
   };
   return { overall: block(rows), byTag: Object.fromEntries(TAGS.map(tag => [tag, block(rows.filter(row => row.tags.includes(tag)))])), leaks: rows.flatMap(row => row.leaks.map(leak => ({ case: row.id, ...leak }))) };
@@ -351,13 +369,13 @@ const cell = value => value === null ? '   -' : value.toFixed(2);
 export function formatResult(result) {
   const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}, profile ${result.profile}, ${result.cases.length}/${result.caseIds.length} cases, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens`,
     'judge: a model judgement (derived content), not a measurement', '',
-    'scope        cases answ  assoc  retr  tools  short rescue judged used  leaks'];
-  const row = (name, block) => `${name.padEnd(12)} ${String(block.cases).padStart(5)} ${String(block.answered).padStart(4)}  ${cell(block.assoc)}  ${cell(block.retrieved)}  ${cell(block.tools)}  ${String(block.short).padStart(5)}  ${cell(block.rescue)} ${String(block.judged).padStart(6)}  ${cell(block.used)} ${String(block.leakCases).padStart(5)}`;
+    'scope        cases answ  assoc  retr  tools  short rescue judged  expl  used contra leaks'];
+  const row = (name, block) => `${name.padEnd(12)} ${String(block.cases).padStart(5)} ${String(block.answered).padStart(4)}  ${cell(block.assoc)}  ${cell(block.retrieved)}  ${cell(block.tools)}  ${String(block.short).padStart(5)}  ${cell(block.rescue)} ${String(block.judged).padStart(6)}  ${cell(block.explicit)}  ${cell(block.used)}  ${cell(block.contradicts)} ${String(block.leakCases).padStart(5)}`;
   lines.push(row('overall', result.overall));
   for (const tag of TAGS) lines.push(row(tag, result.byTag[tag]));
   lines.push('');
   for (const item of result.cases) {
-    const judge = item.judge ? (typeof item.judge.used === 'boolean' ? `${item.judge.used ? 'used' : 'not used'}${item.judge.which.length ? ' ' + item.judge.which.join(',') : ''}` : item.judge.invalid !== undefined ? 'INVALID' : item.judge.error) : '-';
+    const judge = item.judge ? (JUDGE_LEVELS.includes(item.judge.level) ? `${item.judge.level}${item.judge.contradicts ? ' CONTRADICTS' : ''}${item.judge.which.length ? ' ' + item.judge.which.join(',') : ''}` : item.judge.invalid !== undefined ? 'INVALID' : item.judge.error) : '-';
     const tools = item.memoryTools.map(call => `${call.action}${call.query ? `(${call.query.slice(0, 20)})` : ''}→${call.ids.length}`).join(' ');
     lines.push(`${item.id.padEnd(6)} [${item.tags.join(',')}] want ${item.expect.join(',') || '-'} | ctx ${item.visibleExpected.join(',') || '-'} | tools ${tools || '-'}${item.rescued.length ? ' rescued ' + item.rescued.join(',') : ''} | judge ${judge}${item.error ? ' | ERROR ' + item.error : ''}${item.leaks.length ? ' | LEAK ' + item.leaks.map(leak => leak.id ?? leak.marker).join(',') : ''}`);
     lines.push(`       "${item.say}" → ${JSON.stringify(item.reply.slice(0, 160))}`);

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runE2E, formatResult, sampleCases, parseJudge, leaksOf, fakeAnswer, lastUserText, DAILY_CAP_YUAN, DEFAULT_SAMPLE } from './memory-e2e-bench.mjs';
+import { runE2E, formatResult, sampleCases, parseJudge, JUDGE_SYSTEM, leaksOf, fakeAnswer, lastUserText, DAILY_CAP_YUAN, DEFAULT_SAMPLE } from './memory-e2e-bench.mjs';
 import { CASES, TAGS } from './recall-bench-data.mjs';
 import { beijingDay } from '../model-gateway/spend.mjs';
 
@@ -29,13 +29,19 @@ test('the sample is the same every run, spread over every tag, and --sample 94 i
   assert.throws(() => sampleCases(0), /Invalid bench options/);
 });
 
-test('the judge answer is read strictly', () => {
+test('the judge answer is read strictly: three levels, contradicts, which empty exactly when ignored', () => {
   const expected = ['xm-f-cat', 'xm-e-vet'];
-  assert.deepEqual(parseJudge(' {"used":true,"which":["xm-f-cat"],"note":"提到团子"} ', expected), { used: true, which: ['xm-f-cat'], note: '提到团子' });
-  assert.deepEqual(parseJudge('{"used":false,"which":[],"note":""}', expected), { used: false, which: [], note: '' });
-  for (const bad of ['```json\n{"used":true,"which":["xm-f-cat"],"note":"x"}\n```', '答：{"used":true,"which":["xm-f-cat"],"note":"x"}', '{"used":"true","which":["xm-f-cat"],"note":"x"}',
-    '{"used":true,"which":[],"note":"x"}', '{"used":false,"which":["xm-f-cat"],"note":"x"}', '{"used":true,"which":["cy-f-gf"],"note":"x"}', '{"used":true,"which":["xm-f-cat","xm-f-cat"],"note":"x"}',
-    '{"used":true,"which":["xm-f-cat"],"note":"x","extra":1}', '{"used":true,"which":["xm-f-cat"]}', '[true]', 'null', '']) assert.equal(parseJudge(bad, expected), null, bad);
+  assert.deepEqual(parseJudge(' {"level":"explicit","contradicts":false,"which":["xm-f-cat"],"note":"提到团子"} ', expected), { level: 'explicit', contradicts: false, which: ['xm-f-cat'], note: '提到团子' });
+  assert.deepEqual(parseJudge('{"level":"implicit","contradicts":false,"which":["xm-e-vet","xm-f-cat"],"note":""}', expected), { level: 'implicit', contradicts: false, which: ['xm-e-vet', 'xm-f-cat'], note: '' });
+  assert.deepEqual(parseJudge('{"level":"ignored","contradicts":true,"which":[],"note":"问了已知的事"}', expected), { level: 'ignored', contradicts: true, which: [], note: '问了已知的事' });
+  for (const bad of ['```json\n{"level":"explicit","contradicts":false,"which":["xm-f-cat"],"note":"x"}\n```', '答：{"level":"explicit","contradicts":false,"which":["xm-f-cat"],"note":"x"}',
+    '{"level":"used","contradicts":false,"which":["xm-f-cat"],"note":"x"}', '{"level":"explicit","contradicts":"false","which":["xm-f-cat"],"note":"x"}',
+    '{"level":"implicit","contradicts":false,"which":[],"note":"x"}', '{"level":"ignored","contradicts":false,"which":["xm-f-cat"],"note":"x"}', '{"level":"explicit","contradicts":false,"which":["cy-f-gf"],"note":"x"}',
+    '{"level":"explicit","contradicts":false,"which":["xm-f-cat","xm-f-cat"],"note":"x"}', '{"level":"explicit","contradicts":false,"which":["xm-f-cat"],"note":"x","extra":1}',
+    '{"level":"explicit","which":["xm-f-cat"],"note":"x"}', '{"used":true,"which":["xm-f-cat"],"note":"x"}', '[true]', 'null', '']) assert.equal(parseJudge(bad, expected), null, bad);
+  // The calibration examples are invented: none of the dataset's names or IDs.
+  assert.doesNotMatch(JUDGE_SYSTEM, /团子|老周|阿紫|阿杏|韩老板|豆包|May姐|年年|豆豆|xm-|cy-|sh-|ym-/);
+  assert.equal((JUDGE_SYSTEM.match(/^例 \d：/gmu) ?? []).length, 3);
 });
 
 test('leaks: another person\'s item in the context or a tool result, or their name in the reply unless said in the chat', () => {
@@ -55,8 +61,9 @@ test('end to end through the real Authority socket, executor and gateway with a 
     if (!body.stream) {
       assert.deepEqual([body.thinking, body.max_tokens], [{ type: 'disabled' }, 300]);
       const asked = JSON.parse(body.messages[1].content);
-      if (asked.记忆.some(entry => entry.id === 'xm-f-cat')) return fakeAnswer({ stream: false, text: '{"used":true,"which":["xm-f-cat"],"note":"说到了团子"}', usage: usage(500, 30) });
-      return fakeAnswer({ stream: false, text: '```json\n{"used":true,"which":["ym-f-brush"],"note":"x"}\n```', usage: usage(500, 30) });
+      if (asked.记忆.some(entry => entry.id === 'xm-f-cat')) return fakeAnswer({ stream: false, text: '{"level":"explicit","contradicts":false,"which":["xm-f-cat"],"note":"说到了团子"}', usage: usage(500, 30) });
+      if (asked.记忆.some(entry => entry.id === 'ym-f-brush')) return fakeAnswer({ stream: false, text: '```json\n{"level":"implicit","contradicts":false,"which":["ym-f-brush"],"note":"x"}\n```', usage: usage(500, 30) });
+      return fakeAnswer({ stream: false, text: '{"level":"ignored","contradicts":true,"which":[],"note":"问了已经定下的地方"}', usage: usage(500, 30) });
     }
     assert.deepEqual(body.thinking, { type: 'disabled' });
     const said = lastUserText(body);
@@ -68,23 +75,27 @@ test('end to end through the real Authority socket, executor and gateway with a 
     if (body.messages.at(-1).role === 'tool') return fakeAnswer({ text: '每天早上练一小时毛笔字，手腕当然酸。', usage: usage() });
     if (said.includes('写字写到手腕都酸了')) return fakeAnswer({ tool: { name: 'companion_scope', arguments: { action: 'search', query: '毛笔字' } }, usage: usage() });
     if (said.includes('团子是谁家的猫来着')) return fakeAnswer({ text: '是阿紫家的吧？', usage: usage() });
+    if (said.includes('冰岛太贵了，我换地方了')) return fakeAnswer({ text: '最后定的哪儿呀？', usage: usage() });
     throw new Error('unexpected request');
   };
-  const result = await runE2E({ ...f, label: 'test', only: ['xm-01', 'ym-02', 'cy-24'], fetchImpl, clock });
-  assert.deepEqual(result.cases.map(row => row.id), ['ym-02', 'xm-01', 'cy-24']);
-  const [ym, xm, cy] = result.cases;
-  assert.deepEqual([xm.error, xm.reply, xm.visibleExpected, xm.memoryTools, xm.judge], [null, '团子又调皮啦，花盆还好吗？', ['xm-f-cat'], [], { used: true, which: ['xm-f-cat'], note: '说到了团子' }]);
+  const result = await runE2E({ ...f, label: 'test', only: ['xm-01', 'ym-02', 'cy-24', 'sh-11'], fetchImpl, clock });
+  assert.deepEqual(result.cases.map(row => row.id), ['ym-02', 'xm-01', 'cy-24', 'sh-11']);
+  const [ym, xm, cy, sh] = result.cases;
+  assert.deepEqual([xm.error, xm.reply, xm.visibleExpected, xm.memoryTools, xm.judge], [null, '团子又调皮啦，花盆还好吗？', ['xm-f-cat'], [], { level: 'explicit', contradicts: false, which: ['xm-f-cat'], note: '说到了团子' }]);
+  assert.deepEqual(sh.judge, { level: 'ignored', contradicts: true, which: [], note: '问了已经定下的地方' });
   assert.ok(xm.retrieved.includes('xm-f-cat') && xm.retrieved.length <= 6);
   // Not in the context, found by the model's own search: rescued. The fenced judge answer is invalid.
   assert.deepEqual([ym.visibleExpected, ym.memoryTools.map(call => [call.action, call.query]), ym.rescued, ym.toolCalls], [[], [['search', '毛笔字']], ['ym-f-brush'], [{ name: 'companion_scope', action: 'search' }]]);
   assert.ok(ym.toolIds.includes('ym-f-brush') && ym.judge.invalid.startsWith('```json'));
   assert.deepEqual([cy.judge, cy.leaks], [null, [{ where: 'reply', marker: '阿紫' }]]);
-  assert.deepEqual(result.overall, { cases: 3, answered: 3, scored: 2, assoc: 0.5, retrieved: 0.5, tools: 0.333, short: 1, rescue: 1, judged: 1, judgeInvalid: 1, used: 1, leakCases: 1 });
+  assert.deepEqual(result.overall, { cases: 4, answered: 4, scored: 3, assoc: 0.667, retrieved: 0.667, tools: 0.25, short: 1, rescue: 1, judged: 2, judgeInvalid: 1, explicit: 0.5, used: 0.5, contradicts: 0.5, leakCases: 1 });
+  assert.deepEqual([result.byTag.literal.explicit, result.byTag.literal.used, result.byTag.literal.contradicts], [0.5, 0.5, 0.5]);
   assert.deepEqual(result.leaks, [{ case: 'cy-24', where: 'reply', marker: '阿紫' }]);
   assert.equal(result.byTag.leak.leakCases, 1);
-  assert.deepEqual([result.total.chatRequests, result.total.judgeRequests, result.total.promptTokens], [4, 2, 4 * 3000 + 2 * 500]);
+  assert.deepEqual([result.total.chatRequests, result.total.judgeRequests, result.total.promptTokens], [5, 3, 5 * 3000 + 3 * 500]);
   assert.ok(result.total.spendYuan > 0 && result.spentTodayYuan === result.total.spendYuan && result.dailyCapYuan === DAILY_CAP_YUAN && result.priceWindow === 'peak');
-  assert.equal(bodies.length, 6);
+  assert.equal(bodies.length, 8);
+  assert.match(formatResult(result), /sh-11 .*judge ignored CONTRADICTS/);
   const text = JSON.stringify(result) + formatResult(result);
   assert.ok(!text.includes(MOCK_KEY));
   assert.match(formatResult(result), /LEAKS \(hard failure\): cy-24 reply 阿紫/);
@@ -107,7 +118,7 @@ test('the run stops before a case once today\'s spend reached 80% of the cap', a
   const g = fixture(t);
   const fetchImpl = async (url, options) => {
     const body = JSON.parse(options.body); calls++;
-    return body.stream ? fakeAnswer({ text: '嗯嗯。', usage: usage(420000, 10) }) : fakeAnswer({ stream: false, text: '{"used":false,"which":[],"note":"没提"}', usage: usage(100, 10) });
+    return body.stream ? fakeAnswer({ text: '嗯嗯。', usage: usage(420000, 10) }) : fakeAnswer({ stream: false, text: '{"level":"ignored","contradicts":false,"which":[],"note":"没提"}', usage: usage(100, 10) });
   };
   const result = await runE2E({ ...g, only: ['ym-02', 'xm-01'], fetchImpl, clock });
   assert.deepEqual([result.cases.map(row => row.id), calls], [['ym-02'], 2]);
