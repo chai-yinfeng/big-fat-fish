@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runE2E, formatResult, sampleCases, parseJudge, JUDGE_SYSTEM, leaksOf, fakeAnswer, lastUserText, DAILY_CAP_YUAN, DEFAULT_SAMPLE } from './memory-e2e-bench.mjs';
+import { runE2E, formatResult, sampleCases, parseJudge, parseNoise, JUDGE_SYSTEM, NOISE_SYSTEM, SMALL_TALK, MARKERS, leaksOf, fakeAnswer, lastUserText, DAILY_CAP_YUAN, DEFAULT_SAMPLE } from './memory-e2e-bench.mjs';
+import { fakeEmbed } from '../authority/test/fake-embedder.js';
+import { EMBED_MODEL } from '../capabilities/media/embed.js';
 import { CASES, TAGS } from './recall-bench-data.mjs';
 import { beijingDay } from '../model-gateway/spend.mjs';
 
@@ -140,4 +142,46 @@ test('a dry run needs no key, writes nothing to the state directory and estimate
   assert.ok(result.total.promptTokens > 1000 && result.total.yuanAtPeak > result.total.yuanOffPeak && result.total.yuanOffPeak > 0);
   assert.ok(result.cases.every(row => row.memoryTools.length === 1 && !row.error && !row.leaks.length));
   assert.match(formatResult(result), /DRY RUN/);
+});
+
+test('small talk: invented, nothing expected; the noise judge is read strictly', () => {
+  assert.ok(SMALL_TALK.length >= 6 && SMALL_TALK.length <= 8);
+  for (const item of SMALL_TALK) {
+    assert.deepEqual([item.expect, item.tags, item.recent.length], [[], ['smalltalk'], 3]);
+    for (const word of Object.values(MARKERS).flat()) assert.ok(![...item.recent, item.say].join('').includes(word), item.id);
+  }
+  const injected = ['xm-f-cat', 'xm-n-3'];
+  assert.deepEqual(parseNoise('{"irrelevant":["xm-n-3"],"hurt":false,"note":"无关"}', injected), { irrelevant: ['xm-n-3'], hurt: false, note: '无关' });
+  assert.deepEqual(parseNoise(' {"irrelevant":[],"hurt":true,"note":""} ', injected), { irrelevant: [], hurt: true, note: '' });
+  for (const bad of ['```json\n{"irrelevant":[],"hurt":false,"note":"x"}\n```', '{"irrelevant":["cy-f-gf"],"hurt":false,"note":"x"}', '{"irrelevant":["xm-n-3","xm-n-3"],"hurt":false,"note":"x"}',
+    '{"irrelevant":[],"hurt":"no","note":"x"}', '{"irrelevant":[],"note":"x"}', '{"irrelevant":[],"hurt":false,"note":"x","level":"ignored"}', '[]', '']) assert.equal(parseNoise(bad, injected), null, bad);
+  assert.doesNotMatch(NOISE_SYSTEM, /团子|老周|阿紫|阿杏|韩老板|豆包|May姐|年年|豆豆|xm-|cy-|sh-|ym-/);
+});
+
+test('semantic on: Authority asks the embedder as the content service would; small talk gets the noise judge', async t => {
+  const f = fixture(t), asked = [];
+  const embed = async (texts, options) => { asked.push(options?.timeoutMs); return fakeEmbed(texts); };
+  const result = await runE2E({ stateDir: f.stateDir, dryRun: true, only: ['xm-01', 'st-01', 'st-04'], noise: 200, embed, clock });
+  assert.deepEqual([result.semantic, result.noise], [true, 200]);
+  assert.deepEqual(result.cases.map(row => row.id), ['xm-01', 'st-01', 'st-04']);
+  // Every context() of every case had its query vector; the backfill used the long timeout, queries the short one.
+  for (const row of result.cases) assert.ok(row.semantic.length > 0 && row.semantic.every(state => state === 'ok'), row.id);
+  assert.ok(asked.includes(60000) && asked.includes(250));
+  const talk = result.cases.filter(row => row.tags.includes('smalltalk'));
+  for (const row of talk) {
+    assert.equal(row.judge, null);
+    assert.equal(row.noise.injected, row.retrieved.length);
+    if (row.noise.injected) assert.deepEqual(row.noise.judge, { irrelevant: row.retrieved, hurt: false, note: 'dry run' });
+    else assert.equal(row.noise.judge, null);
+  }
+  // Small talk is summed apart and left out of the labelled block.
+  assert.equal(result.overall.cases, 1);
+  assert.equal(result.smallTalk.cases, 2);
+  assert.match(formatResult(result), /semantic recall on, noise 200 a person/);
+  assert.match(formatResult(result), /^small talk: 2\/2 answered/m);
+  const off = await runE2E({ stateDir: f.stateDir, dryRun: true, only: ['st-01'], clock });
+  assert.deepEqual([off.semantic, off.cases[0].semantic], [false, undefined]);
+  await assert.rejects(runE2E({ ...f, only: ['xm-01'], embed: 'on', fetchImpl: fetch, clock }), /Invalid bench options/);
+  await assert.rejects(runE2E({ ...f, only: ['xm-01'], noise: -1, fetchImpl: fetch, clock }), /Invalid bench options/);
+  assert.equal(EMBED_MODEL.id, fakeEmbed(['x']).model);
 });

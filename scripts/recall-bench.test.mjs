@@ -34,7 +34,7 @@ test('the bench runs every configuration over the real Authority: no leak, metri
   const result = runBench({ configs: CONFIGS.map(config => config.id), embedded });
   assert.deepEqual(result.configs.map(config => config.id), CONFIGS.map(config => config.id));
   assert.deepEqual(result.skipped, []);
-  for (const config of result.configs) assert.equal(config.vectors.n > 0, ['s', 'se'].includes(config.id), config.id);
+  for (const config of result.configs) assert.equal(config.vectors.n > 0, ['s', 'se', 's2', 'se2', 's2w', 'se2w'].includes(config.id), config.id);
   for (const config of result.configs) {
     assert.equal(config.leaks, 0, config.id);
     assert.equal(config.results.length, CASES.length);
