@@ -9,7 +9,7 @@
 // the bench's throwaway database only (every CJK character of an item is added to its memory_tokens rows, and the
 // query and earlier lines are sent with their characters spaced out, which the tokenizer reads as single characters);
 // production tokenization and memory_tokens are untouched.
-// Semantic configs (`s`, `se`: Authority's semantic recall, authority/src/semantic.js) need an embedding model: from the
+// Semantic configs (`s`, `se`, and `s2`, `se2`, `s2w`, `se2w` with the earlier lines in the query vector: Authority's semantic recall, authority/src/semantic.js) need an embedding model: from the
 // command line the real local one (capabilities/media/embed.js EMBED_MODEL, a GGUF file on this machine, `--model`,
 // default ~/.config/big-fat-fish-dev/models/<file>; `llama-server` from PATH or `--llama-server`), started as a child
 // process on a Unix socket for the run, CPU only. Without the model the semantic configs are skipped with one line.
@@ -41,8 +41,8 @@ import { SELF_PERSON, GROUP_PREFIX } from '../authority/src/identity.js';
 import { RETRIEVED_ITEMS } from '../authority/src/context.js';
 import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES, noiseItems } from './recall-bench-data.mjs';
 import { tokenize } from '../authority/src/util.js';
-import { memoryContent } from '../authority/src/context.js';
-import { SEMANTIC, embedText } from '../authority/src/semantic.js';
+import { memoryContent, RECENT_WEIGHTS } from '../authority/src/context.js';
+import { SEMANTIC, embedText, dot } from '../authority/src/semantic.js';
 import { EMBED_MODEL, createLocalEmbedder } from '../capabilities/media/embed.js';
 
 const SELF = '999900000001', DAY = 86400000, MINUTE = 60000;
@@ -67,6 +67,12 @@ export const CONFIGS = Object.freeze([
   { id: 'e', about: 'c + alias words on every item (if chat proposals had them too)', query: item => item.say, recent: item => item.recent, aliases: 'all' },
   { id: 's', about: 'c + semantic recall (local embedding model, RRF with the token match)', query: item => item.say, recent: item => item.recent, semantic: true },
   { id: 'se', about: 'e + semantic recall', query: item => item.say, recent: item => item.recent, aliases: 'all', semantic: true },
+  // How the query is embedded (semantic.js queryTexts): `s`/`se` the current message alone; `s2`/`se2` the earlier
+  // lines and the message as one text; `s2w`/`se2w` each apart, the earlier lines' vectors added at RECENT_WEIGHTS.
+  { id: 's2', about: 's, the query embedded as earlier lines + message in one text', query: item => item.say, recent: item => item.recent, semantic: 'concat' },
+  { id: 'se2', about: 'se, the query embedded as earlier lines + message in one text', query: item => item.say, recent: item => item.recent, aliases: 'all', semantic: 'concat' },
+  { id: 's2w', about: 's, the query vector = message + earlier lines at their recency weights', query: item => item.say, recent: item => item.recent, semantic: 'weighted' },
+  { id: 'se2w', about: 'se, the query vector = message + earlier lines at their recency weights', query: item => item.say, recent: item => item.recent, aliases: 'all', semantic: 'weighted' },
 ]);
 /** The configs that run without a model. */
 export const LEXICAL_CONFIGS = Object.freeze(CONFIGS.filter(config => !config.semantic).map(config => config.id));
@@ -120,6 +126,29 @@ const withChars = text => `${text} ${spaced(text)}`.slice(0, QUERY_CHARS);
 /** The text Authority embeds for a bench item (as semanticPending hands it out: memoryContent of what is stored). */
 const itemText = item => embedText(memoryContent({ key: item.key, value: item.value, summary: item.summary, text: item.text }));
 const caseQuery = (config, item) => config.query(item).trim().slice(-QUERY_CHARS);
+/** How a query is embedded, by `mode`: 'current' the message alone; 'concat' the earlier lines (`recent`, oldest
+ * first) and the message as one text, the newest SEMANTIC.textChars kept; 'weighted' the message and every earlier line
+ * apart, their vectors added, an earlier line at RECENT_WEIGHTS of its age (newest first), then made unit length.
+ * -> the texts to embed (the message's first); `combineQuery(mode, vectors)` makes the one query vector of them.
+ * Bench only: production embeds the current message alone (authority/src/server.js), which measured as well as
+ * 'concat' and better than 'weighted' once there is a history (noise 200 and 1000). */
+function queryTexts(mode, query, recent = []) {
+  const lines = recent.filter(line => typeof line === 'string' && line.trim());
+  if (mode === 'concat') return [String([...lines, query].join('\n')).replace(/\s+/g, ' ').trim().slice(-SEMANTIC.textChars)];
+  if (mode === 'weighted') return [embedText(query), ...lines.map(embedText)];
+  return [embedText(query)];
+}
+function combineQuery(mode, vectors) {
+  if (mode !== 'weighted' || vectors.length === 1) return Float32Array.from(vectors[0]);
+  const out = Float32Array.from(vectors[0]), earlier = vectors.slice(1).reverse();
+  earlier.forEach((vector, age) => { const weight = RECENT_WEIGHTS[age] ?? 0; for (let i = 0; i < out.length; i++) out[i] += weight * vector[i]; });
+  const norm = Math.sqrt(dot(out, out)) || 1;
+  for (let i = 0; i < out.length; i++) out[i] /= norm;
+  return out;
+}
+/** A semantic config's way of embedding the query: `true` is the current message alone. */
+const queryMode = config => config.semantic === true ? 'current' : config.semantic;
+const semanticTexts = (config, item) => queryTexts(queryMode(config), caseQuery(config, item), config.recent ? config.recent(item) : []);
 const percentile = (values, p) => { if (!values.length) return null; const sorted = [...values].sort((x, y) => x - y); return Math.round(sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))] * 10) / 10; };
 /** Every vector a semantic run needs, made up front: items in batches, queries one at a time (timed). `embed(texts)` ->
  * `{ model, vectors }`. -> `{ model, vectors: Map(text -> number[]), embedMs: [ms a query] }`. */
@@ -131,9 +160,11 @@ export async function embedFor(embed, { configs = CONFIGS, noise = 0 } = {}) {
     const batch = items.slice(i, i + SEMANTIC.batch), value = await embed(batch);
     model = value.model; batch.forEach((text, index) => vectors.set(text, value.vectors[index]));
   }
-  for (const text of new Set(configs.filter(config => config.semantic).flatMap(config => CASES.map(item => embedText(caseQuery(config, item)))))) {
-    const started = performance.now(), value = await embed([text]);
-    embedMs.push(performance.now() - started); vectors.set(text, value.vectors[0]);
+  // One call a query, with every text it needs (the message, and for 'weighted' each earlier line), as the server asks.
+  const queries = new Map(configs.filter(config => config.semantic).flatMap(config => CASES.map(item => { const texts = semanticTexts(config, item); return [texts.join('\u0000'), texts]; })));
+  for (const texts of queries.values()) {
+    const started = performance.now(), value = await embed(texts);
+    embedMs.push(performance.now() - started); texts.forEach((text, index) => vectors.set(text, value.vectors[index]));
   }
   return { model, vectors, embedMs };
 }
@@ -166,7 +197,7 @@ export function runConfig(config, { cases = CASES, noise = 0, unigrams = false, 
       let query = caseQuery(config, item), recent = config.recent ? config.recent(item) : undefined;
       if (unigrams) { query = withChars(query); recent = recent?.map(withChars); }
       if (config.semantic) embedPending();
-      const semantic = config.semantic ? { model: embedded.model, vector: Float32Array.from(embedded.vectors.get(embedText(query))), state: 'ok' } : undefined;
+      const semantic = config.semantic ? { model: embedded.model, vector: combineQuery(queryMode(config), semanticTexts(config, item).map(text => embedded.vectors.get(text))), state: 'ok' } : undefined;
       const started = performance.now();
       const context = authority.context('qq', { streamId: stream(item.person), query, ...(recent ? { recent } : {}), budgetChars: 4000, profile: false, selfDoc: true, zest: false, windowFromAt: now - (item.recent.length + 1) * MINUTE }, semantic ? { semantic } : {});
       contextMs.push(performance.now() - started);
@@ -255,7 +286,7 @@ export async function localModel({ model = path.join(os.homedir(), '.config/big-
   for (let i = 0; i < 300 && !embedder.ready; i++) await new Promise(resolve => setTimeout(resolve, 100));
   if (!embedder.ready) { close(); process.stderr.write('The local embedding model did not start; semantic configs skipped.\n'); return null; }
   const rssKiB = () => { try { return Number(execFileSync('/bin/ps', ['-o', 'rss=', '-p', String(embedder.pid)], { encoding: 'utf8' }).trim()); } catch { return null; } };
-  return { embed: texts => embedder.embed(texts, { timeoutMs: 60000 }), rssKiB, close };
+  return { embed: (texts, { timeoutMs = 60000 } = {}) => embedder.embed(texts, { timeoutMs }), rssKiB, close };
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
