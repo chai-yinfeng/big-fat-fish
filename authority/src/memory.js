@@ -10,6 +10,7 @@ import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
 import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
 import { indexDiary, recordContent } from './self-records.js';
 import { ZEST_KEY } from './zest.js';
+import { SEMANTIC, EMBEDDED_COLLECTIONS_SQL, decodeVector, dot, embedText, encodeVector, fuse, queryVector } from './semantic.js';
 import { channel } from '../../capabilities/channels/index.js';
 
 const DAY=86400000;
@@ -221,15 +222,20 @@ export class MemoryDomain {
     };
   }
   /** `exclude`: memory IDs that are never candidates (already in front of the model).
-   * `digestsBefore`: see visibility(). Each entry carries `hits`, the number of query tokens it matched. */
-  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false, recent = [] } = {}){
+   * `digestsBefore`: see visibility(). Each entry carries `hits`, the number of query tokens it matched.
+   * `semantic`: the query's vector (semantic.js `queryVector`), given only while the operator's switch is on and the
+   * vector came in time: the token match's ranking and the items nearest in meaning (SEMANTIC.semanticLimit at most, at
+   * least SEMANTIC.minSimilarity, under the same filter: visibility, status, collections, retention, `exclude`) are
+   * merged by reciprocal rank fusion. Without it, the token match alone, as before. */
+  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false, recent = [], semantic } = {}){
     const e=this.entity(scope.entityId),
     v=this.visibility(scope,policy,{digestsBefore,records}),
     {weights,own,norm}=queryWeights(query,recent),
     tokens=[...weights.keys()],
     now=this.worldStatus().worldNow,
     cutoff=now-e.retention_days*DAY*4;
-    if((query.trim()||recent.some(line=>line.trim()))&&!tokens.length)return[];
+    const vector=this.store.vectors?queryVector(semantic):undefined;
+    if(!vector&&(query.trim()||recent.some(line=>line.trim()))&&!tokens.length)return[];
     const args = [scope.entityId, ...v.args, ...(includeArchived ? [] : [cutoff]), ...exclude];
     const filter = `m.entity_id=? AND ${v.sql} AND m.status='active'
       AND m.collection IN ('facts','notes','experiences')
@@ -238,7 +244,8 @@ export class MemoryDomain {
     let rows;
     // `hits`: how many of the asked tokens an entry holds; `weight`: what they weigh together (queryWeights); `direct`:
     // how many of them are the query's own.
-    if(tokens.length)rows=this.store.db.prepare(`WITH q(token,w) AS (VALUES ${tokens.map(()=>'(?,?)').join(',')}) SELECT m.*,COUNT(t.token) AS hits,SUM(q.w) AS weight,SUM(q.w>=1) AS direct FROM memory_items m JOIN memory_tokens t ON t.memory_id=m.id AND t.entity_id=m.entity_id JOIN q ON q.token=t.token WHERE ${filter} GROUP BY m.id ORDER BY weight DESC,m.pinned DESC,m.revision DESC LIMIT ?`).all(...tokens.flatMap(token=>[token,weights.get(token)]),...args,Math.min(128,limit*4));
+    if(vector&&(query.trim()||recent.some(line=>line.trim()))&&!tokens.length)rows=[];
+    else if(tokens.length)rows=this.store.db.prepare(`WITH q(token,w) AS (VALUES ${tokens.map(()=>'(?,?)').join(',')}) SELECT m.*,COUNT(t.token) AS hits,SUM(q.w) AS weight,SUM(q.w>=1) AS direct FROM memory_items m JOIN memory_tokens t ON t.memory_id=m.id AND t.entity_id=m.entity_id JOIN q ON q.token=t.token WHERE ${filter} GROUP BY m.id ORDER BY weight DESC,m.pinned DESC,m.revision DESC LIMIT ?`).all(...tokens.flatMap(token=>[token,weights.get(token)]),...args,Math.min(128,limit*4));
     else rows=this.store.db.prepare(`SELECT m.*,0 AS hits FROM memory_items m WHERE ${filter} ORDER BY m.pinned DESC,m.revision DESC LIMIT ?`).all(...args,Math.min(128,limit*4));
     // An entry that only the earlier lines match, while the query has words of its own, keeps a share of its standing
     // (importance and freshness): otherwise a fresh item that shares one word of an earlier line would rank above one
@@ -246,11 +253,59 @@ export class MemoryDomain {
     const ranked=rows.map(row=>({
       row,score:((tokens.length?row.weight/norm:1)+(row.pinned?2:0)+(own&&!row.direct?RECENT_ONLY_STANDING:1)*row.importance*Math.pow(0.5,Math.max(0,now-row.created_world_at)/(e.retention_days*DAY)))*(JSON.parse(row.body).faded?FADED_WEIGHT:1)
     })).sort((a,b)=>b.score-a.score||b.row.revision-a.row.revision).slice(0,limit);
-    return ranked.map(({
-      row
-    })=>{
+    const toEntry=row=>{
       const entry = { ...this.store.memory(row), archived: !row.pinned && row.created_world_at < cutoff, hits: row.hits };
       return row.visibility==='public'?publicEntry(entry):entry;
+    };
+    if(!vector)return ranked.map(({row})=>toEntry(row));
+    // The semantic channel: every row the filter lets through that has a vector of this model made from its current
+    // revision, by similarity to the query; then both channels fused (semantic.js `fuse`).
+    const near=this.store.db.prepare(`SELECT m.id,v.vector FROM memory_items m JOIN memory_vectors v ON v.memory_id=m.id AND v.model=? AND v.item_revision=m.revision WHERE ${filter}`).all(vector.model,...args)
+      .map(row=>({id:row.id,similarity:dot(vector.vector,decodeVector(row.vector))}))
+      .filter(row=>row.similarity>=SEMANTIC.minSimilarity)
+      .sort((a,b)=>b.similarity-a.similarity||(a.id<b.id?-1:1)).slice(0,SEMANTIC.semanticLimit);
+    const byId=new Map(ranked.map(({row})=>[row.id,row])),missing=near.map(row=>row.id).filter(id=>!byId.has(id));
+    if(missing.length)for(const row of this.store.db.prepare(`SELECT m.*,0 AS hits FROM memory_items m WHERE m.id IN (${placeholders(missing)})`).all(...missing))byId.set(row.id,row);
+    return fuse([ranked.map(({row})=>row.id),near.map(row=>row.id)]).slice(0,limit).map(id=>toEntry(byId.get(id)));
+  }
+  /** Whether semantic recall is on: the operator's switch (memory settings `semanticRecall`) and the vectors' table. */
+  semanticWanted(){
+    return this.store.vectors&&this.memorySettings().semanticRecall===true;
+  }
+  /** Internal, for the background pass (server.js): up to `limit` active items retrieval reads that have no vector of
+   * `model` made from their current revision, newest first, each `{id, revision, text}` (semantic.js `embedText`).
+   * Vectors of items that are no longer active go first (superseded: retrieval never reads them). None while the switch
+   * is off or the world is paused (forgetting happens then). */
+  semanticPending(model,limit){
+    text(model,128);
+    integer(limit,1,SEMANTIC.batch);
+    if(!this.semanticWanted()||this.worldStatus().paused)return[];
+    this.store.db.prepare("DELETE FROM memory_vectors WHERE memory_id IN (SELECT id FROM memory_items WHERE status<>'active')").run();
+    return this.store.db.prepare(`SELECT m.id,m.revision,m.body FROM memory_items m LEFT JOIN memory_vectors v ON v.memory_id=m.id
+      WHERE m.status='active' AND m.collection IN ${EMBEDDED_COLLECTIONS_SQL} AND (v.memory_id IS NULL OR v.model<>? OR v.item_revision<>m.revision)
+      ORDER BY m.revision DESC LIMIT ?`).all(model,limit).map(row=>({id:row.id,revision:row.revision,text:embedText(memoryContent(JSON.parse(row.body)))}));
+  }
+  /** Internal, for the background pass: stores the vectors the model made for what semanticPending() handed out. One
+   * whose item is gone, inactive or at another revision by now is dropped (it is handed out again if still wanted).
+   * `{model, items: [{id, revision, vector: number[]}]}` -> `{stored}`. */
+  semanticStore(input){
+    if(!this.store.vectors)return{stored:0};
+    text(input?.model,128);
+    if(!Array.isArray(input.items)||input.items.length>SEMANTIC.batch)fail('VALIDATION_ERROR','items must be a bounded list');
+    const dim=input.items[0]?.vector?.length;
+    for(const item of input.items){
+      identifier(item.id);integer(item.revision);
+      if(!Array.isArray(item.vector)||!item.vector.length||item.vector.length>4096||item.vector.length!==dim||item.vector.some(value=>!Number.isFinite(value)))fail('VALIDATION_ERROR','Invalid vector');
+    }
+    return this.store.transaction(()=>{
+      let stored=0;
+      for(const item of input.items){
+        if(!this.store.db.prepare("SELECT 1 FROM memory_items WHERE id=? AND revision=? AND status='active'").get(item.id,item.revision))continue;
+        this.store.db.prepare('INSERT INTO memory_vectors(memory_id,model,item_revision,vector,embedded_at) VALUES(?,?,?,?,?) ON CONFLICT(memory_id) DO UPDATE SET model=excluded.model,item_revision=excluded.item_revision,vector=excluded.vector,embedded_at=excluded.embedded_at')
+          .run(item.id,input.model,item.revision,encodeVector(item.vector),this.now());
+        stored+=1;
+      }
+      return{stored};
     });
   }
   /** The continuation of a private conversation: the newest digests (at most CONTINUATION_ITEMS) of the
@@ -337,12 +392,13 @@ export class MemoryDomain {
     this.recalledInRun(capabilityId,streamId,ids,outside);
     return value;
   }
-  memorySearch(capabilityId,input){
+  /** `options.semantic`: the query's vector, from the server while semantic recall is on (candidates()). */
+  memorySearch(capabilityId,input,{semantic}={}){
     closed(input,['streamId','query','limit','budgetChars','windowFromAt'],['streamId','query']);
     const scope=contextScope(this.store,capabilityId,input.streamId);
-    return this.#recalled(capabilityId,input.streamId,scope,this.#memorySearch(capabilityId,input));
+    return this.#recalled(capabilityId,input.streamId,scope,this.#memorySearch(capabilityId,input,semantic));
   }
-  #memorySearch(capabilityId,input){
+  #memorySearch(capabilityId,input,semantic){
     const policy=capability(this.store,capabilityId).policy,
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId);
@@ -350,7 +406,7 @@ export class MemoryDomain {
     const limit=integer(input.limit??8,1,32),
     budget=integer(input.budgetChars??2400,0,16000),
     {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
-    found=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, records, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId) }),
+    found=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, records, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId), ...(semantic?{semantic}:{}) }),
     // In her own conversation her private diaries of the current card are found too, by their tokens; merged by how
     // many query tokens each matched (the rest of the order kept).
     rows=diaries?[...found,...this.#diaryHits(scope.entityId,input.query,limit)].map((row,index)=>({row,index})).sort((a,b)=>b.row.hits-a.row.hits||a.index-b.index).slice(0,limit).map(({row})=>row):found;

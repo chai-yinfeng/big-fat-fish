@@ -19,6 +19,22 @@ GitHub release 失败（SSL_ERROR_SYSCALL），sherpa Qwen3-ASR 压缩包须先�
 它打印 `operator/providers/video.json` 里与站点无关的部分，站点规则由主人补上后保存（0600）；没有这个文件时能力是关的。
 该主机的 `/usr/bin/ffmpeg` 和 `/usr/bin/bwrap` 已具备（2026-11-19 在 agent 账号核对过；bwrap 里带网络的 yt-dlp 和断网的 ffmpeg 都能跑）。
 详见 `capabilities/providers/video/README.md`。
+按意思联想用的本地向量模型也是主人的一次性安装步骤（**装模型要主人批准**；装完默认仍关，开关另开）。
+前提：`install-speech --models all` 已在 `~/.local/opt/companion/speech-node` 留下固定版本的 llama.cpp 源码和便携 CMake（本步只另编
+`llama-server` 到 `llama.cpp/build-embed`，CPU、不带 web UI，不碰 TTS 的 build）：
+```sh
+# 以 companion 账号（约 26MB 的 GGUF，固定 sha256；编译约几分钟；写 operator/embed.json；不动任何服务）
+sudo -u companion -H bash -c 'cd ~ && N=~/.local/opt/companion/bin/node R=~/src/companion/current/ops && $N $R/install-embed.mjs --plan --hf-endpoint https://hf-mirror.com'
+sudo -u companion -H bash -c 'cd ~ && N=~/.local/opt/companion/bin/node R=~/src/companion/current/ops && $N $R/install-embed.mjs --apply --hf-endpoint https://hf-mirror.com'
+# hf-mirror 不通时改走 huggingface.co 加代理：--hf-endpoint https://huggingface.co --proxy http://127.0.0.1:7890
+sudo systemctl --user -M companion@ restart companion-content.service        # 内容服务起 llama-server 子进程
+# 打开开关（operator socket + 控制台凭据）
+sudo -u companion -H bash -c 'B=~/.local/share/companion-world-v1 && curl -s --unix-socket $B/ipc/operator/operator.sock -H "authorization: Bearer $(cat $B/operator/console.token)" -H "content-type: application/json" -d "{\"semanticRecall\":true}" http://operator/memory/settings'
+```
+打开后 Authority 每秒补 16 条旧条目的向量（几千条几分钟内补完），新写入的条目随后就有；注入追踪里每条带 `semantic.state`
+（`ok`/`timeout`/`unavailable`）和耗时。关掉：同一条命令传 `false`，立即回到只按词联想（向量留着，无害）。迁移 4 `memory-vectors`
+只建一张空表（先备份，加性，旧版本可直接回退）。
+开关只用于在生产上试：带它的第二个发布里删除（要么固定开，要么连同向量代码一起删）。
 `--models all` 默认以 Vulkan 编译 llama-tts（iGPU，需主机已装 glslc、libvulkan-dev、spirv-headers，缺少时报
 `SPEECH_VULKAN_BUILD_DEPS` 且不下载任何东西；`--cpu-only` 编译旧的纯 CPU 版），重跑会在原 build 目录重新配置编译（-j2 约 3.5 分钟）。
 运行时 `auto` 需要 content 服务进程在 render 组里（能读写 /dev/dri/renderD*）；companion 加入 render 组后须重启它的

@@ -13,10 +13,11 @@ import { forgetLive } from './forget.js';
 import { createNormalizeImage } from './normalize.js';
 import { createVideoProvider } from '../providers/video/provider.js';
 import { load as loadConfig } from './config.js';
+import { loadEmbedConfig, createLocalEmbedder } from './embed.js';
 
 process.umask(0o077);
 const startedAt = Date.now();
-let server, timer, jobs;
+let server, timer, jobs, embedder;
 try {
   // What this service implements must be what the capabilities declare (an operator-only action aside), or it does not start.
   checkContentActions(CONTENT_ACTIONS);
@@ -46,7 +47,11 @@ try {
   // Every request somebody is waiting for goes through the gate, so a yielding background job lets it go first.
   const service = { call: (scope, input) => jobs.gate.timely(() => media.call(scope, input)) };
   const operator = createContentOperator({ speechConfigFile: cfg.speechConfigFile, worldStatus, speechFactory: () => speech, videoStatus: () => video.status() });
-  server = createContentServer({ ...cfg.control, service, worldStatus, operatorCall: (input, options) => input?.action === 'test' ? jobs.gate.timely(() => operator.call(input, options)) : operator.call(input, options),
+  // Local embeddings for Authority's semantic recall (embed.js): operator/embed.json beside this file (absent: none).
+  // A file that does not check out costs the embeddings only, never the rest of this service.
+  try { const embedConfig = loadEmbedConfig(path.join(path.dirname(file), 'embed.json')); if (embedConfig) embedder = createLocalEmbedder(embedConfig); }
+  catch { process.stderr.write('Embedding configuration refused; semantic recall stays off.\n'); }
+  server = createContentServer({ ...cfg.control, service, worldStatus, ...(embedder ? { embedCall: texts => embedder.embed(texts) } : {}), operatorCall: (input, options) => input?.action === 'test' ? jobs.gate.timely(() => operator.call(input, options)) : operator.call(input, options),
     // With the untold list, how many videos she could choose from herself now (her wake-up's briefing says whether there are any).
     jobsCall: input => input?.action === 'pending' ? { ...jobs.control(input), ownVideos: video.own.open } : jobs.control(input), stickersCall: input => jobs.gate.timely(() => media.stickersCall(input)),
     // Forgetting, asked by Authority while the world is paused (forget.js `forgetLive`): this process's own stores. A
@@ -56,11 +61,11 @@ try {
   jobs.start();
   store.expire(); timer = setInterval(() => { try { store.expire(); jobs.sweep(); video.sweep(); } catch { process.stderr.write('Media retention requires operator inspection.\n'); } }, 3600000);
   let stopping = false;
-  const stop = async () => { if (stopping) return; stopping = true; clearInterval(timer); await jobs.close(); video.own.close(); await server.close(); };
+  const stop = async () => { if (stopping) return; stopping = true; clearInterval(timer); embedder?.close(); await jobs.close(); video.own.close(); await server.close(); };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void stop(); });
   process.stdout.write('Companion content service ready; file speech has no audio-device dependency.\n');
 } catch (error) {
-  clearInterval(timer); await jobs?.close().catch(() => {}); if (server) await server.close().catch(() => {});
+  clearInterval(timer); embedder?.close(); await jobs?.close().catch(() => {}); if (server) await server.close().catch(() => {});
   process.stderr.write(error?.code === 'MEDIA_ACTIONS_UNDECLARED' ? `Companion content service could not start. ${error.message}\n` : 'Companion content service could not start; inspect private configuration and runtime components.\n');
   process.exitCode = 1;
 }

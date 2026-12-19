@@ -170,7 +170,7 @@ test('routes: the operator reads a portrait by label and locks it; nobody else d
   assert.equal((await call('op.sock', tokens.operator, `/people/portrait?person=${label}`)).value.locked, true);
   assert.equal((await call('op.sock', 'x'.repeat(40), `/people/portrait?person=${label}`)).status, 401);
   for (const route of ['/people/portrait', '/v1/people/portrait']) assert.notEqual((await call('api.sock', tokens.qq, route, {})).status, 200);
-  for (const [socket, token, route, status] of [['api.sock', tokens.maintenance, '/v1/maintenance/portrait/next', 403], ['api.sock', tokens.maintenance, '/v1/maintenance/diary', 403], ['op2.sock', tokens.operator, '/memory/portrait/trigger', 404], ['op2.sock', tokens.operator, '/memory/settings', 404]]) assert.equal((await call(socket, token, route, {})).status, status, route);
+  for (const [socket, token, route, status] of [['api.sock', tokens.maintenance, '/v1/maintenance/portrait/next', 403], ['api.sock', tokens.maintenance, '/v1/maintenance/diary', 403], ['op2.sock', tokens.operator, '/memory/portrait/trigger', 404]]) assert.equal((await call(socket, token, route, {})).status, status, route);
 });
 
 test('in context: the person\'s own private conversation carries the portrait with the pinned facts after it inside PROFILE_CHARS, the same bytes all day; nobody else\'s conversation', t => {

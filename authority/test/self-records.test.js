@@ -89,8 +89,8 @@ test('migration 2 moves every mood, note and activity record of the metadata lis
   a.close();
   const stored = () => { const db = new Authority({ file, migrations: MIGRATIONS.slice(0, 1) }); try { return db.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value; } finally { db.close(); } };
   a = new Authority({ file });
-  assert.deepEqual(a.store.migrated.applied, [{ id: 2, name: 'self-records' }, { id: 3, name: 'diary-tokens' }]);
-  assert.match(path.basename(a.store.migrated.backup), /^authority-m1-m3-\d{8}T\d{9}Z\.sqlite$/);
+  assert.deepEqual(a.store.migrated.applied, [{ id: 2, name: 'self-records' }, { id: 3, name: 'diary-tokens' }, { id: 4, name: 'memory-vectors' }]);
+  assert.match(path.basename(a.store.migrated.backup), /^authority-m1-m4-\d{8}T\d{9}Z\.sqlite$/);
   assert.equal(listBackups(path.join(root, BACKUP_DIR)).length, 1);
   const kinds = kind => a.store.db.prepare("SELECT id,entity_id,collection,visibility,created_world_at,body FROM memory_items WHERE person_id=? AND kind=?").all(SELF_PERSON, kind);
   // One row a record: as many, the same IDs (an old note named apart from the mood it shares a name with), the same

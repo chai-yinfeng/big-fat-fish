@@ -822,7 +822,9 @@ export class Authority extends PortraitDomain {
       this.processing=false;
     }
   }
-  context(capabilityId,input){
+  /** `options.semantic`: the query's vector and how getting it went (`state`: 'ok', 'timeout' or 'unavailable'), from
+   * the server while semantic recall is on (memory.js candidates). Absent: the token match alone, as before. */
+  context(capabilityId,input,{semantic}={}){
     closed(input,['streamId','query','recent','budgetChars','exclude','profile','selfDoc','zest','windowFromAt'],['streamId']);
     // `recent`: the conversation's earlier lines before the query, oldest first (both sides, as the executor has them).
     // Their words are asked by too, below the query's own (memory.js queryWeights).
@@ -890,7 +892,7 @@ export class Authority extends PortraitDomain {
     const zest=input.zest===true&&personal&&!this.worldStatus().paused?this.#zest(e,capabilityId,input.streamId,scope.personId):{text:'',ids:[]};
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
-    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent}),
+    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,...(semantic?.vector?{semantic}:{})}),
     // Asked by earlier lines alone (her wake-up or work time, her own next line in a lively chat): what they match first,
     // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
     rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt})]:matched,
@@ -946,7 +948,9 @@ export class Authority extends PortraitDomain {
         chars:{total:rendered.text.length,persona:rendered.personaText.length,memory:rendered.memoryText.length,profile:profile.text.length,continuation:continuation.text.length,self:selfDoc.text.length,zest:zest.text.length},
         sections,profile:profile.ids,continuation:continuation.ids,self:selfDoc.id?[selfDoc.id]:[],zest:zest.ids,
         // How well each injected entry matched: the distinct query tokens, and how many of them each entry holds.
-        queryTokens:Math.min(64,new Set(tokenize(query)).size),hits:Object.fromEntries(shown.filter(row=>injected.has(row.id)).map(row=>[row.id,row.hits]))
+        queryTokens:Math.min(64,new Set(tokenize(query)).size),hits:Object.fromEntries(shown.filter(row=>injected.has(row.id)).map(row=>[row.id,row.hits])),
+        // While semantic recall is on: how getting the query's vector went, and how long it took (no vector, no text).
+        ...(semantic?.state?{semantic:{state:semantic.state,ms:semantic.ms??null}}:{})
       });
       if(this.traces.length>TRACE_LIMIT)this.traces.shift();
     }

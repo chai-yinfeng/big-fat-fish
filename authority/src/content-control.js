@@ -59,3 +59,8 @@ export function createContentForgetClient(config) {
 export function createContentStickersClient(config) {
   return input => contentRequest(config, '/stickers', input, { timeoutMs: 90000 });
 }
+/** Local embeddings for semantic recall (the content service's `/embed`, capabilities/media/embed.js): `{ model, dim,
+ * vectors }` for up to 32 texts. A short `timeoutMs` for a query (server.js), a longer one for the background pass. */
+export function createContentEmbedClient(config) {
+  return (texts, { timeoutMs = 10000 } = {}) => contentRequest(config, '/embed', { texts }, { timeoutMs });
+}

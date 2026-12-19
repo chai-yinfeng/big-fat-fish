@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { runBench, formatResult, CONFIGS } from './recall-bench.mjs';
+import { runBench, formatResult, embedFor, CONFIGS, LEXICAL_CONFIGS } from './recall-bench.mjs';
+import { fakeEmbed } from '../authority/test/fake-embedder.js';
 import { PEOPLE, ITEMS, DECOYS, CASES, TAGS, ALIASES, noiseItems } from './recall-bench-data.mjs';
 import { ALIASES as BOUNDS } from '../authority/src/consolidation.js';
 
@@ -26,9 +27,14 @@ test('the invented data is consistent: fake accounts, unique IDs, labels that ex
   }
 });
 
-test('the bench runs every configuration over the real Authority: no leak, metrics in [0, 1]', () => {
-  const result = runBench();
+test('the bench runs every configuration over the real Authority: no leak, metrics in [0, 1]', async () => {
+  // Semantic configs with the deterministic fake model (the real one is for runs from the command line).
+  const embedded = await embedFor(async texts => fakeEmbed(texts));
+  assert.ok(embedded.embedMs.length > 0 && embedded.vectors.size > embedded.embedMs.length);
+  const result = runBench({ configs: CONFIGS.map(config => config.id), embedded });
   assert.deepEqual(result.configs.map(config => config.id), CONFIGS.map(config => config.id));
+  assert.deepEqual(result.skipped, []);
+  for (const config of result.configs) assert.equal(config.vectors.n > 0, ['s', 'se'].includes(config.id), config.id);
   for (const config of result.configs) {
     assert.equal(config.leaks, 0, config.id);
     assert.equal(config.results.length, CASES.length);
@@ -44,6 +50,11 @@ test('the bench runs every configuration over the real Authority: no leak, metri
   assert.ok(c.overall.recall6 >= a.overall.recall6);
   assert.match(formatResult(result, { misses: true }), /^recall bench: \d+ cases/);
   assert.throws(() => runBench({ configs: ['nope'] }), /Invalid bench options/);
+  // Without a model the semantic configs are skipped by name, and the default is the lexical ones.
+  const plain = runBench({ configs: ['a', 's'] });
+  assert.deepEqual([plain.configs.map(config => config.id), plain.skipped], [['a'], ['s']]);
+  assert.match(formatResult(plain), /skipped s: no embedding model/);
+  assert.deepEqual(LEXICAL_CONFIGS, ['a', 'b', 'c', 'd', 'e']);
 });
 
 test('noise and simulated single-character tokens: the same distractors every run, of no real key or name, expected by no case; still no leak', () => {

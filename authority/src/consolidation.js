@@ -24,6 +24,8 @@ import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { renderPersona } from './persona.js';
 import { INTENT, OPEN_INTENT_SQL, TIMED, atDay, atText, intentExpiresAt, intentState, parseAt, validDueDate } from './intents.js';
 
+/** The metadata key of the memory settings (memorySettings). */
+const MEMORY_SETTINGS_KEY = 'memory.settings';
 const HOUR = 3600000, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export const CONSOLIDATION = Object.freeze({
   /** Batches handed out per conversation and for the whole entity, per Beijing day. `perDay` is a fault guard (the
@@ -81,6 +83,23 @@ export class ConsolidationDomain extends MemoryDomain {
   }
   #save(all) {
     this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('consolidation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
+  }
+  /** The memory settings: `semanticRecall` (semantic.js; off unless the operator turned it on). */
+  memorySettings() {
+    const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY);
+    return { semanticRecall: row !== undefined && JSON.parse(row.value).semanticRecall === true };
+  }
+  /** Operator only: `{semanticRecall:boolean}`. On (and the local embedding model installed): items are embedded in the
+   * background and association and `recall {query}` also rank by meaning (semantic.js); off, nothing is embedded or
+   * asked and retrieval is the token match alone. Applies from the next call on; no pause needed (it changes no stored
+   * text). The switch is for trying it in production: it goes in the second release that carries it (semantic.js). */
+  setMemorySettings(input) {
+    closed(input, ['semanticRecall'], ['semanticRecall']);
+    if (typeof input.semanticRecall !== 'boolean') fail('VALIDATION_ERROR', 'semanticRecall must be boolean');
+    return this.store.transaction(() => {
+      this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(MEMORY_SETTINGS_KEY, JSON.stringify({ semanticRecall: input.semanticRecall }));
+      return this.memorySettings();
+    });
   }
   /** This entity's state for today (Beijing): the daily counters start again on a new day. */
   #today(all, entityId, now) {
