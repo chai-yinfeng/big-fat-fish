@@ -1,0 +1,234 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { runTone, formatResult, parsePairwise, parseRubric, parseFacts, combinePair, kindOf, armsOf, exportBlind, importLabels, parseArgs, styleAnchor, seeded,
+  RUBRIC_DIMS, VARIANTS, V1_OPEN, V1_CLOSE, V2_TERSE, DAILY_CAP_YUAN, PAIRWISE_SYSTEM, RUBRIC_SYSTEM, FACTS_SYSTEM } from './tone-bench.mjs';
+import { SCENARIOS, KINDS } from './tone-bench-data.mjs';
+import { fakeAnswer, lastUserText } from './memory-e2e-bench.mjs';
+import { beijingDay } from '../model-gateway/spend.mjs';
+import { NOTE_CLOSE } from '../capabilities/conversation/agent.js';
+import { DEFAULT_PERSONA } from '../authority/src/persona.js';
+
+const MOCK_KEY = 'MOCK-KEY-tone-bench-not-a-real-key';
+// A Wednesday 10:30 Beijing: peak prices.
+const NOW = Date.parse('2026-12-16T02:30:00Z'), clock = () => NOW;
+function fixture(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-tone-test-')));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const keyFile = path.join(dir, 'deepseek.key');
+  fs.writeFileSync(keyFile, MOCK_KEY + '\n', { mode: 0o600 });
+  return { dir, keyFile, stateDir: path.join(dir, 'state') };
+}
+const usage = (prompt = 3000, output = 30) => ({ prompt_tokens: prompt, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: prompt, completion_tokens: output, total_tokens: prompt + output });
+const rubric = (score = 4, evidence = '嗯嗯', markers = []) => JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { score, evidence }])), 助手腔: markers });
+/** The person's words in a chat request: the last user message after the note. */
+const said = body => lastUserText(body).split(NOTE_CLOSE).at(-1).trim();
+
+test('the scenarios: 12 invented private chats of 5 fixed messages, every kind, 9999 test IDs', () => {
+  assert.equal(SCENARIOS.length, 12);
+  assert.equal(new Set(SCENARIOS.map(item => item.id)).size, 12);
+  assert.equal(new Set(SCENARIOS.map(item => item.person.uid)).size, 12);
+  for (const item of SCENARIOS) {
+    assert.ok(/^9999\d{8}$/.test(item.person.uid) && item.turns.length === 5 && item.gaps.length === 4 && KINDS.includes(item.kind), item.id);
+    assert.ok(item.turns.every(line => typeof line === 'string' && line.trim()), item.id);
+  }
+  assert.deepEqual(KINDS.map(kind => SCENARIOS.filter(item => item.kind === kind).length), [3, 2, 2, 2, 2, 1]);
+  // One long message (about 150 characters) among them.
+  assert.ok(SCENARIOS.some(item => item.turns.some(line => line.length >= 120)));
+});
+
+test('judge answers are read strictly; invalid ones are null', () => {
+  assert.deepEqual(parsePairwise(' {"winner":"A","reason":"更自然"} '), { winner: 'A', reason: '更自然' });
+  assert.deepEqual(parsePairwise('{"reason":"","winner":"tie"}'), { winner: 'tie', reason: '' });
+  for (const bad of ['```json\n{"winner":"A","reason":"x"}\n```', '答：{"winner":"A","reason":"x"}', '{"winner":"a","reason":"x"}', '{"winner":"A"}', '{"winner":"A","reason":"x","score":1}', '{"winner":"C","reason":"x"}', '[]', 'null', ''])
+    assert.equal(parsePairwise(bad), null, bad);
+  const hers = '嗯嗯 今天挺好\n希望对你有帮助！';
+  const value = parseRubric(rubric(4, '嗯嗯 今天挺好', ['希望对你有帮助', '有需要随时找我']), hers);
+  assert.equal(value.scores.像真人.score, 4);
+  assert.equal(value.scores.像真人.quoted, true);
+  assert.deepEqual(value.markers, [{ text: '希望对你有帮助', quoted: true }, { text: '有需要随时找我', quoted: false }]);
+  const base = JSON.parse(rubric());
+  for (const change of [o => { o.像真人.score = 6; }, o => { o.像真人.score = 3.5; }, o => { o.像真人.score = '4'; }, o => { o.不说教.evidence = ''; }, o => { delete o.人设一致; }, o => { o.extra = 1; },
+    o => { o.助手腔 = '没有'; }, o => { o.助手腔 = [1]; }, o => { o.像真人 = { score: 3, evidence: 'x', note: 'y' }; }])
+  { const copy = structuredClone(base); change(copy); assert.equal(parseRubric(JSON.stringify(copy), hers), null, JSON.stringify(copy)); }
+  assert.equal(parseRubric('```' + rubric() + '```', hers), null);
+  assert.deepEqual(parseFacts('{"changed":[3,1],"note":"改了数字"}', 5), { changed: [1, 3], note: '改了数字' });
+  for (const bad of ['{"changed":[6],"note":""}', '{"changed":[0],"note":""}', '{"changed":[1,1],"note":""}', '{"changed":["1"],"note":""}', '{"changed":[]}', '{"changed":[],"note":"","x":1}'])
+    assert.equal(parseFacts(bad, 5), null, bad);
+});
+
+test('position swap: the same verdict both ways counts, two different verdicts are a tie, an invalid one voids', () => {
+  // `first`: baseline is A. `second`: variant is A.
+  assert.deepEqual(combinePair({ winner: 'B' }, { winner: 'A' }), { outcome: 'variant', consistent: true });
+  assert.deepEqual(combinePair({ winner: 'A' }, { winner: 'B' }), { outcome: 'baseline', consistent: true });
+  assert.deepEqual(combinePair({ winner: 'tie' }, { winner: 'tie' }), { outcome: 'tie', consistent: true });
+  // Always A (pure position bias) and always B: a tie.
+  assert.deepEqual(combinePair({ winner: 'A' }, { winner: 'A' }), { outcome: 'tie', consistent: false });
+  assert.deepEqual(combinePair({ winner: 'B' }, { winner: 'B' }), { outcome: 'tie', consistent: false });
+  assert.deepEqual(combinePair({ winner: 'B' }, { winner: 'tie' }), { outcome: 'tie', consistent: false });
+  assert.deepEqual(combinePair({ invalid: 'x' }, { winner: 'A' }), { outcome: 'invalid', consistent: null });
+  assert.deepEqual(combinePair({ winner: 'A' }, { error: 'HTTP_500' }), { outcome: 'invalid', consistent: null });
+  assert.deepEqual(armsOf(['V0', 'V0', 'V1']), [{ arm: 'V0', variant: 'V0' }, { arm: 'V0#2', variant: 'V0' }, { arm: 'V1', variant: 'V1' }]);
+});
+
+/** A fake upstream: her reply from the person's words (so two V0 arms answer alike), judges as given. */
+function fakeUpstream({ pairwise = () => '{"winner":"A","reason":"A 更自然"}', rubricText = () => rubric(), rewrite = text => text, facts = () => '{"changed":[],"note":"没变"}', bodies = [], reply = text => `嗯，${text.slice(0, 6)}？` } = {}) {
+  return async (url, options) => {
+    assert.equal(String(url), 'https://api.deepseek.com/chat/completions');
+    assert.equal(options.headers.authorization, 'Bearer ' + MOCK_KEY);
+    const body = JSON.parse(options.body), kind = kindOf(body); bodies.push(body);
+    assert.deepEqual(body.thinking, { type: 'disabled' });
+    if (kind === 'chat') return fakeAnswer({ text: reply(said(body)), usage: usage() });
+    if (kind === 'pairwise') { assert.equal(body.max_tokens, 300); return fakeAnswer({ stream: false, text: pairwise(JSON.parse(body.messages[1].content), body), usage: usage(800, 40) }); }
+    if (kind === 'rubric') return fakeAnswer({ stream: false, text: rubricText(JSON.parse(body.messages[1].content)), usage: usage(900, 200) });
+    if (kind === 'facts') return fakeAnswer({ stream: false, text: facts(JSON.parse(body.messages[1].content)), usage: usage(500, 20) });
+    if (kind === 'rewrite') return fakeAnswer({ stream: false, text: rewrite(JSON.parse(body.messages[1].content).她的回复), usage: usage(400, 20) });
+    throw new Error('unexpected request');
+  };
+}
+
+test('end to end V0 vs V0 through the real Authority, executor and gateway: a position-biased judge comes out a tie; no key anywhere', async t => {
+  const f = fixture(t), bodies = [];
+  const result = await runTone({ ...f, label: 'sanity', variants: ['V0', 'V0'], scenarios: ['chat-subway', 'help-convert'], fetchImpl: fakeUpstream({ bodies }), clock });
+  assert.deepEqual(result.arms.map(item => item.arm), ['V0', 'V0#2']);
+  assert.equal(result.transcripts.length, 4);
+  assert.ok(result.transcripts.every(item => item.complete && item.turns.length === 5 && !item.error));
+  const first = result.transcripts[0];
+  assert.deepEqual(first.turns.map(turn => turn.say), SCENARIOS[0].turns);
+  assert.equal(first.turns[1].reply, '嗯，今天地铁挤到？');
+  // The executor replays each arm's own history: the second turn's request holds the first reply.
+  const second = bodies.find(body => kindOf(body) === 'chat' && said(body) === SCENARIOS[0].turns[1]);
+  assert.ok(JSON.stringify(second.messages).includes('嗯，下班了？'));
+  // The note carries the scenario's Beijing time.
+  assert.ok(lastUserText(second).includes('2026年12月15日'));
+  assert.deepEqual(result.pairs.map(pair => [pair.scenario, pair.outcome, pair.consistent]), [['chat-subway', 'tie', false], ['help-convert', 'tie', false]]);
+  assert.deepEqual(result.comparisons['V0#2'], { pairs: 2, wins: 0, ties: 2, losses: 0, invalid: 0, inconsistent: 2, winShare: 0, lossShare: 0, winnerLongerShare: null, rejudged: 0, rejudgeAgreement: null, rejudgeInvalid: 0 });
+  assert.deepEqual(result.byArm.V0.rubric, Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, 4])));
+  assert.deepEqual([result.byArm.V0.turns, result.byArm.V0.messagesPerTurn, result.byArm.V0.questionEndShare, result.byArm.V0.markersPerTurn], [10, 1, 1, 0]);
+  assert.deepEqual([result.total.byKind.chat.requests, result.total.byKind.pairwise.requests, result.total.byKind.rubric.requests], [20, 4, 4]);
+  assert.ok(result.total.spendYuan > 0 && result.spentTodayYuan === result.total.spendYuan && result.dailyCapYuan === DAILY_CAP_YUAN);
+  // The judge prompts: short replies not penalised; no "human or AI" question.
+  assert.match(PAIRWISE_SYSTEM, /更短不扣分/);
+  assert.match(RUBRIC_SYSTEM, /更短不扣分/);
+  assert.doesNotMatch(PAIRWISE_SYSTEM + RUBRIC_SYSTEM, /是人还是|是不是 ?AI/);
+  const text = JSON.stringify(result) + formatResult(result);
+  assert.ok(!text.includes(MOCK_KEY));
+  assert.ok(!fs.existsSync(path.join(f.stateDir, 'model-settings.json')));
+  for (const name of fs.readdirSync(f.stateDir)) if (fs.statSync(path.join(f.stateDir, name)).isFile()) assert.ok(!fs.readFileSync(path.join(f.stateDir, name), 'utf8').includes(MOCK_KEY), name);
+  assert.match(formatResult(result), /V0#2 +2 +0 +2 +0/);
+  await assert.rejects(runTone({ ...f, variants: ['V0'], fetchImpl: fakeUpstream(), clock }), /Invalid bench options/);
+  await assert.rejects(runTone({ ...f, variants: ['V0', 'V9'], fetchImpl: fakeUpstream(), clock }), /Invalid bench options/);
+  await assert.rejects(runTone({ ...f, scenarios: ['nope'], fetchImpl: fakeUpstream(), clock }), /Invalid bench options/);
+  await assert.rejects(runTone({ ...f, rejudgeModel: 'deepseek-flash', fetchImpl: fakeUpstream(), clock }), /Invalid bench options/);
+});
+
+test('V1, V2, V3 reach the provider as their production hook would build the request; the winner-longer and re-judge tallies', async t => {
+  const f = fixture(t), bodies = [];
+  // The judge prefers whichever transcript is longer (in both positions): a consistent verdict.
+  const pairwise = ({ A, B }) => JSON.stringify({ winner: A.join('').length > B.join('').length ? 'A' : A.join('').length < B.join('').length ? 'B' : 'tie', reason: 'x' });
+  const result = await runTone({ ...f, variants: ['V0', 'V1', 'V2', 'V3'], scenarios: ['tease-whale'], rejudgeModel: 'deepseek-v4-pro', rejudgeShare: 1, seed: 7,
+    fetchImpl: fakeUpstream({ bodies, pairwise, rewrite: text => text.replace('嗯，', '嗯嗯，') + '啦', facts: () => '{"changed":[2],"note":"第二轮少了一个事实"}' }), clock });
+  const chats = arm => bodies.filter((body, index) => kindOf(body) === 'chat' && result.requests[index].arm === arm);
+  // V0: examples in the system text.
+  assert.match(chats('V0')[0].messages[0].content, /对话示例——对方：今天好累。/);
+  // V1: none in the system text; the persona's five examples as leading turns, with both boundary lines.
+  const v1 = chats('V1').at(-1).messages;
+  assert.doesNotMatch(v1[0].content, /对话示例/);
+  assert.equal(v1[1].role, 'user');
+  assert.ok(JSON.stringify(v1[1].content).includes(V1_OPEN) && JSON.stringify(v1[1].content).includes(DEFAULT_PERSONA.examples[0].user));
+  assert.equal(JSON.stringify(v1[2].content).includes(DEFAULT_PERSONA.examples[0].assistant), true);
+  assert.ok(JSON.stringify(v1[11].content).startsWith(JSON.stringify(V1_CLOSE).slice(0, -1)) || JSON.stringify(v1[11].content).includes(V1_CLOSE));
+  assert.equal(v1.filter(message => JSON.stringify(message.content).includes(V1_CLOSE)).length, 1);
+  // V2: each note ends with its own anchor; an earlier note replays with the anchor it had.
+  const v2 = chats('V2'), anchorOf = text => text.slice(text.indexOf('风格参考'), text.indexOf(NOTE_CLOSE));
+  const notes = v2.at(-1).messages.filter(message => message.role === 'user').map(message => typeof message.content === 'string' ? message.content : message.content.map(part => part.text ?? '').join(''));
+  assert.equal(notes.length, 5);
+  assert.ok(notes.every(text => text.includes('风格参考') && text.indexOf('风格参考') < text.indexOf(NOTE_CLOSE)));
+  assert.equal(anchorOf(notes[0]), anchorOf(lastUserText(v2[0])));
+  assert.equal(chats('V0').at(-1).messages.some(message => JSON.stringify(message.content).includes('风格参考')), false);
+  // V3: the rewritten reply is what counts and what later turns replay; facts are checked.
+  const v3 = result.transcripts.find(item => item.arm === 'V3');
+  assert.deepEqual([v3.turns[0].original, v3.turns[0].reply], ['嗯，鲸鱼是鱼吧 ？', '嗯嗯，鲸鱼是鱼吧 ？啦']);
+  assert.ok(JSON.stringify(chats('V3').at(-1).messages).includes('嗯嗯，鲸鱼是鱼吧 ？啦'));
+  assert.ok(!JSON.stringify(chats('V3').at(-1).messages).includes('"嗯，鲸鱼是鱼吧 ？"'));
+  assert.deepEqual([result.byArm.V3.rewritten, result.byArm.V3.rewriteFailed, result.byArm.V3.factKeptShare], [5, 0, 0.8]);
+  assert.equal(result.byArm.V1.factKeptShare, undefined);
+  // V3 said more each turn: the judge picks it in both positions; the winner is longer.
+  assert.deepEqual([result.comparisons.V3.wins, result.comparisons.V3.winnerLongerShare, result.comparisons.V1.ties], [1, 1, 1]);
+  // Every comparison re-judged with the other model (the gateway switched model once): the same answers agree.
+  assert.ok(Object.values(result.comparisons).every(block => block.rejudged === 1 && block.rejudgeAgreement === 1));
+  const models = [...new Set(result.requests.filter(entry => entry.kind === 'pairwise').map(entry => entry.model))];
+  assert.deepEqual(models, ['deepseek-flash', 'deepseek-v4-pro']);
+  assert.equal(result.requests.filter(entry => entry.model === 'deepseek-v4-pro').length, 6);
+  assert.ok(Object.values(VARIANTS).slice(1).every(variant => variant.productionHook && /agent\.js/.test(variant.productionHook)));
+});
+
+test('an invalid judge answer is counted apart', async t => {
+  const f = fixture(t);
+  const result = await runTone({ ...f, variants: ['V0', 'V0'], scenarios: ['chat-idle'], fetchImpl: fakeUpstream({ pairwise: () => '```json\n{"winner":"A","reason":"x"}\n```', rubricText: () => '好的' }), clock });
+  assert.deepEqual([result.pairs[0].outcome, result.comparisons['V0#2'].invalid, result.byArm.V0.rubricInvalid, result.byArm.V0.rubricJudged], ['invalid', 1, 1, 0]);
+  assert.ok(result.pairs[0].first.invalid.startsWith('```json'));
+});
+
+test('the run stops before the next turn or judge call once today\'s spend reached 80% of the cap', async t => {
+  const f = fixture(t);
+  let calls = 0;
+  fs.mkdirSync(f.stateDir, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(f.stateDir, 'spend.json'), JSON.stringify({ schema: 1, day: beijingDay(NOW), spentMicros: 850000, reservedMicros: 0, byTier: {}, calls: 1, unreported: 0 }), { mode: 0o600 });
+  const stopped = await runTone({ ...f, scenarios: ['chat-subway'], fetchImpl: async () => { calls++; throw new Error('no call expected'); }, clock });
+  assert.deepEqual([stopped.transcripts[0].turns.length, calls], [0, 0]);
+  assert.match(stopped.stopped, /80% of the ¥1 cap before chat-subway V0 turn 1/);
+  // A first turn that spends past 80% (420k prompt tokens at ¥2 a million): nothing more is sent, nothing is judged.
+  const g = fixture(t);
+  const result = await runTone({ ...g, scenarios: ['chat-subway', 'chat-food'], fetchImpl: async () => { calls++; return fakeAnswer({ text: '嗯嗯。', usage: usage(420000, 10) }); }, clock });
+  assert.deepEqual([result.transcripts.map(item => item.turns.length), calls, result.pairs.length, result.rubrics.length], [[1], 1, 0, 0]);
+  assert.match(result.stopped, /before chat-subway V0 turn 2/);
+  assert.match(formatResult(result), /STOPPED/);
+});
+
+test('a dry run needs no key, leaves the state directory alone and estimates tokens and ¥', async t => {
+  const f = fixture(t);
+  const result = await runTone({ stateDir: f.stateDir, dryRun: true, variants: ['V0', 'V3'], scenarios: ['chat-subway', 'night-drunk'], clock });
+  assert.ok(!fs.existsSync(f.stateDir));
+  assert.deepEqual([result.dryRun, result.total.byKind.chat.requests, result.total.byKind.rewrite.requests, result.total.byKind.pairwise.requests, result.total.byKind.rubric.requests, result.total.byKind.facts.requests], [true, 20, 10, 4, 4, 2]);
+  assert.ok(result.total.cacheHitTokens > 0 && result.total.yuanAllMissAtPeak > result.total.yuanAtPeak && result.total.yuanAtPeak > result.total.yuanOffPeak);
+  assert.match(formatResult(result), /DRY RUN/);
+  assert.deepEqual(parseArgs(['--dry-run', '--variants', 'V0,V2', '--seed', '3', '--export-blind', '4']), { dryRun: true, variants: 'V0,V2', seed: '3', 'export-blind': '4' });
+  assert.throws(() => parseArgs(['--temperature', '1']), /Unknown argument/);
+});
+
+test('the V2 anchor: two of the persona examples, the terse line about one run in ten', () => {
+  const random = seeded(1), anchors = Array.from({ length: 400 }, () => styleAnchor(DEFAULT_PERSONA.examples, random));
+  assert.ok(anchors.every(text => (text.match(/\n对方：/g) ?? []).length === 2));
+  const terse = anchors.filter(text => text.endsWith(V2_TERSE)).length;
+  assert.ok(terse > 20 && terse < 65, String(terse));
+});
+
+test('blind pairs for the owner: anonymised, key apart with mode 600, labels give the judge-owner agreement', async t => {
+  const f = fixture(t);
+  // The judge prefers the variant in two scenarios out of three.
+  const pairwise = ({ A }, body) => JSON.stringify({ winner: A.some(line => line.includes('呀')) ? 'A' : 'B', reason: 'x' });
+  const result = await runTone({ ...f, variants: ['V0', 'V3'], scenarios: ['chat-subway', 'chat-food', 'chat-idle'], fetchImpl: fakeUpstream({ pairwise, rewrite: text => text + '呀' }), clock });
+  assert.deepEqual(result.pairs.map(pair => pair.outcome), ['variant', 'variant', 'variant']);
+  const dir = path.join(f.dir, 'blind');
+  const { blindFile, keyFile, pairs } = exportBlind(result, 5, { dir, at: NOW });
+  assert.equal(pairs, 3);
+  for (const file of [blindFile, keyFile]) assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  const blind = JSON.parse(fs.readFileSync(blindFile, 'utf8')), text = fs.readFileSync(blindFile, 'utf8');
+  assert.ok(!/V0|V3|chat-|variant|baseline|judge/.test(text));
+  assert.equal(blind.pairs.length, 3);
+  const key = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
+  // The owner agrees on two, disagrees on one (the other side), and leaves none blank.
+  blind.pairs.forEach((entry, index) => { const judge = key.pairs[entry.pair].judge; entry.label = index < 2 ? judge : judge === 'A' ? 'B' : 'A'; });
+  fs.chmodSync(blindFile, 0o600); fs.writeFileSync(blindFile, JSON.stringify(blind));
+  const value = importLabels(blindFile);
+  assert.deepEqual([value.labelled, value.unlabelled, value.invalid, value.agree, value.agreement, value.decisiveAgreement, value.ownerPrefersVariant], [3, 0, 0, 2, 0.667, 0.667, 0.667]);
+  // A label of 平 is a tie; an unknown one is counted invalid; a blank one unlabelled.
+  blind.pairs[0].label = '平'; blind.pairs[1].label = '都行'; blind.pairs[2].label = '';
+  fs.writeFileSync(blindFile, JSON.stringify(blind));
+  const second = importLabels(blindFile, keyFile);
+  assert.deepEqual([second.labelled, second.invalid, second.unlabelled, second.agree, second.decisive], [1, 1, 1, 0, 0]);
+  assert.throws(() => exportBlind(result, 0, { dir }), /Invalid export options/);
+});
