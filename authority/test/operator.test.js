@@ -135,10 +135,13 @@ test('the everyday-chat thinking switch: off by default, changed only by the ope
   assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: false, zestMessages: 4, recentTurns: true, unifiedRecall: true });
   assert.equal(authority.context('source', { streamId: 'private', query: 'x' }).chatThinking, false);
   // Maintenance by id (on by default, kept for one release): switched off and on again, nothing else changes.
-  assert.deepEqual((await call('GET', '/world')).body.value.memory, { maintainById: true });
-  assert.deepEqual((await call('POST', '/memory/settings', { maintainById: false })).body.value, { maintainById: false });
-  assert.deepEqual((await call('GET', '/world')).body.value.memory, { maintainById: false });
-  for (const body of [{}, { maintainById: 'no' }, { maintainById: true, extra: 1 }]) assert.equal((await call('POST', '/memory/settings', body)).status, 400);
-  assert.deepEqual((await call('POST', '/memory/settings', { maintainById: true })).body.value, { maintainById: true });
+  assert.deepEqual((await call('GET', '/world')).body.value.memory, { maintainById: true, semanticRecall: false });
+  assert.deepEqual((await call('POST', '/memory/settings', { maintainById: false })).body.value, { maintainById: false, semanticRecall: false });
+  assert.deepEqual((await call('GET', '/world')).body.value.memory, { maintainById: false, semanticRecall: false });
+  for (const body of [{}, { maintainById: 'no' }, { maintainById: true, extra: 1 }, { semanticRecall: 'yes' }]) assert.equal((await call('POST', '/memory/settings', body)).status, 400);
+  assert.deepEqual((await call('POST', '/memory/settings', { maintainById: true })).body.value, { maintainById: true, semanticRecall: false });
+  // Semantic recall (off by default): turned on and off again by itself, nothing else changes.
+  assert.deepEqual((await call('POST', '/memory/settings', { semanticRecall: true })).body.value, { maintainById: true, semanticRecall: true });
+  assert.deepEqual((await call('POST', '/memory/settings', { semanticRecall: false })).body.value, { maintainById: true, semanticRecall: false });
   assert.equal(authority.worldStatus().revision, revision);
 });

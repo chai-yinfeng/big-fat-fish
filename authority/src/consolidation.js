@@ -85,21 +85,26 @@ export class ConsolidationDomain extends MemoryDomain {
   #save(all) {
     this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('consolidation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
   }
-  /** The memory maintenance settings: `maintainById` (on unless the operator turned it off). */
+  /** The memory maintenance settings: `maintainById` (on unless the operator turned it off); `semanticRecall`
+   * (semantic.js; off unless the operator turned it on). */
   memorySettings() {
     const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY), stored = row ? JSON.parse(row.value) : {};
-    return { maintainById: stored.maintainById !== false };
+    return { maintainById: stored.maintainById !== false, semanticRecall: stored.semanticRecall === true };
   }
-  /** Operator only: `{maintainById:boolean}`. On, consolidation maintains this person's items by id and revises their
-   * portrait, the nightly portrait task hands nothing out, and an intent without a date lapses after
-   * INTENT.settledFallbackDays; off, all of it is as before (kept for one release). Applies from the next batch on; no
-   * pause needed (it changes no stored text). */
+  /** Operator only: `{maintainById?:boolean,semanticRecall?:boolean}`, at least one. `maintainById` on: consolidation
+   * maintains this person's items by id and revises their portrait, the nightly portrait task hands nothing out, and an
+   * intent without a date lapses after INTENT.settledFallbackDays; off, all of it is as before (kept for one release).
+   * `semanticRecall` on (and the local embedding model installed): items are embedded in the background and association
+   * and `recall {query}` also rank by meaning (semantic.js); off, nothing is embedded or asked and retrieval is the
+   * token match alone, as before. Applies from the next batch or call on; no pause needed (it changes no stored text). */
   setMemorySettings(input) {
-    closed(input, ['maintainById'], ['maintainById']);
-    if (typeof input.maintainById !== 'boolean') fail('VALIDATION_ERROR', 'maintainById must be boolean');
+    closed(input, ['maintainById', 'semanticRecall'], []);
+    if (input.maintainById === undefined && input.semanticRecall === undefined) fail('VALIDATION_ERROR', 'maintainById or semanticRecall is required');
+    if (input.maintainById !== undefined && typeof input.maintainById !== 'boolean') fail('VALIDATION_ERROR', 'maintainById must be boolean');
+    if (input.semanticRecall !== undefined && typeof input.semanticRecall !== 'boolean') fail('VALIDATION_ERROR', 'semanticRecall must be boolean');
     return this.store.transaction(() => {
       const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY), stored = row ? JSON.parse(row.value) : {};
-      stored.maintainById = input.maintainById;
+      for (const key of ['maintainById', 'semanticRecall']) if (input[key] !== undefined) stored[key] = input[key];
       this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(MEMORY_SETTINGS_KEY, JSON.stringify(stored));
       return this.memorySettings();
     });

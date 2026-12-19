@@ -417,8 +417,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages', 'recentTurns', 'unifiedRecall']));
       } else if (req.url === '/memory/settings') {
         // Whether consolidation maintains this person's items by id and revises their portrait (on unless turned off;
-        // kept for one release). Applies from the next batch on.
-        value = authority.setMemorySettings(object(body, ['maintainById']));
+        // kept for one release), and whether retrieval also ranks by meaning (semanticRecall, off unless turned on).
+        // Applies from the next batch or call on.
+        value = authority.setMemorySettings(object(body, ['maintainById', 'semanticRecall']));
       } else if (req.url === '/initiative/settings') {
         value = authority.initiationSettings(object(body, ['wake', 'reach', 'followup']));
       } else if (req.url === '/initiative/wake') {

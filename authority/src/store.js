@@ -95,6 +95,8 @@ export class Store {
       this.groups=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='conversation_flags'").get()!==undefined;
       // Whether her private diaries' token index (migration 3) is there.
       this.diaryTokens=hasDiaryTokens(this.db);
+      // Whether the vectors of semantic recall (migration 4, semantic.js) are there.
+      this.vectors=this.db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='memory_vectors'").get()!==undefined;
       // Her own records are rows since migration 2 (self-records.js). Rollback only, to be removed in the next release:
       // what the release before this one added to the metadata lists while it ran after a rollback is taken in.
       if(ledger(this.db).some(row=>row.id===2&&row.name==='self-records'))this.transaction(()=>reconcileSelfRecords(this.db));

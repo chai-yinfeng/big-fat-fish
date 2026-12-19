@@ -51,6 +51,14 @@ export const MIGRATIONS = Object.freeze([
   // Her private diaries' token index (self-records.js): a new table of tokens only (no text), every private diary
   // there is put in it. Nothing existing is touched (rollbackLevel 0).
   { id: 3, name: 'diary-tokens', up(db) { migrateDiaryTokens(db); } },
+  // Semantic recall (semantic.js): one vector a memory item, made by the local embedding model, derived content only.
+  // A new, empty table (filled later by Authority's background pass, never here); nothing existing is touched
+  // (rollbackLevel 0). The foreign key takes a vector away with its item, in this release and in any earlier one (they
+  // all open the database with foreign keys on). `model`: which model made it (another one re-embeds);
+  // `item_revision`: the item's revision it was made from (a newer one re-embeds; until then it is not ranked).
+  { id: 4, name: 'memory-vectors', up(db) {
+    db.exec('CREATE TABLE IF NOT EXISTS memory_vectors(memory_id TEXT PRIMARY KEY REFERENCES memory_items(id) ON DELETE CASCADE,model TEXT NOT NULL,item_revision INTEGER NOT NULL,vector BLOB NOT NULL,embedded_at INTEGER NOT NULL)');
+  } },
 ]);
 
 export function checkList(migrations) {

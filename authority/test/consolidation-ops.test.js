@@ -56,10 +56,10 @@ const catFact = ref => ({ facts: [{ key: '猫的名字', value: 'MOCK-煤球', q
 
 test('the switch: on by default, the operator turns it off and on; off, a batch carries known keys only and operations are dropped', t => {
   const { a, batch, rollOut, say, next, commit, answer, active } = fixture(t);
-  assert.deepEqual(a.memorySettings(), { maintainById: true });
+  assert.deepEqual(a.memorySettings(), { maintainById: true, semanticRecall: false });
   for (const input of [{}, { maintainById: 'no' }, { maintainById: true, extra: 1 }]) assert.throws(() => a.setMemorySettings(input), { code: 'VALIDATION_ERROR' });
   batch(A, ['我家的猫叫MOCK-煤球'], () => catFact('o1'));
-  assert.deepEqual(a.setMemorySettings({ maintainById: false }), { maintainById: false });
+  assert.deepEqual(a.setMemorySettings({ maintainById: false }), { maintainById: false, semanticRecall: false });
   say(A, '我家的MOCK-煤球很胖'); rollOut(A);
   const task = next();
   assert.equal(task.items, undefined); assert.equal(task.portrait, undefined);
@@ -68,7 +68,7 @@ test('the switch: on by default, the operator turns it off and on; off, a batch 
   assert.deepEqual(result.dropped, [{ reason: 'not_by_id', ops: 1, portrait: 0 }]);
   assert.equal(result.ops, undefined);
   assert.equal(active(A).length, 1);
-  assert.deepEqual(a.setMemorySettings({ maintainById: true }), { maintainById: true });
+  assert.deepEqual(a.setMemorySettings({ maintainById: true }), { maintainById: true, semanticRecall: false });
 });
 
 test('a batch offers this person\'s facts and open intents by short ref and their portrait; nothing of anyone else, no raw ID; a locked portrait is not offered', t => {
