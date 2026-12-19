@@ -111,14 +111,11 @@ export function examplesAsTurns(inner, state) {
     return inner(model, { ...context, messages: [head, ...turns, ...closed] }, options);
   };
 }
-/** The line V2 adds with a 10% chance. */
-export const V2_TERSE = '这次可以只回一两个字。';
-export const V2_SHARE_TERSE = 0.1;
-/** V2's style anchor for one run: two of the persona's examples drawn at random, and the terse line at V2_SHARE_TERSE. */
+/** V2's style anchor for one run: two of the persona's examples drawn at random, nothing else (no instruction on how
+ * to reply: the owner wants behaviour shaped by examples, not by probabilistic or mechanical lines). */
 export function styleAnchor(examples, random) {
   const picked = shuffled(examples, random).slice(0, 2);
   const lines = ['风格参考（你平时说话的样子，随手抽的两组，不是这次的聊天）：', ...picked.flatMap(entry => [`对方：${entry.user}`, `你：${entry.assistant}`])];
-  if (random() < V2_SHARE_TERSE) lines.push(V2_TERSE);
   return neutralizeNoteMarkers(lines.join('\n'));
 }
 /** V2: the anchor at the end of each run's note (before its closing line). A run's anchor is drawn once and kept for that
@@ -152,8 +149,8 @@ export const VARIANTS = Object.freeze({
   V0: Object.freeze({ id: 'V0', title: '基线：当前生产（人格卡、篇幅行、输出防护）', productionHook: null }),
   V1: Object.freeze({ id: 'V1', title: '示例成轮：卡示例作为历史最前的固定对话轮', persona: persona => ({ ...persona, examples: [] }), stream: examplesAsTurns,
     productionHook: 'authority/src/persona.js renderPersona (and context.js personaContextText): leave the examples out of the persona text; Authority context returns them as data (e.g. context.personaExamples); capabilities/conversation/agent.js createConversationExecutor run(): put them as user/assistant turns after the system message in prepareRequest, outside the window that transformContext/fitActiveWindowFolding (window.js) trims, and count them in its budget; the boundary lines are fixed text there.' }),
-  V2: Object.freeze({ id: 'V2', title: '风格锚：每轮附注末尾随机两组示例，10% 一两个字', stream: anchoredNotes,
-    productionHook: 'capabilities/conversation/agent.js renderNote (a new `anchor` part) and runPrompt (draw two of the persona examples per run; Authority context must return the examples as data, authority/src/context.js); the anchor is then stored with the note as every note is.' }),
+  V2: Object.freeze({ id: 'V2', title: '风格锚：每轮附注末尾随机两组人格示例', stream: anchoredNotes,
+    productionHook: 'capabilities/conversation/agent.js renderNote (a new `anchor` part: two persona examples only, no instruction line) and runPrompt (draw two of the persona examples per run; Authority context must return the examples as data, authority/src/context.js); the anchor is then stored with the note as every note is.' }),
   V3: Object.freeze({ id: 'V3', title: '改写：回复再过一次 flash 改写（关思考），保事实', stream: rewrittenHistory, rewrite: true,
     productionHook: 'capabilities/conversation/agent.js createConversationExecutor run(): after `raw` (last assistant text) and before guardOutput and store.append, one non-streamed gateway call (thinking off) with the persona summary and examples; guardOutput on its result too; the stored assistant message holds the rewritten text. Tool-call turns untouched; a failed rewrite falls back to the original.' }),
 });

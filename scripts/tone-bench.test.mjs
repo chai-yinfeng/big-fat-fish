@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runTone, formatResult, parsePairwise, parseRubric, parseFacts, combinePair, kindOf, armsOf, exportBlind, importLabels, parseArgs, styleAnchor, seeded,
-  RUBRIC_DIMS, VARIANTS, V1_OPEN, V1_CLOSE, V2_TERSE, DAILY_CAP_YUAN, PAIRWISE_SYSTEM, RUBRIC_SYSTEM, FACTS_SYSTEM } from './tone-bench.mjs';
+  RUBRIC_DIMS, VARIANTS, V1_OPEN, V1_CLOSE, DAILY_CAP_YUAN, PAIRWISE_SYSTEM, RUBRIC_SYSTEM, FACTS_SYSTEM } from './tone-bench.mjs';
 import { SCENARIOS, KINDS } from './tone-bench-data.mjs';
 import { fakeAnswer, lastUserText } from './memory-e2e-bench.mjs';
 import { beijingDay } from '../model-gateway/spend.mjs';
@@ -199,11 +199,15 @@ test('a dry run needs no key, leaves the state directory alone and estimates tok
   assert.throws(() => parseArgs(['--temperature', '1']), /Unknown argument/);
 });
 
-test('the V2 anchor: two of the persona examples, the terse line about one run in ten', () => {
-  const random = seeded(1), anchors = Array.from({ length: 400 }, () => styleAnchor(DEFAULT_PERSONA.examples, random));
-  assert.ok(anchors.every(text => (text.match(/\n对方：/g) ?? []).length === 2));
-  const terse = anchors.filter(text => text.endsWith(V2_TERSE)).length;
-  assert.ok(terse > 20 && terse < 65, String(terse));
+test('the V2 anchor: two of the persona examples drawn at random, and no instruction line', () => {
+  const random = seeded(1), anchors = Array.from({ length: 200 }, () => styleAnchor(DEFAULT_PERSONA.examples, random));
+  for (const text of anchors) {
+    const lines = text.split('\n');
+    assert.equal(lines.length, 5);
+    assert.ok(lines.slice(1).every((line, index) => line.startsWith(index % 2 ? '你：' : '对方：')), text);
+    assert.doesNotMatch(text, /一两个字|可以不回/);
+  }
+  assert.ok(new Set(anchors).size > 5);
 });
 
 test('blind pairs for the owner: anonymised, key apart with mode 600, labels give the judge-owner agreement', async t => {
