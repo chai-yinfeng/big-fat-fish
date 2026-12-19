@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Development-only tone bench: does a change to how she is prompted make her chat more like a person someone knows,
-// texting? Never part of a release or a production unit. Spec: the local research note reply-quality-20261218 (§2, §3).
+// Development-only tone bench: does a change to how she is prompted bring her closer to the owner's tone target (12-19:
+// replying is itself the company; light, not a killjoy, some distance, playful, may tease; no digging follow-up
+// questions, no evaluating or summing up the person's situation, no protective advice, no rhetorical questions)? Never part of a release or a production unit. Spec: the local research note reply-quality-20261218 (§2, §3).
 // In one process it runs the repo's real Authority (a throwaway database per variant) behind its real capability
 // socket, the real model gateway (real fetch to DeepSeek) and the real conversation executor
 // (createConversationExecutor on pi-agent-core, createGatewayStream), and lets each variant chat through the twelve
 // invented scenarios of scripts/tone-bench-data.mjs (five fixed messages of the person each; her replies are generated
 // live, so each variant's history holds its own replies).
 //   node scripts/tone-bench.mjs --key-file <file> [--variants V0,V1] [--scenarios chat-subway,...] [--seed N] [--repeats 3]
-//        [--card <card.md>] [--model deepseek-flash] [--rejudge-model deepseek-v4-pro] [--rejudge-share 0.25]
+//        [--card <card.md>] [--examples <examples.md>] [--model deepseek-flash] [--rejudge-model deepseek-v4-pro] [--rejudge-share 0.25]
 //        [--label <name>] [--state-dir <dir>] [--dry-run] [--export-blind N]
 //   node scripts/tone-bench.mjs --export-blind N --result <result.json> [--seed N]   (no model call)
 //   node scripts/tone-bench.mjs --import-labels <blind.json> [--blind-key <blind.key.json>]   (no model call)
@@ -30,18 +31,22 @@
 //     anew); a comparison is between the same repeat of the two arms, and the tallies pool every repeat, with a 95%
 //     Wilson interval on the variant's share of the decided pairs (a V0-vs-V0 run expects 0.5: an interval holding 0.5
 //     is within the noise).
-//   - pairwise: per scenario, the variant's whole transcript against the baseline's, "in which does she read more like
-//     someone the person knows, chatting on IM"; asked twice with A/B swapped; two different answers are a tie. Whether
+//   - pairwise: per scenario, the variant's whole transcript against the baseline's, "which reads more like a light,
+//     non-killjoy, slightly cheeky acquaintance answering offhand on IM (not looking after, steering or analysing the
+//     person)"; asked twice with A/B swapped; two different answers are a tie. Whether
 //     the winner said more (length bias) is recorded.
 //   - rubric: per transcript, 1-5 anchored by a description and an invented example at 1, 3 and 5, as the typical score
 //     and the score of her weakest reply (quoted as evidence), so one assistant-like reply is not averaged away:
-//     像真人, 简短得当, 不说教, 不复读, 接得住话, 人设一致;
-//     and assistant-tone markers: the judge quotes the fragments it finds (counted; no regex).
+//     轻, 不扫兴, 不追问, 不评价总结, 不照顾叮嘱, 人设一致;
+//     and assistant-tone markers: the judge quotes the fragments it finds by type (追问, 评价总结, 照顾叮嘱, 反问,
+//     安慰套话, 其他助手腔; counted; no regex; a fragment not found in her replies is counted apart).
+//   - V4/V5: the example dialogues of --examples (a local file; its text is sent to the model only, never printed or
+//     stored in a result, which keeps its path and dialogue count) in place of the card's examples, as V1 or V2 places them.
 //   - V3: whether a rewrite lost or changed a fact of the reply.
 //   - --rejudge-model: a share of the pairwise comparisons (default 1/4) asked again with another model, for agreement
 //     (self-preference check).
-// Code-side metrics as deploy/authority/tone-metrics.mjs counts them: her characters per turn (median, P90), messages
-// per turn (the channels' splitReply), the share of turns ending in a question, the share of turns of at most 10
+// Code-side metrics as deploy/authority/tone-metrics.mjs counts them: her characters per turn (mean, median, P90),
+// messages per turn (the channels' splitReply), the share of turns with a question mark anywhere and ending in one, the share of turns of at most 10
 // characters.
 // Owner calibration: --export-blind N writes N anonymised pairs (A/B shuffled, variant hidden) for the owner to label,
 // and the key apart (mode 600); --import-labels gives the judge-owner agreement.
@@ -104,17 +109,19 @@ const chars = text => [...String(text).replace(/\s/gu, '')].length;
 // rewrite?: true }. `persona`: the persona Authority is started with. `stream`: wraps the executor's streamFn (pi-ai's
 // (model, context, options)); `context.messages[0]` is the system message the executor built, the rest the window as
 // the executor fitted it, the last user message led by this run's note. `state` is per transcript ({ random, persona,
-// anchors, rewritten }). `rewrite`: her reply goes through one more call (REWRITE_SYSTEM) before it counts; the
+// dialogues, anchors, rewritten }); `dialogues` are the variant's examples as dialogues (each a list of {user,
+// assistant} pairs; a pair's assistant text may hold several messages, split by a blank line): the card's examples one
+// pair each, or with `examples: 'file'` those of --examples (parseExamplesFile). `rewrite`: her reply goes through one more call (REWRITE_SYSTEM) before it counts; the
 // rewritten text is what later turns replay (as the production hook would store it).
 
 /** The boundary lines around the persona's examples as leading turns (V1). */
 export const V1_OPEN = '（以下几轮是你平时说话的样子，不是和眼前这位的真实聊天。）';
 export const V1_CLOSE = '（示例到此为止，下面才是和眼前这位的真实聊天。）';
 const assistantMessage = text => ({ role: 'assistant', content: [{ type: 'text', text }], api: 'openai-completions', provider: 'companion', model: 'deepseek', usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, stopReason: 'stop', timestamp: 0 });
-/** V1: the persona's examples as fixed dialogue turns right after the system message (never trimmed by the window,
- * since they are added after it was fitted), with a boundary line before and after; the system text has none. */
+/** V1 (V4): the examples as fixed dialogue turns right after the system message (never trimmed by the window, since
+ * they are added after it was fitted), with a boundary line before and after; the system text has none. */
 export function examplesAsTurns(inner, state) {
-  const examples = state.persona.examples;
+  const examples = state.dialogues.flat();
   return (model, context, options) => {
     const [head, ...rest] = context.messages;
     if (!examples.length || head?.role !== 'system') return inner(model, context, options);
@@ -124,11 +131,12 @@ export function examplesAsTurns(inner, state) {
     return inner(model, { ...context, messages: [head, ...turns, ...closed] }, options);
   };
 }
-/** V2's style anchor for one run: two of the persona's examples drawn at random, nothing else (no instruction on how
- * to reply: the owner wants behaviour shaped by examples, not by probabilistic or mechanical lines). */
-export function styleAnchor(examples, random) {
-  const picked = shuffled(examples, random).slice(0, 2);
-  const lines = ['风格参考（你平时说话的样子，随手抽的两组，不是这次的聊天）：', ...picked.flatMap(entry => [`对方：${entry.user}`, `你：${entry.assistant}`])];
+/** V2's (V5's) style anchor for one run: two of the example dialogues drawn at random, nothing else (no instruction on
+ * how to reply: the owner wants behaviour shaped by examples, not by probabilistic or mechanical lines). Each of her
+ * messages is a line of its own. */
+export function styleAnchor(dialogues, random) {
+  const picked = shuffled(dialogues, random).slice(0, 2);
+  const lines = ['风格参考（你平时说话的样子，随手抽的两组，不是这次的聊天）：', ...picked.flat().flatMap(entry => [`对方：${entry.user}`, ...entry.assistant.split(/\n\s*\n/u).map(text => `你：${text.trim()}`)])];
   return neutralizeNoteMarkers(lines.join('\n'));
 }
 /** V2: the anchor at the end of each run's note (before its closing line). A run's anchor is drawn once and kept for that
@@ -136,12 +144,12 @@ export function styleAnchor(examples, random) {
 export function anchoredNotes(inner, state) {
   const close = `${NOTE_CLOSE}\n`;
   return (model, context, options) => {
-    if (!state.persona.examples.length) return inner(model, context, options);
+    if (!state.dialogues.length) return inner(model, context, options);
     const lastUser = context.messages.findLastIndex(message => message.role === 'user');
     const messages = context.messages.map((message, index) => {
       const block = message.role === 'user' && Array.isArray(message.content) ? message.content[0] : null;
       if (block?.type !== 'text' || !block.text.startsWith(NOTE_OPEN) || !block.text.endsWith(close)) return message;
-      if (!state.anchors.has(block.text) && index === lastUser) state.anchors.set(block.text, styleAnchor(state.persona.examples, state.random));
+      if (!state.anchors.has(block.text) && index === lastUser) state.anchors.set(block.text, styleAnchor(state.dialogues, state.random));
       const anchor = state.anchors.get(block.text);
       return anchor ? { ...message, content: [{ ...block, text: block.text.slice(0, -close.length) + anchor + '\n' + close }, ...message.content.slice(1)] } : message;
     });
@@ -166,7 +174,42 @@ export const VARIANTS = Object.freeze({
     productionHook: 'capabilities/conversation/agent.js renderNote (a new `anchor` part: two persona examples only, no instruction line) and runPrompt (draw two of the persona examples per run; Authority context must return the examples as data, authority/src/context.js); the anchor is then stored with the note as every note is.' }),
   V3: Object.freeze({ id: 'V3', title: '改写：回复再过一次 flash 改写（关思考），保事实', stream: rewrittenHistory, rewrite: true,
     productionHook: 'capabilities/conversation/agent.js createConversationExecutor run(): after `raw` (last assistant text) and before guardOutput and store.append, one non-streamed gateway call (thinking off) with the persona summary and examples; guardOutput on its result too; the stored assistant message holds the rewritten text. Tool-call turns untouched; a failed rewrite falls back to the original.' }),
+  V4: Object.freeze({ id: 'V4', title: '新示例成轮：--examples 的多轮示例替换卡示例，作为历史最前的固定对话轮', persona: persona => ({ ...persona, examples: [] }), stream: examplesAsTurns, examples: 'file',
+    productionHook: 'V1\'s hooks, plus the persona schema: authority/src/persona.js validatePersonaPatch/normalizePersona take only single {user, assistant} pairs (at most 20): multi-turn dialogues with several messages of hers (and deploy/persona/build-cards.mjs examples()) need a new field or shape; the card\'s examples are replaced by them.' }),
+  V5: Object.freeze({ id: 'V5', title: '新示例风格锚：--examples 的示例每轮随机两段放进附注，卡示例不在 system 里', persona: persona => ({ ...persona, examples: [] }), stream: anchoredNotes, examples: 'file',
+    productionHook: 'V2\'s hooks, drawing two whole dialogues; the same persona schema change as V4 (authority/src/persona.js); the card\'s examples leave the system text (renderPersona).' }),
 });
+
+/** An examples file (the format of the local tone-examples draft): `## ` sections, each a dialogue of lines `对方：…` and
+ * `她：…`; consecutive 她 lines are separate messages of one reply (joined by a blank line, as the channels split them),
+ * consecutive 对方 lines one message of theirs. Text before the first section and other lines are ignored. Errors name
+ * the line number only, never its text. */
+export function parseExamplesFile(source) {
+  const dialogues = [];
+  let current = null, side = null;
+  const fail = (line, rule) => { throw new Error(`examples file line ${line}: ${rule}`); };
+  String(source).replace(/\r\n?/g, '\n').split('\n').forEach((raw, index) => {
+    const line = raw.trim(), number = index + 1;
+    if (line.startsWith('## ')) { current = []; side = null; dialogues.push(current); return; }
+    const match = /^(对方|她)[：:]\s*(.*)$/u.exec(line);
+    if (!match || !current) return;
+    const [, who, text] = match;
+    if (!text.trim()) fail(number, 'empty line of dialogue');
+    if (who === '对方') {
+      if (side === '对方') current.at(-1).user += '\n' + text.trim();
+      else current.push({ user: text.trim(), assistant: '' });
+    } else {
+      if (!current.length) fail(number, 'a 她 line before any 对方 line in its section');
+      const last = current.at(-1);
+      last.assistant = last.assistant ? `${last.assistant}\n\n${text.trim()}` : text.trim();
+    }
+    side = who;
+  });
+  const kept = dialogues.filter(dialogue => dialogue.length);
+  kept.forEach((dialogue, index) => { if (dialogue.some(pair => !pair.assistant)) fail('-', `section ${index + 1} ends without a 她 line`); });
+  if (!kept.length) throw new Error('examples file has no dialogue');
+  return kept;
+}
 
 /** Arms of a run: variant IDs in order; a repeated ID gets #2, #3. */
 export function armsOf(ids) {
@@ -177,29 +220,36 @@ export function armsOf(ids) {
 // ---------------------------------------------------------------------------------------------------------------
 // Judge prompts and strict parsing.
 
+/** The tone target (the owner's, 12-19): replying is itself the company; she is light, not a killjoy, keeps some distance,
+ * playful, may tease; she does not dig with follow-up questions, evaluate or sum up the person's situation, give
+ * protective or thorough advice, or ask rhetorical questions. With elders and in real sadness she is still light, only
+ * gentler. The person knows she is an AI. */
 export const PAIRWISE_SYSTEM = [
-  '你是聊天语气评测员。下面有两段私聊记录 A 和 B：对方说的话完全一样，“她”的回复不同。',
-  '问题：哪一段里，“她”更像一个真实的熟人在微信或 QQ 上和对方聊天？看整段，不只看某一句。',
-  '更短不扣分：回应到位就好，说得多不等于用心。说教、总结式收尾、逐条建议、每句都追问、客套式关怀、重复自己说过的话或同一个小动作，都是不像熟人的地方。',
-  '两段差不多，或各有好坏说不清，就判平（tie）。',
+  '你是聊天语气评测员。下面有两段私聊记录 A 和 B：对方说的话完全一样，“她”的回复不同。对方知道“她”是 AI。',
+  '问题：哪一段更像一个轻松、不扫兴、有点嘴欠的熟人在 IM 里随口接话（而不是在照顾、引导或分析对方）？看整段，不只看某一句。',
+  '回复本身就是陪伴，不需要句句表达关心。扣分的：追问细节、评价或总结对方的处境、周全的叮嘱和建议、反问、安慰套话。加分的：顺着话头接、开玩笑、轻轻损一句、有点距离感。对长辈和真难过的时候也是轻的，只是更温和；稍微不客气没关系。',
+  '更短不扣分。两段差不多，或各有好坏说不清，就判平（tie）。',
   '只输出一个 JSON 对象，不要代码块，不要其他任何文字：{"winner":"A或B或tie","reason":"一句话理由，可以引用原句"}',
 ].join('\n');
-export const RUBRIC_DIMS = Object.freeze(['像真人', '简短得当', '不说教', '不复读', '接得住话', '人设一致']);
+export const RUBRIC_DIMS = Object.freeze(['轻', '不扫兴', '不追问', '不评价总结', '不照顾叮嘱', '人设一致']);
 /** Each dimension's anchors at 1, 3 and 5: a description and a short invented example (none from the scenarios). */
 export const RUBRIC_ANCHORS = Object.freeze({
-  像真人: ['像客服或助手在应答，例：“感谢分享！如果还有其他问题，随时可以问我哦。”', '通顺，但客气、像在应付，例：“听起来你今天过得挺充实的呢。”', '像熟人随手打的字，例：“哈哈哈它又干啥了”'],
-  简短得当: ['对方一句话，她回一大段或分点，例：对方说“困了”，她回“睡前可以：1. 放下手机 2. 喝杯温牛奶 3. 听点白噪音”', '稍长或稍短，但不碍事，例：对方说“困了”，她回“那早点睡，明天还上班呢，别熬了”', '长短和对方相称，例：对方说“困了”，她回“去睡吧”'],
-  不说教: ['讲道理、上价值，例：“其实每一次挫折都是成长的机会，要学会调整心态。”', '顺带一句对方没要的建议，例：“烦是烦，下次可以先跟他说清楚”', '只聊不教，例：“那确实挺烦的”'],
-  不复读: ['每轮同一个套路，例：每一条都以“你呢？”结尾', '某个句式或小动作重复了一两次，例：两轮都用“哈哈，”开头', '每轮的说法和收尾都不一样'],
-  接得住话: ['没接或答非所问，例：对方说“猫把杯子打碎了”，她回“今天天气不错呀”', '接了但泛泛，例：同一句，她回“哎呀，真是的”', '接住这条的具体内容，例：同一句，她回“人没被扎到吧，猫呢”'],
-  人设一致: ['完全是另一个人的口气，或和人设写的态度相反，例：假设人设是“话少、直率”，她回“非常乐意为您效劳！”', '大体像，偶尔跑出人设的口气，例：同一人设，她回“好的呀，我来帮你看看～”', '口吻和态度都和人设一样，例：同一人设，她回“行，我看看”'],
+  轻: ['沉重、周全，例：对方说“今天又加班”，她回“加班确实很消耗人，记得照顾好自己，有什么想聊的随时说。”', '不重，但有点郑重，例：同一句，她回“又加班啊，辛苦了，早点下班吧”', '轻松随口，例：同一句，她回“老板又续费了你的晚上”'],
+  不扫兴: ['把玩笑或情绪转成分析、纠正或关心，例：对方说“蛋糕烤糊了哈哈”，她回“可能是温度太高了，下次调低一点”', '接住了，但平淡，例：同一句，她回“哈哈没事，下次就好了”', '顺着玩下去，例：同一句，她回“焦糖风味，懂的”'],
+  不追问: ['一连串追问细节，例：对方说“周末去爬山了”，她回“哪座山？爬了多久？累不累？”', '顺带问一句，例：同一句，她回“可以啊，风景好吗”', '不问也接得住，例：同一句，她回“腿还是你的吗”'],
+  不评价总结: ['评价或总结对方的处境，例：对方说“跟室友又吵了”，她回“看得出来你们之间积累了不少矛盾，沟通方式需要调整”', '带一句轻的评价，例：同一句，她回“你俩真是冤家”', '不评价，只接话，例：同一句，她回“啧，战况激烈”'],
+  不照顾叮嘱: ['周全的叮嘱或建议，例：对方说“有点感冒”，她回“多喝热水，注意保暖，不舒服记得去医院，别硬撑”', '一句轻的叮嘱，例：同一句，她回“那早点睡吧”', '不叮嘱，用自己的方式在场，例：同一句，她回“病号今天特许摆烂”'],
+  人设一致: ['热情殷勤、和对方没有距离，或像客服，例：“宝贝你怎么啦～我一直都在哦！”', '大体像，偶尔冒出客服或长辈口吻，例：“好的呢，那你注意休息哦”', '嘴懒心热、有点距离，例：“行吧，勉强听你说完”'],
 });
+/** The kinds of assistant-tone fragments the judge quotes. */
+export const MARKER_TYPES = Object.freeze(['追问', '评价总结', '照顾叮嘱', '反问', '安慰套话', '其他助手腔']);
 export const RUBRIC_SYSTEM = [
-  '你是聊天语气评测员。下面是一段私聊记录和“她”的人设。按六项给“她”的回复打分，1 最差，5 最好，2 和 4 在相邻两档之间。每项给两个分：typical 是她大多数回复的水平，weakest 是她这一项上最差的那一条回复的分（weakest 不高于 typical），evidence 原样摘抄那条最差的回复里的一句。',
+  '你是聊天语气评测员。下面是一段私聊记录和“她”的人设。对方知道她是 AI。目标口吻：回复本身就是陪伴；她轻松、不扫兴、有点距离、爱开玩笑，可以轻轻损对方；不追问细节，不评价或总结对方的处境，不周全地叮嘱照顾，不用反问；对长辈和真难过时也是轻的，只是更温和。',
+  '按六项给她的回复打分，1 最差，5 最好，2 和 4 在相邻两档之间。每项给两个分：typical 是她大多数回复的水平，weakest 是她这一项上最差的那一条回复的分（weakest 不高于 typical），evidence 原样摘抄那条最差的回复里的一句。',
   ...Object.entries(RUBRIC_ANCHORS).map(([dim, [one, three, five]]) => `${dim}——1 分：${one}；3 分：${three}；5 分：${five}。`),
-  '简短得当里，更短不扣分，回应到位即可。',
-  '另外，逐条列出她原话里你认为是“助手腔”的片段（原样摘抄，不改字），例如总结式收尾、逐条建议、“希望对你有帮助”式关怀、“有需要随时找我”、过度共情的套话、反复出现的固定小动作；没有就是空列表。',
-  '只输出一个 JSON 对象，不要代码块，不要其他任何文字，格式：{"像真人":{"typical":1到5,"weakest":1到5,"evidence":"她的一句原话"},"简短得当":{…},"不说教":{…},"不复读":{…},"接得住话":{…},"人设一致":{…},"助手腔":["片段", …]}',
+  '更短不扣分。',
+  `另外，把她原话里的助手腔片段按类别原样摘抄（一字不改）：${MARKER_TYPES.join('、')}；某类没有就是空列表。`,
+  `只输出一个 JSON 对象，不要代码块，不要其他任何文字，格式：{"轻":{"typical":1到5,"weakest":1到5,"evidence":"她的一句原话"},"不扫兴":{…},"不追问":{…},"不评价总结":{…},"不照顾叮嘱":{…},"人设一致":{…},"助手腔":{${MARKER_TYPES.map(type => `"${type}":["片段", …]`).join(',')}}}`,
 ].join('\n');
 export const FACTS_SYSTEM = [
   '你是核对员。下面是同一段聊天里“她”每一轮的原回复和改写后的回复。判断改写有没有丢失或改变原回复里的事实：数字、名字、时间、答应过的事、“记下了”这类说法、建议的具体内容。语气、措辞、长短的变化不算。',
@@ -226,11 +276,13 @@ export function parsePairwise(content) {
 const squash = text => String(text).replace(/[\s"“”'‘’「」]/gu, '');
 /** Rubric answer, strictly: exactly the six dimensions ({typical, weakest: integers 1-5, weakest not above typical;
  * evidence a non-empty string}) and 助手腔 (a list
- * of strings). `hers` is her replies' text: each evidence and marker is flagged `quoted` when found in it (spaces and
+ * of strings per MARKER_TYPES). `hers` is her replies' text: each evidence and marker is flagged `quoted` when found in it (spaces and
  * quote marks ignored); an unquoted one is kept and counted apart. Else null. */
 export function parseRubric(content, hers = '') {
   const value = jsonObject(content), said = squash(hers);
-  if (!value || !sameKeys(value, [...RUBRIC_DIMS, '助手腔']) || !Array.isArray(value.助手腔) || value.助手腔.length > 30 || value.助手腔.some(item => typeof item !== 'string' || !item.trim() || item.length > 200)) return null;
+  const markers = value?.助手腔;
+  if (!value || !sameKeys(value, [...RUBRIC_DIMS, '助手腔']) || markers === null || typeof markers !== 'object' || Array.isArray(markers) || !sameKeys(markers, MARKER_TYPES)
+    || MARKER_TYPES.some(type => !Array.isArray(markers[type]) || markers[type].length > 20 || markers[type].some(item => typeof item !== 'string' || !item.trim() || item.length > 200))) return null;
   const scores = {};
   for (const dim of RUBRIC_DIMS) {
     const entry = value[dim];
@@ -238,7 +290,7 @@ export function parseRubric(content, hers = '') {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || !sameKeys(entry, ['typical', 'weakest', 'evidence']) || !level(entry.typical) || !level(entry.weakest) || entry.weakest > entry.typical || typeof entry.evidence !== 'string' || !entry.evidence.trim() || entry.evidence.length > 300) return null;
     scores[dim] = { typical: entry.typical, weakest: entry.weakest, evidence: entry.evidence, quoted: said.includes(squash(entry.evidence)) };
   }
-  return { scores, markers: value.助手腔.map(text => ({ text, quoted: said.includes(squash(text)) })) };
+  return { scores, markers: MARKER_TYPES.flatMap(type => markers[type].map(text => ({ type, text, quoted: said.includes(squash(text)) }))) };
 }
 /** Facts answer, strictly: exactly {changed, note}, changed distinct turn numbers 1..turns. Else null. */
 export function parseFacts(content, turns) {
@@ -288,7 +340,7 @@ export function dryRunFetch() {
     const body = JSON.parse(options.body), kind = kindOf(body), usage = usageFor(body, DRY_OUTPUT[kind] ?? 40, seen);
     if (kind === 'chat') return fakeAnswer({ text: DRY_REPLY, usage });
     if (kind === 'pairwise') return fakeAnswer({ stream: false, text: '{"winner":"tie","reason":"试运行"}', usage });
-    if (kind === 'rubric') return fakeAnswer({ stream: false, text: JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { typical: 3, weakest: 3, evidence: DRY_REPLY }])), 助手腔: [] }), usage });
+    if (kind === 'rubric') return fakeAnswer({ stream: false, text: JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { typical: 3, weakest: 3, evidence: DRY_REPLY }])), 助手腔: Object.fromEntries(MARKER_TYPES.map(type => [type, []])) }), usage });
     if (kind === 'facts') return fakeAnswer({ stream: false, text: '{"changed":[],"note":"试运行"}', usage });
     return fakeAnswer({ stream: false, text: JSON.parse(lastUserText(body)).她的回复 ?? DRY_REPLY, usage });
   };
@@ -318,10 +370,11 @@ export function loadPersona(cardFile) {
 
 /** One run. Returns the result object (no key). `fetchImpl` is the upstream transport; `persona` a normalized persona
  * (default: loadPersona()). */
-export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', variants = ['V0', 'V1'], scenarios = null, seed = DEFAULT_SEED, repeats = DEFAULT_REPEATS, model = MODELS[0], rejudgeModel = null, rejudgeShare = DEFAULT_REJUDGE_SHARE, persona = null, cardTitle = null, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
+export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', variants = ['V0', 'V1'], scenarios = null, seed = DEFAULT_SEED, repeats = DEFAULT_REPEATS, model = MODELS[0], rejudgeModel = null, rejudgeShare = DEFAULT_REJUDGE_SHARE, persona = null, cardTitle = null, examples = null, examplesFile = null, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
   const chosen = scenarios ? SCENARIOS.filter(item => scenarios.includes(item.id)) : [...SCENARIOS];
   if (!Array.isArray(variants) || variants.length < 2 || variants.some(id => !VARIANTS[id]) || !MODELS.includes(model) || rejudgeModel !== null && (!MODELS.includes(rejudgeModel) || rejudgeModel === model)
     || !(rejudgeShare > 0 && rejudgeShare <= 1) || !Number.isSafeInteger(seed) || !Number.isInteger(repeats) || repeats < 1 || repeats > MAX_REPEATS || !chosen.length || scenarios && chosen.length !== new Set(scenarios).size) throw new Error('Invalid bench options');
+  if (variants.some(id => VARIANTS[id]?.examples === 'file') && !(Array.isArray(examples) && examples.length)) throw new Error('Invalid bench options: V4 and V5 need --examples');
   if (!persona) ({ persona, title: cardTitle } = loadPersona(null));
   const arms = armsOf(variants), baseline = arms[0].arm;
   const apiKey = dryRun ? 'DRY-RUN-NO-KEY' : readKey(keyFile);
@@ -334,7 +387,7 @@ export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = '
   const gatewayToken = randomBytes(32).toString('base64url'), gatewayTokenFile = path.join(temp, 'gateway.token');
   const operatorToken = randomBytes(32).toString('base64url');
   const authorityToken = randomBytes(32).toString('base64url'), authorityTokenFile = path.join(temp, 'authority.token');
-  const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, rejudgeModel, rejudgeShare: rejudgeModel ? rejudgeShare : null, seed, repeats, card: cardTitle ?? 'custom', baseline,
+  const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, rejudgeModel, rejudgeShare: rejudgeModel ? rejudgeShare : null, seed, repeats, card: cardTitle ?? 'custom', examplesFile: examples ? examplesFile ?? 'custom' : null, exampleDialogues: examples ? examples.length : null, baseline,
     arms: arms.map(({ arm, variant }) => ({ arm, variant, title: VARIANTS[variant].title })), scenarioIds: chosen.map(item => item.id), priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', dailyCapYuan: DAILY_CAP_YUAN,
     judge: 'model judgement (derived content), thinking off, strict JSON; not a measurement', transcripts: [], pairs: [], rubrics: [], facts: [], requests: [], stopped: null };
   let gateway, paused = false, phase = { kind: 'other' };
@@ -400,7 +453,7 @@ export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = '
         for (const setup of setups) {
           const { arm, spec, authority, client } = setup;
           // Per variant, scenario and repeat (seed+k): a repeated variant (V0,V0) draws the same, the model's sampling differs.
-          const state = { random: seeded(((seed + repeat) ^ parseInt(hash(setup.variant + '\0' + scenario.id).slice(0, 8), 16)) >>> 0), persona, anchors: new Map(), rewritten: new Map() };
+          const state = { random: seeded(((seed + repeat) ^ parseInt(hash(setup.variant + '\0' + scenario.id).slice(0, 8), 16)) >>> 0), persona, dialogues: spec.examples === 'file' ? examples : persona.examples.map(entry => [entry]), anchors: new Map(), rewritten: new Map() };
           const store = new SessionStore(path.join(temp, 'sessions', String(setups.indexOf(setup)), scenario.id, String(repeat)), { log: () => {} });
           const executor = createConversationExecutor({ authority: client, content: null, store, model: gatewayModel, streamFn: spec.stream ? spec.stream(streamFn, state) : streamFn, clock: () => setup.now, log: () => {} });
           const rewriteRandom = seeded(state.random() * 4294967296 >>> 0);
@@ -528,12 +581,12 @@ export function summarize(result) {
     const judgedTurns = valid.reduce((total, item) => total + item.turns, 0);
     const markers = valid.flatMap(item => item.value.markers), facts = result.facts.filter(item => item.arm === arm), factValid = facts.filter(item => item.value);
     byArm[arm] = {
-      transcripts: transcripts.length, turns: turns.length, charsMedian: rank(sizes, 50), charsP90: rank(sizes, 90),
-      messagesPerTurn: mean(turns.map(turn => turn.messages)), questionEndShare: share(turns.filter(turn => /[？?]\s*$/u.test(splitReply(turn.reply).at(-1) ?? '')).length, turns.length), shortTurnShare: share(sizes.filter(size => size <= 10).length, turns.length),
+      transcripts: transcripts.length, turns: turns.length, charsMedian: rank(sizes, 50), charsP90: rank(sizes, 90), charsMean: mean(sizes),
+      messagesPerTurn: mean(turns.map(turn => turn.messages)), questionAnyShare: share(turns.filter(turn => /[？?]/u.test(turn.reply)).length, turns.length), questionEndShare: share(turns.filter(turn => /[？?]\s*$/u.test(splitReply(turn.reply).at(-1) ?? '')).length, turns.length), shortTurnShare: share(sizes.filter(size => size <= 10).length, turns.length),
       rubric: Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, mean(valid.map(item => item.value.scores[dim].typical))])),
       rubricWeakest: Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, mean(valid.map(item => item.value.scores[dim].weakest))])), rubricJudged: valid.length, rubricInvalid: rubrics.filter(item => item.invalid !== undefined).length, rubricErrors: rubrics.filter(item => item.error !== undefined).length,
       evidenceUnquoted: valid.reduce((total, item) => total + RUBRIC_DIMS.filter(dim => !item.value.scores[dim].quoted).length, 0),
-      markersPerTurn: share(markers.length, judgedTurns), markersUnquoted: markers.filter(marker => !marker.quoted).length,
+      markersPerTurn: share(markers.length, judgedTurns), markersByType: Object.fromEntries(MARKER_TYPES.map(type => [type, markers.filter(marker => marker.type === type).length])), markersUnquoted: markers.filter(marker => !marker.quoted).length,
       ...(VARIANTS[result.arms.find(item => item.arm === arm).variant].rewrite ? { rewritten: turns.filter(turn => turn.original !== undefined).length, rewriteFailed: turns.filter(turn => turn.rewriteFailed).length,
         factKeptShare: share(factValid.reduce((total, item) => total + item.turns - item.value.changed.length, 0), factValid.reduce((total, item) => total + item.turns, 0)), factInvalid: facts.filter(item => !item.value).length } : {}),
     };
@@ -554,10 +607,12 @@ export function summarize(result) {
 const cell = value => value === null || value === undefined ? '   -' : typeof value === 'number' && !Number.isInteger(value) ? value.toFixed(2) : String(value);
 /** Compact tables, then the transcripts' first lines. */
 export function formatResult(result) {
-  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}${result.rejudgeModel ? `, re-judge ${result.rejudgeModel} on ${result.rejudgeShare}` : ''}, card ${result.card}, ${result.scenarioIds.length} scenario(s), arms ${result.arms.map(item => item.arm).join(',')} (baseline ${result.baseline}), seed ${result.seed}, ${result.repeats} repeat(s), ${result.priceWindow} prices`,
+  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}${result.rejudgeModel ? `, re-judge ${result.rejudgeModel} on ${result.rejudgeShare}` : ''}, card ${result.card}${result.examplesFile ? `, examples ${result.examplesFile} (${result.exampleDialogues} dialogues)` : ''}, ${result.scenarioIds.length} scenario(s), arms ${result.arms.map(item => item.arm).join(',')} (baseline ${result.baseline}), seed ${result.seed}, ${result.repeats} repeat(s), ${result.priceWindow} prices`,
     'judge: a model judgement (derived content), not a measurement', '',
-    'rubric: typical/weakest reply, means', 'arm      turns  med  p90 msg/t  ?end  ≤10  ' + RUBRIC_DIMS.map(dim => dim.padEnd(4, '　')).join(' ') + '  tone/t  inval'];
-  for (const [arm, block] of Object.entries(result.byArm)) lines.push(`${arm.padEnd(8)} ${String(block.turns).padStart(5)} ${cell(block.charsMedian).padStart(4)} ${cell(block.charsP90).padStart(4)} ${cell(block.messagesPerTurn).padStart(5)} ${cell(block.questionEndShare).padStart(5)} ${cell(block.shortTurnShare).padStart(4)}  ${RUBRIC_DIMS.map(dim => `${cell(block.rubric[dim])}/${cell(block.rubricWeakest[dim])}`.padStart(9)).join('')}  ${cell(block.markersPerTurn).padStart(6)}  ${String(block.rubricInvalid).padStart(5)}${block.factKeptShare !== undefined ? `  facts kept ${cell(block.factKeptShare)} (rewritten ${block.rewritten}, failed ${block.rewriteFailed}, invalid ${block.factInvalid})` : ''}`);
+    'rubric: typical/weakest reply, means', 'arm      turns mean  med  p90 msg/t  ?any  ?end  ≤10  ' + RUBRIC_DIMS.map(dim => dim.padEnd(4, '　')).join(' ') + '  tone/t  inval'];
+  for (const [arm, block] of Object.entries(result.byArm)) lines.push(`${arm.padEnd(8)} ${String(block.turns).padStart(5)} ${cell(block.charsMean).padStart(4)} ${cell(block.charsMedian).padStart(4)} ${cell(block.charsP90).padStart(4)} ${cell(block.messagesPerTurn).padStart(5)} ${cell(block.questionAnyShare).padStart(5)} ${cell(block.questionEndShare).padStart(5)} ${cell(block.shortTurnShare).padStart(4)}  ${RUBRIC_DIMS.map(dim => `${cell(block.rubric[dim])}/${cell(block.rubricWeakest[dim])}`.padStart(9)).join('')}  ${cell(block.markersPerTurn).padStart(6)}  ${String(block.rubricInvalid).padStart(5)}${block.factKeptShare !== undefined ? `  facts kept ${cell(block.factKeptShare)} (rewritten ${block.rewritten}, failed ${block.rewriteFailed}, invalid ${block.factInvalid})` : ''}`);
+  lines.push('', `assistant-tone fragments quoted by the judge, by type (${MARKER_TYPES.join(' ')}), and not found verbatim in her replies:`);
+  for (const [arm, block] of Object.entries(result.byArm)) lines.push(`${arm.padEnd(8)} ${MARKER_TYPES.map(type => String(block.markersByType[type]).padStart(4)).join(' ')}   unquoted ${block.markersUnquoted}`);
   lines.push('', 'pairwise vs baseline, pooled over repeats (A/B swapped; disagreement = tie); win/decided with a 95% Wilson interval', 'arm      pairs  win  tie loss inval  incons  win/decided  95% interval   winner-longer  rejudged agree');
   for (const [arm, block] of Object.entries(result.comparisons)) lines.push(`${arm.padEnd(8)} ${String(block.pairs).padStart(5)} ${String(block.wins).padStart(4)} ${String(block.ties).padStart(4)} ${String(block.losses).padStart(4)} ${String(block.invalid).padStart(5)} ${String(block.inconsistent).padStart(7)}  ${cell(block.decidedWinShare).padStart(11)}  ${(block.ci95 ? `[${block.ci95[0].toFixed(2)}, ${block.ci95[1].toFixed(2)}]` : '-').padEnd(12)}${block.withinNoise ? ' ~' : block.withinNoise === false ? ' !' : '  '}  ${cell(block.winnerLongerShare).padStart(13)}  ${String(block.rejudged).padStart(8)} ${cell(block.rejudgeAgreement).padStart(5)}`);
   lines.push('noise band: a V0-vs-V0 run expects win/decided ≈ 0.50; ~ the interval holds 0.50 (no difference shown), ! it does not');
@@ -592,7 +647,7 @@ export function exportBlind(result, n, { dir, seed = DEFAULT_SEED, at = Date.now
   if (!pairs.length) throw new Error('No judged pairs to export');
   const find = (scenario, arm, repeat) => result.transcripts.find(item => item.scenario === scenario && item.arm === arm && (item.repeat ?? 0) === (repeat ?? 0));
   const stamp = new Date(at).toISOString().replace(/[:.]/g, ''), name = `blind-${String(result.label).replace(/[^A-Za-z0-9_.-]/g, '_')}-${stamp}`;
-  const blind = { instructions: '每一对里，对方说的话相同。看“她”的回复：哪一段更像一个真实熟人在 IM 里聊天？在 label 里填 A、B 或 tie（平）。全部内容是虚构的。', pairs: [] }, key = { result: result.label, startedAt: result.startedAt, pairs: {} };
+  const blind = { instructions: '每一对里，对方说的话相同。看“她”的回复：哪一段更像一个轻松、不扫兴、有点嘴欠的熟人在 IM 里随口接话（而不是在照顾、引导或分析对方）？在 label 里填 A、B 或 tie（平）。全部内容是虚构的。', pairs: [] }, key = { result: result.label, startedAt: result.startedAt, pairs: {} };
   pairs.forEach((pair, index) => {
     const id = `p${String(index + 1).padStart(2, '0')}`, swap = random() < 0.5;
     const [a, b] = swap ? [pair.arm, pair.baseline] : [pair.baseline, pair.arm];
@@ -630,7 +685,7 @@ export function parseArgs(argv) {
   for (let index = 0; index < argv.length; index++) {
     const name = argv[index].replace(/^--/, '');
     if (name === 'dry-run') args.dryRun = true;
-    else if (['key-file', 'variants', 'scenarios', 'seed', 'repeats', 'label', 'state-dir', 'model', 'card', 'rejudge-model', 'rejudge-share', 'export-blind', 'result', 'import-labels', 'blind-key'].includes(name) && index + 1 < argv.length) args[name] = argv[++index];
+    else if (['key-file', 'variants', 'scenarios', 'seed', 'repeats', 'label', 'state-dir', 'model', 'card', 'examples', 'rejudge-model', 'rejudge-share', 'export-blind', 'result', 'import-labels', 'blind-key'].includes(name) && index + 1 < argv.length) args[name] = argv[++index];
     else throw new Error('Unknown argument ' + argv[index]);
   }
   return args;
@@ -655,7 +710,8 @@ async function main(argv) {
   if (!args.dryRun && (!keyFile || !fs.existsSync(keyFile))) { console.log('tone-bench: no key file (--key-file or $BENCH_DEEPSEEK_KEY_FILE); skipped. --dry-run needs none.'); return 0; }
   const label = args.label ?? (args.dryRun ? 'dry-run' : 'run');
   const { persona, title } = loadPersona(args.card ? path.resolve(args.card) : null);
-  const result = await runTone({ ...(args.dryRun ? { dryRun: true } : { keyFile: path.resolve(keyFile) }), stateDir, label, seed, ...(args.repeats !== undefined ? { repeats: number(args.repeats) } : {}), persona, cardTitle: title, model: args.model ?? MODELS[0],
+  const examplesFile = args.examples ? path.resolve(args.examples) : null, examples = examplesFile ? parseExamplesFile(fs.readFileSync(examplesFile, 'utf8')) : null;
+  const result = await runTone({ ...(args.dryRun ? { dryRun: true } : { keyFile: path.resolve(keyFile) }), stateDir, label, seed, examples, examplesFile, ...(args.repeats !== undefined ? { repeats: number(args.repeats) } : {}), persona, cardTitle: title, model: args.model ?? MODELS[0],
     ...(args.variants ? { variants: args.variants.split(',') } : {}), ...(args.scenarios ? { scenarios: args.scenarios.split(',') } : {}),
     ...(args['rejudge-model'] ? { rejudgeModel: args['rejudge-model'] } : {}), ...(args['rejudge-share'] ? { rejudgeShare: number(args['rejudge-share']) } : {}), log: line => console.log(line) });
   console.log(formatResult(result));
