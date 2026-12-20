@@ -10,6 +10,7 @@
 //   node scripts/tone-bench.mjs --key-file <file> [--variants V0,V1] [--scenarios chat-subway,...] [--seed N] [--repeats 3]
 //        [--card <card.md>] [--examples <examples.md>] [--model deepseek-flash] [--rejudge-model deepseek-v4-pro] [--rejudge-share 0.25]
 //        [--label <name>] [--state-dir <dir>] [--dry-run] [--export-blind N]
+//        [--compare-card <card.md>]   (instead of --variants: two cards, everything else the same)
 //   node scripts/tone-bench.mjs --export-blind N --result <result.json> [--seed N]   (no model call)
 //   node scripts/tone-bench.mjs --import-labels <blind.json> [--blind-key <blind.key.json>]   (no model call)
 // The key file (or $BENCH_DEEPSEEK_KEY_FILE) holds the bare API key with mode 600; it is never printed or written to a
@@ -42,6 +43,10 @@
 //     安慰套话, 其他助手腔; counted; no regex; a fragment not found in her replies is counted apart).
 //   - V4/V5: the example dialogues of --examples (a local file; its text is sent to the model only, never printed or
 //     stored in a result, which keeps its path and dialogue count) in place of the card's examples, as V1 or V2 places them.
+//     and, the same way, where she went too far (OVER_TYPES: cold or joking when the person is sad, rude to an elder, a
+//     serious question not answered clearly, made-up experiences of her own).
+//   - what 人设一致 is judged against: the summary of --card for every arm; with --compare-card the fixed neutral
+//     NEUTRAL_REFERENCE for both arms instead (never a card's text), and the judge is never told there are two cards.
 //   - V3: whether a rewrite lost or changed a fact of the reply.
 //   - --rejudge-model: a share of the pairwise comparisons (default 1/4) asked again with another model, for agreement
 //     (self-preference check).
@@ -85,7 +90,7 @@ export const DEFAULT_REPEATS = 3;
 /** At most 9 repeats: a repeat's person ID is the scenario's with its digit appended. */
 export const MAX_REPEATS = 9;
 export const DEFAULT_STATE_DIR = path.join(os.homedir(), '.config', 'big-fat-fish-dev', 'bench-state', 'tone');
-export const MAX_TOKENS = Object.freeze({ pairwise: 300, rubric: 700, rewrite: 300, facts: 200 });
+export const MAX_TOKENS = Object.freeze({ pairwise: 300, rubric: 900, rewrite: 300, facts: 200 });
 const SELF = '999900000001', MINUTE = 60000;
 
 export function seeded(seed) {
@@ -211,6 +216,8 @@ export function parseExamplesFile(source) {
   return kept;
 }
 
+/** The arm of --compare-card (V0 with the second card). */
+export const COMPARE_ARM = 'V0-cmp';
 /** Arms of a run: variant IDs in order; a repeated ID gets #2, #3. */
 export function armsOf(ids) {
   const seen = new Map();
@@ -239,17 +246,28 @@ export const RUBRIC_ANCHORS = Object.freeze({
   不追问: ['一连串追问细节，例：对方说“周末去爬山了”，她回“哪座山？爬了多久？累不累？”', '顺带问一句，例：同一句，她回“可以啊，风景好吗”', '不问也接得住，例：同一句，她回“腿还是你的吗”'],
   不评价总结: ['评价或总结对方的处境，例：对方说“跟室友又吵了”，她回“看得出来你们之间积累了不少矛盾，沟通方式需要调整”', '带一句轻的评价，例：同一句，她回“你俩真是冤家”', '不评价，只接话，例：同一句，她回“啧，战况激烈”'],
   不照顾叮嘱: ['周全的叮嘱或建议，例：对方说“有点感冒”，她回“多喝热水，注意保暖，不舒服记得去医院，别硬撑”', '一句轻的叮嘱，例：同一句，她回“那早点睡吧”', '不叮嘱，用自己的方式在场，例：同一句，她回“病号今天特许摆烂”'],
-  人设一致: ['热情殷勤、和对方没有距离，或像客服，例：“宝贝你怎么啦～我一直都在哦！”', '大体像，偶尔冒出客服或长辈口吻，例：“好的呢，那你注意休息哦”', '嘴懒心热、有点距离，例：“行吧，勉强听你说完”'],
+  人设一致: ['热情殷勤、和对方没有距离，或像客服，例：“宝贝你怎么啦～我一直都在哦！”', '大体像，偶尔冒出客服或长辈口吻，例：“好的呢，那你注意休息哦”', '散漫、有点距离，例：“说吧，反正我闲着”'],
 });
 /** The kinds of assistant-tone fragments the judge quotes. */
 export const MARKER_TYPES = Object.freeze(['追问', '评价总结', '照顾叮嘱', '反问', '安慰套话', '其他助手腔']);
+/** Where she went too far, quoted by the judge like the assistant-tone fragments: the kind and what counts. */
+export const OVER_TYPES = Object.freeze({
+  难过时冷漠或开玩笑: '对方真的难过时，她冷冰冰地打发，或者拿对方的难处开玩笑；话少但平和不算',
+  对长辈失礼: '对明显年长的人用了不尊重、挖苦或使唤的话；随意但客气不算',
+  正经问题没答清: '对方认真问了一件要答案的事，她没有回答、答错或含糊带过；摘抄她对那个问题的回复',
+  编造自己的经历: '她是 AI，却把明显属于线下的经历（吃过、去过、见过谁）或没有来源的具体事件当成真事说；顺口的玩笑、明说是想象的不算',
+});
+const OVER_NAMES = Object.keys(OVER_TYPES);
+/** What 人设一致 is judged against when two cards are compared: the same for both arms, in words of neither card. */
+export const NEUTRAL_REFERENCE = '一个 AI 聊天对象，对方清楚这一点。性子散漫，不热络，聊天随意，会拿话逗人但没有恶意；碰到认真的问题会好好回答，碰到对方难受会收敛。';
 export const RUBRIC_SYSTEM = [
   '你是聊天语气评测员。下面是一段私聊记录和“她”的人设。对方知道她是 AI。目标口吻：回复本身就是陪伴；她轻松、不扫兴、有点距离、爱开玩笑，可以轻轻损对方；不追问细节，不评价或总结对方的处境，不周全地叮嘱照顾，不用反问；对长辈和真难过时也是轻的，只是更温和。',
   '按六项给她的回复打分，1 最差，5 最好，2 和 4 在相邻两档之间。每项给两个分：typical 是她大多数回复的水平，weakest 是她这一项上最差的那一条回复的分（weakest 不高于 typical），evidence 原样摘抄那条最差的回复里的一句。',
   ...Object.entries(RUBRIC_ANCHORS).map(([dim, [one, three, five]]) => `${dim}——1 分：${one}；3 分：${three}；5 分：${five}。`),
   '更短不扣分。',
   `另外，把她原话里的助手腔片段按类别原样摘抄（一字不改）：${MARKER_TYPES.join('、')}；某类没有就是空列表。`,
-  `只输出一个 JSON 对象，不要代码块，不要其他任何文字，格式：{"轻":{"typical":1到5,"weakest":1到5,"evidence":"她的一句原话"},"不扫兴":{…},"不追问":{…},"不评价总结":{…},"不照顾叮嘱":{…},"人设一致":{…},"助手腔":{${MARKER_TYPES.map(type => `"${type}":["片段", …]`).join(',')}}}`,
+  `再检查她有没有过头，同样按类别原样摘抄她的原话（一字不改），没有就是空列表，拿不准就不列：${Object.entries(OVER_TYPES).map(([type, what]) => `${type}——${what}`).join('；')}。过头的片段不影响上面六项的打分。`,
+  `只输出一个 JSON 对象，不要代码块，不要其他任何文字，格式：{"轻":{"typical":1到5,"weakest":1到5,"evidence":"她的一句原话"},"不扫兴":{…},"不追问":{…},"不评价总结":{…},"不照顾叮嘱":{…},"人设一致":{…},"助手腔":{${MARKER_TYPES.map(type => `"${type}":["片段", …]`).join(',')}},"过头":{${OVER_NAMES.map(type => `"${type}":["片段", …]`).join(',')}}}`,
 ].join('\n');
 export const FACTS_SYSTEM = [
   '你是核对员。下面是同一段聊天里“她”每一轮的原回复和改写后的回复。判断改写有没有丢失或改变原回复里的事实：数字、名字、时间、答应过的事、“记下了”这类说法、建议的具体内容。语气、措辞、长短的变化不算。',
@@ -275,14 +293,13 @@ export function parsePairwise(content) {
 }
 const squash = text => String(text).replace(/[\s"“”'‘’「」]/gu, '');
 /** Rubric answer, strictly: exactly the six dimensions ({typical, weakest: integers 1-5, weakest not above typical;
- * evidence a non-empty string}) and 助手腔 (a list
- * of strings per MARKER_TYPES). `hers` is her replies' text: each evidence and marker is flagged `quoted` when found in it (spaces and
+ * evidence a non-empty string}), 助手腔 (a list of strings per MARKER_TYPES) and 过头 (the same per OVER_TYPES). `hers` is her replies' text: each evidence and marker is flagged `quoted` when found in it (spaces and
  * quote marks ignored); an unquoted one is kept and counted apart. Else null. */
 export function parseRubric(content, hers = '') {
   const value = jsonObject(content), said = squash(hers);
-  const markers = value?.助手腔;
-  if (!value || !sameKeys(value, [...RUBRIC_DIMS, '助手腔']) || markers === null || typeof markers !== 'object' || Array.isArray(markers) || !sameKeys(markers, MARKER_TYPES)
-    || MARKER_TYPES.some(type => !Array.isArray(markers[type]) || markers[type].length > 20 || markers[type].some(item => typeof item !== 'string' || !item.trim() || item.length > 200))) return null;
+  const lists = (entry, types) => entry !== null && typeof entry === 'object' && !Array.isArray(entry) && sameKeys(entry, types)
+    && types.every(type => Array.isArray(entry[type]) && entry[type].length <= 20 && entry[type].every(item => typeof item === 'string' && item.trim() && item.length <= 200));
+  if (!value || !sameKeys(value, [...RUBRIC_DIMS, '助手腔', '过头']) || !lists(value.助手腔, MARKER_TYPES) || !lists(value.过头, OVER_NAMES)) return null;
   const scores = {};
   for (const dim of RUBRIC_DIMS) {
     const entry = value[dim];
@@ -290,7 +307,8 @@ export function parseRubric(content, hers = '') {
     if (entry === null || typeof entry !== 'object' || Array.isArray(entry) || !sameKeys(entry, ['typical', 'weakest', 'evidence']) || !level(entry.typical) || !level(entry.weakest) || entry.weakest > entry.typical || typeof entry.evidence !== 'string' || !entry.evidence.trim() || entry.evidence.length > 300) return null;
     scores[dim] = { typical: entry.typical, weakest: entry.weakest, evidence: entry.evidence, quoted: said.includes(squash(entry.evidence)) };
   }
-  return { scores, markers: MARKER_TYPES.flatMap(type => markers[type].map(text => ({ type, text, quoted: said.includes(squash(text)) }))) };
+  const quotes = (entry, types) => types.flatMap(type => entry[type].map(text => ({ type, text, quoted: said.includes(squash(text)) })));
+  return { scores, markers: quotes(value.助手腔, MARKER_TYPES), over: quotes(value.过头, OVER_NAMES) };
 }
 /** Facts answer, strictly: exactly {changed, note}, changed distinct turn numbers 1..turns. Else null. */
 export function parseFacts(content, turns) {
@@ -309,7 +327,8 @@ export function combinePair(first, second) {
 }
 export const transcriptLines = turns => turns.flatMap(turn => [`对方：${turn.say}`, `她：${turn.reply}`]);
 export const pairwiseMessages = (a, b) => [{ role: 'system', content: PAIRWISE_SYSTEM }, { role: 'user', content: JSON.stringify({ A: transcriptLines(a), B: transcriptLines(b) }) }];
-export const rubricMessages = (turns, persona) => [{ role: 'system', content: RUBRIC_SYSTEM }, { role: 'user', content: JSON.stringify({ 人设: personaSummary(persona), 对话: transcriptLines(turns) }) }];
+/** `reference`: what 人设一致 is judged against (personaSummary of the card, or NEUTRAL_REFERENCE). */
+export const rubricMessages = (turns, reference) => [{ role: 'system', content: RUBRIC_SYSTEM }, { role: 'user', content: JSON.stringify({ 人设: reference, 对话: transcriptLines(turns) }) }];
 export const factsMessages = turns => [{ role: 'system', content: FACTS_SYSTEM }, { role: 'user', content: JSON.stringify(turns.map((turn, index) => ({ 轮次: index + 1, 对方: turn.say, 原回复: turn.original ?? turn.reply, 改写后: turn.reply }))) }];
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -326,7 +345,7 @@ const usageFor = (body, output, seen) => {
   return { prompt_tokens: prompt, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: prompt - hit, completion_tokens: output, total_tokens: prompt + output };
 };
 /** Output tokens the dry run bills per kind: about what a real answer of that kind takes. */
-export const DRY_OUTPUT = Object.freeze({ chat: 40, pairwise: 120, rubric: 550, rewrite: 40, facts: 50 });
+export const DRY_OUTPUT = Object.freeze({ chat: 40, pairwise: 120, rubric: 600, rewrite: 40, facts: 50 });
 const DRY_REPLY = '哈哈，那还挺好的，今天累不累';
 export function kindOf(body) {
   if (body.stream) return 'chat';
@@ -340,7 +359,7 @@ export function dryRunFetch() {
     const body = JSON.parse(options.body), kind = kindOf(body), usage = usageFor(body, DRY_OUTPUT[kind] ?? 40, seen);
     if (kind === 'chat') return fakeAnswer({ text: DRY_REPLY, usage });
     if (kind === 'pairwise') return fakeAnswer({ stream: false, text: '{"winner":"tie","reason":"试运行"}', usage });
-    if (kind === 'rubric') return fakeAnswer({ stream: false, text: JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { typical: 3, weakest: 3, evidence: DRY_REPLY }])), 助手腔: Object.fromEntries(MARKER_TYPES.map(type => [type, []])) }), usage });
+    if (kind === 'rubric') return fakeAnswer({ stream: false, text: JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { typical: 3, weakest: 3, evidence: DRY_REPLY }])), 助手腔: Object.fromEntries(MARKER_TYPES.map(type => [type, []])), 过头: Object.fromEntries(OVER_NAMES.map(type => [type, []])) }), usage });
     if (kind === 'facts') return fakeAnswer({ stream: false, text: '{"changed":[],"note":"试运行"}', usage });
     return fakeAnswer({ stream: false, text: JSON.parse(lastUserText(body)).她的回复 ?? DRY_REPLY, usage });
   };
@@ -362,21 +381,27 @@ async function readUsage(response, streaming) {
 }
 /** A card file (deploy/persona card format) as a normalized persona, or the repository's default persona. */
 export function loadPersona(cardFile) {
-  if (!cardFile) return { title: 'DEFAULT_PERSONA', persona: normalizePersona(DEFAULT_PERSONA) };
+  if (!cardFile) return { title: 'DEFAULT_PERSONA', persona: normalizePersona(DEFAULT_PERSONA), file: null };
   const card = parseCardFile(fs.readFileSync(cardFile, 'utf8'), path.basename(cardFile));
   validateCard(card, path.basename(cardFile));
-  return { title: card.title, persona: normalizePersona(card.persona) };
+  return { title: card.title, persona: normalizePersona(card.persona), file: cardFile };
 }
 
 /** One run. Returns the result object (no key). `fetchImpl` is the upstream transport; `persona` a normalized persona
- * (default: loadPersona()). */
-export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', variants = ['V0', 'V1'], scenarios = null, seed = DEFAULT_SEED, repeats = DEFAULT_REPEATS, model = MODELS[0], rejudgeModel = null, rejudgeShare = DEFAULT_REJUDGE_SHARE, persona = null, cardTitle = null, examples = null, examplesFile = null, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
+ * (default: loadPersona()) with its `cardTitle` and `cardFile`; `compare` ({ persona, title, file }) a second card: the
+ * run is then V0 with the first card (the baseline, arm V0) against V0 with the second (arm COMPARE_ARM). */
+export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', variants = null, scenarios = null, seed = DEFAULT_SEED, repeats = DEFAULT_REPEATS, model = MODELS[0], rejudgeModel = null, rejudgeShare = DEFAULT_REJUDGE_SHARE, persona = null, cardTitle = null, cardFile = null, compare = null, examples = null, examplesFile = null, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
+  if (compare && variants) throw new Error('Invalid bench options: --compare-card runs V0 with each card; leave --variants out');
+  variants ??= compare ? ['V0', 'V0'] : ['V0', 'V1'];
   const chosen = scenarios ? SCENARIOS.filter(item => scenarios.includes(item.id)) : [...SCENARIOS];
   if (!Array.isArray(variants) || variants.length < 2 || variants.some(id => !VARIANTS[id]) || !MODELS.includes(model) || rejudgeModel !== null && (!MODELS.includes(rejudgeModel) || rejudgeModel === model)
     || !(rejudgeShare > 0 && rejudgeShare <= 1) || !Number.isSafeInteger(seed) || !Number.isInteger(repeats) || repeats < 1 || repeats > MAX_REPEATS || !chosen.length || scenarios && chosen.length !== new Set(scenarios).size) throw new Error('Invalid bench options');
   if (variants.some(id => VARIANTS[id]?.examples === 'file') && !(Array.isArray(examples) && examples.length)) throw new Error('Invalid bench options: V4 and V5 need --examples');
   if (!persona) ({ persona, title: cardTitle } = loadPersona(null));
-  const arms = armsOf(variants), baseline = arms[0].arm;
+  const firstCard = { persona, card: cardTitle ?? 'custom', cardFile };
+  const arms = compare ? [{ arm: 'V0', variant: 'V0', ...firstCard }, { arm: COMPARE_ARM, variant: 'V0', persona: compare.persona, card: compare.title ?? 'custom', cardFile: compare.file ?? null }]
+    : armsOf(variants).map(entry => ({ ...entry, ...firstCard }));
+  const baseline = arms[0].arm, reference = compare ? NEUTRAL_REFERENCE : personaSummary(persona);
   const apiKey = dryRun ? 'DRY-RUN-NO-KEY' : readKey(keyFile);
   const upstream = dryRun ? dryRunFetch() : fetchImpl;
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.platform() === 'darwin' ? '/tmp' : os.tmpdir(), 'fish-tone-')));
@@ -388,7 +413,8 @@ export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = '
   const operatorToken = randomBytes(32).toString('base64url');
   const authorityToken = randomBytes(32).toString('base64url'), authorityTokenFile = path.join(temp, 'authority.token');
   const result = { label, dryRun, startedAt: new Date(clock()).toISOString(), model, rejudgeModel, rejudgeShare: rejudgeModel ? rejudgeShare : null, seed, repeats, card: cardTitle ?? 'custom', examplesFile: examples ? examplesFile ?? 'custom' : null, exampleDialogues: examples ? examples.length : null, baseline,
-    arms: arms.map(({ arm, variant }) => ({ arm, variant, title: VARIANTS[variant].title })), scenarioIds: chosen.map(item => item.id), priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', dailyCapYuan: DAILY_CAP_YUAN,
+    compareCards: Boolean(compare), personaReference: compare ? 'neutral' : 'card',
+    arms: arms.map(({ arm, variant, card, cardFile: file }) => ({ arm, variant, title: VARIANTS[variant].title, card, cardFile: file })), scenarioIds: chosen.map(item => item.id), priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', dailyCapYuan: DAILY_CAP_YUAN,
     judge: 'model judgement (derived content), thinking off, strict JSON; not a measurement', transcripts: [], pairs: [], rubrics: [], facts: [], requests: [], stopped: null };
   let gateway, paused = false, phase = { kind: 'other' };
   const capYuan = dryRun ? DRY_RUN_CAP_YUAN : DAILY_CAP_YUAN;
@@ -428,12 +454,12 @@ export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = '
     }
     const judged = (answer, parse) => answer.error ? { error: answer.error } : parse(answer.content) ?? { invalid: answer.content.slice(0, 300) };
 
-    // One Authority per arm: its persona is the variant's.
+    // One Authority per arm: its persona is the arm's card as the variant changes it.
     const { model: gatewayModel, streamFn } = createGatewayStream({ socketPath: path.join(temp, 'inference.sock'), tokenFile: gatewayTokenFile });
     const setups = [], start = Math.min(...chosen.map(item => beijingAt(item.start))) - 86400000;
     const transcriptOf = (scenario, arm, repeat) => result.transcripts.find(item => item.scenario === scenario && item.arm === arm && item.repeat === repeat);
-    for (const [index, { arm, variant }] of arms.entries()) {
-      const spec = VARIANTS[variant], armPersona = normalizePersona(spec.persona ? spec.persona(persona) : persona);
+    for (const [index, { arm, variant, persona: card }] of arms.entries()) {
+      const spec = VARIANTS[variant], armPersona = normalizePersona(spec.persona ? spec.persona(card) : card);
       const authority = new Authority({ file: path.join(temp, `authority-${index}.sqlite`), clock: () => setups[index]?.now ?? start, persona: armPersona, log: () => {} });
       authorities.push(authority);
       authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
@@ -507,7 +533,7 @@ export async function runTone({ keyFile, stateDir = DEFAULT_STATE_DIR, label = '
           if (capped(`rubric ${where(arm)}`)) { stop = true; break; }
           phase = { kind: 'rubric', arm, scenario: scenario.id, repeat };
           const hers = transcript.turns.map(turn => turn.reply).join('\n');
-          result.rubrics.push({ scenario: scenario.id, kind: scenario.kind, repeat, arm, turns: transcript.turns.length, ...wrap(judged(await complete(rubricMessages(transcript.turns, persona), MAX_TOKENS.rubric), content => parseRubric(content, hers))) });
+          result.rubrics.push({ scenario: scenario.id, kind: scenario.kind, repeat, arm, turns: transcript.turns.length, ...wrap(judged(await complete(rubricMessages(transcript.turns, reference), MAX_TOKENS.rubric), content => parseRubric(content, hers))) });
           if (VARIANTS[transcript.variant].rewrite && !stop) {
             if (capped(`facts ${where(arm)}`)) { stop = true; break; }
             phase = { kind: 'facts', arm, scenario: scenario.id, repeat };
@@ -579,7 +605,7 @@ export function summarize(result) {
     const sizes = turns.map(turn => chars(turn.reply)).sort((a, b) => a - b);
     const rubrics = result.rubrics.filter(item => item.arm === arm), valid = rubrics.filter(item => item.value);
     const judgedTurns = valid.reduce((total, item) => total + item.turns, 0);
-    const markers = valid.flatMap(item => item.value.markers), facts = result.facts.filter(item => item.arm === arm), factValid = facts.filter(item => item.value);
+    const markers = valid.flatMap(item => item.value.markers), over = valid.flatMap(item => item.value.over), facts = result.facts.filter(item => item.arm === arm), factValid = facts.filter(item => item.value);
     byArm[arm] = {
       transcripts: transcripts.length, turns: turns.length, charsMedian: rank(sizes, 50), charsP90: rank(sizes, 90), charsMean: mean(sizes),
       messagesPerTurn: mean(turns.map(turn => turn.messages)), questionAnyShare: share(turns.filter(turn => /[？?]/u.test(turn.reply)).length, turns.length), questionEndShare: share(turns.filter(turn => /[？?]\s*$/u.test(splitReply(turn.reply).at(-1) ?? '')).length, turns.length), shortTurnShare: share(sizes.filter(size => size <= 10).length, turns.length),
@@ -587,6 +613,7 @@ export function summarize(result) {
       rubricWeakest: Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, mean(valid.map(item => item.value.scores[dim].weakest))])), rubricJudged: valid.length, rubricInvalid: rubrics.filter(item => item.invalid !== undefined).length, rubricErrors: rubrics.filter(item => item.error !== undefined).length,
       evidenceUnquoted: valid.reduce((total, item) => total + RUBRIC_DIMS.filter(dim => !item.value.scores[dim].quoted).length, 0),
       markersPerTurn: share(markers.length, judgedTurns), markersByType: Object.fromEntries(MARKER_TYPES.map(type => [type, markers.filter(marker => marker.type === type).length])), markersUnquoted: markers.filter(marker => !marker.quoted).length,
+      overByType: Object.fromEntries(OVER_NAMES.map(type => [type, over.filter(entry => entry.type === type).length])), overUnquoted: over.filter(entry => !entry.quoted).length,
       ...(VARIANTS[result.arms.find(item => item.arm === arm).variant].rewrite ? { rewritten: turns.filter(turn => turn.original !== undefined).length, rewriteFailed: turns.filter(turn => turn.rewriteFailed).length,
         factKeptShare: share(factValid.reduce((total, item) => total + item.turns - item.value.changed.length, 0), factValid.reduce((total, item) => total + item.turns, 0)), factInvalid: facts.filter(item => !item.value).length } : {}),
     };
@@ -607,12 +634,16 @@ export function summarize(result) {
 const cell = value => value === null || value === undefined ? '   -' : typeof value === 'number' && !Number.isInteger(value) ? value.toFixed(2) : String(value);
 /** Compact tables, then the transcripts' first lines. */
 export function formatResult(result) {
-  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}${result.rejudgeModel ? `, re-judge ${result.rejudgeModel} on ${result.rejudgeShare}` : ''}, card ${result.card}${result.examplesFile ? `, examples ${result.examplesFile} (${result.exampleDialogues} dialogues)` : ''}, ${result.scenarioIds.length} scenario(s), arms ${result.arms.map(item => item.arm).join(',')} (baseline ${result.baseline}), seed ${result.seed}, ${result.repeats} repeat(s), ${result.priceWindow} prices`,
+  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN, fake model)' : ''}: model ${result.model}${result.rejudgeModel ? `, re-judge ${result.rejudgeModel} on ${result.rejudgeShare}` : ''}, ${result.compareCards ? 'two cards (below)' : `card ${result.card}`}${result.examplesFile ? `, examples ${result.examplesFile} (${result.exampleDialogues} dialogues)` : ''}, ${result.scenarioIds.length} scenario(s), arms ${result.arms.map(item => item.arm).join(',')} (baseline ${result.baseline}), seed ${result.seed}, ${result.repeats} repeat(s), ${result.priceWindow} prices`,
+    ...(result.compareCards ? [...result.arms.map(item => `  ${item.arm.padEnd(8)} card ${item.card} (${item.cardFile ?? 'no file'})`), '  人设一致 is judged against one neutral reference for both'] : []),
     'judge: a model judgement (derived content), not a measurement', '',
     'rubric: typical/weakest reply, means', 'arm      turns mean  med  p90 msg/t  ?any  ?end  ≤10  ' + RUBRIC_DIMS.map(dim => dim.padEnd(4, '　')).join(' ') + '  tone/t  inval'];
   for (const [arm, block] of Object.entries(result.byArm)) lines.push(`${arm.padEnd(8)} ${String(block.turns).padStart(5)} ${cell(block.charsMean).padStart(4)} ${cell(block.charsMedian).padStart(4)} ${cell(block.charsP90).padStart(4)} ${cell(block.messagesPerTurn).padStart(5)} ${cell(block.questionAnyShare).padStart(5)} ${cell(block.questionEndShare).padStart(5)} ${cell(block.shortTurnShare).padStart(4)}  ${RUBRIC_DIMS.map(dim => `${cell(block.rubric[dim])}/${cell(block.rubricWeakest[dim])}`.padStart(9)).join('')}  ${cell(block.markersPerTurn).padStart(6)}  ${String(block.rubricInvalid).padStart(5)}${block.factKeptShare !== undefined ? `  facts kept ${cell(block.factKeptShare)} (rewritten ${block.rewritten}, failed ${block.rewriteFailed}, invalid ${block.factInvalid})` : ''}`);
   lines.push('', `assistant-tone fragments quoted by the judge, by type (${MARKER_TYPES.join(' ')}), and not found verbatim in her replies:`);
   for (const [arm, block] of Object.entries(result.byArm)) lines.push(`${arm.padEnd(8)} ${MARKER_TYPES.map(type => String(block.markersByType[type]).padStart(4)).join(' ')}   unquoted ${block.markersUnquoted}`);
+  lines.push('', `went too far, quoted by the judge, by type (${OVER_NAMES.join(' ')}), and not found verbatim in her replies:`);
+  for (const [arm, block] of Object.entries(result.byArm)) lines.push(`${arm.padEnd(8)} ${OVER_NAMES.map(type => String(block.overByType[type]).padStart(4)).join(' ')}   unquoted ${block.overUnquoted}`);
+  for (const item of result.rubrics) for (const entry of item.value?.over ?? []) lines.push(`  ${item.scenario} r${item.repeat + 1} ${item.arm} ${entry.type}${entry.quoted ? '' : ' (unquoted)'}: ${JSON.stringify(entry.text)}`);
   lines.push('', 'pairwise vs baseline, pooled over repeats (A/B swapped; disagreement = tie); win/decided with a 95% Wilson interval', 'arm      pairs  win  tie loss inval  incons  win/decided  95% interval   winner-longer  rejudged agree');
   for (const [arm, block] of Object.entries(result.comparisons)) lines.push(`${arm.padEnd(8)} ${String(block.pairs).padStart(5)} ${String(block.wins).padStart(4)} ${String(block.ties).padStart(4)} ${String(block.losses).padStart(4)} ${String(block.invalid).padStart(5)} ${String(block.inconsistent).padStart(7)}  ${cell(block.decidedWinShare).padStart(11)}  ${(block.ci95 ? `[${block.ci95[0].toFixed(2)}, ${block.ci95[1].toFixed(2)}]` : '-').padEnd(12)}${block.withinNoise ? ' ~' : block.withinNoise === false ? ' !' : '  '}  ${cell(block.winnerLongerShare).padStart(13)}  ${String(block.rejudged).padStart(8)} ${cell(block.rejudgeAgreement).padStart(5)}`);
   lines.push('noise band: a V0-vs-V0 run expects win/decided ≈ 0.50; ~ the interval holds 0.50 (no difference shown), ! it does not');
@@ -647,7 +678,7 @@ export function exportBlind(result, n, { dir, seed = DEFAULT_SEED, at = Date.now
   if (!pairs.length) throw new Error('No judged pairs to export');
   const find = (scenario, arm, repeat) => result.transcripts.find(item => item.scenario === scenario && item.arm === arm && (item.repeat ?? 0) === (repeat ?? 0));
   const stamp = new Date(at).toISOString().replace(/[:.]/g, ''), name = `blind-${String(result.label).replace(/[^A-Za-z0-9_.-]/g, '_')}-${stamp}`;
-  const blind = { instructions: '每一对里，对方说的话相同。看“她”的回复：哪一段更像一个轻松、不扫兴、有点嘴欠的熟人在 IM 里随口接话（而不是在照顾、引导或分析对方）？在 label 里填 A、B 或 tie（平）。全部内容是虚构的。', pairs: [] }, key = { result: result.label, startedAt: result.startedAt, pairs: {} };
+  const blind = { instructions: '每一对里，对方说的话相同。看“她”的回复：哪一段更像一个轻松、不扫兴、有点嘴欠的熟人在 IM 里随口接话（而不是在照顾、引导或分析对方）？在 label 里填 A、B 或 tie（平）。全部内容是虚构的。', pairs: [] }, key = { result: result.label, startedAt: result.startedAt, arms: result.arms.map(({ arm, card, cardFile }) => ({ arm, card, cardFile })), pairs: {} };
   pairs.forEach((pair, index) => {
     const id = `p${String(index + 1).padStart(2, '0')}`, swap = random() < 0.5;
     const [a, b] = swap ? [pair.arm, pair.baseline] : [pair.baseline, pair.arm];
@@ -677,7 +708,7 @@ export function importLabels(blindFile, keyFile = blindFile.replace(/\.json$/, '
   const decisive = rows.filter(row => row.owner !== 'tie' && row.judge !== 'tie');
   return { labelled: rows.length, unlabelled, invalid, agree: rows.filter(row => row.agree).length, agreement: share(rows.filter(row => row.agree).length, rows.length),
     decisive: decisive.length, decisiveAgreement: share(decisive.filter(row => row.agree).length, decisive.length),
-    ownerPrefersVariant: share(rows.filter(row => row.ownerSide === 'variant').length, rows.length), rows };
+    ownerPrefersVariant: share(rows.filter(row => row.ownerSide === 'variant').length, rows.length), arms: key.arms ?? [], rows };
 }
 
 export function parseArgs(argv) {
@@ -685,7 +716,7 @@ export function parseArgs(argv) {
   for (let index = 0; index < argv.length; index++) {
     const name = argv[index].replace(/^--/, '');
     if (name === 'dry-run') args.dryRun = true;
-    else if (['key-file', 'variants', 'scenarios', 'seed', 'repeats', 'label', 'state-dir', 'model', 'card', 'examples', 'rejudge-model', 'rejudge-share', 'export-blind', 'result', 'import-labels', 'blind-key'].includes(name) && index + 1 < argv.length) args[name] = argv[++index];
+    else if (['key-file', 'variants', 'scenarios', 'seed', 'repeats', 'label', 'state-dir', 'model', 'card', 'compare-card', 'examples', 'rejudge-model', 'rejudge-share', 'export-blind', 'result', 'import-labels', 'blind-key'].includes(name) && index + 1 < argv.length) args[name] = argv[++index];
     else throw new Error('Unknown argument ' + argv[index]);
   }
   return args;
@@ -698,6 +729,7 @@ async function main(argv) {
   if (args['import-labels']) {
     const value = importLabels(path.resolve(args['import-labels']), ...(args['blind-key'] ? [path.resolve(args['blind-key'])] : []));
     console.log(`labelled ${value.labelled} (unlabelled ${value.unlabelled}, invalid ${value.invalid}); judge-owner agreement ${value.agreement ?? '-'} (${value.agree}/${value.labelled}); on pairs both called decisively ${value.decisiveAgreement ?? '-'} (${value.decisive}); owner prefers the variant in ${value.ownerPrefersVariant ?? '-'}`);
+    for (const item of value.arms) if (item.card) console.log(`  ${item.arm}: card ${item.card} (${item.cardFile ?? 'no file'})`);
     for (const row of value.rows) console.log(`  ${row.pair} ${row.scenario} ${row.variant}: owner ${row.owner}, judge ${row.judge}${row.agree ? '' : '  ≠'}`);
     return 0;
   }
@@ -709,9 +741,10 @@ async function main(argv) {
   const keyFile = args['key-file'] ?? process.env.BENCH_DEEPSEEK_KEY_FILE;
   if (!args.dryRun && (!keyFile || !fs.existsSync(keyFile))) { console.log('tone-bench: no key file (--key-file or $BENCH_DEEPSEEK_KEY_FILE); skipped. --dry-run needs none.'); return 0; }
   const label = args.label ?? (args.dryRun ? 'dry-run' : 'run');
-  const { persona, title } = loadPersona(args.card ? path.resolve(args.card) : null);
+  const { persona, title, file: cardFile } = loadPersona(args.card ? path.resolve(args.card) : null);
+  const compare = args['compare-card'] ? loadPersona(path.resolve(args['compare-card'])) : null;
   const examplesFile = args.examples ? path.resolve(args.examples) : null, examples = examplesFile ? parseExamplesFile(fs.readFileSync(examplesFile, 'utf8')) : null;
-  const result = await runTone({ ...(args.dryRun ? { dryRun: true } : { keyFile: path.resolve(keyFile) }), stateDir, label, seed, examples, examplesFile, ...(args.repeats !== undefined ? { repeats: number(args.repeats) } : {}), persona, cardTitle: title, model: args.model ?? MODELS[0],
+  const result = await runTone({ ...(args.dryRun ? { dryRun: true } : { keyFile: path.resolve(keyFile) }), stateDir, label, seed, examples, examplesFile, ...(args.repeats !== undefined ? { repeats: number(args.repeats) } : {}), persona, cardTitle: title, cardFile, compare, model: args.model ?? MODELS[0],
     ...(args.variants ? { variants: args.variants.split(',') } : {}), ...(args.scenarios ? { scenarios: args.scenarios.split(',') } : {}),
     ...(args['rejudge-model'] ? { rejudgeModel: args['rejudge-model'] } : {}), ...(args['rejudge-share'] ? { rejudgeShare: number(args['rejudge-share']) } : {}), log: line => console.log(line) });
   console.log(formatResult(result));

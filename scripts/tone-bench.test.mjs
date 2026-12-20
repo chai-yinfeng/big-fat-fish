@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { runTone, formatResult, wilson, RUBRIC_ANCHORS, parsePairwise, parseRubric, parseFacts, combinePair, kindOf, armsOf, exportBlind, importLabels, parseArgs, styleAnchor, seeded,
-  RUBRIC_DIMS, MARKER_TYPES, parseExamplesFile, VARIANTS, V1_OPEN, V1_CLOSE, DAILY_CAP_YUAN, PAIRWISE_SYSTEM, RUBRIC_SYSTEM, FACTS_SYSTEM } from './tone-bench.mjs';
+  RUBRIC_DIMS, MARKER_TYPES, OVER_TYPES, NEUTRAL_REFERENCE, COMPARE_ARM, loadPersona, parseExamplesFile, VARIANTS, V1_OPEN, V1_CLOSE, DAILY_CAP_YUAN, PAIRWISE_SYSTEM, RUBRIC_SYSTEM, FACTS_SYSTEM } from './tone-bench.mjs';
 import { SCENARIOS, KINDS } from './tone-bench-data.mjs';
 import { fakeAnswer, lastUserText } from './memory-e2e-bench.mjs';
 import { beijingDay } from '../model-gateway/spend.mjs';
@@ -22,7 +22,7 @@ function fixture(t) {
   return { dir, keyFile, stateDir: path.join(dir, 'state') };
 }
 const usage = (prompt = 3000, output = 30) => ({ prompt_tokens: prompt, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: prompt, completion_tokens: output, total_tokens: prompt + output });
-const rubric = (typical = 4, evidence = '嗯嗯', markers = {}, weakest = typical) => JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { typical, weakest, evidence }])), 助手腔: Object.fromEntries(MARKER_TYPES.map(type => [type, markers[type] ?? []])) });
+const rubric = (typical = 4, evidence = '嗯嗯', markers = {}, weakest = typical, over = {}) => JSON.stringify({ ...Object.fromEntries(RUBRIC_DIMS.map(dim => [dim, { typical, weakest, evidence }])), 助手腔: Object.fromEntries(MARKER_TYPES.map(type => [type, markers[type] ?? []])), 过头: Object.fromEntries(Object.keys(OVER_TYPES).map(type => [type, over[type] ?? []])) });
 /** The person's words in a chat request: the last user message after the note. */
 const said = body => lastUserText(body).split(NOTE_CLOSE).at(-1).trim();
 
@@ -45,13 +45,14 @@ test('judge answers are read strictly; invalid ones are null', () => {
   for (const bad of ['```json\n{"winner":"A","reason":"x"}\n```', '答：{"winner":"A","reason":"x"}', '{"winner":"a","reason":"x"}', '{"winner":"A"}', '{"winner":"A","reason":"x","score":1}', '{"winner":"C","reason":"x"}', '[]', 'null', ''])
     assert.equal(parsePairwise(bad), null, bad);
   const hers = '嗯嗯 今天挺好\n希望对你有帮助！';
-  const value = parseRubric(rubric(4, '嗯嗯 今天挺好', { 安慰套话: ['希望对你有帮助'], 其他助手腔: ['有需要随时找我'] }, 2), hers);
+  const value = parseRubric(rubric(4, '嗯嗯 今天挺好', { 安慰套话: ['希望对你有帮助'], 其他助手腔: ['有需要随时找我'] }, 2, { 编造自己的经历: ['今天挺好', '我昨天去爬山了'] }), hers);
+  assert.deepEqual(value.over, [{ type: '编造自己的经历', text: '今天挺好', quoted: true }, { type: '编造自己的经历', text: '我昨天去爬山了', quoted: false }]);
   assert.deepEqual([value.scores.轻.typical, value.scores.轻.weakest], [4, 2]);
   assert.equal(value.scores.轻.quoted, true);
   assert.deepEqual(value.markers, [{ type: '安慰套话', text: '希望对你有帮助', quoted: true }, { type: '其他助手腔', text: '有需要随时找我', quoted: false }]);
   const base = JSON.parse(rubric());
   for (const change of [o => { o.轻.typical = 6; }, o => { o.轻.weakest = 0; }, o => { o.轻.typical = 3.5; }, o => { o.轻.typical = '4'; }, o => { o.轻.weakest = 5; o.轻.typical = 3; }, o => { delete o.轻.weakest; }, o => { o.轻.score = 4; }, o => { o.不追问.evidence = ''; }, o => { delete o.人设一致; }, o => { o.extra = 1; },
-    o => { o.助手腔 = '没有'; }, o => { o.助手腔 = []; }, o => { delete o.助手腔.反问; }, o => { o.助手腔.追问 = [1]; }, o => { o.助手腔.追问 = '什么？'; }, o => { o.助手腔.客套 = []; }, o => { o.轻 = { typical: 3, weakest: 3, evidence: 'x', note: 'y' }; }])
+    o => { delete o.过头; }, o => { delete o.过头.对长辈失礼; }, o => { o.过头.正经问题没答清 = '没有'; }, o => { o.过头.别的 = []; }, o => { o.助手腔 = '没有'; }, o => { o.助手腔 = []; }, o => { delete o.助手腔.反问; }, o => { o.助手腔.追问 = [1]; }, o => { o.助手腔.追问 = '什么？'; }, o => { o.助手腔.客套 = []; }, o => { o.轻 = { typical: 3, weakest: 3, evidence: 'x', note: 'y' }; }])
   { const copy = structuredClone(base); change(copy); assert.equal(parseRubric(JSON.stringify(copy), hers), null, JSON.stringify(copy)); }
   assert.equal(parseRubric('```' + rubric() + '```', hers), null);
   // Every dimension is anchored at 1, 3 and 5 with an invented example, none taken from the scenarios.
@@ -332,4 +333,87 @@ test('V4 and V5: the examples file in place of the card examples, as leading tur
   assert.deepEqual([result.examplesFile, result.exampleDialogues], ['/local/tone-examples.md', 2]);
   assert.match(formatResult(result), /examples \/local\/tone-examples\.md \(2 dialogues\)/);
   assert.ok(Object.values(VARIANTS).slice(1).every(variant => variant.productionHook));
+});
+
+// Two invented cards in the card file format; the second has an empty examples section.
+const cardText = (title, identity, examples) => `---
+title: ${title}
+tags: 虚构
+summary: 测试用
+name: 大肥鱼
+userCallName: 你
+---
+
+## identity
+\`\`\`
+${identity}
+\`\`\`
+
+## traits
+\`\`\`
+测试
+\`\`\`
+
+## speechStyle
+\`\`\`
+${identity}的说法
+\`\`\`
+
+## principles
+\`\`\`
+照实说
+\`\`\`
+
+## boundaries
+\`\`\`
+不编经历
+\`\`\`
+
+## examples
+\`\`\`
+${examples}
+\`\`\`
+`;
+
+test('--compare-card: V0 with each card, an empty examples list kept empty, one neutral reference; no card in what the judge or the owner reads', async t => {
+  const f = fixture(t), bodies = [];
+  const files = [path.join(f.dir, 'first.md'), path.join(f.dir, 'second.md')];
+  fs.writeFileSync(files[0], cardText('甲号测试卡', '你是爱数星星的测试角色', '对方：今晚有云\n她：那就数云'));
+  fs.writeFileSync(files[1], cardText('乙号测试卡', '你是爱叠纸船的测试角色', ''));
+  const first = loadPersona(files[0]), second = loadPersona(files[1]);
+  assert.deepEqual([first.persona.examples.length, second.persona.examples], [1, []]);
+  const options = { ...f, persona: first.persona, cardTitle: first.title, cardFile: first.file, compare: second, scenarios: ['elder-morning'], repeats: 1, clock };
+  const rubricText = ({ 对话 }) => rubric(4, '嗯', {}, 3, { 正经问题没答清: [对话[1].slice(2)] });
+  const result = await runTone({ ...options, fetchImpl: fakeUpstream({ bodies, rubricText }) });
+  assert.deepEqual(result.arms.map(({ arm, variant, card, cardFile }) => [arm, variant, card, cardFile]), [['V0', 'V0', '甲号测试卡', files[0]], [COMPARE_ARM, 'V0', '乙号测试卡', files[1]]]);
+  const system = arm => bodies.filter((body, index) => kindOf(body) === 'chat' && result.requests[index].arm === arm).map(body => body.messages[0].content);
+  const ones = system('V0'), twos = system(COMPARE_ARM);
+  assert.equal(ones.length, 5); assert.equal(twos.length, 5);
+  assert.ok(ones.every(text => text.includes('数星星') && text.includes('对话示例——对方：今晚有云') && !text.includes('叠纸船')));
+  assert.ok(twos.every(text => text.includes('叠纸船') && !text.includes('对话示例') && !text.includes('数星星')));
+  // Apart from the system text (the card), both arms' first request is the same: note, length line, tools.
+  const opening = arm => { const { messages, ...rest } = bodies.find((body, index) => kindOf(body) === 'chat' && result.requests[index].arm === arm); return { ...rest, user: lastUserText({ messages }).replace(/"ref":"[^"]*"|"eventId":"[^"]*"/g, '') }; };
+  assert.deepEqual(opening('V0'), opening(COMPARE_ARM));
+  // Every judge request: no title, file or text of either card, no arm; both rubrics get the same reference.
+  const judged = bodies.filter(body => kindOf(body) !== 'chat'), hint = /测试卡|first\.md|second\.md|数星星|叠纸船|数云|V0/;
+  assert.equal(judged.length, 4);
+  assert.ok(judged.every(body => !hint.test(JSON.stringify(body.messages))));
+  assert.deepEqual(judged.filter(body => kindOf(body) === 'rubric').map(body => JSON.parse(body.messages[1].content).人设), [NEUTRAL_REFERENCE, NEUTRAL_REFERENCE]);
+  // Counted per arm; titles and paths in the output, never a card's text.
+  for (const arm of ['V0', COMPARE_ARM]) assert.deepEqual([result.byArm[arm].overByType.正经问题没答清, result.byArm[arm].overByType.对长辈失礼, result.byArm[arm].overUnquoted], [1, 0, 0]);
+  const output = formatResult(result);
+  for (const part of ['甲号测试卡', '乙号测试卡', ...files]) assert.ok(output.includes(part), part);
+  assert.doesNotMatch(output + JSON.stringify(result), /数星星|叠纸船|数云/);
+  // The blind file names neither card; its key maps each side to one.
+  const { blindFile, keyFile } = exportBlind(result, 1, { dir: path.join(f.dir, 'blind'), at: NOW });
+  assert.doesNotMatch(fs.readFileSync(blindFile, 'utf8'), hint);
+  const key = JSON.parse(fs.readFileSync(keyFile, 'utf8'));
+  assert.deepEqual(key.arms, [{ arm: 'V0', card: '甲号测试卡', cardFile: files[0] }, { arm: COMPARE_ARM, card: '乙号测试卡', cardFile: files[1] }]);
+  assert.deepEqual([key.pairs.p01.A, key.pairs.p01.B].sort(), ['V0', COMPARE_ARM]);
+  assert.deepEqual(importLabels(blindFile).arms, key.arms);
+  await assert.rejects(runTone({ ...options, variants: ['V0', 'V1'], fetchImpl: fakeUpstream() }), /leave --variants out/);
+  // Without it, the rubric is still judged against the --card summary.
+  const plain = [];
+  await runTone({ ...options, compare: null, variants: ['V0', 'V0'], fetchImpl: fakeUpstream({ bodies: plain }) });
+  assert.ok(plain.filter(body => kindOf(body) === 'rubric').every(body => JSON.parse(body.messages[1].content).人设.includes('数星星')));
 });
