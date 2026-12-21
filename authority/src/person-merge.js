@@ -4,6 +4,9 @@
 //   - memory_items.person_id and the body's `personId` (facts, experiences and digests, notes and intents, appraisals,
 //     and the portrait versions, portrait.js: A then holds both current versions, the newer one is shown, and the next
 //     night writes one portrait from both people's material; the lock of a portrait stays with its person);
+//   - relations between two people (relations.js): B's rows move like any row, and a row of someone else whose other
+//     end is B names A instead; a relation whose two ends are then both A is void (status 'superseded') while the
+//     merge can be undone, and the nightly sweep deletes it once it cannot;
 //   - relationships (entity + person; rows written before reviews stopped writing scores): the two rows become A's
 //     one row, the scores added and held to 100;
 //   - the open diaries (diaries kind 'open', body `personId`);
@@ -28,6 +31,7 @@
 //   - a fact superseded across the two (one of A's by one that goes back to B, or the other way) is active again if
 //     its person has no other active fact of that key;
 //   - restores the two relationship rows as they were;
+//   - a relation's other end is B again where it was B, and a relation the merge made void is active again;
 //   - restores the metadata entries as they were before the merge (her reach-outs to A since then are not kept apart);
 //   - B's portrait is current again: when every version that went back to B was replaced on A's side since (a night
 //     wrote A's portrait from both), the newest one written for B is made current again.
@@ -191,7 +195,7 @@ export function mergePeople(authority, input) {
   return store.transaction(() => {
     const db = store.db, id = `merge:${randomUUID()}`, at = authority.now(), revision = store.nextRevision();
     const pairs = conflicts(db, from, into), counts = { into: side(authority, into).counts, from: side(authority, from).counts };
-    const undo = { actors: [], streams: [], memory: [], marks: [], diaries: [], relationships: {}, initiative: null, openDiary: {}, consolidation: {} };
+    const undo = { actors: [], streams: [], memory: [], marks: [], diaries: [], relationships: {}, initiative: null, openDiary: {}, consolidation: {}, relationsOther: [], relationsVoided: [] };
     // Accounts and their conversations (attachAccount for each, all at once; same rows, same order).
     undo.actors = db.prepare('SELECT capability_id AS c,actor_id AS a FROM actors WHERE person_id=? ORDER BY rowid').all(from).map(row => [row.c, row.a]);
     undo.streams = db.prepare('SELECT capability_id AS c,stream_id AS s FROM streams WHERE person_id=? ORDER BY rowid').all(from).map(row => [row.c, row.s]);
@@ -204,6 +208,16 @@ export function mergePeople(authority, input) {
       if (body.personId === from) body.personId = into;
       update.run(into, JSON.stringify(body), row.id);
       undo.memory.push(row.id);
+    }
+    // Relations (relations.js): the other end B is A now; one between A and B is void (both its ends are A).
+    for (const row of db.prepare("SELECT id,body FROM memory_items WHERE collection='relations' AND json_extract(body,'$.otherId')=? ORDER BY rowid").all(from)) {
+      const body = JSON.parse(row.body); body.otherId = into;
+      db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify(body), row.id);
+      undo.relationsOther.push(row.id);
+    }
+    for (const row of db.prepare("SELECT id FROM memory_items WHERE collection='relations' AND status='active' AND person_id=? AND json_extract(body,'$.otherId')=? ORDER BY rowid").all(into, into)) {
+      db.prepare("UPDATE memory_items SET status='superseded' WHERE id=?").run(row.id);
+      undo.relationsVoided.push(row.id);
     }
     // Conflicting facts: both marked (a mark from an earlier merge is kept in the record and put back by undo).
     for (const factId of [...new Set(pairs.flatMap(pair => [pair.intoId, pair.fromId]))]) {
@@ -318,6 +332,16 @@ export function undoMerge(authority, input) {
       const insert = db.prepare('INSERT OR IGNORE INTO memory_tokens(entity_id,token,memory_id) VALUES(?,?,?)');
       for (const token of new Set(tokenize([body.key, body.value, body.summary, body.text].filter(value => typeof value === 'string').join(' ')))) insert.run(row.entityId, token, row.id);
     }
+    // Relations: the other end that was B is B again; one the merge made void is active again (relations.js).
+    for (const memoryId of undo.relationsOther ?? []) {
+      const row = db.prepare("SELECT body FROM memory_items WHERE id=? AND collection='relations'").get(memoryId);
+      if (!row) continue;
+      const body = JSON.parse(row.body);
+      if (body.otherId !== into) continue;
+      body.otherId = from;
+      db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify(body), memoryId);
+    }
+    for (const memoryId of undo.relationsVoided ?? []) db.prepare("UPDATE memory_items SET status='active' WHERE id=? AND collection='relations' AND status='superseded'").run(memoryId);
     // Relationships as they were (no score is written after the merge: a review no longer writes one).
     for (const [entityId, pair] of Object.entries(undo.relationships)) for (const [personId, body] of [[into, pair.into], [from, pair.from]]) {
       if (body === null) db.prepare('DELETE FROM relationships WHERE entity_id=? AND person_id=?').run(entityId, personId);

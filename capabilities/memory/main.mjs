@@ -6,6 +6,7 @@ import { MemoryDiary } from './diary.js';
 import { MemoryReflection } from './reflection.js';
 import { MemoryNight } from './night.js';
 import { MemoryPortrait } from './portrait.js';
+import { MemoryRelations } from './relations.js';
 import { completeDiary } from './model-client.js';
 import { load as loadConfig, defaults } from './config.js';
 
@@ -33,12 +34,15 @@ async function main() {
   // The people's portraits, one person a call after the reflection (portrait.js): Authority decides for whom and when,
   // checks every sentence and writes; each call is one of the same daily batches.
   const portrait = new MemoryPortrait({ authority, complete: completeDiary(cfg.gateway), ...(cfg.consolidationDeferMs === undefined ? {} : { deferMs: cfg.consolidationDeferMs }) });
+  // Relations between two people she talks with, one call a night at most and only after a new fact (relations.js),
+  // before the portraits so that a portrait may already mention one; one of the same daily batches.
+  const relations = new MemoryRelations({ authority, complete: completeDiary(cfg.gateway), ...(cfg.consolidationDeferMs === undefined ? {} : { deferMs: cfg.consolidationDeferMs }) });
   // Optional memory-worker.json `tickMs` / `consolidationDeferMs` (staging shortens both).
   const tickMs = cfg.tickMs ?? defaults.tickMs;
   // Forgetting is no longer this worker's: each service forgets its own files while it stays up and Authority keeps
   // who has confirmed (authority/PROTOCOL.md). This worker stops no service and runs no purge.
   let ticking = false;
-  const tick = async () => { if (ticking) return; ticking = true; try { await night.runOnce(); await consolidation.runOnce(); await diary.runOnce(); await reflection.runOnce(); await portrait.runOnce(); } finally { ticking = false; } };
+  const tick = async () => { if (ticking) return; ticking = true; try { await night.runOnce(); await consolidation.runOnce(); await diary.runOnce(); await reflection.runOnce(); await relations.runOnce(); await portrait.runOnce(); } finally { ticking = false; } };
   await tick();
   const timer = setInterval(() => { void tick(); }, tickMs);
   let stopping = false;

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { loadConsole, fakeReact } from './test-harness.mjs';
-import { operatorRequest, spendPayload, maskAccount, validSpend, mergeQuery, validMergePreview, portraitQuery, validPortrait } from './operator-client.js';
+import { operatorRequest, spendPayload, maskAccount, validSpend, mergeQuery, validMergePreview, portraitQuery, validPortrait, validRelations } from './operator-client.js';
 
 const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const spend = { day: '2026-11-09', timezone: 'Asia/Shanghai', spentYuan: 1.2345, reservedYuan: 0.01, capYuan: 5, percent: 24.9, tier: 'normal', byTier: { conversation: 1.2, maintenance: 0.0345, vision: 0, web: 0, proactive: 0.002, activity: 0.5, generation: 0 }, calls: 3, unreportedUsage: 0, window: 'peak', pricing: 'file',
@@ -259,4 +259,38 @@ test('"portrait": read-only, by label; each sentence with what it rests on, one 
   assert.ok(!JSON.stringify(card()).includes('MOCK-在上海工作。'));
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/portrait', fetchImpl: async () => ({}) }), /operator_query_unsupported/);
   await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/portrait', payload: {}, fetchImpl: async () => ({}) }), /operator_get_required/);
+});
+
+test('"relations": listed by opaque label with the relation each way and the night, no name; the owner deletes one after a confirmation, nothing can be written', async () => {
+  const view = { entityId: 'default', relations: [{ id: 'pair-1', a: 'p-bbbbbb', aOwner: false, b: 'p-aaaaaa', bOwner: true, relation: 'MOCK-妈妈', inverse: 'MOCK-儿子', day: '2026-12-20', at: 2, shown: true }, { id: 'pair-2', a: 'p-bbbbbb', aOwner: false, b: 'p-cccccc', bOwner: false, relation: 'MOCK-表姐', inverse: 'MOCK-表妹', day: '2026-12-19', at: 1, shown: false }],
+    state: { lastDay: '2026-12-20', lastAt: 2, last: { day: '2026-12-20', written: 1, same: 0, removed: 0, rejected: { uncited: 1 } }, skipped: 0 } };
+  assert.equal(validRelations(view), true);
+  assert.equal(validRelations({ relations: [], state: { lastDay: null, lastAt: null, last: null, skipped: 0 } }), true);
+  // A portrait sentence may rest on a relation (worded by Authority, no name).
+  assert.equal(validPortrait({ person: 'p-bbbbbb', owner: false, locked: false, current: { id: 'v', at: 1, day: null, text: 'x', sentences: [{ text: 'x', shown: true, sources: [{ id: 'r', kind: 'relation', text: '这个人是主人的妈妈' }] }] }, versions: [], state: { lastDay: null, lastAt: null, last: null } }), true);
+  for (const bad of [{ ...view, relations: [{ ...view.relations[0], a: 'person:qq:1' }] }, { ...view, relations: [{ ...view.relations[0], shown: 'yes' }] }, { ...view, state: null }, null])
+    assert.equal(validRelations(bad), false);
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'people' };
+  states.people = { ...people, conversations, merges: [], relations: view };
+  const { render, nodes, calls } = await harness(states, url => url.endsWith('/people') ? people : url.endsWith('/conversations') ? conversations : url.endsWith('/people/relations') ? { relations: [], state: view.state } : {});
+  const card = () => nodes(render()).filter(node => node.type === 'section' && nodes(node).some(child => child.type === 'h2' && child.children.includes('peoplePanel.relations.title'))).at(-1);
+  const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+  const text = JSON.stringify(card());
+  assert.ok(text.includes('p-bbbbbb') && text.includes('peoplePanel.owner') && text.includes('MOCK-妈妈 / MOCK-儿子') && text.includes('2026-12-20') && text.includes('peoplePanel.relations.hidden') && text.includes('uncited 1'));
+  for (const raw of ['987654321', '123456789', 'person:qq:', 'person:owner']) assert.ok(!text.includes(raw), raw);
+  // Nothing to type into: no hand-written relation.
+  assert.ok(!nodes(card()).some(node => node.type === 'form' || node.type === 'input' || node.type === 'select'));
+  const buttons = () => nodes(card()).filter(node => node.type === 'button');
+  // A delete asks first; only the confirmation sends it, then the page is read again.
+  buttons().find(node => node.children.includes('peoplePanel.relations.delete')).props.onClick();
+  assert.equal(states.relationDelete, 'pair-1');
+  assert.equal(calls.length, 0);
+  buttons().find(node => node.children.includes('peoplePanel.relations.confirm')).props.onClick(); await settle();
+  assert.deepEqual(calls.filter(call => call.method === 'POST').map(call => [call.url.slice(call.url.indexOf('/people')), call.payload]), [['/people/relations/delete', { id: 'pair-1' }]]);
+  assert.ok(calls.some(call => call.method === 'GET' && call.url.endsWith('/people/relations')));
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/relations/delete', fetchImpl: async () => ({}) }), /operator_post_required/);
+  await assert.rejects(operatorRequest({ location, token: 'operator-test', path: '/people/relations', payload: {}, fetchImpl: async () => ({}) }), /operator_get_required/);
+  // Unreadable: the card says so.
+  states.people = { ...states.people, relations: null };
+  assert.ok(JSON.stringify(card()).includes('peoplePanel.relations.unavailable'));
 });

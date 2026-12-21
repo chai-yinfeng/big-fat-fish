@@ -234,7 +234,7 @@ export class ConsolidationDomain extends MemoryDomain {
         const byId = !stream.group && this.memorySettings().maintainById;
         const offered = byId ? this.#offeredItems(e, stream.personId, now) : { facts: [], intents: [], refs: {}, factIds: new Set(), intentIds: new Set(), left: null };
         const portrait = byId ? this.portraitForConsolidation?.(e.id, stream.personId) ?? null : null;
-        const maintained = byId ? { byId: true, items: offered.refs, portrait: portrait && { currentId: portrait.currentId, refs: portrait.refs } } : {};
+        const maintained = byId ? { byId: true, items: offered.refs, portrait: portrait && { currentId: portrait.currentId, refs: portrait.refs, ...(portrait.relations?.length ? { relations: portrait.relationRefs } : {}) } } : {};
         // (What it offers is part of the batch: the same lines with other items are another batch.)
         const taskId = sha256(canonical({ entityId: e.id, capabilityId: stream.capabilityId, streamId: stream.streamId, base, ids, epoch, worldRevision: world.revision, ...maintained }));
         // A group batch: who said each line, as the member's kept card and its label in this group. No account, no person.
@@ -277,8 +277,9 @@ export class ConsolidationDomain extends MemoryDomain {
           // A group digest has no feeling of hers, so its batch carries no persona.
           ...(stream.group ? { scope: { kind: 'group' }, personaText: '' } : { personaText: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, 1000) }),
           knownKeys, knownIntents, lastDigest: last ? String(JSON.parse(last.body).summary ?? '').slice(0, CONSOLIDATION.summaryChars) : '',
-          // Short refs only: f… facts, i… intents, p… portrait sentences. No portrait while the owner has it locked.
-          ...(byId ? { items: { facts: offered.facts, intents: offered.intents }, ...(portrait ? { portrait: portrait.rows } : {}) } : {}),
+          // Short refs only: f… facts, i… intents, p… portrait sentences, r… this person's relations (relations.js, as
+          // portrait material only). No portrait and no relation while the owner has the portrait locked.
+          ...(byId ? { items: { facts: offered.facts, intents: offered.intents }, ...(portrait ? { portrait: portrait.rows, ...(portrait.relations?.length ? { relations: portrait.relations } : {}) } : {}) } : {}),
           // Short refs and Beijing minutes only: no observation, stream or person ID leaves Authority here.
           observations: shown.map(row => ({ ref: row.ref, role: row.role, time: beijingMinute(row.at), text: row.text, ...(speakers?.has(row.id) ? { speaker: speakers.get(row.id).text } : {}) })),
         };

@@ -242,6 +242,13 @@ export class AuthorityClient {
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/portrait/commit', value);
   }
+  /** Maintenance credential: the night's relations request (relations.js), or `task: null` with a reason. */
+  relationsNext() { return this.#request('POST', '/v1/maintenance/relations/next', {}); }
+  async relationsCommit(value) {
+    closed(value, ['taskId', 'outcome', 'relations', 'remove'], ['taskId', 'outcome']);
+    if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
+    return this.#request('POST', '/v1/maintenance/relations/commit', value);
+  }
   async #request(method, path, value, maxResponseBytes = this.#maxResponseBytes) {
     let body;
     try { body = value === undefined ? undefined : Buffer.from(JSON.stringify(value)); } catch { throw fail('INVALID_REQUEST'); }

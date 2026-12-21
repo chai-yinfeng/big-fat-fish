@@ -17,6 +17,11 @@ test('the request says what the portrait is for and carries one JSON message of 
   assert.match(PORTRAIT_PROMPT, /中立/);
   assert.match(PORTRAIT_PROMPT, /不写名字、账号和号码/);
   assert.match(PORTRAIT_PROMPT, /没有依据的句子会被丢掉/);
+  // Relations with others she talks with (relations.js) are material too, citable as r….
+  assert.match(PORTRAIT_PROMPT, /relations 是这个人和另一个也在和你聊天的人之间的关系/);
+  assert.match(PORTRAIT_PROMPT, /relations 的 r…/);
+  assert.deepEqual(JSON.parse(portraitMessages(task({ facts: [], digests: [], relations: [{ ref: 'r1', text: 'MOCK-关系' }] }))[1].content).relations, [{ ref: 'r1', text: 'MOCK-关系' }]);
+  assert.throws(() => portraitMessages(task({ relations: 'x' })), { code: 'INVALID_MEMORY_BATCH' });
   // The numbers it states are Authority's.
   assert.ok(PORTRAIT_PROMPT.includes(`最多 ${PORTRAIT.sentences} 句，每句 ${PORTRAIT.sentenceChars} 字以内，合起来 ${PORTRAIT.chars} 字以内`));
   assert.ok(!PORTRAIT_PROMPT.includes('MOCK'));
@@ -27,7 +32,9 @@ test('the request says what the portrait is for and carries one JSON message of 
   const facts = rows('f', PORTRAIT.facts, PORTRAIT.factChars, (ref, text) => ({ ref, key: 'k', value: text })), digests = rows('d', PORTRAIT.digests, PORTRAIT.digestChars, (ref, text) => ({ ref, date: '2026-12-07', summary: text }));
   assert.ok(facts.reduce((sum, row) => sum + JSON.stringify(row).length + 1, 0) <= PORTRAIT.factChars);
   const current = Array.from({ length: PORTRAIT.sentences }, () => ({ text: '句'.repeat(Math.floor(PORTRAIT.chars / PORTRAIT.sentences)), from: Array.from({ length: PORTRAIT.refs }, (_, index) => `f${30 + index}`) }));
-  const large = portraitMessages(task({ facts, digests, current }));
+  const relations = rows('r', PORTRAIT.relations, PORTRAIT.relationChars, (ref, text) => ({ ref, text }));
+  const large = portraitMessages(task({ facts, digests, relations, current }));
+  assert.deepEqual(JSON.parse(large[1].content).relations, relations);
   assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 16000);
   assert.throws(() => portraitMessages(task({ facts: Array.from({ length: 17 }, (_, index) => ({ ref: 'f' + index, key: 'k', value: '长'.repeat(1000) })) })), { code: 'MEMORY_INPUT_BUDGET' });
   // A request without any material is never made; a malformed row is refused.

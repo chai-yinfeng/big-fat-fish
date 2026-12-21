@@ -236,6 +236,11 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         if ([...url.searchParams.keys()].some(key => !['person', 'entityId'].includes(key))) throw Object.assign(new Error('Invalid portrait request'), { statusCode: 400, code: 'INVALID_REQUEST' });
         respond(200, { ok: true, value: authority.portraitView({ person: url.searchParams.get('person') ?? '', ...(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }) }); return;
       }
+      // Read-only: the relations kept between two people (relations.js): labels, the relation, when; no name.
+      if (req.method === 'GET' && url.pathname === '/people/relations') {
+        if ([...url.searchParams.keys()].some(key => key !== 'entityId')) throw Object.assign(new Error('Invalid relations request'), { statusCode: 400, code: 'INVALID_REQUEST' });
+        respond(200, { ok: true, value: authority.relationsView(url.searchParams.has('entityId') ? { entityId: url.searchParams.get('entityId') } : {}) }); return;
+      }
       if (req.method === 'GET' && req.url === '/initiative/log') { respond(200, { ok: true, value: authority.initiationLog() }); return; }
       // Read-only: the content service's background jobs (state, times, result, why one was refused), people as opaque labels.
       if (req.method === 'GET' && req.url === '/jobs') {
@@ -324,6 +329,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         '/self/doc/lock': 'setSelfDocLock', '/self/doc/clear': 'clearSelfDoc', '/self/item/delete': 'deleteSelfItem',
         // A person's portrait locked against the nightly run, or unlocked (not a forget; no pause needed).
         '/people/portrait/lock': 'setPortraitLock',
+        // A relation between two people removed by the owner, both rows (not a forget; no pause needed). No hand-written one.
+        '/people/relations/delete': 'deleteRelation',
         // An old-format public draft (the public half of the old diary task, which no longer writes any) can still be published.
         '/diary/publish': 'publishDiary',
         // Who gets an open diary, and a new passcode for one of them (shown to the owner once).
@@ -408,6 +415,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/memory/reflection/trigger' && allowDiaryTrigger === true) {
         // Staging and tests only, under the same switch: the running day is reflected on now.
         value = authority.reflectionTrigger(object(body, []));
+      } else if (req.url === '/memory/relations/trigger' && allowDiaryTrigger === true) {
+        // Staging and tests only, under the same switch: the relations of the running day are looked for now.
+        value = authority.relationsTrigger(object(body, []));
       } else if (req.url === '/memory/portrait/trigger' && allowDiaryTrigger === true) {
         // Staging and tests only, under the same switch: the portraits of the running day are written now.
         value = authority.portraitTrigger(object(body, []));

@@ -4,7 +4,7 @@ import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope,
 import { POLICIES, validatePayload, review } from './policies.js';
 import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
-import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, RECENT_LINES, RECENT_CHARS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
+import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, PROFILE_CHARS, CONTINUATION_CHARS, RETRIEVED_ITEMS, RECENT_LINES, RECENT_CHARS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL, keptAliases, validAliases } from './consolidation.js';
 import { INTENT, parseAt } from './intents.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
@@ -872,11 +872,15 @@ export class Authority extends PortraitDomain {
     // `profile`: also return this person's standing profile (outside `budgetChars`); what it shows is not retrieved.
     // In a person's own private conversation it is their portrait (portrait.js) with their pinned facts after it, when
     // something of the portrait may be shown; otherwise, as before, their facts line by line.
+    // Also in a person's own private conversation, and nowhere else: their relations with others she talks with
+    // (relations.js), right after the portrait.
     const entries=input.profile?this.profileEntries(scope,registered.policy):[],portrait=input.profile&&personal?this.portraitShown(e.id,scope.personId):null,
-    profile=portrait?renderPortrait(portrait,entries.filter(entry=>entry.pinned)):renderProfile(entries);
+    relations=input.profile&&personal?this.relationsShown(e.id,scope.personId):[],
+    profile=portrait?renderPortrait(portrait,entries.filter(entry=>entry.pinned),PROFILE_CHARS,relations):renderProfile(entries,PROFILE_CHARS,relations);
     // What did not fit is left to retrieval; the ceiling record counts it (ceilings.js).
     if(continuation.skipped)this.ceilingHit('context.continuation',{skipped:continuation.skipped,budget:CONTINUATION_CHARS});
     if(profile.cut)this.ceilingHit('context.portrait',{sentences:portrait.sentences.length});
+    if(profile.relationsSkipped)this.ceilingHit('context.relations',{skipped:profile.relationsSkipped,relations:relations.length});
     if(profile.skipped)this.ceilingHit(portrait?'context.profile_pinned':'context.profile',{skipped:profile.skipped,entries:entries.length});
     // `selfDoc`: also return her self document (the current persona card's current version) for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).

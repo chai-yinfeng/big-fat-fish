@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
-import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, nightLines, DEFAULT_NIGHT, portraitRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
+import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, nightLines, DEFAULT_NIGHT, portraitRows, relationsRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
@@ -365,6 +365,21 @@ test('scripted model: a portrait request is answered by a `portrait` rule, "@tex
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-观鸟' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });
 
+test('scripted model: a relations request is answered by a `relations` rule, "@text" standing for the fact (or its person) that holds the text; without a rule no relation', async () => {
+  const { relationsMessages, parseRelations } = await import('../../capabilities/memory/relations.js');
+  const task = { taskId: 't', day: '2026-12-07', people: [{ ref: 'r1', facts: [{ ref: 'r1.f1', key: 'MOCK-儿子', value: 'MOCK-周屿' }, { ref: 'r1.f2', key: 'MOCK-名字', value: 'MOCK-林岚' }] }, { ref: 'r2', facts: [{ ref: 'r2.f1', key: 'MOCK-称呼', value: 'MOCK-周屿' }, { ref: 'r2.f2', key: 'MOCK-妈妈', value: 'MOCK-林岚' }] }], relations: [] };
+  const body = { stream: false, messages: relationsMessages(task) };
+  assert.deepEqual(relationsRows(body, body.messages[1].content).map(row => [row.person, row.ref]), [['r1', 'r1.f1'], ['r1', 'r1.f2'], ['r2', 'r2.f1'], ['r2', 'r2.f2']]);
+  assert.equal(relationsRows({ stream: true, messages: body.messages }, body.messages[1].content), null);
+  for (const other of [diaryRows, openDiaryRows, reflectionRows, consolidationRows, portraitRows]) assert.equal(other(body, body.messages[1].content), null);
+  const rules = [{ match: 'MOCK-周屿', reply: 'MOCK-聊天回复' }, { match: 'MOCK-周屿', relations: { relations: [{ a: '@MOCK-儿子', b: '@MOCK-妈妈', relation: '妈妈', inverse: '儿子', aName: '@MOCK-名字', bName: '@MOCK-称呼', from: ['@MOCK-儿子', '@MOCK-妈妈', '@MOCK-没有这行'] }] } }];
+  const plan = planReply(body, rules);
+  assert.deepEqual([plan.relations, plan.portrait, plan.userText, plan.stream, plan.maintenance], [true, undefined, '', false, body.messages[1].content]);
+  assert.deepEqual(parseRelations(plan.text), { relations: [{ a: 'r1', b: 'r2', relation: '妈妈', inverse: '儿子', aName: 'r1.f2', bName: 'r2.f1', from: ['r1.f1', 'r2.f2', 'x999'] }], remove: [] });
+  assert.deepEqual(parseRelations(planReply(body, rules.slice(0, 1)).text), { relations: [], remove: [] });
+  // A rule with `relations` answers no chat.
+  assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-周屿' }] }, rules.slice(1)).text, DEFAULT_REPLY);
+});
 test('scripted model: "@text" in an activity\'s `pick` is the number of the video whose title holds it, as a tool result of this turn lists it', () => {
   const script = [{ match: '私下时间', self: [{ activity: { action: 'videos' } }, { activity: { action: 'watch', pick: 'v7' } }, { activity: { action: 'watch', pick: '@MOCK 乙' } }, { activity: { action: 'watch', pick: '@没有的' } }], reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
   const listed = JSON.stringify({ status: 'done', videos: [{ pick: 'v1', title: 'MOCK 甲', minutes: 2 }, { pick: 'v2', title: 'MOCK 乙', minutes: 2 }] }), answers = [listed, '{"status":"failed"}', '{"status":"processing"}'];

@@ -1,7 +1,7 @@
 // Shared UI for the standalone browser entry. Styling lives in standalone.css.
 import React from 'react';
 import DICTIONARIES from './dictionaries.js';
-import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings, WRITTEN_TYPES, validWritten, writtenExport } from './operator-client.js';
+import { TOKEN_KEY, ROOM_PORT_KEY, validRoomPort, operatorRequest, personaDraft, personaPatch, personaExport, personaImport, validCards, cardTags, parseCardBundle, cardSyncPlan, cardLibraryStamp, validInbox, validWorld, validQQ, validGroups, callNamesPayload, qqPayload, wechatPayload, validWeChat, modelPayload, spendPayload, validSpend, validPeople, validMergePreview, validPortrait, validRelations, validConversations, maskAccount, validUsage, validUsageHistory, providerKeyPayload, validProviders, validInitiations, validWake, validReflection, textChange, initiationResult, validJobs, jobNotice, validStickers, stickerDataUrl, stickerWords, readStickerFile, validSpendPeople, validCeilings, WRITTEN_TYPES, validWritten, writtenExport } from './operator-client.js';
 import { validRuntime, ttsBackend, speechPayload, readReferenceFile, referencePayload, voiceTestBlob } from './runtime-client.js';
 const h = React.createElement;
 const { useState, useRef, useEffect } = React;
@@ -198,6 +198,8 @@ export function WorldConsole({ t, standalone = false }) {
   const [mergeUndo, setMergeUndo] = useState(false);
   // A person's portrait (read-only): the person chosen by opaque label and the view read for them (GET /people/portrait).
   const [portraitDraft, setPortraitDraft] = useState({ person: '', view: null });
+  // A relation between two people (GET /people/relations) whose deletion awaits confirmation: its id, or null.
+  const [relationDelete, setRelationDelete] = useState(null);
   // Persona cards: the library, the card in the editor (null: the current one), its title,
   // tags and summary as typed (null: unchanged), the new-card form, and the switch or deletion awaiting confirmation.
   const [cards, setCards] = useState(null);
@@ -377,8 +379,10 @@ export function WorldConsole({ t, standalone = false }) {
     const current = generation.current;
     const [list, conversations] = [await request('/people', undefined, credential), await request('/conversations', undefined, credential)];
     if (!validPeople(list) || !validConversations(conversations)) throw Object.assign(new Error('invalid_response'), { code: 'invalid_response' });
+    // The relations between two people (relations.js): the card says so when they cannot be read.
+    const relations = await request('/people/relations', undefined, credential).catch(() => null);
     if (!mounted.current || generation.current !== current) return;
-    setPeople({ ...list, conversations });
+    setPeople({ ...list, conversations, relations: validRelations(relations) ? relations : null });
   }
   // One page of what she wrote, for the filters given (the draft as typed when the query was asked for).
   const writtenFilters = draft => ({ ...(draft.types.length ? { types: draft.types } : {}), ...(draft.from ? { from: draft.from } : {}), ...(draft.to ? { to: draft.to } : {}), ...(draft.q.trim() ? { q: draft.q.trim() } : {}), ...(draft.person ? { person: draft.person } : {}), ...(draft.flagged ? { flagged: true } : {}) });
@@ -847,6 +851,7 @@ export function WorldConsole({ t, standalone = false }) {
       setPortraitDraft({ person: portraitDraft.person, view: value });
     });
     const source = item => item.kind === 'fact' ? `${t('peoplePanel.portrait.fact')} ${item.key}: ${item.value}`
+      : item.kind === 'relation' ? `${t('peoplePanel.portrait.relation')} ${item.text}`
       : item.kind === 'digest' ? `${t('peoplePanel.portrait.digest')}${item.date ? ` ${item.date}` : ''} ${item.summary}` : t('peoplePanel.portrait.gone');
     const last = view?.state.last;
     const shown = view && h('div', { className: 'bff-stack-sm' },
@@ -864,6 +869,29 @@ export function WorldConsole({ t, standalone = false }) {
           h('option', { value: '' }, '—'), ...people.people.map(person => h('option', { key: person.label, value: person.label }, name(person))))),
         button('peoplePanel.portrait.read', look, { className: 'bff-ghost bff-sm', icon: 'eye', disabled: busy || !portraitDraft.person }),
         shown));
+  }
+  // "Relations": what the memory worker found at night between two people who both talk with her, when each one's own
+  // words matched. Listed by opaque label, the relation each way and the day; no name. The owner may delete one (both
+  // sides go, after a confirmation); nothing can be written or edited here.
+  function relationsCard() {
+    const view = people.relations, name = (label, owner) => owner ? t('peoplePanel.owner') : label;
+    if (!view) return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.relations.title')), text('peoplePanel.relations.unavailable'));
+    const last = view.state.last;
+    return h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.relations.title')), text('peoplePanel.relations.hint'),
+      h('p', { className: 'bff-small bff-muted' }, last ? `${t('peoplePanel.relations.last')} ${view.state.lastDay ?? '—'} · ${t('peoplePanel.relations.written')} ${last.written}${Object.keys(last.rejected ?? {}).length ? ` · ${t('peoplePanel.relations.rejected')} ${Object.entries(last.rejected).map(([code, count]) => `${code} ${count}`).join(', ')}` : ''}` : t('peoplePanel.relations.neverRun')),
+      view.relations.length ? h('div', { className: 'bff-table' }, h('table', null,
+        h('thead', null, h('tr', null, ...['a', 'relation', 'b', 'day', 'actions'].map(key => h('th', { key, scope: 'col' }, t(`peoplePanel.relations.columns.${key}`))))),
+        h('tbody', null, ...view.relations.map(item => h('tr', { key: item.id },
+          h('td', { className: 'bff-mono' }, name(item.a, item.aOwner)),
+          h('td', null, `${item.relation} / ${item.inverse}`, item.shown ? null : h(React.Fragment, null, ' ', badge(t('peoplePanel.relations.hidden'), 'warn'))),
+          h('td', { className: 'bff-mono' }, name(item.b, item.bOwner)),
+          h('td', { className: 'bff-mono' }, item.day ?? '—'),
+          h('td', null, relationDelete === item.id
+            ? h(React.Fragment, null, button('peoplePanel.relations.confirm', () => run(async () => {
+              await request('/people/relations/delete', { id: item.id });
+              setRelationDelete(null); await loadPeople(); setNotice(t('peoplePanel.relations.deleted'));
+            }), { className: 'bff-danger-ghost bff-sm', disabled: busy }), ' ', button('peoplePanel.relations.cancel', () => setRelationDelete(null), { className: 'bff-ghost bff-sm', disabled: busy }))
+            : button('peoplePanel.relations.delete', () => setRelationDelete(item.id), { className: 'bff-danger-ghost bff-sm', icon: 'trash', disabled: busy }))))))) : text('peoplePanel.relations.none'));
   }
   // The newest merge, while it can still be undone: who went into whom, and the undo (confirmed first). One that a forget
   // made final (its backups were deleted) only says so.
@@ -896,6 +924,7 @@ export function WorldConsole({ t, standalone = false }) {
           h('tbody', null, ...people.people.map(person => h('tr', { key: person.label },
             h('td', null, who(person.personId)), h('td', { className: 'bff-mono' }, person.actors.map(actor => `${actor.capabilityId} ${maskAccount(actor.externalActorId)}`).join(', ')), h('td', { className: 'bff-mono' }, String(person.conversations))))))) : h('div', { className: 'bff-empty' }, icon('people'), h('p', null, t('peoplePanel.empty')))),
       portraitCard(),
+      relationsCard(),
       attachCard(),
       mergeCard(),
       h('section', { className: 'bff-card' }, h('h2', null, t('peoplePanel.conversationsTitle')), text('peoplePanel.conversationsHint'),

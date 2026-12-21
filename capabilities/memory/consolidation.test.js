@@ -206,6 +206,12 @@ test('maintenance by id: a batch with items is sent with the items prompt, its i
   // No portrait key (locked): none in the input; a malformed items list is a malformed batch.
   assert.ok(!('portrait' in JSON.parse(consolidationMessages(task({ items }))[1].content)));
   assert.throws(() => consolidationMessages(task({ items: { facts: 'x', intents: [] } })), { code: 'INVALID_MEMORY_BATCH' });
+  // This person's relations (relations.js), with the portrait only, as material a sentence may cite (r…).
+  const related = JSON.parse(consolidationMessages(task({ items, portrait: [], relations: [{ id: 'r1', text: 'MOCK-关系' }], knownKeys: [], knownIntents: [] }))[1].content);
+  assert.deepEqual([Object.keys(related).indexOf('relations') === Object.keys(related).indexOf('portrait') + 1, related.relations], [true, [{ id: 'r1', text: 'MOCK-关系' }]]);
+  assert.ok(!('relations' in JSON.parse(consolidationMessages(task({ items, relations: [{ id: 'r1', text: 'MOCK-关系' }] }))[1].content)));
+  assert.throws(() => consolidationMessages(task({ items, portrait: [], relations: 'x' })), { code: 'INVALID_MEMORY_BATCH' });
+  assert.match(CONSOLIDATION_ITEMS_PROMPT, /关系 id（relations 的 r…）/);
   // Without items: the old prompt and input, unchanged.
   assert.equal(consolidationMessages(task())[0].content, CONSOLIDATION_PROMPT);
   const hits = [];

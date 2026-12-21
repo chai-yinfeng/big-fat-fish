@@ -16,6 +16,8 @@ export const CEILINGS = Object.freeze({
   // Met inside Authority.
   authority: Object.freeze([
     'context.profile', 'context.profile_pinned', 'context.portrait', 'context.continuation', 'context.window_gap',
+    // A person's relations that did not fit their standing profile; people or facts left out of the relations input.
+    'context.relations', 'relations.input',
     'portrait.input', 'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents', 'consolidation.items',
     'diary.input', 'reflection.input', 'wake.thoughts', 'wake.essays', 'wake.card_digests',
     // Videos she starts on her own: a wake-up's one, the day's fault guard.

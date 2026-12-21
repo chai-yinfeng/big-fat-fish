@@ -432,13 +432,13 @@ export class MemoryDomain {
     before=integer(input.beforeRevision??Number.MAX_SAFE_INTEGER),
     now=this.worldStatus().worldNow;
     if(input.person!==undefined&&(typeof input.person!=='string'||!/^(p-[0-9a-f]{6}|none)$/.test(input.person)))fail('VALIDATION_ERROR','person must be an opaque person label or none');
-    // A person's portrait (portrait.js) is shown on the people page, not here; nor are her own records
+    // A person's portrait (portrait.js) and relations (relations.js) are shown on the people page, not here; nor are her own records
     // (self-records.js), which are on the pages of her private time.
     const notRecord=`NOT (COALESCE(person_id,'')='${SELF_PERSON}' AND collection='notes' AND COALESCE(kind,'') IN (${SELF_RECORD_KINDS_SQL}))`;
-    const owners=this.store.db.prepare(`SELECT person_id AS personId,COUNT(*) AS items FROM memory_items WHERE entity_id=? AND collection<>'portrait' AND ${notRecord} GROUP BY person_id`).all(e.id),
+    const owners=this.store.db.prepare(`SELECT person_id AS personId,COUNT(*) AS items FROM memory_items WHERE entity_id=? AND collection NOT IN ('portrait','relations') AND ${notRecord} GROUP BY person_id`).all(e.id),
     wanted=owners.filter(o=>o.personId!==null&&opaquePerson(o.personId)===input.person).map(o=>o.personId),
     scope=input.person===undefined?'':input.person==='none'?' AND person_id IS NULL':wanted.length?` AND person_id IN (${placeholders(wanted)})`:' AND 0';
-    const found=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND collection<>'portrait' AND ${notRecord} AND revision<?${scope} ORDER BY revision DESC,id LIMIT ?`).all(e.id,before,...wanted,limit+1),
+    const found=this.store.db.prepare(`SELECT * FROM memory_items WHERE entity_id=? AND collection NOT IN ('portrait','relations') AND ${notRecord} AND revision<?${scope} ORDER BY revision DESC,id LIMIT ?`).all(e.id,before,...wanted,limit+1),
     rows=found.slice(0,limit);
     const entries=rows.map(r=>{
       const entry=this.store.memory(r);
@@ -503,7 +503,7 @@ export class MemoryDomain {
       // Nor is an intent: her to-do about one person stays that person's.
       // Nor anything of her own (self-items.js): it is read in her own conversation and nowhere else.
       // Nor a person's portrait (portrait.js): it stands in that person's own conversation only.
-      if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals'||row.collection==='portrait'||row.person_id===SELF_PERSON||SELF_ITEM_KINDS.includes(row.kind))fail('FORBIDDEN','Not a public material',403);
+      if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals'||row.collection==='portrait'||row.collection==='relations'||row.person_id===SELF_PERSON||SELF_ITEM_KINDS.includes(row.kind))fail('FORBIDDEN','Not a public material',403);
       if(SENSITIVE.test(memoryContent(JSON.parse(row.body))))fail('FORBIDDEN','Sensitive material requires a separate explicit process',403);
       const body={
         ...JSON.parse(row.body),visibility:'public'
@@ -620,6 +620,8 @@ export class MemoryDomain {
     const pulling=new Set(memoryIds),pull=id=>{memoryIds.add(id);pulling.add(id);},
     sourcesOf=this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=?'),
     holders=this.store.db.prepare('SELECT m.id,m.body FROM memory_items m JOIN memory_sources s ON s.memory_id=m.id WHERE m.entity_id=? AND s.observation_id=?'),
+    // A relation between two people (relations.js): both of its rows go with any fact it cites, and with either row.
+    relationsOf=this.store.db.prepare("SELECT p.id FROM memory_items m JOIN memory_items p ON p.entity_id=m.entity_id AND p.collection='relations' AND json_extract(p.body,'$.pairId')=json_extract(m.body,'$.pairId') WHERE m.entity_id=? AND m.collection='relations' AND (m.id=? OR EXISTS (SELECT 1 FROM json_each(m.body,'$.sources') j WHERE j.value=?))"),
     complete=id=>sourcesOf.all(id).every(r=>sources.has(r.observation_id));
     const expand=()=>{
       let changed=true;
@@ -637,6 +639,7 @@ export class MemoryDomain {
         // reached above, by its diary_sources row).
         // (One written by a release before records had IDs is named by its old name in what was made from it.)
         for(const id of memoryIds)for(const name of [id,legacyName.get(id)?.legacyId].filter(Boolean))for(const r of fromInitiative.all(e.id,name))pull(r.id);
+        for(const id of [...memoryIds])for(const r of relationsOf.all(e.id,id,id))memoryIds.add(r.id);
         changed=n!==memoryIds.size+sources.size+diaryIds.size;
       }
     };
@@ -1178,7 +1181,7 @@ export class MemoryDomain {
     closed(input,['entityId'],[]);
     const e=this.entity(input.entityId??DEFAULT_ENTITY_ID),counts={facts:0,digests:0,essays:0,diary:0,selfDoc:0,selfNotes:0},docs=new Set();
     // A person's portrait (portrait.js) is none of these.
-    for(const row of this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection<>'portrait'").all(e.id)){
+    for(const row of this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection NOT IN ('portrait','relations')").all(e.id)){
       const entry=this.store.memory(row);
       if(entry.kind==='digest')counts.digests++;
       else if(entry.personId!==SELF_PERSON)counts.facts++;

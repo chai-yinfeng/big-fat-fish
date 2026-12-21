@@ -9,13 +9,14 @@ import { SELF_PERSON } from './identity.js';
 import { memoryContent } from './context.js';
 import { SELF_ITEM_KINDS, SELF_RECORD_KINDS } from './self-items.js';
 import { recordOf } from './self-records.js';
+import { relationLine } from './relations.js';
 
 export const FORGET_ITEMS = Object.freeze({
   /** Items listed a category (the total is always given); the console shows them a page at a time. */
   perCategory: 200,
   headChars: 40,
   /** Categories in the order the preview shows them. */
-  order: Object.freeze(['facts', 'experiences', 'notes', 'appraisals', 'digest', 'self', 'portrait', 'diary', 'message', 'mood', 'note', 'activity', 'wake', 'request', 'portraitEdit', 'fewerSources', 'restored']),
+  order: Object.freeze(['facts', 'experiences', 'notes', 'appraisals', 'digest', 'self', 'portrait', 'relations', 'diary', 'message', 'mood', 'note', 'activity', 'wake', 'request', 'portraitEdit', 'fewerSources', 'restored']),
 });
 const head = value => { const chars = [...String(value ?? '').replace(/\s+/g, ' ').trim()]; return chars.length > FORGET_ITEMS.headChars ? chars.slice(0, FORGET_ITEMS.headChars).join('') + '…' : chars.join(''); };
 const recordId = item => item.id ?? `${item.wakeId}:${item.at}`;
@@ -58,8 +59,8 @@ function forgetGroups(domain, preview) {
     if (!row || recordSet.has(id)) continue;
     const body = JSON.parse(row.body);
     const category = row.kind === 'digest' ? 'digest' : row.collection === 'portrait' ? 'portrait' : row.person_id === SELF_PERSON && SELF_ITEM_KINDS.includes(row.kind) ? 'self' : row.collection;
-    const text = row.collection === 'portrait' ? list(body.sentences).map(sentence => sentence?.text ?? '').join(' ') : memoryContent(body);
-    info.set(`m:${id}`, { category, id, at: body.toAt ?? body.at ?? body.evidence?.at ?? row.created_world_at, text, ...(row.kind && !['digest', 'portrait'].includes(row.kind) ? { kind: row.kind } : {}) });
+    const text = row.collection === 'portrait' ? list(body.sentences).map(sentence => sentence?.text ?? '').join(' ') : row.collection === 'relations' ? relationLine(body) : memoryContent(body);
+    info.set(`m:${id}`, { category, id, at: body.toAt ?? body.at ?? body.evidence?.at ?? row.created_world_at, text, ...(row.kind && !['digest', 'portrait', 'relation'].includes(row.kind) ? { kind: row.kind } : {}) });
   }
   for (const id of sets.d) {
     const row = db.prepare('SELECT kind,world_at,body FROM diaries WHERE id=?').get(id);
@@ -107,6 +108,8 @@ function forgetGroups(domain, preview) {
       ...db.prepare('SELECT diary_id AS id FROM diary_sources WHERE memory_id=?').all(id).map(row => `d:${row.id}`),
       ...madeFrom('memories', id), ...selfRows.filter(row => row.body.kind === 'selfdoc' && row.body.previousId === id).map(row => `m:${row.id}`),
       ...shownBy(id), ...portraitsCiting(id),
+      // A relation (relations.js) citing it, and the other row of a relation.
+      ...db.prepare("SELECT p.id FROM memory_items m JOIN memory_items p ON p.collection='relations' AND json_extract(p.body,'$.pairId')=json_extract(m.body,'$.pairId') WHERE m.collection='relations' AND (m.id=? OR EXISTS (SELECT 1 FROM json_each(m.body,'$.sources') j WHERE j.value=?))").all(id, id).filter(row => row.id !== id).map(row => `m:${row.id}`),
       // The versions a memory that goes had replaced (one of them may go too, and lead on to the ones it replaced).
       ...db.prepare('SELECT id FROM memory_items WHERE superseded_by=?').all(id).flatMap(row => [`m:${row.id}`, `rs:${row.id}`])];
     if (set === 'o') return [

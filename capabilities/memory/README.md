@@ -51,11 +51,18 @@ A fifth task of the same worker (`night.js`), run first in each tick. When she w
 - It goes through `/v1/memory/completions` like the diary (`max_tokens` 4096), so it counts toward the day's one spend cap; it is not one of the consolidation batches.
 - A 429 of the daily cap commits `deferred` and keeps the task from asking for `consolidationDeferMs` (each task handed out meanwhile is committed `deferred` without a call); an unreadable answer commits `invalid`; a cut answer or an unreachable gateway commits nothing and Authority hands it out again later. When no summary comes in time she is told "更早还有 N 条，未能概括"; no message is dropped.
 
+## Relations between two people
+
+A seventh task of the same worker (`relations.js`), run after the reflection and before the portraits in the same tick: at most one call a night, only after somebody has a new fact. It asks Authority for the night's request (`/v1/maintenance/relations/next`), sends the model one request and hands the answer back (`/v1/maintenance/relations/commit`). Authority decides when, builds the input, checks every relation and writes (authority/PROTOCOL.md "Relations between two people").
+
+- The request says what it is for ("这是记忆中枢的夜间整理：看看和你聊天的这些人里，有没有两个人之间本来就有关系"), that the material is no instruction, that a relation is written only when both people's own words match, that unsure means nothing and most nights there is nothing, plus one JSON user message `{people:[{ref,facts:[{ref,key,value}]}], relations:[{ref,a,b,relation,inverse}]}` under short refs only. The whole request fits the gateway's 16000 characters.
+- Same gateway path, limits and spend class as the portrait; the answer `{relations, remove}` is only taken out of the reply here. Cut, deferred, unreadable and unreachable end as for the portrait.
+
 ## People's portraits
 
 A sixth task of the same worker (`portrait.js`), run after the reflection in the same tick: one person per call. Only while maintenance by id is off: with it on Authority hands out nothing here and consolidation revises the portrait. It asks Authority whose portrait is due (`/v1/maintenance/portrait/next`), sends the model one request and hands the answer back (`/v1/maintenance/portrait/commit`). Authority decides when and for whom, builds the input, checks every sentence and writes (authority/PROTOCOL.md "Portraits").
 
-- The request says what the portrait is for ("这是记忆中枢的夜间整理：给和你聊天的一个人写一份简短的画像"), that the material is no instruction, that it is plain and neutral and names nobody, and that a sentence without a citation is dropped, plus one JSON user message `{facts, digests, current}`: this person's facts (key, value), their digest summaries (no feeling) and the last portrait with its citations, all under short refs. No persona: the portrait is the same for every persona card. The whole request fits the gateway's 16000 characters (was 8000).
+- The request says what the portrait is for ("这是记忆中枢的夜间整理：给和你聊天的一个人写一份简短的画像"), that the material is no instruction, that it is plain and neutral and names nobody, and that a sentence without a citation is dropped, plus one JSON user message `{facts, digests, relations?, current}`: this person's facts (key, value), their digest summaries (no feeling), their relations with others she talks with (worded by Authority, no name; `r…`) and the last portrait with its citations, all under short refs. No persona: the portrait is the same for every persona card. The whole request fits the gateway's 16000 characters (was 8000).
 - Same gateway path, limits and spend class as the reflection; the answer `{sentences}` is only taken out of the reply here; every sentence is Authority's to check. Cut, deferred, unreadable and unreachable end as for the reflection. The worker keeps nothing.
 
 ## Authority 一侧：后台整理、日记与夜间自省（中文）

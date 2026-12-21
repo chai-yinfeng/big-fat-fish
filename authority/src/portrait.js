@@ -4,9 +4,9 @@
 // with the owner's pinned facts after it, inside the same PROFILE_CHARS. Nobody else's conversation, no group, not her
 // private time.
 // The worker only carries text (capabilities/memory/portrait.js): Authority decides when and for whom, builds the
-// input, checks the answer and writes. The input is the person's facts (key and value) and the summaries of their
-// digests, never her feeling in a digest, her notes or anything of a persona card: the portrait is the same for every
-// card. No person, memory or conversation ID leaves Authority, no label and no account: short refs only.
+// input, checks the answer and writes. The input is the person's facts (key and value), the summaries of their
+// digests and their relations with others she talks with (relations.js, worded by Authority: "是主人的妈妈", no name),
+// never her feeling in a digest, her notes or anything of a persona card: the portrait is the same for every card. No person, memory or conversation ID leaves Authority, no label and no account: short refs only.
 // Every sentence cites what it rests on (`from`: IDs of this person's facts and digests, checked when it is
 // committed); a sentence without a valid citation is dropped whole. When it is read the citations are checked again:
 // a sentence any of whose sources is gone, superseded or no longer this person's is not shown. A forget also rewrites
@@ -28,7 +28,7 @@
 // `{[entity]:{people:{[person]:{locked}}}}`.
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
-import { ReflectionDomain } from './reflection.js';
+import { RelationsDomain, relationMaterial } from './relations.js';
 import { CONSOLIDATION, UNSAFE_DIGEST, beijingDay, beijingHour } from './consolidation.js';
 import { SENSITIVE } from './policies.js';
 import { DIARY } from './diary.js';
@@ -41,6 +41,8 @@ export const PORTRAIT = Object.freeze({
    * summaries, as serialized rows within these characters. With the worker's instruction and the current portrait
    * the request stays under the gateway's 16000 characters for a memory completion (capabilities/memory/portrait.test.js). */
   facts: 40, factChars: 2600, digests: 8, digestChars: 2600,
+  /** And the relations kept between this person and another she talks with (relations.js), as Authority words them. */
+  relations: 6, relationChars: 400,
   /** The answer: at most this many sentences, each at most `sentenceChars`, all together at most `chars` (the
    * portrait's share of PROFILE_CHARS; the header and the pinned facts take the rest), each citing 1 to `refs` items. */
   sentences: 12, sentenceChars: 120, chars: 600, refs: 8,
@@ -73,7 +75,7 @@ function validAnswer(input, refs) {
   return sentences.map(sentence => ({ text: sentence.text.trim(), from: [...new Set(sentence.from)], cited: sentence.from.length > 0 && sentence.from.every(ref => Object.hasOwn(refs, ref)) }));
 }
 
-export class PortraitDomain extends ReflectionDomain {
+export class PortraitDomain extends RelationsDomain {
   /** The owner's settings of the portraits (metadata key 'portrait'): per entity and person, whether it is locked. */
   portraitSettings() {
     const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(PORTRAIT_KEY);
@@ -95,10 +97,11 @@ export class PortraitDomain extends ReflectionDomain {
     return this.portraitVersions(entityId, personId).findLast(item => item.status === 'active') ?? null;
   }
   /** Whether a memory ID may still be cited for a person: one of their active facts or of their active digests of a
-   * private conversation. */
+   * private conversation, or one of their relations that may be shown (relations.js). */
   #citable(entityId, personId) {
     const query = this.store.db.prepare("SELECT 1 FROM memory_items WHERE id=? AND entity_id=? AND person_id=? AND status='active' AND (collection='facts' OR (collection='experiences' AND kind='digest' AND COALESCE(json_extract(body,'$.scope.kind'),'person')='person'))");
-    return id => Boolean(query.get(id, entityId, personId));
+    let relations = null;
+    return id => Boolean(query.get(id, entityId, personId)) || (relations ??= new Set(this.relationRows(entityId, personId).map(item => item.id))).has(id);
   }
   /** The current portrait as it may be shown now: `{ id, sentences }` with only the sentences every source of which
    * is still citable, or null when there is none or nothing of it is left. Read for the person's own private
@@ -124,13 +127,17 @@ export class PortraitDomain extends ReflectionDomain {
     // Her feeling in a digest is hers (bound to a persona card): only the neutral summary is material.
     const digestRow = item => ({ ...beijingDated(item.toAt), summary: String(item.summary ?? '') });
     const digestRows = within(digests, PORTRAIT.digestChars, digestRow).reverse().map((item, index) => { const ref = 'd' + (index + 1); refs[ref] = item.id; return { ref, ...digestRow(item) }; });
-    const revision = this.store.db.prepare("SELECT MAX(revision) AS revision FROM memory_items WHERE entity_id=? AND person_id=? AND status='active' AND (collection='facts' OR (collection='experiences' AND kind='digest'))").get(e.id, personId).revision ?? 0;
+    // The relations kept between this person and another (relations.js), worded by Authority: no name, no other label.
+    const relations = this.relationRows(e.id, personId), moreRelations = relations.length > PORTRAIT.relations; relations.length = Math.min(relations.length, PORTRAIT.relations);
+    const relationRow = item => ({ text: relationMaterial(item, '这个人') });
+    const relationRows = within(relations, PORTRAIT.relationChars, relationRow).map((item, index) => { const ref = 'r' + (index + 1); refs[ref] = item.id; return { ref, ...relationRow(item) }; });
+    const revision = Math.max(this.store.db.prepare("SELECT MAX(revision) AS revision FROM memory_items WHERE entity_id=? AND person_id=? AND status='active' AND (collection='facts' OR (collection='experiences' AND kind='digest'))").get(e.id, personId).revision ?? 0, ...relations.map(item => item.revision ?? 0));
     const shown = this.portraitShown(e.id, personId), current = shown && this.currentPortrait(e.id, personId), byId = Object.fromEntries(Object.entries(refs).map(([ref, id]) => [id, ref]));
     const currentRows = !current ? [] : current.sentences.filter(sentence => shown.sentences.some(kept => kept.text === sentence.text)).map(sentence => ({ text: sentence.text, from: sentence.from.map(id => byId[id]).filter(Boolean) }));
     const actives = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_items WHERE entity_id=? AND person_id=? AND collection='portrait' AND status='active'").get(e.id, personId).n;
     // What the LIMITs and the budgets left out, for the ceiling record only.
-    const left = { facts: facts.length - factRows.length, digests: digests.length - digestRows.length, moreFacts: moreFacts ? 1 : 0, moreDigests: moreDigests ? 1 : 0 };
-    return { refs, facts: factRows, digests: digestRows, revision, current: currentRows, currentId: current?.id ?? null, actives, left };
+    const left = { facts: facts.length - factRows.length, digests: digests.length - digestRows.length, moreFacts: moreFacts ? 1 : 0, moreDigests: moreDigests ? 1 : 0, relations: relations.length - relationRows.length + (moreRelations ? 1 : 0) };
+    return { refs, facts: factRows, digests: digestRows, relations: relationRows, revision, current: currentRows, currentId: current?.id ?? null, actives, left };
   }
   /** Maintenance credential only. The portrait to write next (one person), or `task: null` with a reason. Only the
    * night that just ended counts: a person is done for it once their portrait is written, found to have nothing new
@@ -159,7 +166,7 @@ export class PortraitDomain extends ReflectionDomain {
         if ((mine.lastDay ?? '') >= day || this.portraitLocked(e.id, personId)) continue;
         const material = this.#material(e, personId, now);
         // Nothing to write from, or nothing new since the last portrait (and not two current versions after a merge).
-        if (!material.facts.length && !material.digests.length || material.revision <= (mine.revision ?? 0) && material.actives <= 1) { mine.lastDay = day; continue; }
+        if (!material.facts.length && !material.digests.length && !material.relations.length || material.revision <= (mine.revision ?? 0) && material.actives <= 1) { mine.lastDay = day; continue; }
         if (own.calls >= CONSOLIDATION.perDay) return idle('budget');
         const taskId = sha256(canonical({ kind: 'portrait', entityId: e.id, personId, day, after: mine.lastAt ?? 0, refs: material.refs, currentId: material.currentId, epoch: e.memory_epoch, worldRevision: world.revision }));
         this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)')
@@ -168,7 +175,7 @@ export class PortraitDomain extends ReflectionDomain {
         own.calls++; portrait.issued = taskId;
         if (Object.values(material.left).some(Boolean)) this.ceilingHit('portrait.input', material.left);
         // Short refs and Beijing days only: no memory, person or conversation ID, no label, no account.
-        return done({ entityId: e.id, task: { taskId, day, facts: material.facts, digests: material.digests, current: material.current } });
+        return done({ entityId: e.id, task: { taskId, day, facts: material.facts, digests: material.digests, relations: material.relations, current: material.current } });
       }
       // The triggered running day has nothing left: the trigger is used up.
       if (live) delete portrait.liveDay;
@@ -266,12 +273,15 @@ export class PortraitDomain extends ReflectionDomain {
       if (!(Array.isArray(sentence.from) && sentence.from.length && sentence.from.every(citable))) return;
       const ref = 'p' + (rows.length + 1); refs[ref] = index; rows.push({ id: ref, text: sentence.text });
     });
-    return { currentId: current?.id ?? null, refs, rows };
+    // This person's relations (relations.js) as material a sentence may cite (r…), worded by Authority: no name.
+    const relationRefs = {}, relations = this.relationRows(entityId, personId).slice(0, PORTRAIT.relations).map((item, index) => { const ref = 'r' + (index + 1); relationRefs[ref] = item.id; return { id: ref, text: relationMaterial(item, '对方') }; });
+    return { currentId: current?.id ?? null, refs, rows, relations, relationRefs };
   }
   /** Maintenance by id, inside the consolidation commit: the batch's portrait operations (update{id,text,from},
    * add{text,from}, remove{id}) applied to the version it was offered. Checked as a nightly portrait's sentences are,
    * each on its own (a refused one is dropped, its reason counted): `from` 1 to PORTRAIT.refs refs, each a fact the
-   * batch offered (`refs`, short ref -> memory ID, a fact this commit replaced already mapped to its new row) or `d`,
+   * batch offered (`refs`, short ref -> memory ID, a fact this commit replaced already mapped to its new row), one of
+   * the person's relations it offered (`r…`, `offered.relations`) or `d`,
    * the digest this commit wrote, still citable; a text of 1 to PORTRAIT.sentenceChars characters with nothing
    * SENSITIVE; at most PORTRAIT.sentences sentences and PORTRAIT.chars characters (what goes past is refused as
    * over_budget). The owner's lock as it stands now: locked, nothing is written. A version is written when the text
@@ -287,7 +297,7 @@ export class PortraitDomain extends ReflectionDomain {
     }
     const sentences = (current?.sentences ?? []).map(sentence => ({ ...sentence })), added = [], removed = new Set();
     const shaped = op => {
-      const text = op.text.trim(), from = [...new Set(op.from)].map(ref => ref === 'd' ? digestId : /^f\d{1,3}$/.test(ref) ? refs[ref] : undefined);
+      const text = op.text.trim(), from = [...new Set(op.from)].map(ref => ref === 'd' ? digestId : /^f\d{1,3}$/.test(ref) ? refs[ref] : /^r\d{1,2}$/.test(ref) ? offered.relations?.[ref] : undefined);
       if (!from.length || from.length > PORTRAIT.refs || from.some(id => !id)) return refuse('uncited');
       if (!text || [...text].length > PORTRAIT.sentenceChars) return refuse('length');
       if (SENSITIVE.test(text) || UNSAFE_DIGEST.test(text)) return refuse('sensitive');
@@ -359,6 +369,7 @@ export class PortraitDomain extends ReflectionDomain {
     const source = id => {
       const row = this.store.db.prepare('SELECT * FROM memory_items WHERE id=? AND entity_id=?').get(id, e.id), item = row && this.store.memory(row);
       if (!item || !citable(id)) return { id, kind: 'gone' };
+      if (item.kind === 'relation') return { id, kind: 'relation', text: relationMaterial(item, '这个人') };
       return item.kind === 'digest' ? { id, kind: 'digest', summary: String(item.summary ?? ''), ...beijingDated(item.toAt) } : { id, kind: 'fact', key: String(item.key ?? ''), value: String(item.value ?? '') };
     };
     const version = item => ({ id: item.id, at: item.at ?? null, day: item.day ?? null, text: portraitText(item.sentences ?? []) });
