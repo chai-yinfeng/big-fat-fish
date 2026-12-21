@@ -102,7 +102,8 @@ function conflicts(db, from, into) {
     WHERE a.person_id=? AND a.collection='facts' AND a.status='active' AND json_extract(a.body,'$.value') IS NOT json_extract(b.body,'$.value')
     ORDER BY key,a.revision,b.revision`).all(from, into);
 }
-const switchOn = (people, personId) => { const set = people?.[personId]?.enabled; return typeof set === 'boolean' ? set : personId === OWNER; };
+// (As initiations.js `#switchOn`: on until set off.)
+const switchOn = (people, personId) => { const set = people?.[personId]?.enabled; return typeof set === 'boolean' ? set : true; };
 /** Her reach-out entry for A after the merge (initiations.js `own.reach.people`), or null when nothing changes. */
 function mergedReach(people, from, into) {
   const fe = people?.[from] ?? null, ie = people?.[into] ?? null;

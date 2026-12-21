@@ -65,7 +65,8 @@ function memoryLine(entry) {
   // Quoted structured data, never a free-standing instruction contribution.
   // An intent also gives the Beijing day it is due, when it has one.
   // A group digest read in a member's private conversation says which member label is theirs (`you`, set by context()).
-  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}) });
+  // A timed one (intents.js TIMED) also its time and how it repeats.
+  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once' } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}) });
 }
 const validAt = at => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15;
 const dated = at => validAt(at) ? { date: new Date(at).toISOString().slice(0, 10) } : {};

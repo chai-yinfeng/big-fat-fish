@@ -409,3 +409,25 @@ test('the daily cap stopping a private turn is reported to Authority once a Beij
   await f.bridge.pollInitiations(); await f.settle();
   assert.deepEqual([f.driver.sent.length, f.acks.map(ack => ack.outcome)], [sent, ['sent', 'dropped:unsupported', 'dropped:unsupported']]);
 });
+
+test('a timed turn (as on QQ): on time she speaks; declined, failed or stopped by the cap, the fixed line goes out once (not observed) as `reminded`; late, she may let it pass', async t => {
+  const f = await fixture(t);
+  const later = f.now + 600000, timed = (id, extra = {}) => ({ id, kind: 'timed', streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: later, event: '[到点了：MOCK 收衣服]', remind: 'MOCK 收衣服', mustSpeak: true, ...extra });
+  f.executor.reply = () => 'MOCK 衣服该收啦';
+  f.authority.initiations.push(timed('t1'));
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual(f.requests.at(-1).input, { text: '[到点了：MOCK 收衣服]', initiated: true, timed: true });
+  assert.deepEqual([f.driver.sent.at(-1).account, f.driver.sent.at(-1).text, f.acks.at(-1)], ['Z05', 'MOCK 衣服该收啦', { id: 't1', outcome: 'sent' }]);
+  const observed = f.observations.length;
+  for (const [id, reply] of [['t2', () => '<不说>'], ['t3', () => { throw Object.assign(new Error('x'), { code: 'MODEL_UNAVAILABLE' }); }], ['t4', () => { throw Object.assign(new Error('x'), { code: 'BUDGET_EXHAUSTED' }); }]]) {
+    f.executor.reply = reply; f.authority.initiations.push(timed(id));
+    await f.bridge.pollInitiations(); await f.settle();
+    assert.deepEqual([f.driver.sent.at(-1).text, f.acks.at(-1)], ['到点了，你之前让我提醒：MOCK 收衣服', { id, outcome: 'reminded' }], id);
+  }
+  assert.equal(f.observations.length, observed);
+  // Late: she may let it pass.
+  const sent = f.driver.sent.length;
+  f.executor.reply = () => '<不说>'; f.authority.initiations.push(timed('t5', { mustSpeak: undefined }));
+  await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual([f.driver.sent.length, f.acks.at(-1), f.requests.at(-1).input.timed], [sent, { id: 't5', outcome: 'declined' }, undefined]);
+});

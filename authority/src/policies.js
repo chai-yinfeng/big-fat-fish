@@ -1,6 +1,6 @@
 import { closed, enumeration, fail, jsonValue, text } from './identity.js';
 import { validatePersonaPatch } from './persona.js';
-import { INTENT, intentExpiresAt, validDueDate } from './intents.js';
+import { INTENT, TIMED, atDay, atText, intentExpiresAt, parseAt, validDueDate } from './intents.js';
 
 export const POLICIES = ['conversation.v1', 'learning.v1'];
 export const APPRAISAL_KINDS = ['gratitude', 'support', 'repair', 'boundary'];
@@ -21,8 +21,15 @@ export function validatePayload(type, payload) {
     case 'self.note':
       closed(payload, ['text', 'quote', 'kind']); text(payload.text, 2000); enumeration(payload.kind, ['outer', 'inner']); break;
     case 'intent.note':
-      closed(payload, ['text', 'quote', 'due'], ['text', 'quote']); text(payload.text, INTENT.chars);
+      closed(payload, ['text', 'quote', 'due', 'at', 'repeat', 'night'], ['text', 'quote']); text(payload.text, INTENT.chars);
       if (Object.hasOwn(payload, 'due') && !validDueDate(payload.due)) fail('VALIDATION_ERROR', 'due must be a Beijing date YYYY-MM-DD');
+      // A timed intent (intents.js TIMED): `at` a Beijing time to the minute; `repeat` and `night` only with it; a `due`
+      // given with it must be its day (the day is otherwise taken from it).
+      if (Object.hasOwn(payload, 'at') && !Number.isFinite(parseAt(payload.at))) fail('VALIDATION_ERROR', 'at must be a Beijing time YYYY-MM-DDTHH:MM+08:00');
+      if (!Object.hasOwn(payload, 'at') && (Object.hasOwn(payload, 'repeat') || Object.hasOwn(payload, 'night'))) fail('VALIDATION_ERROR', 'repeat and night come with at');
+      if (Object.hasOwn(payload, 'repeat')) enumeration(payload.repeat, TIMED.repeats);
+      if (Object.hasOwn(payload, 'night')) enumeration(payload.night, TIMED.nights);
+      if (Object.hasOwn(payload, 'at') && Object.hasOwn(payload, 'due') && payload.due !== atDay(parseAt(payload.at))) fail('VALIDATION_ERROR', 'due must be the day of at');
       break;
     case 'persona.change':
       closed(payload, ['patch', 'reason'], []);
@@ -34,6 +41,11 @@ export function validatePayload(type, payload) {
 }
 // A deliberately conservative lexical retention guard, not a classifier or a
 // claim of semantic truth. Raw observations remain private admin evidence.
+// What a timed intent may not hold (policies `review`): real secrets and numbers, not the words that name them. A
+// reminder to take one's ID card or to see a doctor is kept; an ID or card number, a key, or a password with its value is
+// not: 7 or more digits in a row (an ID, card or account number), digits in groups of four (a card number), the shapes of
+// keys, and a password, passcode, key or code followed by its value.
+export const SECRET = /-----BEGIN|\bsk-[a-z0-9]{6,}|bearer\s+[a-z0-9._~+\/-]{8,}|\b\d{3}-\d{2}-\d{4}\b|\d{7,}|\d{17}[xX]|\d{4}(?:[ -]\d{4}){2,}|(?:password|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|private[ _-]?key|密码|口令|密钥|验证码|支付码)\s*(?:是|为|[:：=])\s*\S/iu;
 export const SENSITIVE = /password|passphrase|api[ _-]?key|secret[ _-]?key|access[ _-]?token|bearer\s+|private[ _-]?key|-----BEGIN|\bsk-[a-z0-9]|\b\d{3}-\d{2}-\d{4}\b|密码|口令|密钥|身份证|银行卡|信用卡|诊断|病历|抑郁|自杀|自残|depression|diagnos|suicid|self[ -]?harm|sexual|sex life|性取向|性生活|宗教信仰|political affiliation|政治立场/iu;
 // Punctuation, symbols and spacing do not make a quote a different sentence (full-width or half-width, a dropped comma).
 const loose = value => value.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '');
@@ -55,9 +67,13 @@ export function review({ policy, proposal, observation, identity, state }) {
   if (!POLICIES.includes(policy)) return rejected('unknown_policy');
   if (type === 'persona.change') return rejected('admin_persona_revision_required');
   if (!identity.stream || identity.stream.audience !== 'private') return rejected('private_binding_required');
-  if (SENSITIVE.test(JSON.stringify(payload))) return rejected('sensitive_retention_denied');
+  // A timed intent is held to SECRET instead (its text and quote, and the words it cites): what the person asked to be
+  // reminded of may name a document or a doctor's visit, never hold a number or a key.
+  // (`state.secretOnly`: the reviewer asks about the words that settle or move a timed intent.)
+  const timed = type === 'intent.note' && payload.at !== undefined, secretOnly = timed || state?.secretOnly === true;
+  if ((secretOnly ? SECRET : SENSITIVE).test(JSON.stringify(payload))) return rejected('sensitive_retention_denied');
   // The words a proposal cites are held to the same guard as what it would store: a paraphrase does not make them retainable.
-  if (typeof observation.text === 'string' && SENSITIVE.test(observation.text)) return rejected('sensitive_source');
+  if (typeof observation.text === 'string' && (secretOnly ? SECRET : SENSITIVE).test(observation.text)) return rejected('sensitive_source');
   const personId = identity.stream.personId;
   // The quote is how she noted the source, not a gate: one that is not in the cited observation is kept and
   // marked, so a cleanup can trace a mistaken memory back to what was really said. Absent means verbatim.
@@ -95,6 +111,16 @@ export function review({ policy, proposal, observation, identity, state }) {
       // Her own to-do about this person (intents.js): their words in their private chat are the source, and it is
       // theirs alone. `state.now` and `state.openIntents` (this person's unsettled ones) come from the reviewer.
       // `state.undatedDays`: how long one without a date stays open (longer when consolidation settles intents).
+      // A timed one (intents.js TIMED): its time must be to come; one in her night (`state.atInNight`, from the reviewer)
+      // needs her choice of `night`; it has a fault guard of its own (`state.openTimed`) instead of the five.
+      if (timed) {
+        const at = parseAt(payload.at), repeat = payload.repeat ?? 'once', dueDate = atDay(at);
+        if (!(at > state.now)) return rejected('timed_at_passed');
+        if (state.atInNight && payload.night === undefined) return rejected('timed_at_night');
+        if ((state.openTimed ?? 0) >= TIMED.perPerson) return rejected('timed_limit_reached');
+        const expiresAt = repeat === 'once' ? intentExpiresAt(dueDate, state.now) : TIMED.foreverAt;
+        return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt, timedAt: atText(at), repeat, ...(payload.night ? { night: payload.night } : {}), nextAt: at }] };
+      }
       const dueDate = payload.due ?? null, expiresAt = intentExpiresAt(dueDate, state.now, state.undatedDays);
       if (expiresAt <= state.now) return rejected('intent_due_passed');
       if (state.openIntents >= INTENT.openPerPerson) return rejected('intent_limit_reached');

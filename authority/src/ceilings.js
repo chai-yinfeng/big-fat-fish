@@ -21,6 +21,8 @@ export const CEILINGS = Object.freeze({
     // Videos she starts on her own: a wake-up's one, the day's fault guard.
     'wake.videos', 'wake.videos_day',
     'morning.line', 'morning.summary_input', 'morning.summary',
+    // Timed turns a Beijing day (intents.js TIMED.perDay, a fault guard).
+    'timed.per_day',
   ]),
   // Met by the memory worker (capabilities/memory).
   maintenance: Object.freeze([

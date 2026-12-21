@@ -46,21 +46,27 @@ function fixture(t) {
   const next = (input = {}) => a.initiationNext('qq', input);
   const view = () => a.initiativeView();
   const settings = input => a.initiationSettings(input);
-  /** Both switches on, and the people named (besides the owner, whose switch is on to begin with). */
-  const enable = (...uids) => settings({ wake: { enabled: true }, reach: { enabled: true, ...(uids.length ? { people: Object.fromEntries(uids.map(uid => [label(uid), true])) } : {}) } });
+  /** Both switches on, and the people named (besides the owner). Everyone's switch is on to begin with: these tests
+   * turn every other person's switch that was never set off, so only the people named (and the owner) are on. */
+  const enable = (...uids) => {
+    const stored = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get()?.value ?? '{}').reach?.people ?? {};
+    const unset = a.store.db.prepare("SELECT DISTINCT person_id AS id FROM streams WHERE audience='private' AND person_id NOT IN (?,?)").all('person:owner', SELF_PERSON).map(row => row.id).filter(id => typeof stored[id]?.enabled !== 'boolean');
+    const people = { ...Object.fromEntries(unset.map(id => [opaquePerson(id), false])), ...Object.fromEntries(uids.map(uid => [label(uid), true])) };
+    return settings({ wake: { enabled: true }, reach: { enabled: true, ...(Object.keys(people).length ? { people } : {}) } });
+  };
   const wakeNow = () => { a.initiativeWake(); return next().initiation; };
   const done = id => a.initiationAck('qq', { id, outcome: 'done' });
   const reach = (...items) => a.selfRecord('qq', { streamId: OWN, reach: items.map(([uid, reason]) => ({ label: typeof uid === 'string' && uid.startsWith('p-') ? uid : label(uid), reason })) }).reach;
   return { a, clock, random, say, propose, chat, next, view, settings, enable, wakeNow, done, reach };
 }
 
-test('off until the operator turns it on: nothing is scheduled or handed out, a wake-up asked for meanwhile is only counted, and every person switch but the owner\'s starts off', t => {
+test('off until the operator turns it on: nothing is scheduled or handed out, a wake-up asked for meanwhile is only counted, and every person switch starts on', t => {
   const { a, next, view, clock, settings } = fixture(t);
   assert.deepEqual(next(), { initiation: null, reason: 'idle' });
   const shown = view();
   assert.deepEqual([shown.wake, shown.reach.enabled, shown.reach.recentMinutes, shown.reach.perWake, shown.reach.fuses, shown.fuse, shown.nextAt, shown.log, shown.moods, shown.notes],
     [{ enabled: false, count: 6, ownCount: 4, from: '09:00', to: '23:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, false, 30, 1, { per_day: 20 }, null, null, [], [], []]);
-  assert.deepEqual(shown.reach.people.map(item => [item.person, item.owner, item.enabled]), [[label(OWNER), true, true], ...[A, B].map(uid => [label(uid), false, false]).sort((x, y) => x[0] < y[0] ? -1 : 1)]);
+  assert.deepEqual(shown.reach.people.map(item => [item.person, item.owner, item.enabled]), [[label(OWNER), true, true], ...[A, B].map(uid => [label(uid), false, true]).sort((x, y) => x[0] < y[0] ? -1 : 1)]);
   assert.doesNotMatch(JSON.stringify(shown), IDENTIFYING);
   assert.deepEqual(a.initiativeWake(), { scheduledAt: clock.now, blocked: 'off' });
   clock.now += 4 * HOUR;
@@ -764,7 +770,7 @@ test('routes: the executor writes through /v1/self with its channel credential a
     const req = http.request({ socketPath: path.join(root, socket), path: route, method, headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); });
     req.on('error', reject); req.end(body === undefined ? undefined : JSON.stringify(body));
   });
-  const set = (await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { enabled: true, count: 1, from: '09:00', to: '10:00' }, reach: { enabled: true, people: { [label(A)]: true } } })).value;
+  const set = (await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { enabled: true, count: 1, from: '09:00', to: '10:00' }, reach: { enabled: true, people: { [label(A)]: true, [label(B)]: false } } })).value;
   assert.deepEqual([set.wake, set.reach.enabled, set.reach.people.filter(item => item.enabled).map(item => item.person).sort()], [{ enabled: true, count: 1, ownCount: 1, from: '09:00', to: '10:00' }, true, [label(OWNER), label(A)].sort()]);
   assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/settings', { wake: { perDay: 6 } })).status, 400);
   assert.equal((await call('op.sock', tokens.operator, 'POST', '/initiative/wake', { person: A })).status, 400);

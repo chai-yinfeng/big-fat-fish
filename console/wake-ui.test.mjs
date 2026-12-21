@@ -300,3 +300,27 @@ test('her night: the waking card shows its two centres, tonight\'s times and whe
   states.wake = view();
   assert.ok(!h.nodes(card(h, h.render())).some(node => node.type === 'button' && h.textOf(node).includes('wake.sleep.wakeHer')));
 });
+
+test('timed things: one table of each person\'s and hers, times and states only; deleting one asks first, then removes it by its own route', async () => {
+  const timed = { people: [{ person: 'p-3d4e5f', owner: false, items: [{ id: 'i-1', entityId: 'entity:big-fat-fish', at: '2026-11-13T20:00+08:00', repeat: 'daily', night: null, nextAt: AT + 3600000, state: 'open' }] }],
+    self: [{ id: 't-1', at: '2026-11-14T03:00+08:00', repeat: 'once', night: 'rise', nextAt: AT + 7200000, state: 'open' }] };
+  assert.equal(validWake(view({ timed })), true);
+  for (const bad of [{ people: [], self: null }, { people: [{ person: 'person:qq:1', items: [] }], self: [] }, { people: [], self: [{ ...timed.self[0], text: 'MOCK' }] }, { people: [{ ...timed.people[0], items: [{ ...timed.people[0].items[0], repeat: 'hourly' }] }], self: [] }])
+    assert.equal(validWake(view({ timed: bad })), false, JSON.stringify(bad));
+  const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative', wake: view({ timed }) };
+  const h = await harness(states, (url, options) => options.method === 'POST' ? { deleted: true } : view({ timed }));
+  const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8')));
+  const section = card(h, h.render(key => zh[key] || key), zh['wake.timed.title']);
+  const rows = h.nodes(section).find(node => node.type === 'table').children[1].children.map(row => row.children.slice(0, 5).map(cell => squeezed(h.textOf(cell))));
+  assert.deepEqual(rows.map(row => [row[0], row[1], row[2], row[4]]), [['p-3d4e5f', '2026-11-13T20:00+08:00', '每天', '等着'], ['她自己', '2026-11-14T03:00+08:00', '一次 · 到点起来一趟', '等着']]);
+  assert.doesNotMatch(h.textOf(section), /MOCK/);
+  const press = async (tree, label, index = 0) => { h.nodes(tree).filter(node => node.type === 'button' && squeezed(h.textOf(node)) === label).at(index).props.onClick(); await settled(); };
+  // Pressed: a confirmation first (nothing sent); confirmed (the dialog's button, after the table's): removed.
+  await press(section, zh['wake.timed.delete'], 1);
+  assert.deepEqual([JSON.stringify(states.timedConfirm), h.calls.filter(call => call.method === 'POST').length], ['{"kind":"self","id":"t-1"}', 0]);
+  assert.ok(squeezed(h.textOf(h.render(key => zh[key] || key))).includes(zh['wake.timed.deleteSelfWarning']));
+  await press(h.render(key => zh[key] || key), zh['wake.timed.deleteConfirm'], -1);
+  await press(card(h, h.render(key => zh[key] || key), zh['wake.timed.title']), zh['wake.timed.delete'], 0);
+  await press(h.render(key => zh[key] || key), zh['wake.timed.deleteConfirm'], -1);
+  assert.deepEqual(h.calls.filter(call => call.method === 'POST').map(call => [call.url, call.payload]), [['/initiative/timer/delete', { id: 't-1' }], ['/memory/intent/delete', { entityId: 'entity:big-fat-fish', id: 'i-1' }]]);
+});

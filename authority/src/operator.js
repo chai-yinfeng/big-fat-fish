@@ -315,6 +315,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         '/memory/public': 'markMemoryPublic', '/diary/private': 'writePrivateDiary',
         // One of her intents, removed by the owner (not a forget; no pause needed).
         '/memory/intent/delete': 'deleteIntent',
+        // One of her own timers (initiations.js `own.timers`), removed by the owner.
+        '/initiative/timer/delete': 'deleteSelfTimer',
         // One of her moods or notes, removed by the owner (not a forget; no pause needed).
         '/self/initiative/delete': 'deleteSelfRecord',
         // Her self document of one persona card: locked against the nightly reflection, or emptied; and one of her

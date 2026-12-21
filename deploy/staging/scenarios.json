@@ -911,7 +911,7 @@
         {"expectSelfItem": {"contains": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "kind": "wonder", "state": "active"}},
         {"say": {"from": "MOCK-R", "text": "MOCK-SR5-{run} 想被忘掉的一句：我最近在学做面包"}},
         {"expectReply": {"to": "MOCK-R", "contains": "MOCK-REPLY-SR5 好"}},
-        {"reach": {"enabled": true, "recentMinutes": 0, "people": {"MOCK-R": true, "MOCK-OWNER": false}}},
+        {"reach": {"enabled": true, "recentMinutes": 0, "others": false, "people": {"MOCK-R": true, "MOCK-OWNER": false}}},
         {"converse": {"from": "MOCK-R", "text": "MOCK-SR5-{run} 第{n}轮", "times": 3, "reply": "MOCK-REPLY-SR5 好", "pad": 6000}},
         {"expectDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-SR5-{run} 聊到在学做面包", "covers": "想被忘掉的一句"}},
         {"wakeNow": {}},
@@ -1380,7 +1380,7 @@
       "title": "groups-never-in-her-own-time: her private wake-up holds nothing of any group (no line, no digest, no member label) and no card of one; \"try it on me\" still goes to the owner's private chat and nothing goes to a group",
       "model": [{"match": "私下时间", "self": {"mood": "MOCK-G14-{run} 没什么事"}, "reply": "<休息>"}, {"match": "后台事件", "reply": "MOCK-INIT-G14-{run} 在忙吗"}, {"match": "MOCK-G14", "reply": "MOCK-REPLY-G14 好"}],
       "steps": [
-        {"reach": {"enabled": true, "recentMinutes": 0, "people": {"MOCK-GA": true}, "fuses": {"per_day": 1000}}},
+        {"reach": {"enabled": true, "recentMinutes": 0, "others": false, "people": {"MOCK-GA": true}, "fuses": {"per_day": 1000}}},
         {"say": {"from": "MOCK-GA", "text": "MOCK-G14 {run} 私聊说一句"}},
         {"expectReply": {"to": "MOCK-GA", "contains": "MOCK-REPLY-G14 好"}},
         {"wake": {"enabled": true}},
@@ -2526,7 +2526,7 @@
         { "match": "MOCK-WK1-{run} 还在吗", "reply": "MOCK-REPLY-WK1 在呢" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-OWNER": false } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-T": true, "MOCK-OWNER": false } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-WK1-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "say": { "from": "MOCK-T", "text": "MOCK-WK1-{run} 我在学吉他" } },
@@ -2590,7 +2590,7 @@
         { "match": "MOCK-W2-{run} 我在练琴", "reply": "MOCK-REPLY-W2 真好" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W2-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "say": { "from": "MOCK-T", "text": "MOCK-W2-{run} 我周末要去爬山，记得问我周末玩得怎么样" } },
@@ -2626,7 +2626,7 @@
         { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 另一个人住院了，想问问知不知道" }] }, "reply": "<休息>" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W3-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "wake": { "enabled": true } },
@@ -2648,7 +2648,7 @@
         { "match": "记得问我搬家", "propose": { "type": "intent.note", "payload": { "text": "MOCK-W4-{run} 问问搬家顺不顺利", "quote": "我下周搬家" } }, "reply": "MOCK-REPLY-W4 好呀" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W4-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "say": { "from": "MOCK-U", "text": "MOCK-W4-{run} 我下周搬家，记得问我搬家顺不顺利" } },
@@ -2676,7 +2676,7 @@
         { "match": "你想找他", "reply": "MOCK-MERGED-W6-{run} 想你了，视频也看完了" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
         { "noteCompletions": {} },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W6-{run} 帮我看看这个 https://video.mock.invalid/v/MOCKLATERW6{run}" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-ACK-W6-{run} 我去看看" } },
@@ -2707,7 +2707,7 @@
         { "match": "你想找他", "reply": "MOCK-REPLY-W5-{run} 不该发出去" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 1 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-T": true, "MOCK-U": false, "MOCK-OWNER": true }, "fuses": { "per_day": 1 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W5-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "expectFuse": { "none": true } },
@@ -2899,7 +2899,7 @@
         { "match": "你想找他", "reply": "MOCK-REACH-WX6-{run} 在忙吗" }
       ],
       "steps": [
-        { "reach": { "enabled": true, "recentMinutes": 0, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
         { "wechatSay": { "from": "MOCK-OWNER", "text": "WX6-{run} 微信里说一句" } },
         { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX6-{run} 嗯" } },
         { "wake": { "enabled": true } },
@@ -3102,6 +3102,54 @@
       ],
       "finally": [
         {"wake": {"enabled": false}}
+      ]
+    },
+    {
+      "id": "TT1",
+      "title": "timed tasks: two people each ask for a reminder at a time two minutes ahead; it is set (the answer says when); at that time each gets a turn in their own private chat; she speaks to one, declines the other and the fixed line goes out instead; both settle",
+      "model": [
+        {"match": "MOCK-TT1-{run} 甲 收衣服", "reply": "MOCK-REPLY-TT1-{run} 衣服该收啦"},
+        {"match": "MOCK-TT1-{run} 乙 浇花", "reply": "<不说>"},
+        {"match": "MOCK-TT1-{run} 到点提醒我收衣服", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT1-{run} 甲 收衣服", "quote": "到点提醒我收衣服", "at": "{at+2m}"}}, "reply": "MOCK-REPLY-TT1 好的"},
+        {"match": "MOCK-TT1-{run} 到点提醒我浇花", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT1-{run} 乙 浇花", "quote": "到点提醒我浇花", "at": "{at+2m}"}}, "reply": "MOCK-REPLY-TT1 好的"}
+      ],
+      "steps": [
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT1-{run} 到点提醒我收衣服"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT1 好的"}},
+        {"expectToolResult": {"userText": "MOCK-TT1-{run} 到点提醒我收衣服", "contains": "定好了：第一次在北京时间"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT1-{run} 甲 收衣服", "state": "open", "due": "{day+2m}"}},
+        {"say": {"from": "MOCK-W", "text": "MOCK-TT1-{run} 到点提醒我浇花"}},
+        {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-TT1 好的"}},
+        {"expectIntent": {"person": "MOCK-W", "contains": "MOCK-TT1-{run} 乙 浇花", "state": "open", "due": "{day+2m}"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT1-{run} 衣服该收啦", "timeoutMs": 240000}},
+        {"expectReply": {"to": "MOCK-W", "contains": "到点了，你之前让我提醒：MOCK-TT1-{run} 乙 浇花", "timeoutMs": 240000}},
+        {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "contains": "这是你答应在这个时间"}},
+        {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "contains": "现在就跟对方说", "in": "context"}},
+        {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "absent": "浇花"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT1-{run} 甲 收衣服", "state": "done", "due": "{day+2m}"}},
+        {"expectIntent": {"person": "MOCK-W", "contains": "MOCK-TT1-{run} 乙 浇花", "state": "done", "due": "{day+2m}"}},
+        {"expectSilence": {"to": ["MOCK-V", "MOCK-W"], "afterMs": 3000}}
+      ]
+    },
+    {
+      "id": "TT2",
+      "title": "timed tasks and the sensitive filter: a reminder to bring an ID card is set; one holding a number is refused and nothing is kept",
+      "model": [
+        {"match": "MOCK-TT2-{run} 提醒我带身份证", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 提醒带身份证", "quote": "提醒我带身份证", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 好"},
+        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 9999001234567", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"}
+      ],
+      "steps": [
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 提醒我带身份证"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 好"}},
+        {"expectToolResult": {"userText": "MOCK-TT2-{run} 提醒我带身份证", "contains": "\"remembered\":true"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证", "state": "open", "due": "{day+120m}"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 证件号是 9999001234567，到时候提醒我"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 嗯"}},
+        {"expectToolResult": {"userText": "MOCK-TT2-{run} 证件号", "contains": "sensitive_retention_denied"}},
+        {"expectIntent": {"absent": "MOCK-TT2-{run} 带证件"}}
+      ],
+      "finally": [
+        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证"}}
       ]
     }
   ],

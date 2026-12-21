@@ -32,8 +32,9 @@ const toolResult = body => JSON.parse(body.messages.findLast(m => m.role === 'to
 // The tool definitions with the switch on. Changing them is a deliberate act: every conversation pays one cache miss.
 // They changed once, deliberately (owner-approved memory redesign step 4): `recall` and `remember` in place of
 // companion_scope; companion_content and companion_activity follow them unchanged. The system text is the same bytes
-// either way (service.test.js PINNED_SYSTEM_SHA256).
-const PINNED_UNIFIED_TOOLS_SHA256 = '1fd247bb79052f8e1f60c2a1e78bf0bd6405396f5995916e8fa1899c452f287d';
+// either way (service.test.js PINNED_SYSTEM_SHA256). And once more for timed tasks: `remember` takes at, repeat and
+// night, and the op settle.
+const PINNED_UNIFIED_TOOLS_SHA256 = '282364b2b082ab02483697bd039fc7d06ec09587b58b2c6c40dda890e463e7aa';
 const PINNED_SYSTEM_SHA256 = '2df6033d2df3068853c885677867df3dcde8b0b49ffe06bd9776bacc33c0cb3c', PINNED_ALL_TOOLS_SHA256 = '57b9eda9df6b98e7322bf31b2aa1cf1c8641d696f142b868e54e30be059574db';
 
 test('switch off, or an Authority that says nothing: the system text and the tools are byte for byte the pinned ones of the release before', async t => {
@@ -196,7 +197,7 @@ test('remember with a target: one operation by id sent to Authority with this ru
     { ref: 'obs-1', op: 'confirm', targets: ['m1', 'm2'] },
   ]) await assert.rejects(t.run('remember', args), /op 和字段对不上/, JSON.stringify(args));
   await assert.rejects(t.run('remember', { ref: 'obs-1', op: 'merge', targets: ['m1', 'm1'], value: 'x' }), /targets 是 2–6 个不同的/);
-  await assert.rejects(t.run('remember', { ref: 'obs-1', op: 'settle', target: 'm1' }), /op 必须是/);
+  await assert.rejects(t.run('remember', { ref: 'obs-1', op: 'erase', target: 'm1' }), /op 必须是/);
   await assert.rejects(t.run('remember', { ref: 'obs-1', op: 'update', target: 'm1', value: 'x', type: 'fact.report' }), /多余字段 type/);
   await assert.rejects(t.run('remember', { ref: 'obs-2', op: 'confirm', target: 'm1' }), /UNOBSERVED_EVIDENCE/);
   assert.equal(t.calls.filter(call => call[0] === 'maintain').length, 4);
@@ -240,4 +241,32 @@ test('work time: a recall that brings what she read or watched marks the run as 
   // Her wake-up has no workspace: nothing is marked there.
   const [, wakeRecall] = createSelfTools({ authority, scope: OWN, guard: async () => {}, unified: true, log: () => {} });
   assert.deepEqual((await wakeRecall.execute('e', { query: 'web' })).details, {});
+});
+
+test('remember a timed intent: at, repeat and night checked before Authority; accepted, the answer says when it first goes out; a refusal says what to do; settle and update with at by id', async () => {
+  const t = chatTools();
+  const intent = { text: 'MOCK 提醒收衣服', quote: 'MOCK 八点提醒我收衣服' };
+  const set = await t.run('remember', { ref: 'obs-1', type: 'intent.note', payload: { ...intent, at: '2027-01-15T20:00+08:00', repeat: 'daily' } });
+  assert.deepEqual([set.status, set.remembered, set.hint], ['accepted', true, '定好了：第一次在北京时间 2027-01-15 20:00，之后每天这个时间。到时候你会在这个聊天里得到一次开口的机会。']);
+  assert.deepEqual(t.calls.find(call => call[0] === 'submit')[1].payload, { ...intent, at: '2027-01-15T20:00+08:00', repeat: 'daily' });
+  for (const [payload, pattern] of [
+    [{ ...intent, at: '2027-01-15 20:00' }, /at 必须是北京时间/], [{ ...intent, at: '2027-01-15T20:00Z' }, /at 必须是北京时间/],
+    [{ ...intent, repeat: 'daily' }, /repeat、night 只跟 at 一起用/], [{ ...intent, at: '2027-01-15T20:00+08:00', repeat: 'hourly' }, /repeat 只能是/],
+    [{ ...intent, at: '2027-01-15T20:00+08:00', night: 'maybe' }, /night 只能是/], [{ ...intent, at: '2027-01-15T20:00+08:00', due: '2027-01-15' }, /有 at 就不填 due/],
+  ]) await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'intent.note', payload }), pattern, JSON.stringify(payload));
+  await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'fact.report', payload: { ...fact, at: '2027-01-15T20:00+08:00' } }), /多余字段 at/);
+  // Refused by Authority: what to do.
+  for (const [reason, pattern] of [['timed_at_night', /night=stay（晚点睡）或 rise（到点起来一趟）/], ['timed_at_passed', /已经过去/], ['timed_limit_reached', /太多/]]) {
+    const told = await chatTools({ review: () => ({ status: 'rejected', reason }) }).run('remember', { ref: 'obs-1', type: 'intent.note', payload: { ...intent, at: '2027-01-16T03:00+08:00' } });
+    assert.equal(told.remembered, false); assert.match(told.hint, pattern, reason);
+  }
+  // By id: cancel (settle), and a new time.
+  const ops = chatTools({ maintain: body => ({ status: 'accepted', id: body.target, ...(body.at ? { nextAt: Date.parse('2027-01-16T14:00:00Z') } : {}) }) });
+  assert.deepEqual(await ops.run('remember', { ref: 'obs-1', op: 'settle', target: 'i1' }), { status: 'accepted', id: 'i1', remembered: true, hint: '这件打算了结了；定了时间的，也不会再到点了。' });
+  assert.deepEqual((await ops.run('remember', { ref: 'obs-1', op: 'update', target: 'i1', at: '2027-01-16T22:00+08:00', night: 'stay' })).hint, '时间改好了：下一次在北京时间 2027-01-16 22:00。');
+  assert.deepEqual(ops.calls.filter(call => call[0] === 'maintain').map(([, body]) => body), [
+    { streamId: PERSON.streamId, observationId: 'obs-1', op: 'settle', target: 'i1' },
+    { streamId: PERSON.streamId, observationId: 'obs-1', op: 'update', target: 'i1', at: '2027-01-16T22:00+08:00', night: 'stay' }]);
+  for (const args of [{ ref: 'obs-1', op: 'settle', target: 'i1', value: 'x' }, { ref: 'obs-1', op: 'update', target: 'i1', at: '2027-01-16T22:00+08:00', value: 'x' }, { ref: 'obs-1', op: 'confirm', target: 'i1', repeat: 'daily' }])
+    await assert.rejects(ops.run('remember', args), /op 和字段对不上/, JSON.stringify(args));
 });

@@ -35,7 +35,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   const [body, second] = f.gateway.state.bodies;
   // The one tool, with nothing in it that could name anyone.
   assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self']);
-  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity', 'work']);
+  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity', 'work', 'timer']);
   assert.equal(JSON.stringify(body.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
@@ -326,4 +326,18 @@ test('association at a wake-up and at work time: retrieval asks by her briefing 
   await f.executor.execute(wakeRequest('qq:init:wake-assoc', briefing));
   const asked = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body).find(body => body.budgetChars === 4000);
   assert.deepEqual([asked.query, asked.recent], ['', briefingRecall(briefing)]);
+});
+
+test('companion_self timer: one of her own, in a call of its own; checked before Authority; the answer says when it next comes, or what to do', async () => {
+  const sent = [];
+  const [tool] = createSelfTools({ authority: { selfRecord: async body => { sent.push(body); return body.timer.at === '2027-01-16T03:00+08:00' && !body.timer.night ? { timer: 'rejected:night' } : { timer: 'accepted', ...(body.timer.cancel ? {} : { timerNextAt: Date.parse('2027-01-15T12:00:00Z') }) }; } }, scope: OWN, guard: async () => {}, log: () => {} });
+  const call = async args => JSON.parse((await tool.execute('call', args)).content[0].text);
+  for (const args of [{ timer: { text: 'MOCK' } }, { timer: { at: '2027-01-15T20:00+08:00' } }, { timer: { text: 'MOCK', at: '2027-01-15 20:00' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+08:00', repeat: 'hourly' } },
+    { timer: { ref: 'x1', cancel: true } }, { timer: { ref: 't1', cancel: true, text: 'MOCK' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+08:00' }, mood: 'x' }, { timer: { text: '长'.repeat(201), at: '2027-01-15T20:00+08:00' } }])
+    await assert.rejects(tool.execute('call', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
+  assert.equal(sent.length, 0);
+  assert.deepEqual(await call({ timer: { text: 'MOCK 看书', at: '2027-01-15T20:00+08:00', repeat: 'daily' } }), { timer: '定好了：下一次在北京时间 2027-01-15 20:00，之后每天这个时间。到时候你会醒一次，这件事会在你面前。' });
+  assert.match((await call({ timer: { text: 'MOCK 看星星', at: '2027-01-16T03:00+08:00' } })).timer, /^没有定上：这时候你一般睡了：选 night=stay（晚点睡）或 rise（到点起来一趟）/);
+  assert.deepEqual(await call({ timer: { ref: 't1', cancel: true } }), { timer: '取消了。' });
+  assert.deepEqual(sent.map(body => [body.streamId, Object.keys(body.timer).sort().join(',')]), [[OWN.streamId, 'at,repeat,text'], [OWN.streamId, 'at,text'], [OWN.streamId, 'cancel,ref']]);
 });

@@ -80,8 +80,10 @@ export class AuthorityClient {
   }
   /** The conversation's `remember` with a target (Authority memoryMaintain): `{status, id|reason}`. */
   async memoryMaintain(value) {
-    closed(value, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases'], ['streamId', 'op', 'observationId']);
-    if (!text(value.streamId) || !text(value.observationId) || !['confirm', 'update', 'merge', 'fade'].includes(value.op)) throw fail('INVALID_REQUEST');
+    closed(value, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night'], ['streamId', 'op', 'observationId']);
+    if (!text(value.streamId) || !text(value.observationId) || !['confirm', 'update', 'merge', 'fade', 'settle'].includes(value.op)) throw fail('INVALID_REQUEST');
+    // A new time for an intent (`update`): a Beijing time, how it repeats, her choice for her night.
+    if (['at', 'repeat', 'night'].some(key => value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 40))) throw fail('INVALID_REQUEST');
     if (value.op === 'merge' ? !Array.isArray(value.targets) || value.targets.length > 8 || !value.targets.every(id => text(id)) || value.target !== undefined : !text(value.target) || value.targets !== undefined) throw fail('INVALID_REQUEST');
     for (const key of ['value', 'key', 'quote']) if (value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 2000)) throw fail('INVALID_REQUEST');
     if (value.aliases !== undefined && (!Array.isArray(value.aliases) || value.aliases.length > 6 || !value.aliases.every(word => typeof word === 'string' && word.length <= 64))) throw fail('INVALID_REQUEST');
@@ -125,9 +127,10 @@ export class AuthorityClient {
     // `work`: she asks for time in her workspace (a wake-up only). `workspace`: what her workspace holds, reported by the
     // executor from inside her work time (sizes, names and times; never a file's text). `workspaceCleared`: what the
     // executor removed for a clear the operator asked for (`{files,dirs,failed?}`), from the run that carried it.
-    closed(value, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared'], ['streamId']);
+    // `timer`: one of her own timers set, changed or cancelled (`{ref?,text?,at?,repeat?,night?,cancel?}`, a wake-up only).
+    closed(value, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared', 'timer'], ['streamId']);
     if (!text(value.streamId) || ['mood', 'note'].some(key => value[key] !== undefined && typeof value[key] !== 'string') || value.work !== undefined && value.work !== true) throw fail('INVALID_REQUEST');
-    if (['activity', 'activityResult', 'workspace', 'workspaceCleared'].some(key => value[key] !== undefined && (value[key] === null || typeof value[key] !== 'object' || Array.isArray(value[key])))) throw fail('INVALID_REQUEST');
+    if (['activity', 'activityResult', 'workspace', 'workspaceCleared', 'timer'].some(key => value[key] !== undefined && (value[key] === null || typeof value[key] !== 'object' || Array.isArray(value[key])))) throw fail('INVALID_REQUEST');
     if (value.reach !== undefined && (!Array.isArray(value.reach) || value.reach.length > 2 || value.reach.some(item => item === null || typeof item !== 'object' || typeof item.label !== 'string' || typeof item.reason !== 'string'))) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/self', value);
   }

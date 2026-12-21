@@ -258,7 +258,7 @@ test('settings that differ merge the safer way: her switch on only when on for b
   const reach = () => a.initiativeView().reach.people.reduce((map, row) => ({ ...map, [row.person]: row.enabled }), {});
   const listing = () => JSON.parse(a.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(OPEN_DIARY_KEY)?.value ?? '{}')[DEFAULT_ENTITY_ID]?.people ?? {};
   // A on, B off: off. Undo puts both back.
-  a.initiationSettings({ reach: { people: { [opaquePerson(A)]: true } } });
+  a.initiationSettings({ reach: { people: { [opaquePerson(A)]: true, [opaquePerson(B)]: false } } });
   let merged = a.mergePeople({ from: B, into: A });
   assert.equal(reach()[opaquePerson(A)], false);
   a.undoPersonMerge({ id: merged.id });

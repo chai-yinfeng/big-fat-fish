@@ -6,7 +6,7 @@ import { tokenize, uniqueTokens } from './util.js';
 import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
-import { OPEN_INTENT_SQL, intentState } from './intents.js';
+import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
 import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
 import { indexDiary, recordContent } from './self-records.js';
 import { ZEST_KEY } from './zest.js';
@@ -88,7 +88,7 @@ const publicEntry=entry=>({
 /** A memory item as the memory tool's `read` returns it: what it says, whose (an opaque label), how it ranks, and when.
  * Of its evidence only the quoted words and who said them, and only when the item is private. Nothing internal (stream,
  * observation, actor, proposal, task or source IDs; `derivedFrom`; revisions). */
-const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','archived','eventAt','recordedAt','dueDate','state','expiresAt'];
+const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','archived','eventAt','recordedAt','dueDate','state','expiresAt','timedAt','repeat','night'];
 const readItem=(entry,visibility)=>({
   ...Object.fromEntries(READ_FIELDS.filter(field=>entry[field]!==undefined).map(field=>[field,entry[field]])),
   ...(visibility!=='public'&&entry.evidence?{evidence:{quote:entry.evidence.quote,role:entry.evidence.role}}:{})
@@ -1102,9 +1102,13 @@ export class MemoryDomain {
       isNewEvidence: false
     };
   }
-  /** This person's unsettled intents (open and not lapsed). */
+  /** This person's unsettled intents (open and not lapsed), timed ones (intents.js TIMED) apart: those are `openTimedCount`. */
   openIntentCount(entityId,personId){
-    return this.store.db.prepare(`SELECT COUNT(*) AS n FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL}`).get(entityId,personId,this.now()).n;
+    return this.store.db.prepare(`SELECT COUNT(*) AS n FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} AND NOT ${TIMED_SQL}`).get(entityId,personId,this.now()).n;
+  }
+  /** This person's unsettled timed intents. */
+  openTimedCount(entityId,personId){
+    return this.store.db.prepare(`SELECT COUNT(*) AS n FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} AND ${TIMED_SQL}`).get(entityId,personId,this.now()).n;
   }
   /** Internal, for the private wake-up (6b): how many unsettled intents each person has, keyed by person ID.
    * `dueBy` (a Beijing day) counts only those whose day has come (that day or earlier). Counts only: no text, date
@@ -1117,8 +1121,9 @@ export class MemoryDomain {
    * `[{id,text,dueDate}]`, dated ones first by day. Read for that person's card in her own private space and for the
    * event block of that person's own conversation, nowhere else. Not exposed on any route. */
   openIntents(entityId,personId){
-    return this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text,json_extract(m.body,'$.dueDate') AS dueDate FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL}
-      ORDER BY dueDate IS NULL,dueDate,m.revision`).all(entityId,personId,this.now()).map(row=>({id:row.id,text:String(row.text??''),dueDate:row.dueDate??null}));
+    // A timed one also gives its time and how it repeats (`at`, `repeat`), and the occurrence still to come (`nextAt`).
+    return this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text,json_extract(m.body,'$.dueDate') AS dueDate,json_extract(m.body,'$.timedAt') AS at,json_extract(m.body,'$.repeat') AS repeat,json_extract(m.body,'$.nextAt') AS nextAt FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL}
+      ORDER BY dueDate IS NULL,dueDate,m.revision`).all(entityId,personId,this.now()).map(row=>({id:row.id,text:String(row.text??''),dueDate:row.dueDate??null,...(typeof row.at==='string'?{at:row.at,repeat:row.repeat??'once',nextAt:row.nextAt??null}:{})}));
   }
   /** Internal, for a person's card in the private wake-up: that person's newest machine digests (the rule of the
    * continuation block: active, private, pinned or inside retention), newest first. Not exposed on any route. */

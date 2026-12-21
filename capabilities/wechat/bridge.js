@@ -15,6 +15,7 @@ import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
 import { JOB_REF, MAX_TURN_CHARS, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
 import { perceive, derivedBlock } from '../channels/perception.js';
+import { timedFallback, timedInput } from '../channels/timed.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
 import { splitReply } from '../qq/split.js';
@@ -790,23 +791,30 @@ export class WeChatBridge {
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
       if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
       // `followup`: her own next line in this person's lively private chat; checked and run like her reach-out.
-      const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, followup = kind === 'followup';
+      // `timed`: what she promised this person for this time (capabilities/channels/timed.js).
+      const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, followup = kind === 'followup', timed = kind === 'timed' ? timedInput(initiation) : null;
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
-      if (notice ? noticed === null : !completion && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
+      if (kind === 'timed' && !timed) return end('dropped:target');
+      if (notice ? noticed === null : !completion && !timed && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
       // Merged jobs are only handed to a bridge that asks to merge; not settled here, so they still ride on a message.
       if (initiation.jobRefs !== undefined) return end('dropped:unsupported');
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
       if (completion && (typeof jobRef !== 'string' || !JOB_REF.test(jobRef) || !this.content)) return end('dropped:target');
-      if (target[1] !== cfg.ownerAccount && !reach && !followup && !completion) return end('dropped:target');
+      if (target[1] !== cfg.ownerAccount && !reach && !followup && !completion && !timed) return end('dropped:target');
       if (!(this.clock() < expiresAt)) return end('dropped:expired');
       const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
       if (world.paused) return end('dropped:paused');
       if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
       // Not a notice: a fixed text Authority has already counted as told. It goes behind them (a burst still gathering
       // is answered first) and is sent once.
-      if (!notice && (this.streams.get(streamId)?.queued || this.bursts.has(streamId))) return end('dropped:person_spoke');
+      // A timed turn is what the person asked for: like a notice it is never dropped for a turn of theirs; it waits.
+      if (!notice && !timed && (this.streams.get(streamId)?.queued || this.bursts.has(streamId))) return end('dropped:person_spoke');
       Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
+      if (timed) {
+        await this.bursts.get(streamId)?.done.catch(() => {});
+        return await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], event: timed.event, timed }), undefined, { requestId });
+      }
       // A notice is a fixed text and is never dropped for a turn of the owner on another channel: it waits for the
       // owner's turn lease like any turn (waiting holds no slot), at most one lease time, then is sent anyway.
       if (notice) await this.bursts.get(streamId)?.done.catch(() => {});
@@ -863,9 +871,17 @@ export class WeChatBridge {
   }
   /** The initiated run: a turn with no message of the person, its reply sent like any reply. A finished job's result
    * (`jobRef`) is read first: one that cannot be read (or is not a finished job) runs nothing (`failed`). */
-  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, followup = false, morning = null }) {
+  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, followup = false, morning = null, timed = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { item.status = status; this.save(); };
+    // A timed turn she may not let pass ends with the fixed line instead (`reminded`; capabilities/channels/timed.js):
+    // not observed, sent once, only while logged in.
+    const remind = async () => {
+      if (!await this.waitForLogin()) return end('failed');
+      item.status = 'sending'; this.save();
+      const status = await this.sendOne({ account, text: timedFallback(timed.remind), sendId: sendIdOf(requestId, 'remind') });
+      end(status === 'sent' ? 'reminded' : status === 'unknown' ? 'unknown' : 'failed');
+    };
     let report = null;
     const meant = new Map();
     try {
@@ -873,21 +889,23 @@ export class WeChatBridge {
       item.status = 'processing'; this.save();
       const event = morning ? null : given ?? (jobRef ? completionEvent(await this.jobResult(scope, jobRef)) : INITIATION_EVENTS[kind]);
       await this.turns.renew(streamId);
-      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(followup ? { followup: true } : {}) };
+      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(followup ? { followup: true } : {}), ...(timed?.mustSpeak ? { timed: true } : {}) };
       const reply = await executeConversation(this.executor, { scope, requestId, input });
       const text = this.sayable(reply);
-      if (DECLINED.test(text)) return end('declined');
+      if (DECLINED.test(text)) return timed?.mustSpeak ? await remind() : end('declined');
       const pieces = splitReply(text).filter(piece => piece.trim());
       report = [...pieces.map(textPart), ...markerParts(reply)];
       pieces.forEach((piece, index) => meant.set(report[index], piece));
       if (!report.length) report = [{ kind: 'text', status: 'unsent' }];
-      if ((kind === 'proactive' || kind === 'followup') && pieces.length > MAX_INITIATED_MESSAGES) return end('dropped:fuse_messages');
-      if (!pieces.length) return end('failed');
+      if ((kind === 'proactive' || kind === 'followup' || timed) && pieces.length > MAX_INITIATED_MESSAGES) return timed?.mustSpeak ? await remind() : end('dropped:fuse_messages');
+      if (!pieces.length) return timed ? await remind() : end('failed');
       const status = await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report });
       // In the outcomes Authority knows (sendPieces only says paused or held before anything went out).
       end({ sent_unobserved: 'sent', partial_unknown: 'partial', paused: 'dropped:stale', held: 'dropped:offline' }[status] ?? status);
     } catch (error) {
       const sending = item.status === 'sending';
+      // A timed turn whose run failed before anything went out (the cap included): the fixed line.
+      if (timed && !sending && !item.receipts?.length && error?.code !== 'WORLD_PAUSED') { await remind(); return; }
       end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
     } finally {
       if (report) { await this.tellDelivery(scope, requestId, report); await this.undelivered(cfg, stream, item, requestId, report, meant); }

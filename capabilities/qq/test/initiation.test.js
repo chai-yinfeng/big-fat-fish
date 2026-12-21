@@ -358,3 +358,39 @@ test('a spend-limit notice is fixed text; a notice this release does not have, o
   }
   assert.deepEqual([f.sends.length, f.runs.length, f.observations.length, f.acks.map(ack => ack.outcome)], [1, 0, 0, ['sent', 'dropped:unsupported', 'dropped:unsupported', 'dropped:unsupported']]);
 });
+
+// A timed turn (Authority's `kind: 'timed'`): what she promised this person for this time.
+const timedOffer = (id, extra = {}) => offer(id, { kind: 'timed', streamId: 'qq:100:private:201', event: 'MOCK 到点了：这是你答应在这个时间做的事："MOCK 收衣服"', remind: 'MOCK 收衣服', mustSpeak: true, ...extra });
+test('a timed turn on time: she says it in her own words to the person (a friend), told she is to speak now; nothing fixed is sent', async t => {
+  const f = await fixture(t);
+  f.reply = 'MOCK 衣服该收啦'; f.offers.push(timedOffer('tt-1'));
+  await f.bridge.pollInitiations();
+  assert.deepEqual(f.runs[0].input, { text: 'MOCK 到点了：这是你答应在这个时间做的事："MOCK 收衣服"', initiated: true, timed: true });
+  assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['201', 'MOCK 衣服该收啦']]);
+  assert.deepEqual(f.acks, [{ id: 'tt-1', outcome: 'sent' }]);
+});
+
+test('a timed turn on time she declines, whose run fails or is stopped by the cap, or that says nothing: the fixed line goes out instead (not observed), reported `reminded`; late, she may decline', async t => {
+  const f = await fixture(t);
+  const fixed = '到点了，你之前让我提醒：MOCK 收衣服';
+  for (const [id, reply] of [['tt-d', DECLINE_MARK], ['tt-f', () => { throw Object.assign(new Error('x'), { code: 'MODEL_UNAVAILABLE' }); }], ['tt-b', () => { throw Object.assign(new Error('x'), { code: 'BUDGET_EXHAUSTED' }); }], ['tt-e', '［送达情况：这条回复没有发出］']]) {
+    f.reply = reply; f.offers.push(timedOffer(id));
+    await f.bridge.pollInitiations();
+    assert.equal(f.sends.at(-1).message[0].data.text, fixed, id);
+    assert.equal(f.record(id).status, 'reminded', id);
+  }
+  assert.deepEqual(f.observations, []);
+  assert.deepEqual(f.acks.map(ack => ack.outcome), ['reminded', 'reminded', 'reminded', 'reminded']);
+  // No receipt for the fixed line: unknown, never sent again.
+  f.reply = DECLINE_MARK; f.sendError = () => true; f.offers.push(timedOffer('tt-u'));
+  await f.bridge.pollInitiations(); await f.bridge.pollInitiations();
+  assert.deepEqual([f.record('tt-u').status, f.sends.length], ['unknown', 5]);
+  // Late (no mustSpeak): she may let it pass; nothing is sent, and she was not told she must speak.
+  f.sendError = null; f.offers.push(timedOffer('tt-l', { mustSpeak: undefined, event: 'MOCK 晚了两小时' }));
+  await f.bridge.pollInitiations();
+  assert.deepEqual([f.record('tt-l').status, f.sends.length, f.runs.at(-1).input.timed], ['declined', 5, undefined]);
+  // Malformed: dropped unrun.
+  f.offers.push(timedOffer('tt-x', { remind: '' }));
+  await f.bridge.pollInitiations();
+  assert.equal(f.record('tt-x').status, 'dropped:target');
+});

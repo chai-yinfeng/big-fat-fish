@@ -99,6 +99,8 @@ export const nightWindow = (now, away) => {
   const from = away ? Math.floor(minute / 60) * 60 + 9 * 60 : minute - 60;
   return { sleepAt: clock(from), wakeAt: clock(from + (away ? 120 : 240)) };
 };
+/** A time (ms) as a timed task's `at` (`at`: YYYY-MM-DDTHH:MM+08:00) or its Beijing day (`day`). */
+export const timedPlaceholder = (form, at) => { const text = new Date(at + 8 * 3600000).toISOString(); return form === 'at' ? text.slice(0, 16) + '+08:00' : text.slice(0, 10); };
 const includes = (text, { contains, absent }) => (contains === undefined || text.includes(contains)) && (absent === undefined || !text.includes(absent));
 
 /** Step implementations. `run` is the Runner; `ctx` is per-scenario state. */
@@ -1247,10 +1249,14 @@ export const STEPS = {
   /** Reaching out through the same route (`reach`): the switch, one person's switch by name (`people`: { "MOCK-T":
    * true }, sent as that person's opaque label), how recent a chat keeps a person out (`recentMinutes`; 0 so that
    * somebody who just spoke in the scenario still gets a card) and the one high fuse (`fuses`: { "per_day": n }; the
-   * three other fuses of an earlier release are not settings any more). */
-  async reach(run, _ctx, { enabled, people, recentMinutes, fuses }) {
+   * three other fuses of an earlier release are not settings any more). `others`: every other person's switch (each starts
+   * on; `false` keeps the wake-up to the people named). */
+  async reach(run, _ctx, { enabled, people, others, recentMinutes, fuses }) {
     if (fuses !== undefined && (typeof fuses !== 'object' || fuses === null || Object.keys(fuses).some(key => key !== 'per_day'))) fail(`reach: the only fuse is per_day (${JSON.stringify(fuses)})`);
-    const labelled = people === undefined ? undefined : Object.fromEntries(await Promise.all(Object.entries(people).map(async ([name, on]) => [await run.personLabel(name), on])));
+    if (others !== undefined && typeof others !== 'boolean') fail('reach: others is true or false');
+    let labelled = people === undefined ? undefined : Object.fromEntries(await Promise.all(Object.entries(people).map(async ([name, on]) => [await run.personLabel(name), on])));
+    // `others`: the switch of everybody else the page lists (each person's switch starts on).
+    if (others !== undefined) labelled = { ...Object.fromEntries((await run.operator('GET', '/initiative')).reach.people.map(item => [item.person, others])), ...labelled };
     const set = (await run.operator('POST', '/initiative/settings', { reach: { ...(enabled === undefined ? {} : { enabled }), ...(labelled ? { people: labelled } : {}), ...(recentMinutes === undefined ? {} : { recentMinutes }), ...(fuses ? { fuses } : {}) } })).reach;
     if (enabled !== undefined && set?.enabled !== enabled) fail(`the reach-out switch is ${set?.enabled}, expected ${enabled}`);
     for (const [label, on] of Object.entries(labelled ?? {})) if (set.people.find(item => item.person === label)?.enabled !== on) fail(`the switch of ${label} was not set to ${on}`);
@@ -1726,13 +1732,17 @@ export class Runner {
     await this.poll(async () => (await this.operator('GET', '/people')).qq?.friends === Object.values(this.data.people).filter(person => person.friend).length, 15000, 'the QQ bridge did not load the friend list');
   }
   async scenario(written) {
+    const base = Math.ceil(Date.now() / 60000) * 60000;
     // `{run}`: new on every replay (letters and digits only, so it is one retrieval token).
     // `{label:MOCK-X}`: the opaque label Authority gives that person (the first six hex digits of the SHA-256 of the
     // person ID, authority/src/context.js `opaquePerson`), for what the scripted model writes in her wake-up.
     const scenario = JSON.parse(JSON.stringify(written).replaceAll('{run}', 'R' + Date.now().toString(36).toUpperCase())
       .replace(/\{label:(MOCK-[A-Z0-9-]{1,24})\}/g, (_, name) => this.data.people[name] ? 'p-' + createHash('sha256').update(this.personId(name)).digest('hex').slice(0, 6) : fail(`unknown person in {label:${name}}`))
       // `{member:MOCK-GROUP-X:MOCK-A}`: the label Authority gives that person's account inside that group.
-      .replace(/\{member:(MOCK-[A-Z0-9-]{1,24}):(MOCK-[A-Z0-9-]{1,24})\}/g, (_, group, name) => this.data.groups?.[group] && this.data.people[name] ? this.memberLabel(group, name) : fail(`unknown group or person in {member:${group}:${name}}`)));
+      .replace(/\{member:(MOCK-[A-Z0-9-]{1,24}):(MOCK-[A-Z0-9-]{1,24})\}/g, (_, group, name) => this.data.groups?.[group] && this.data.people[name] ? this.memberLabel(group, name) : fail(`unknown group or person in {member:${group}:${name}}`))
+      // `{at+Nm}`: a Beijing time to the minute N minutes after the next whole minute (a timed task's `at`); `{day+Nm}`
+      // its Beijing day. One base for the whole scenario.
+      .replace(/\{(at|day)\+(\d{1,4})m\}/g, (_, form, minutes) => timedPlaceholder(form, base + Number(minutes) * 60000)));
     const ctx = { matched: new Set(), observed: new Map(), logOffset: this.logLines().length };
     let done = 0, error = null;
     const each = async steps => { for (const step of steps) { const [name] = Object.keys(step); await STEPS[name](this, ctx, step[name]); done++; } };

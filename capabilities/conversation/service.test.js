@@ -434,6 +434,21 @@ test('her own next line while the chat is lively: only the channel marks it, wit
   assert.deepEqual(f.gateway.state.marks, [null, 'initiated']);
 });
 
+test('a timed turn on time: only the channel marks it, with `initiated` and never `light` or `followup`; its note says to speak now and offers no way to decline; same system and tools', async t => {
+  const f = await setup(t);
+  for (const input of [{ text: 'MOCK', timed: true }, { text: 'MOCK', initiated: true, timed: 'true' }, { text: 'MOCK', initiated: true, light: true, timed: true }, { text: 'MOCK', initiated: true, followup: true, timed: true }, { text: 'MOCK', wake: true, timed: true }])
+    await assert.rejects(f.executor.execute({ scope, requestId: 'qq:init:bad', input, timeoutMs: 10000 }), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(input));
+  f.gateway.state.script.push(reply('一号'));
+  await f.executor.execute(request('平常一句'));
+  f.gateway.state.script.push(reply('MOCK 衣服该收啦'));
+  assert.equal(await f.executor.execute({ scope, requestId: 'qq:init:timed-1', input: { text: '到点了：这是你答应在这个时间做的事："MOCK 收衣服"', initiated: true, timed: true }, timeoutMs: 10000 }), 'MOCK 衣服该收啦');
+  const [ordinary, timed] = f.gateway.state.bodies, said = note(lastUser(timed));
+  assert.ok(said.includes('附注后面是你之前答应在这个时间做的事。现在就跟对方说'));
+  assert.doesNotMatch(said, new RegExp(`要不要开口由你决定|只回复 ${DECLINE_MARK}`));
+  assert.equal(timed.messages[0].content, ordinary.messages[0].content, 'the same system text');
+  assert.equal(JSON.stringify(timed.tools), JSON.stringify(ordinary.tools), 'the same tools');
+});
+
 test('persona change: the next run replays only the two runs before it; later runs keep that cut', async t => {
   const f = await setup(t);
   f.authority.state.text = '[人格]\n旧口吻';

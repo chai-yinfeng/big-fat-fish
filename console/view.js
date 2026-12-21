@@ -232,6 +232,8 @@ export function WorldConsole({ t, standalone = false }) {
   const [wakeCountDraft, setWakeCountDraft] = useState('');
   // The intent whose deletion awaits confirmation.
   const [intentConfirm, setIntentConfirm] = useState(null);
+  // A timed task the owner asked to remove (the proactive page): `{ kind: 'intent' | 'self', id, entityId? }`.
+  const [timedConfirm, setTimedConfirm] = useState(null);
   // A card bundle chosen for import, awaiting confirmation: what it would do to the library
   // and the stamp of the library it was previewed against.
   const [cardSync, setCardSync] = useState(null);
@@ -1364,6 +1366,13 @@ export function WorldConsole({ t, standalone = false }) {
     const day = at => Number.isFinite(at) ? time(at) : '—';
     // Each person's inbox (an Authority before it sends none): what waits to be said to whom, and the rule it waits on.
     const inbox = Array.isArray(wake.inbox) ? wake.inbox : null;
+    // Timed tasks (an Authority before them sends none: no card): each person's and hers; times and states, no text.
+    const timed = wake.timed && Array.isArray(wake.timed.people) && Array.isArray(wake.timed.self) ? wake.timed : null;
+    const timedRow = (who, item, kind, entityId) => h('tr', { key: `${kind}:${item.id}` },
+      h('td', { className: 'bff-mono' }, who), h('td', { style: { whiteSpace: 'nowrap' } }, String(item.at ?? '—')),
+      h('td', null, named(`wake.timed.repeat.${item.repeat}`, item.repeat), item.night ? ` · ${named(`wake.timed.night.${item.night}`, item.night)}` : ''),
+      h('td', { style: { whiteSpace: 'nowrap' } }, day(item.nextAt)), h('td', null, named(`wake.timed.state.${item.state}`, item.state)),
+      h('td', null, button('wake.timed.delete', () => setTimedConfirm({ kind, id: item.id, ...(entityId ? { entityId } : {}) }), { className: 'bff-danger-ghost bff-sm', icon: 'trash', disabled: busy })));
     // The fuses in force (an older Authority does not list them: no line rather than made-up numbers).
     const fuses = FUSES.filter(name => Number.isInteger(reach.fuses?.[name]));
     return [
@@ -1415,6 +1424,20 @@ export function WorldConsole({ t, standalone = false }) {
             h('td', null, named(`wake.inbox.status.${item.status}`, item.status)),
             h('td', null, named(`wake.inbox.rule.${item.rule}`, item.rule)),
             h('td', { style: { whiteSpace: 'nowrap' } }, day(item.createdAt))))))))),
+      timed ? h('section', { className: 'bff-card', key: 'timed' }, head('wake.timed.title', 'clock'),
+        text('wake.timed.hint'),
+        !timed.people.length && !timed.self.length ? text('wake.timed.empty') : h('div', { className: 'bff-table bff-scroll' }, h('table', null,
+          h('thead', null, h('tr', null, ...['person', 'at', 'repeat', 'next', 'state', 'action'].map(key => h('th', { key, scope: 'col' }, t(`wake.timed.columns.${key}`))))),
+          h('tbody', null,
+            ...timed.people.flatMap(entry => entry.items.map(item => timedRow(`${entry.person}${entry.owner ? ` ${t('wake.owner')}` : ''}`, item, 'intent', item.entityId))),
+            ...timed.self.map(item => timedRow(t('wake.timed.self'), item, 'self')))))) : null,
+      timedConfirm ? h(React.Fragment, { key: 'timedConfirm' }, dialog(t('wake.timed.deleteTitle'), [h('p', { key: 'warning', className: 'bff-muted' }, t(timedConfirm.kind === 'self' ? 'wake.timed.deleteSelfWarning' : 'wake.timed.deleteWarning'))], [
+        button('cardsPanel.cancel', () => setTimedConfirm(null), { className: 'bff-ghost', autoFocus: true, key: 'cancel' }),
+        button('wake.timed.deleteConfirm', () => run(async () => {
+          if (timedConfirm.kind === 'self') await request('/initiative/timer/delete', { id: timedConfirm.id });
+          else await request('/memory/intent/delete', { entityId: timedConfirm.entityId, id: timedConfirm.id });
+          setTimedConfirm(null); await loadWake(); setNotice(t('saved'));
+        }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setTimedConfirm(null))) : null,
       // Her workspace (an Authority before it sends no `workspace` key: no card): what the executor last reported, sizes,
       // names and times only; no file's text is ever here. Read-only.
       // Clearing it (POST /workspace/clear) is asked for here and done by the executor at her next wake-up or work time;
@@ -2193,11 +2216,12 @@ export function WorldConsole({ t, standalone = false }) {
       else if (confirmRemove !== false && !busy) setConfirmRemove(false);
       else if (cardConfirm && !busy) setCardConfirm(null);
       else if (intentConfirm && !busy) setIntentConfirm(null);
+      else if (timedConfirm && !busy) setTimedConfirm(null);
       else if (drawer) setDrawer(false);
       return;
     }
     const target = event.target || {};
-    if (palette || forgetPreview || selfConfirm || workspaceConfirm || confirmRemove !== false || cardConfirm || intentConfirm || event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
+    if (palette || forgetPreview || selfConfirm || workspaceConfirm || confirmRemove !== false || cardConfirm || intentConfirm || timedConfirm || event.metaKey || event.ctrlKey || event.altKey || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable) return;
     if (key.toLowerCase() === 'g') { gPressedAt.current = Date.now(); return; }
     if (Date.now() - gPressedAt.current < 1200) {
       gPressedAt.current = 0;

@@ -6,7 +6,7 @@ import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, CONTINUATION_CHARS, RETRIEVED_ITEMS, RECENT_LINES, RECENT_CHARS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL, keptAliases, validAliases } from './consolidation.js';
-import { INTENT } from './intents.js';
+import { INTENT, parseAt } from './intents.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ZEST, ZEST_KEY, ZEST_KINDS, renderZest } from './zest.js';
@@ -776,7 +776,9 @@ export class Authority extends PortraitDomain {
           policy:row.policy,proposal:JSON.parse(row.body),observation,identity,state:{
             alreadyAppraised,
             // For an intent: the time it is reviewed at and how many unsettled ones this person already has.
-            ...(JSON.parse(row.body).type==='intent.note'?{now:this.now(),openIntents:identity.stream?this.openIntentCount(row.entity_id,identity.stream.personId):0,undatedDays:this.memorySettings().maintainById?INTENT.settledFallbackDays:INTENT.undatedDays}:{})
+            ...(JSON.parse(row.body).type==='intent.note'?{now:this.now(),openIntents:identity.stream?this.openIntentCount(row.entity_id,identity.stream.personId):0,undatedDays:this.memorySettings().maintainById?INTENT.settledFallbackDays:INTENT.undatedDays,
+              // A timed one: how many unsettled timed ones this person has, and whether its time falls in her night.
+              ...(JSON.parse(row.body).payload?.at!==undefined?{openTimed:identity.stream?this.openTimedCount(row.entity_id,identity.stream.personId):0,atInNight:this.timedInNight(parseAt(JSON.parse(row.body).payload.at),JSON.parse(row.body).payload.repeat??'once')}:{})}:{})
           }
         });
         if(background&&decision.effects.some(effect=>effect.collection==='facts'&&this.store.db.prepare("SELECT pinned,json_extract(body,'$.evidence.at') AS at FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND json_extract(body,'$.key')=? AND status='active'").all(row.entity_id,effect.personId,effect.key).some(old=>old.pinned||old.at>=observation.at)))decision={

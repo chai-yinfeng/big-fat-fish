@@ -181,7 +181,9 @@ test('remember with a target is refused for anything not this person\'s own, act
   assert.deepEqual(a.memoryMaintain('qq', { streamId: OWN, op: 'confirm', target: mine, observationId: words }), { status: 'rejected', reason: 'private_binding_required' });
   assert.deepEqual(a.memoryMaintain('qq', { streamId: GROUP_STREAM, op: 'confirm', target: mine, observationId: words }), { status: 'rejected', reason: 'private_binding_required' });
   // Out of shape: refused as a request.
-  for (const input of [{ op: 'settle', target: mine }, { op: 'merge', target: mine, value: 'x' }, { op: 'confirm', targets: [mine] }, { op: 'confirm', target: mine, extra: 1 }]) assert.throws(() => refused(input), { code: 'VALIDATION_ERROR' }, JSON.stringify(input));
+  // `settle` is of an intent only.
+  assert.deepEqual(refused({ op: 'settle', target: mine }), { status: 'rejected', reason: 'invalid_op' });
+  for (const input of [{ op: 'merge', target: mine, value: 'x' }, { op: 'confirm', targets: [mine] }, { op: 'confirm', target: mine, extra: 1 }]) assert.throws(() => refused(input), { code: 'VALIDATION_ERROR' }, JSON.stringify(input));
   assert.deepEqual(refused({ op: 'update', target: mine }), { status: 'rejected', reason: 'invalid_op' });
   assert.deepEqual(refused({ op: 'update', target: mine, value: 'x', aliases: ['x'.repeat(13)] }), { status: 'rejected', reason: 'invalid_op' });
   // Paused: nothing changes.
