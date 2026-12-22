@@ -2,7 +2,7 @@
 
 wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
 
-当前状态：**逻辑完整，未上真机**。各模块的逻辑（含小表情还原和群聊读取）都用合成画面、假 OCR、假 X 测过；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑过端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）；没有在真实微信上运行过。`calibration.py` 里的阈值和坐标都还没实测。OCR 引擎是本地 RapidOCR（可选依赖，见下）；配置里 `ocr_engine` 默认仍是 `none`，此时只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`。
+当前状态：生产容器里跑的是 0.1.0（2026-12-12 的镜像）；本目录是 0.2.0，多了图片和表情缩略图、引用块，换镜像后才会上线。版面坐标、搜索弹窗、断网横幅、发送标记和语音气泡在真机上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
 
 ## OCR：RapidOCR（本地 CPU）
 
@@ -15,8 +15,8 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 
 | 文件 | 作用 |
 |---|---|
-| `calibration.py` | 全部阈值、坐标、颜色和时序，**待第 1 阶段实测标定** |
-| `config.py` | 运行配置（路径、socket、密钥位置），可用 JSON 覆盖，`VERSION` |
+| `calibration.py` | 全部阈值、坐标、颜色和时序；注释写明哪些量过 |
+| `config.py` | 运行配置（路径、socket、密钥位置），可用 JSON 覆盖；`VERSION`（`/health` 报的版本，每个新镜像都要加） |
 | `frame.py` | 把 XWD 帧缓冲转成 numpy；裁剪、dHash 区域指纹、连通域；只能写进 tmpfs 的缩略图 |
 | `health.py` | 状态分类（窗口信息加像素特征，不做 OCR）；`HealthTracker` 持久化 since |
 | `badges.py` | 会话列表里的红色圆形未读角标；角标数字走 OCR |
@@ -31,7 +31,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `events.py` | 事件缓冲；seq 单调递增并持久化 |
 | `server.py` | Unix socket 上的 HTTP/1.1 + JSON |
 | `loop.py` | 单线程主循环 `Driver`，以及 `main()` |
-| `xbackend.py` | `XBackend` 接口，生产实现是 `XdotoolBackend`（尚未验证） |
+| `xbackend.py` | `XBackend` 接口，生产实现是 `XdotoolBackend`（单元测试不覆盖） |
 | `ocr.py` | `OcrEngine` 接口；`RapidOcr`（`load_engine('rapidocr')`）和 `UnavailableOcr` |
 | `fake.py` | **仅供测试**：`main.py --fake` 用 `tests/synth.py` 的假微信和假 OCR 跑真实主循环和 socket，屏幕由 stdin 的 JSON 命令驱动；只能用命令行开启，config 里没有这个键，用生产默认路径时拒绝启动 |
 | `log.py` | 日志字段白名单 |
@@ -68,42 +68,32 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 5. 最多观察 15 s。出现红色感叹号或"拒收"系统行，判 `failed`；新的右侧气泡文字相似度 ≥ 0.9 且连续 3 s 没有标记，判 `sent`；其余情况一律判 `unknown`。
 6. 重启时，还处于 `attempting` 的记录（没按过 Enter）改成 `failed/interrupted_before_enter`；`unknown` 保持不变。永不重发。
 
-## calibration 中待实测的值（第 1 阶段）
+## calibration 中还是估计的值
 
-`calibration.py` 里的每一项都是猜测值，下面列的是最关键的：
-- `regions.*`：导航栏、会话列表、标题文字、聊天区、输入框、网络横幅的坐标（1280x800，窗口最大化）。
-- `nav.color` 和 `nav.tolerance`：左侧导航栏的颜色特征。现在用来代替"导航栏模板"，以后可能换成真正的模板。
-- `list.row_top`、`list.row_height`、`list.avatar`、`list.row_click_x`：会话列表的行高和行内各元素位置。
-- `badge.*`：红色阈值、面积、宽高比、填充率、搜索框位置（头像右上角）。
-- `bubbles.background`、`white`、`green` 和各容差：聊天背景色和左右气泡的颜色。
-- `bubbles.avatar_left`、`avatar_right`、`content_left`、`content_right`、`side_slack`：两侧头像列和气泡起止位置。
+`calibration.py` 里没有注明 measured 的都是估计值，最关键的是：
+- `nav.tolerance`、`nav.min_match_fraction`：左侧导航栏颜色特征的容差（颜色本身量过）。
+- `badge.*` 里的红色阈值、面积、宽高比、填充率（查找位置量过）。
 - `bubbles.band_gap`、`min_block_h`、`center_*`、`gray_*`：气泡分块和居中灰字的参数。
 - `bubbles.image_min_fill`、`sticker_*`、`card_*`：图片、表情、卡片的形状特征。
-- `marker.*`：转圈和红色感叹号的位置与像素阈值。要在断网时实拍。
 - `login.*`：二维码方阵特征、"进入微信"按钮的绿色和面积。
-- `banner.*`：网络不可用横幅的颜色和占比。
-- `windows.*`：主窗口和登录窗的尺寸阈值（与 notes 里的 probe.py 相同）。
+- `windows.*`：主窗口和登录窗的尺寸阈值。
 - `timing.*`：节奏、观察时长、翻页参数（`scroll_clicks` 表示滚轮一次翻过多少）。
 - `ocr.*`：标题置信度下限、回读相似度、送达匹配相似度。
 - `emoji.*`：小表情的尺寸、宽高比、彩色占比、模板距离上限和领先幅度。
 - `group.*`：群标题的正则、昵称行的最大高度、和消息之间的间距。
-- `quote.*`：引用块的底色和容差、填充比例、高度范围、和上方气泡的间距（分带前后两种：`max_gap`、`split_gap`）、灰字的亮度下限（`ink_min_gray`，第 10 百分位亮度）、OCR 置信度下限和长度上限。现在全是按 4.1 样子估的。
+- `quote.*`：引用块的底色和容差、填充比例、高度范围、和上方气泡的间距（分带前后两种：`max_gap`、`split_gap`）、灰字的亮度下限（`ink_min_gray`，第 10 百分位亮度）、OCR 置信度下限和长度上限。
 
 ## 备注码
 
 她的号给联系人设的备注可以是码（`Z01`），或码 + 空格 + 称呼（`Z01 张三`），只有码算账号。码在她的联系人里必须唯一：这是运营约束，代码不检测；同一个码给了两个人，两人的消息会混进同一个账号；按码发送时搜索弹窗里有两行命中，哪个都不打开，判 `failed/attribution`（`tests/test_remark_name.py` 把这一现状钉住）。
 
-## 第 1 阶段要在真机上确认的行为
+## 还没有真机结论的行为
 
 - 未读角标是否只统计对方的消息（不含本号消息、撤回和系统行）。`dedup.align` 是按这个假设写的。
 - 停车在「文件传输助手」时，其它会话来消息是否一定出角标。
-- 按 Ctrl+F 搜索、粘贴后，在弹窗里点唯一命中的结果行（按码归属，或正好等于停车名）。已查明：4.1 弹窗里默认高亮的是第一条建议（网络搜索），按 Enter 打不开联系人，所以不按 Enter；0 行或多行时不点，按 Esc 关弹窗（`calibration.py` `search`，`tests/test_search.py`）。
-- 备注是 `Z01 名字` 形式时：Ctrl+F 搜 `Z01` 打开的是正确的联系人，标题按 `Z01` 归属。
-- 剪贴板粘贴（xclip + Ctrl+V）中文是否可用；输入框的 OCR 回读是否可靠。
 - 时间分隔线的文字格式（`bubbles._TIME`）和撤回提示的文字。
 - 同一气泡两次 OCR 的结果是否稳定。结果不稳定时，HMAC 对不上，会被报成 gap。
 - 鼠标滚轮每次翻多少；翻页缝合在重复句很多时可能有歧义（目前取最长重叠，并用角标数核对）。
-- `XdotoolBackend` 整体，包括窗口探测、点击坐标和 xclip。
 - RapidOCR 在真截图上的置信度分布：气泡、标题、输入框、角标数字各自的典型值和最低值（只记数字，不存截图和文字），据此核对阈值：标题置信度下限 0.8（`calibration.py` `ocr.title_min_confidence`），回读和送达的相似度 0.9，桥“可能识别错”的界线 0.9；字太小时是否需要放大再识别。驱动日志为此记 `evt:"ocr"` 行（`kind` 为 `title`、`input`、`badge`，只有 `conf` 数字），消息气泡的置信度在 `evt:"event"` 行。
 - 群标题的样式：是不是 `群名(人数)`，括号全角还是半角；未命名的群（标题是成员名拼起来的）是什么样；没有人数的私聊标题会不会被误判成群。
 - 群里昵称行的位置：在气泡上方多高、和气泡隔多少像素（决定 `group.speaker_gap` 和 `speaker_max_gap`）；图片、表情、语音上方是否同样有昵称；"显示群成员昵称"关掉时的样子。
@@ -137,6 +127,6 @@ venv 建在仓库外面，比如 `python3 -m venv /tmp/wxscreen-venv && /tmp/wxs
 ## 在容器里运行
 
 生产的容器定义在 [deploy/wechat/](../../../deploy/wechat/README.md)：镜像（`Dockerfile`，依赖按 `deploy/wechat/requirements.lock` 逐个校验 sha256，本目录复制到 `/opt/wxscreen/`）、配置（`deploy/wechat/wxscreen.json`）、运行目录（`deploy/wechat/prepare.mjs`）。整个容器以 companion 的 uid/gid 运行：
-socket 在 `/run/wxscreen-sock/driver.sock`（0600，主机上是 `wechat-runtime/socket/driver.sock`，桥以 companion 身份连接），`state_dir` 是持久卷 `/state/wxscreen`，截图目录 `/run/wx/shots` 在 tmpfs，HMAC 密钥只读挂在 `/run/secrets/wxscreen.hmac`。**尚未在真机上运行过。**
+socket 在 `/run/wxscreen-sock/driver.sock`（0600，主机上是 `wechat-runtime/socket/driver.sock`，桥以 companion 身份连接），`state_dir` 是持久卷 `/state/wxscreen`，截图目录 `/run/wx/shots` 在 tmpfs，HMAC 密钥只读挂在 `/run/secrets/wxscreen.hmac`。
 
-在 PoC 容器上校准的步骤、清单和只出数字的探针见 [deploy/wechat/calibration/README.md](../../../deploy/wechat/calibration/README.md)。
+校准用的真机截图由主人用 `deploy/wechat/capture.mjs` 从正在跑的容器只读地取（[deploy/wechat/README.md](../../../deploy/wechat/README.md)“真机截图”）；在单独的 PoC 容器上校准的清单和只出数字的探针见 [deploy/wechat/calibration/README.md](../../../deploy/wechat/calibration/README.md)。

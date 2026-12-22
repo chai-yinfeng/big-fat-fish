@@ -1,4 +1,7 @@
-# wxscreen 真机校准（上线计划第 2 步）
+# wxscreen 在 PoC 容器上校准
+
+**现在不要做**：同一个微信号只能一个桌面端在线，PoC 容器登录会把生产踢下线，生产再登录要小号的手机扫码。现在要看真机画面，用只读的截图工具
+（[../README.md](../README.md)“真机截图”）。这里的步骤留给换微信版本这类要在另一个容器里完整走一遍收发的时候，并且小号手机在手边、生产容器停着。
 
 只在 home-agent-dev（agent 账号、rootless daemon、PoC 容器 `wechat-poc`）上做，不碰生产、不碰 rootful daemon（NapCat 在那边）。
 本目录的文件都只用于校准，不是生产驱动的定义。
@@ -12,8 +15,8 @@
 
 ## 先告知主人
 
-**重建 PoC 容器前先告诉主人**：换镜像要重新创建容器，微信会被重启，可能需要重新扫码（PoC 第 3 天的重启是否免扫，以 `~/wechat-poc/state/probe.log` 的结论为准）。主人同意、并且方便扫码时再做第 3 步。
-向主人大号发测试消息（`probe.mjs send`）要主人在本会话批准一次（AGENTS.md 的测试消息规则；扩到微信是计划 Q5，按主人答复执行）。
+**重建 PoC 容器前先告诉主人**：换镜像要重新创建容器，微信会被重启，可能需要重新扫码（PoC 两次启动都停在扫码页）。主人同意、并且方便扫码时再做第 3 步。
+向主人大号发测试消息（`probe.mjs send`）要主人在本会话批准一次（AGENTS.md 的测试消息规则）。
 
 ## 一、准备（agent，无 sudo）
 
@@ -80,59 +83,11 @@ $P state --socket ~/wechat-poc/wxscreen-sock/driver.sock
 断网（第 10 项）：`docker network disconnect` 对 rootless 的默认网络【未验证】是否可用；可用时
 `docker network disconnect wechat-poc_default wechat-poc`，1 分钟后 `docker network connect wechat-poc_default wechat-poc`。不可用就请主人让小号手机断网 1 分钟代替，并记下用的哪种。
 
-通过线（沿用 PoC 计划 Q1/Q2）：错归属 0、误报 `sent` 0、自动重发 0。任一项不过：记录编号序列和计数，改 `calibration.py` 或驱动后重来；同一项两轮不过，停下报告主人。
+通过线：错归属 0、误报 `sent` 0、自动重发 0。任一项不过：记录编号序列和计数，改 `calibration.py` 或驱动后重来；同一项两轮不过，停下报告主人。
 
 置信度：消息气泡在驱动日志的 `evt:"event"` 行，标题、输入框回读、角标数字在 `evt:"ocr"` 行（`kind` 为 `title`、`input`、`badge`），都只有数字；`probe.mjs log` 按类分别给出 n、min、p10、p50、max 和低于 0.9、0.8 的条数（键名 `text`、`ocr.title`、`ocr.input`、`ocr.badge`）。
 
-## 四、真实桥（清单通过后）
-
-用 staging 留下的开发世界跑真实的桥：只在 home-agent-dev、agent 账号、`~/companion-staging` 这个数据根上，**绝不连生产**（生产的 socket 和配置都在 companion 的 0700 目录里，agent 本来也打不开）。
-
-**执行前须主人确认**（隔离上的取舍，见本节末“会落到哪里”）：这一步会让主人大号发来的文字进入 agent 能读的开发世界，开发世界里的她也会真实回复到主人大号。
-
-前提：
-- 一次 staging（`node deploy/staging/run.mjs`）用带微信的 release 跑完并留在原地：`~/companion-staging/src/companion/current` 存在，`companion-staging-wechat.service`、`companion-staging-conversation-wechat.service` 都是 active。
-- 开发世界的模型是假模型：`systemctl --user cat companion-staging-model.service | grep -c tools/fake-model.mjs` 输出 1。不是 1 就停（staging 没有模型 key，调不到真模型，回合会失败，测不出东西）。
-- 第二节的 PoC 驱动在跑；从这里开始不再用 `probe.mjs events`（桥和探针会抢事件的确认序号）。
-
-```sh
-export XDG_RUNTIME_DIR=/run/user/$(id -u)
-S=~/companion-staging; B=$S/.local/share/companion-world-v1; N=$S/.local/opt/companion/bin/node; U=http://127.0.0.1:13082
-H="authorization: Bearer $(cat $B/operator/console.token)"          # 开发世界自己的令牌，不是生产的
-# 1. 假模型对“校准”只回一句固定的话（规则格式见 deploy/staging/fake-model.mjs 文件头）
-printf '[{"match":"校准","reply":"收到"}]\n' > $S/scenario/model-script.json
-# 2. 桥改连 PoC 驱动（文件保持 0600），重启桥
-$N -e 'const fs=require("fs"),[f,p]=process.argv.slice(1),c=JSON.parse(fs.readFileSync(f));c.driverSocket=p;fs.writeFileSync(f,JSON.stringify(c,null,2)+"\n",{mode:0o600})' \
-  $B/operator/wechat-bridge.json $HOME/wechat-poc/wxscreen-sock/driver.sock
-systemctl --user restart companion-staging-wechat.service
-curl -sS -H "$H" $U/wechat                       # 期望 connected 与 loggedIn 为 true
-# 3. 暂停 → 绑定主人备注码 → 恢复（只在测试的这几分钟不暂停）
-rev() { curl -sS -H "$H" $U/world | $N -pe 'JSON.parse(require("fs").readFileSync(0)).revision'; }
-curl -sS -H "$H" -H 'content-type: application/json' -d "{\"paused\":true,\"expectedRevision\":$(rev)}" $U/world/pause
-curl -sS -H "$H" -H 'content-type: application/json' -d '{"ownerAccount":"Z01"}' $U/wechat
-curl -sS -H "$H" -H 'content-type: application/json' -d "{\"paused\":false,\"expectedRevision\":$(rev)}" $U/world/pause
-```
-
-清单（通过线同第三节）：
-
-| # | 项 | 主人配合 | 通过判定 |
-|---|---|---|---|
-| B1 | 一问一答 | 发 校准 40 | 大号收到一条“收到”；`journalctl --user -u companion-staging-wechat --since -5min` 无报错 |
-| B2 | 连发合并 | 10 秒内发 校准 41–45 | 只回一条 |
-| B3 | 桥重启 | 无 | `systemctl --user restart companion-staging-wechat.service` 后发 校准 46：回一条，之前的不重回 |
-| B4 | 驱动重启 | 无 | 按第二节重启驱动后发 校准 47：回一条，之前的不重回 |
-| B5 | 掉线不发 | 约定时间 | 驱动停着时发 校准 48：15 分钟内不回（`held`），驱动恢复后不补发 |
-
-QQ 与微信的回合租约在这里测不了（开发世界没有真实的 QQ），以 staging WX3（假驱动）为准。
-
-收尾（每次都做）：暂停开发世界（同第 3 步）；`printf '[]\n' > $S/scenario/model-script.json`；`driverSocket` 改回 `$B/wechat-runtime/socket/driver.sock` 并重启桥，或直接 `python3 -I $S/tools/staging-agent.py reset`（删掉整个开发世界，下次 staging 重建）。
-
-会落到哪里（主人确认的就是这些）：
-- 主人大号发来的文字（应当只有“校准 NN”）经 OCR 进开发世界的数据库、桥和执行器的会话，以及假模型的请求日志 `$S/scenario/model-requests.jsonl`，agent 账号可读；`staging-agent.py reset` 删掉整个开发世界。
-- 开发世界恢复期间，她可能按开发世界的设置自己醒来、找主人说话；所以只在测试的几分钟恢复，其余时间保持暂停。
-- 回复只会发到绑定的 `Z01`；驱动只认 `Z\d{2}` 备注码，其他人没有码。
-
-## 五、收尾
+## 四、收尾
 
 - 汇报只写：通过/不过、编号序列、`probe.mjs log` 的数字。不贴驱动日志原文以外的任何东西，不导出截图。
-- 生产上线前（计划第 5a 步）停掉 PoC 容器：`docker compose -f compose.yaml stop`（同一账号只能一个桌面端）。PoC 的数据卷和 `secrets/wxscreen.hmac` 留到主人决定删除；删除要主人确认。
+- 停掉 PoC 容器：`docker compose -f compose.yaml stop`（同一账号只能一个桌面端），再让生产登录。PoC 的数据卷和 `secrets/wxscreen.hmac` 留到主人决定删除；删除要主人确认。
