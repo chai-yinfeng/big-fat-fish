@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Per-incident diagnostic export (docs/DEV_WORKFLOW.md "生产问题的按次导出"). The owner runs it on the production host
+// Per-incident diagnostic export (docs/OPERATIONS.md "生产问题的按次导出"). The owner runs it on the production host
 // as the service user; running it is the owner's permission for that one export. It only READS the data root: the
 // Authority database is opened with immutable=1 (no lock, cannot write, like ops/preflight.mjs) and every other file
 // is read with readFileSync. Nothing under the data root is ever written.

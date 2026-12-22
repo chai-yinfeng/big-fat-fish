@@ -3,7 +3,7 @@
 和 QQ 的 NapCat 容器同一套做法（[deploy/qq/README.md](../qq/README.md)）：`prepare.mjs` 以 companion 身份生成运行目录，主人用 sudo 起容器，
 `open-login.mjs` 在 Mac 上开登录窗口。不同的是镜像：微信驱动镜像由 agent 在开发账号下构建、`docker save` 成文件，主人核对后 `sudo docker load`，
 主机上**从不 pull、从不 build**（compose 里 `pull_policy: never`）。主人首次上线的完整命令按顺序在
-[docs/DEV_WORKFLOW.md](../../docs/DEV_WORKFLOW.md)“微信驱动：构建、首次登录、日常、回退”。**本目录的定义还没有在真机上运行过。**
+[docs/WECHAT_DRIVER.md](../../docs/WECHAT_DRIVER.md)“微信驱动：构建、首次登录、日常、回退”。2026-12-12 起在生产主机上运行。
 
 | 文件 | 作用 |
 |---|---|

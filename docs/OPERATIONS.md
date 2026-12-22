@@ -120,30 +120,14 @@ curl -sS -H "authorization: Bearer $TOKEN" http://127.0.0.1:3082/memory/cleanup/
 ```
 
 回退兼容：
-- 第 7c 步起记忆 worker 不再读 `memory-worker.json` 的 `base`、`operatorTokenFile`、`operatorPort`（不持有 operator 令牌、
-  不调 `systemctl`、不连 TCP），这三个键和 `entityId` 等一样归入“本版本不读、但留在文件里”（`capabilities/memory/config.js`
-  的 ROLLBACK）：`prepare-memory` 照旧写 `base` 和 `operatorTokenFile`，生成的文件逐字节不变；运行时静默忽略，预检不警告。
-  选 ROLLBACK 而不是 LEGACY 的理由：7b 之前的 worker 缺 `base`/`operatorTokenFile` 就拒绝启动，回退的健康检查会失败；
-  staging 写的 `operatorPort` 让旧 worker 连不到生产端口。所以这三个键**不要删**。
-- 第 7c 步改了 unit：`companion-memory.service` 多了 `RestrictAddressFamilies=AF_UNIX`、`SystemCallArchitectures=native`、
-  `LockPersonality=true`、`RestrictRealtime=true`、`RestrictSUIDSGID=true` 五行和一段注释，其余不变。unit 随 release 安装、
-  回退时随旧 release 的快照装回，所以旧 worker 回退后仍能连 operator 端口、调 `systemctl`。部署时主人核对：
-  `sudo -u companion cat ~companion/.config/systemd/user/companion-memory.service` 与
-  `git show <sha>:deploy/authority/isolation/units/companion-memory.service` 一致；`journalctl _UID=$(id -u companion)` 里记忆
-  worker 启动行是 `Incremental memory maintenance ready`，没有 `Memory maintenance failed`。
-- 回退到 7b **之前**的版本：库里还待清理的任务旧版本照样看得到（`cleanup_jobs` 表没变；确认表在 metadata 键
-  `cleanupAcks` 里，旧 Authority 不读它），旧记忆 worker 走旧路径——停三个服务、离线清理、向 operator API 确认——把它
-  清完，已经确认过的一方被再清一遍也无害（每一步幂等）。所以 `memory-worker.json` 里的 `base`、`operatorTokenFile`
-  （以及 staging 写的 `operatorPort`）不要删，旧 worker 要读；回退时 companion-deploy 会连旧版本的 unit 一起装回去。
-- 回退后再升级：旧版本期间由旧 worker 确认完的任务已是 `complete`，新版本不再处理；仍待清理的任务由新版本的三个
-  服务按上面的流程接着做（参与方每次从任务本身算出，旧版本创建的任务也一样）。
-- staging 的升级 → 回退 → 再升级覆盖这两个方向：升级后和再升级后各重放一遍 F1、F2（见 [STAGING.md](STAGING.md) 的场景表）；另有三步把一个待清理任务
+- `memory-worker.json` 的 `base`、`operatorTokenFile`、`operatorPort` 和 `entityId` 等属于“本版本不读、但留在文件里”
+  （`capabilities/memory/config.js` 的 ROLLBACK）：`prepare-memory` 照旧写 `base` 和 `operatorTokenFile`；运行时静默忽略，预检不警告。
+- 回退再升级时，仍待清理的任务由正在运行的那个版本的三个服务按上面的流程接着做（参与方每次从任务本身算出）。
+- staging 的升级 → 回退 → 再升级覆盖回退和再升级：升级后和再升级后各重放一遍 F1、F2（见 [STAGING.md](STAGING.md) 的场景表）；另有三步把一个待清理任务
   带过回退再前滚——`forget-pending-before-rollback`（新版本下忘记一条受影响的他人会话只在 QQ 上的记忆——每次忘记都会一起退役她自己在各渠道的会话
   `<渠道>:self`，这些不算；她在微信上醒过（WX6）时也包括 `wechat:self`——先停掉任务涉及的每个渠道的桥，内容服务和执行器确认，
-  任务只差这些桥（`bridge:qq`，以及有微信时的 `bridge:wechat`），世界保持暂停）、`forget-pending-under-from`（from 早于 7b——没有 `GET /memory/cleanup/status`——时：回退后旧 Authority 仍把它列为
-  待清理，恢复世界被 409 拒绝；from 是 7b 及之后时：回退时启动的 from 版本各桥自己确认（from 没有微信时它不算微信的参与方，只看 QQ 桥），任务由各方关闭、不再有待清理，
-  世界仍暂停）、`forget-closes-after-roll-forward`（再升级后新版本的服务确认剩下的部分，任务由各方关闭，世界恢复）。staging 里旧 worker 的真实清理
-  路径跑不了（记忆单元被限制为只能用 Unix socket，够不到 operator 端口，且它停的是生产单元名），这一点没有被 staging 验证。
+  任务只差这些桥（`bridge:qq`，以及有微信时的 `bridge:wechat`），世界保持暂停）、`forget-pending-under-from`（回退时启动的 from 版本各桥自己确认（from 没有微信时它不算微信的参与方，只看 QQ 桥），任务由各方关闭、不再有待清理，
+  世界仍暂停）、`forget-closes-after-roll-forward`（再升级后新版本的服务确认剩下的部分，任务由各方关闭，世界恢复）。
 
 离线兜底（某个服务起不来、任务一直待清理时，主人手动；**未在生产主机上演练过**）：世界保持暂停，停掉三个服务，
 以 companion 身份对每个待清理任务跑一次 `ops/purge-execution.mjs`，再向 operator API 确认，最后启动服务：

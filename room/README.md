@@ -208,7 +208,7 @@ node --run test:room
 ### 主人上线时要做的（按顺序；Agent 不执行 sudo）
 
 ```sh
-# 1. 照常部署（见 docs/DEV_WORKFLOW.md“发布与回退”）。完成后房间单元已在跑，/state 是 503。
+# 1. 照常部署（见 docs/RELEASE.md“发布与回退”）。完成后房间单元已在跑，/state 是 503。
 ssh -t home-agent 'sudo companion-deploy deploy ~blackmagic/releases/<release>.tar.gz'
 # 2. 生成 room 凭据（一次；输出只有 JSON 摘要，不含令牌）
 ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/bin/node ~/src/companion/current/ops/prepare-room.mjs'"

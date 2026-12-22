@@ -151,7 +151,7 @@ Defined in [deploy/wechat/](../../deploy/wechat/README.md), the same way as QQ's
 directories, `socket/`); the bridge reaches the driver at `wechat-runtime/socket/driver.sock` (`ops/prepare-wechat.mjs`),
 a socket the container (running as companion's uid) creates 0600. The image is built by the agent on the dev account and
 loaded by the owner; the login window (noVNC) is closed unless the owner opens it with `deploy/wechat/open-login.mjs`.
-The owner's first go-live commands: docs/DEV_WORKFLOW.md, "微信驱动：构建、首次登录、日常、回退".
+The owner's first go-live commands: docs/WECHAT_DRIVER.md, "微信驱动：构建、首次登录、日常、回退".
 
 ## Not done yet (before it can go live)
 

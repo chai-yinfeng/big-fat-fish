@@ -1,4 +1,4 @@
-// Forward-only schema migrations for the Authority database (docs/DEV_WORKFLOW.md "数据库迁移").
+// Forward-only schema migrations for the Authority database (docs/RELEASE.md "数据库迁移").
 //
 // Rules, enforced below where they can be:
 // - The list is append-only: ids are 1,2,3,... and an applied entry is never edited or removed.
