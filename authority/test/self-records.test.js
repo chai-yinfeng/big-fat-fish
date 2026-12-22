@@ -230,7 +230,7 @@ test('all of them are kept: past 30 moods and essays nothing goes, her briefing 
   assert.deepEqual([material.notes, a.selfMaterial('card:default').moods.length], [[], 36]);
 });
 
-test('her diary is written with her own moods and essays of the day (never what she read); a topic from an essay is hers, a want made of it is from herself, and forgetting the essay takes the diary, the topic and the want', t => {
+test('her diary is written with her own moods and essays of the day (never what she read); written from what she wrote after reading alone it is outside content to the reflection, and forgetting the essay takes the diary and what was made of it', t => {
   const { a, clock, chat, wake, rows, forget } = fixture(t);
   chat(A, 'MOCK-A 我在学游泳', 'MOCK-摘要甲 对方在学游泳');
   clock.now += HOUR;
@@ -246,12 +246,11 @@ test('her diary is written with her own moods and essays of the day (never what 
   // Her own words with refs; the one after reading marked; nothing of the page.
   assert.deepEqual(task.own, { moods: [{ ref: 'm1', time: task.own.moods[0].time, text: 'MOCK-心情 有点想海' }], essays: [{ ref: 'e1', time: task.own.essays[0].time, text: 'MOCK-随笔 想多知道深海鱼怎么发光', after: 'read' }] });
   assert.doesNotMatch(JSON.stringify(task), /深海鱼图鉴|鮟鱇鱼/);
-  const result = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密日记 今天想着深海里会发光的鱼' },
-    topics: [{ text: 'MOCK深海鱼', from: ['e1'] }, { text: 'MOCK游泳课', from: ['d1'] }], usedIds: ['d1', 'm1', 'e1'] });
+  const result = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密日记 今天想着深海里会发光的鱼' }, usedIds: ['e1'] });
   a.diaryNext(DEFAULT_ENTITY_ID);
   const diary = JSON.parse(a.store.db.prepare('SELECT body FROM diaries WHERE id=?').get(result.privateId).body);
-  assert.deepEqual([diary.topics, diary.topicMeta], [['MOCK深海鱼', 'MOCK游泳课'], [{ from: 'self', taint: true }, { from: 'chat' }]]);
-  assert.deepEqual(a.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(result.privateId).map(row => row.memory_id).filter(id => [mood.id, essay.id].includes(id)).sort(), [mood.id, essay.id].sort());
+  assert.equal(diary.taint, true);
+  assert.deepEqual(a.store.db.prepare('SELECT memory_id FROM diary_sources WHERE diary_id=?').all(result.privateId).map(row => row.memory_id).filter(id => [mood.id, essay.id].includes(id)), [essay.id]);
   // Her private diary is found by her memory tools in her own conversation only: search, read, recall by date.
   const search = a.memorySearch('qq', { streamId: OWN, query: '会发光的鱼', limit: 8 });
   assert.ok(search.items.some(item => item.id === result.privateId && item.kind === 'diary'));
@@ -261,17 +260,15 @@ test('her diary is written with her own moods and essays of the day (never what 
     assert.doesNotMatch(JSON.stringify([a.memorySearch('qq', { streamId, query: '会发光的鱼', limit: 32 }), a.memoryRecall('qq', { streamId, fromAt: 0, toAt: clock.now + DAY, limit: 16 })]), /私密日记/);
     assert.equal(a.memoryRead('qq', { streamId, id: result.privateId }).item, null);
   }
-  // The reflection: the topic from her essay is hers (and tainted, like the essay written after reading), and so is
-  // a want made of it.
+  // The reflection: an item made of that diary alone is tainted, like the essay it was written from; with her mood it
+  // is not.
   clock.now += MINUTE; a.reflectionTrigger({ entityId: DEFAULT_ENTITY_ID });
   const night = a.reflectionNext(DEFAULT_ENTITY_ID).task;
-  const topic = night.topics.find(row => row.text === 'MOCK深海鱼'), chatTopic = night.topics.find(row => row.text === 'MOCK游泳课');
-  assert.deepEqual([topic.from, chatTopic.from], ['self', 'chat']);
-  a.reflectionCommit(DEFAULT_ENTITY_ID, { taskId: night.taskId, outcome: 'ok', add: [{ kind: 'want', text: 'MOCK-ZIYOU 想找一部讲深海的纪录片', activity: 'video', from: [topic.ref] }, { kind: 'wonder', text: 'MOCK-ZIYOU 想知道游泳难不难', from: [chatTopic.ref] }] });
+  a.reflectionCommit(DEFAULT_ENTITY_ID, { taskId: night.taskId, outcome: 'ok', add: [{ kind: 'want', text: 'MOCK-ZIYOU 想找一部讲深海的纪录片', activity: 'video', from: [night.diaries[0].ref] }, { kind: 'wonder', text: 'MOCK-ZIYOU 想知道游泳难不难', from: [night.diaries[0].ref, night.moods[0].ref] }] });
   const items = a.store.db.prepare("SELECT body FROM memory_items WHERE person_id=? AND kind IN ('want','wonder')").all(SELF_PERSON).map(row => JSON.parse(row.body));
   const want = items.find(item => item.kind === 'want'), wonder = items.find(item => item.kind === 'wonder');
-  assert.deepEqual([want.sourceType, want.taint, want.derivedFrom.diaries, wonder.sourceType], ['self', true, [result.privateId], 'chat']);
-  // Forgetting the essay: the diary goes whole, with its topics and what the reflection made of them.
+  assert.deepEqual([want.sourceType, want.taint, want.derivedFrom.diaries, wonder.taint], ['diary', true, [result.privateId], false]);
+  // Forgetting the essay: the diary goes whole, with what the reflection made of it.
   const preview = forget([essay.id]);
   assert.deepEqual([preview.initiative.noteIds, preview.diaryIds, [...preview.selfItemIds].sort()], [[essay.id], [result.privateId], [want.id, wonder.id].sort()]);
   assert.deepEqual([rows('essay'), a.store.db.prepare('SELECT COUNT(*) AS n FROM diaries WHERE id=?').get(result.privateId).n, a.store.db.prepare('SELECT COUNT(*) AS n FROM diary_tokens WHERE diary_id=?').get(result.privateId).n, rows('mood').length],

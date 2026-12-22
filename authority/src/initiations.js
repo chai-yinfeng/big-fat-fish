@@ -1811,7 +1811,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   /** Operator only: removes one page she read or video she watched on her own (`{kind:'activity',id}`, the ID as
    * `/self/reflection` lists it). Not a forget: no pause, no conversation is retired, and whatever it was written after
    * stays. Her own items made from it (self-items.js `derivedFrom.initiative`) are removed with it, and what was made
-   * from those. A mood or a note (`{kind:'mood'|'note'}`) is not removed here: it may be what a diary and its topics
+   * from those. A mood or a note (`{kind:'mood'|'note'}`) is not removed here: it may be what a diary
    * were written from, so it goes by a forget (`forgetPreview` with its ID), which takes all of that along; refused
    * with 409 (`reason: 'use_forget'`). */
   deleteSelfRecord(input) {

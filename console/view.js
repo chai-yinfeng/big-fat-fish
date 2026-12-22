@@ -1850,7 +1850,7 @@ export function WorldConsole({ t, standalone = false }) {
           (olderActivities?.more ?? selfView.activitiesMore) === true ? button('selfPanel.olderActivities', () => run(loadOlderActivities), { className: 'bff-ghost bff-sm' }) : null) : null));
     // Her essays: the moods and notes she wrote when she woke, one list newest first (stored apart, shown together),
     // each with the persona card it was written under. Read from GET /initiative a page at a time; each is removed by
-    // a forget (its preview shows the diary, topics and items that go with it).
+    // a forget (its preview shows the diary and items that go with it).
     // (One listed without an ID, by an older Authority, cannot be removed here.)
     const essays = wake ? [...wake.moods, ...(olderEssays?.moods ?? [])].map(entry => ({ ...entry, recordKind: 'mood' })).concat([...wake.notes, ...(olderEssays?.notes ?? [])].map(entry => ({ ...entry, recordKind: 'note' })))
       .sort((a, b) => (Number.isFinite(b.at) ? b.at : 0) - (Number.isFinite(a.at) ? a.at : 0)) : [];

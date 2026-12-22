@@ -948,14 +948,12 @@ export const STEPS = {
     if (found.length !== count) fail(`${found.length} read(s) of ${host} are ${status}${title === undefined ? '' : ' with a title containing ' + JSON.stringify(title)}, expected ${count}`);
   },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
-   * of a Beijing day, carrying the persona card it was written under. No open diary is written. `topics`: the topics
-   * of chats it keeps, exactly (`[]`: none, and no field). */
-  async expectDiary(run, _ctx, { contains, topics, timeoutMs = 90000 }) {
+   * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
+  async expectDiary(run, _ctx, { contains, timeoutMs = 90000 }) {
     const found = await run.poll(async () => { const diaries = (await run.diaries()).filter(diary => diary.text.includes(contains)); return diaries.length ? diaries : null; }, timeoutMs, `Authority has no diary containing ${JSON.stringify(contains)}`);
     if (found.length !== 1 || found[0].kind !== 'private') fail(`the diaries containing ${JSON.stringify(contains)} are ${JSON.stringify(found.map(diary => diary.kind))}, expected one private diary`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(found[0].day)) fail('the diary is not of a Beijing day');
     if (typeof found[0].cardId !== 'string' || !found[0].cardId) fail('the diary does not carry its persona card');
-    if (topics !== undefined && JSON.stringify(found[0].topics ?? []) !== JSON.stringify(topics)) fail(`the diary keeps the topics ${JSON.stringify(found[0].topics ?? [])}, expected ${JSON.stringify(topics)}`);
   },
   async expectNoDiary(run, _ctx, { contains }) {
     if ((await run.diaries()).some(diary => diary.text.includes(contains))) fail(`Authority has a diary containing ${JSON.stringify(contains)}`);

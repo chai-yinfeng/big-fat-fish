@@ -687,7 +687,7 @@ export class MemoryDomain {
     const initiative=this.forgetInitiative(new Set([...memoryIds,...diaryIds]));
     // Her records are rows (self-records.js): one reached above (selected, or nothing else) is listed with the
     // records of her private time, and every record that goes is one of the memory IDs, so a diary written from it
-    // goes (diary_sources), with its topics and what the reflection made of them, as when a chat is forgotten.
+    // goes (diary_sources), with what the reflection made of it, as when a chat is forgotten.
     const recordKind=this.store.db.prepare(`SELECT kind FROM memory_items WHERE id=? AND person_id=? AND collection='notes' AND kind IN (${SELF_RECORD_KINDS_SQL})`);
     for(const id of memoryIds){
       const list={mood:'moodIds',essay:'noteIds',activity:'activityIds'}[recordKind.get(id,SELF_PERSON)?.kind];
