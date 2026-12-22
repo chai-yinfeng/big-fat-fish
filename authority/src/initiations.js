@@ -84,7 +84,7 @@ import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
 import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentState, nextOccurrence, parseAt } from './intents.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
-import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
+import { BRIEFING, REFLECTION, freshAt, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
 import { recordBody, recordOf, writeRecord } from './self-records.js';
 import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderReachEvent, renderTimedEvent, repeatsWords, selfStream, webHost, withOwnTimes, withoutLabels } from './wake.js';
@@ -1292,9 +1292,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const { cards, excluded, digestsCut } = ownTime ? { cards: [], excluded: {}, digestsCut: 0 } : this.#cards(own, entityId, now);
     if (digestsCut) this.ceilingHit('wake.card_digests', { digests: digestsCut, max: REACH.digestChars });
     const reachedToday = Object.values(own.reach?.people ?? {}).filter(record => (record.ats ?? []).some(at => at >= midnight)).length;
-    // Her own, of the same card: her newest notes; what she has been thinking about (live `wonder` and open `want`,
-    // the most recently refreshed first, each under a short ref of this wake-up); her self document. These are in
-    // no retrieval of her conversation (memory.js), so nothing is shown twice.
+    // Her own, of the same card: her newest notes; what she has been thinking about; her self document. These are in
+    // no association of her conversation (memory.js), so nothing is shown twice.
     const essays = [], newestNotes = this.selfRecordList('essay', { cardId, limit: BRIEFING.essays }); let essayChars = 0, essaysCut = 0;
     for (const note of newestNotes) {
       const text = clip(note.text, BRIEFING.essayChars - essayChars);
@@ -1303,13 +1302,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     essaysCut += newestNotes.length - essays.length;
     if (essaysCut) this.ceilingHit('wake.essays', { essays: essaysCut, max: BRIEFING.essayChars });
-    const thoughts = [], thinking = this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view'); let thoughtChars = 0;
-    for (const item of thinking.sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
-      if (thoughts.length >= BRIEFING.items || thoughtChars + [...item.text].length > BRIEFING.itemChars) break;
-      thoughtChars += [...item.text].length; thoughts.push({ ref: 'i' + (thoughts.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
-    }
-    if (thinking.length > thoughts.length) this.ceilingHit('wake.thoughts', { left: thinking.length - thoughts.length, kept: thoughts.length });
-    const selfDoc = this.currentSelfDoc(entityId, cardId);
+    const thoughts = this.#onHerMind(entityId, cardId), selfDoc = this.currentSelfDoc(entityId, cardId);
     const reads = ownTime ? this.#recentReads(own, cardId).filter(read => read.title).map(({ kind, host, title, at }) => ({ kind, host, title, at })) : [];
     // Her own timers, each under a short ref of this wake-up (by which she may change or cancel one).
     const timers = this.#listedTimers(own);
@@ -1393,6 +1386,17 @@ export class InitiationDomain extends OpenDiaryDomain {
       afterRead: true, watched, counts: { cards: 0, excluded: {}, diary: false, mood: false }, candidates: {}, did: {}, shownIds: watched.shownIds, itemRefs: {} };
     return { id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, briefing: renderWatchedBriefing({ now, title: watched.title, note: watched.note, chosenAt: watched.chosenAt }) };
   }
+  /** What she has been thinking about, for a briefing: her `wonder`s and open `want`s of this card, freshest first
+   * while they fit BRIEFING.itemChars, each under a short ref. The rest is not lost: her `recall` finds it. */
+  #onHerMind(entityId, cardId) {
+    const shown = []; let used = 0;
+    for (const item of this.liveSelfItems(entityId, cardId).filter(entry => entry.kind !== 'view')) {
+      const size = [...item.text].length;
+      if (used + size > BRIEFING.itemChars) break;
+      used += size; shown.push({ ref: 'i' + (shown.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
+    }
+    return shown;
+  }
   /** Her work time (work.js) asked for in the wake-up that just ended, handed out now on this channel, or null (held
    * while the bridge is busy; dropped, and counted, once something stops it or an hour after she asked). */
   #workNext(own, log, capabilityId, { busy, world, now, asleep = false }) {
@@ -1405,13 +1409,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     const entityId = bound.entityId, entity = this.entity(entityId), cardId = this.currentCardId(entityId);
     // Her own, of the card now current: what she has been thinking about (as in a wake-up, each under a short ref), her
     // self document, the pages she read on her own lately. Nothing of any person.
-    const items = [], thinking = this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view'); let itemChars = 0;
-    for (const item of thinking.sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
-      if (items.length >= BRIEFING.items || itemChars + [...item.text].length > BRIEFING.itemChars) break;
-      itemChars += [...item.text].length; items.push({ ref: 'i' + (items.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
-    }
-    if (thinking.length > items.length) this.ceilingHit('wake.thoughts', { left: thinking.length - items.length, kept: items.length });
-    const selfDoc = this.currentSelfDoc(entityId, cardId);
+    const items = this.#onHerMind(entityId, cardId), selfDoc = this.currentSelfDoc(entityId, cardId);
     const reads = this.#recentReads(own, cardId);
     own.out = { id: randomUUID(), kind: 'work', capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason: 'work', wakeId: asked.wakeId,
       counts: { items: items.length, reads: reads.length }, candidates: {}, did: {},
@@ -1715,13 +1713,13 @@ export class InitiationDomain extends OpenDiaryDomain {
       .filter(row => typeof row.key === 'string' && /名|称呼|昵称|name/i.test(row.key)).map(row => row.value);
     return { words, names: [...cards, ...facts].filter(name => typeof name === 'string' && name !== '（群友）') };
   }
-  /** One of her own items (self-items.js) was what an activity of a wake-up was about: a live `wonder` or an open
-   * `want` is marked used and lives on from now; with `done`, a `want` is settled (what she wanted to do, she did). */
+  /** One of her own items (self-items.js) was what an activity of a wake-up was about: a `wonder` or an open
+   * `want` is marked used, which keeps it fresh (self-items.js freshAt); with `done`, a `want` is settled (what she wanted to do, she did). */
   #useSelfItem(entityId, id, now, done) {
     const row = this.store.db.prepare("SELECT body FROM memory_items WHERE id=? AND entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want') AND status='active'").get(id, entityId, SELF_PERSON);
     const body = row ? JSON.parse(row.body) : null;
-    if (!body || !['active', 'open'].includes(selfItemState(body, now))) return;
-    const next = done && body.kind === 'want' ? { ...body, lastUsedAt: now, state: 'done', settledAt: now } : { ...body, lastUsedAt: now, expiresAt: now + SELF_ITEMS[body.kind].ttlMs };
+    if (!body || !['active', 'open'].includes(selfItemState(body))) return;
+    const next = done && body.kind === 'want' ? { ...body, lastUsedAt: now, state: 'done', settledAt: now } : { ...body, lastUsedAt: now };
     this.store.db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify(next), this.store.nextRevision(), id);
   }
   /** For a forget (memory.js `forgetPreview`; not a route). `ids`: the memory items and diaries that are being

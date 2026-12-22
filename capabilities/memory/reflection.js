@@ -24,9 +24,11 @@ export function reflectionMessages(task, hits = []) {
   if (typeof task?.day !== 'string' || !ROWS.every(key => Array.isArray(task[key])) || !ROWS.some(key => task[key].length)) throw failure('INVALID_MEMORY_BATCH');
   if (!ROWS.flatMap(key => task[key]).every(row => row && typeof row.ref === 'string' && Object.values(row).every(value => ['string', 'number'].includes(typeof value)))) throw failure('INVALID_MEMORY_BATCH');
   const doc = { text: String(task.doc?.text ?? ''), locked: task.doc?.locked === true };
-  const input = persona => JSON.stringify({ day: task.day, persona, diaries: task.diaries, topics: task.topics, moods: task.moods, essays: task.essays, seen: task.seen, items: task.items, doc });
+  let items = task.items;
+  const input = persona => JSON.stringify({ day: task.day, persona, diaries: task.diaries, topics: task.topics, moods: task.moods, essays: task.essays, seen: task.seen, items, doc });
   const persona = String(task.persona ?? '');
-  // The persona gives way when the request would be too long.
+  // The persona gives way when the request would be too long; then her stalest items (they come freshest last).
+  while (items.length && REFLECTION_PROMPT.length + input('').length > INPUT_CHARS) items = items.slice(1);
   const over = REFLECTION_PROMPT.length + input(persona).length - INPUT_CHARS;
   const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
   if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });

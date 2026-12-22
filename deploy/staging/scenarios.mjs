@@ -811,7 +811,7 @@ export const STEPS = {
   /** Her own items (operator GET /memory, the ones owned by nobody but her) whose text contains `contains`: exactly
    * `count` (default 1), each of `kind` when given, private, marked as hers and as written by the reflection, with the
    * persona card it was written under; the listing of none carries an account number or a person label in its text.
-   * `state`: what each is now ('active', 'open', 'done' or 'expired'). `source`: where each came from ('chat', …). */
+   * `state`: what each is now ('active', 'open', 'done' or 'faded'). `source`: where each came from ('chat', …). */
   async expectSelfItem(run, _ctx, { contains, kind, state, source, count = 1 }) {
     const found = (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.personIsSelf === true && typeof item.text === 'string' && item.text.includes(contains));
     if (found.length !== count) fail(`${found.length} of her own items contain ${JSON.stringify(contains)}, expected ${count}`);

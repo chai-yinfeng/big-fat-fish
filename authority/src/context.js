@@ -30,6 +30,8 @@ function allocate(demands, budget) {
   }
   return shares;
 }
+/** The mark of a thought of hers (self-items.js) all of whose material was outside content. */
+export const outsideMark = entry => entry.taint === true ? { outside: '由外部内容整理而来，不是你亲历的' } : {};
 export function memoryContent(entry) {
   return [entry.key, entry.value, entry.summary, entry.text].filter(value => typeof value === 'string').join(' ');
 }

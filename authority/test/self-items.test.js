@@ -55,7 +55,7 @@ function fixture(t) {
     a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', {
       id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'diary', taint: false,
       derivedFrom: { diaries: [], memories: [], initiative: [], ...derivedFrom }, at: clock.now, refreshedAt: clock.now, refreshCount: 0,
-      ...(kind === 'selfdoc' ? {} : { expiresAt: clock.now + SELF_ITEMS[kind].ttlMs, state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
+      ...(kind === 'selfdoc' ? {} : { state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
     }, a.worldStatus().worldNow, { importance: SELF_ITEMS.importance, status }));
     return id;
   };
@@ -88,17 +88,27 @@ test('her own items are read in no person\'s private conversation, no group and 
   assert.doesNotMatch(everywhere(), /ZIYOU|深海|self-\d/);
 });
 
-test('in her own conversation a view that has not lapsed is retrieved; wonder, want and the self document are in no retrieval', t => {
+test('in her own conversation a view is associated; a wonder and a want are found by her memory tools only, the self document by nothing; an old, a dropped or a settled one is still found, and an earlier release\'s expiresAt means nothing', t => {
   const { a, clock, item, reads } = fixture(t);
   const wonder = item('wonder', 'MOCK-ZIYOU 好奇甲'), want = item('want', 'MOCK-ZIYOU 打算乙'), doc = item('selfdoc', 'MOCK-ZIYOU 文档丙'), old = item('selfdoc', 'MOCK-ZIYOU 旧文档', { status: 'superseded' });
   const view = item('view', 'MOCK-ZIYOU 看法丁');
-  const seen = () => reads('qq', OWN, 'MOCK-ZIYOU 好奇甲 打算乙 文档丙 看法丁 旧文档', [wonder, want, doc, old, view]);
-  assert.match(seen(), /看法丁/);
-  assert.doesNotMatch(seen(), /好奇甲|打算乙|文档丙|旧文档/);
-  assert.equal(a.memoryRead('qq', { streamId: OWN, id: view }).item.text, 'MOCK-ZIYOU 看法丁');
-  // Past its time the view is no longer read either.
-  clock.now += SELF_ITEMS.view.ttlMs;
-  assert.doesNotMatch(seen(), /ZIYOU/);
+  const query = 'MOCK-ZIYOU 好奇甲 打算乙 文档丙 看法丁 旧文档', associated = () => a.context('qq', { streamId: OWN, query, budgetChars: 16000 }).text;
+  const found = () => a.memorySearch('qq', { streamId: OWN, query, limit: 32 }).items;
+  assert.match(associated(), /看法丁/);
+  assert.doesNotMatch(associated(), /好奇甲|打算乙|文档丙|旧文档/);
+  assert.deepEqual(new Set(found().map(row => row.id)), new Set([wonder, want, view]));
+  assert.doesNotMatch(reads('qq', OWN, query, [doc, old]), /文档丙|旧文档/);
+  assert.deepEqual(a.memoryRead('qq', { streamId: OWN, id: view }).item, { id: view, kind: 'view', label: '你自己看过、读过之后的看法（你自己记的）', text: 'MOCK-ZIYOU 看法丁', date: '2027-01-15' });
+  // Two years on, one of them dropped, one settled, one written by a release that gave items an end: all still found.
+  const patch = (id, fields) => a.store.db.prepare('UPDATE memory_items SET body=json_patch(body,?) WHERE id=?').run(JSON.stringify(fields), id);
+  const from = clock.now - 1, to = clock.now + 1;
+  patch(wonder, { faded: true }); patch(want, { state: 'done' }); patch(view, { expiresAt: clock.now + DAY });
+  clock.now += 730 * DAY;
+  assert.deepEqual(new Map(found().map(row => [row.id, row.done === true])), new Map([[wonder, false], [want, true], [view, false]]));
+  assert.deepEqual(new Set(a.memoryRecall('qq', { streamId: OWN, fromAt: from, toAt: to }).items.map(row => row.id)), new Set([wonder, want, view]));
+  assert.doesNotMatch(JSON.stringify([found(), a.memoryRead('qq', { streamId: OWN, id: view }), a.reflectionView()]), /expiresAt/);
+  // What she has on her mind: the ones neither dropped nor settled.
+  assert.deepEqual(a.liveSelfItems(DEFAULT_ENTITY_ID, DEFAULT_CARD_ID).map(row => row.id), [view]);
 });
 
 test('a view is read back in her own conversation under the persona card it was written under only, like every other read of her items', t => {
@@ -124,21 +134,19 @@ test('a view is read back in her own conversation under the persona card it was 
 });
 
 test('none of her own items can be made public; the operator listing marks them as hers with their state', t => {
-  const { a, clock, item } = fixture(t);
+  const { a, item } = fixture(t);
   const made = Object.fromEntries(SELF_ITEM_KINDS.map(kind => [kind, item(kind, `MOCK-ZIYOU ${kind}`)]));
   for (const id of Object.values(made)) assert.throws(() => a.markMemoryPublic({ entityId: DEFAULT_ENTITY_ID, id }), { code: 'FORBIDDEN' });
   const done = item('want', 'MOCK-ZIYOU 办完了', { state: 'done' });
-  clock.now += SELF_ITEMS.want.ttlMs;
   const listed = Object.fromEntries(a.listMemory({ limit: 100 }).items.map(entry => [entry.id, entry]));
   assert.deepEqual(Object.entries(made).map(([kind, id]) => [kind, listed[id].personIsSelf, listed[id].personIsOwner, listed[id].state, listed[id].source.machine, listed[id].source.proposal]),
-    [['wonder', true, false, 'active', 'reflection', null], ['want', true, false, 'expired', 'reflection', null], ['view', true, false, 'active', 'reflection', null], ['selfdoc', true, false, 'active', 'reflection', null]]);
+    [['wonder', true, false, 'active', 'reflection', null], ['want', true, false, 'open', 'reflection', null], ['view', true, false, 'active', 'reflection', null], ['selfdoc', true, false, 'active', 'reflection', null]]);
   assert.equal(listed[done].state, 'done');
   assert.ok(a.listMemory({ limit: 100 }).items.every(entry => entry.visibility === 'private'));
 });
 
 test('plain functions: the state of an item, and the filter of a text she keeps for herself', () => {
-  assert.deepEqual([selfItemState({ kind: 'wonder', expiresAt: 10 }, 9), selfItemState({ kind: 'wonder', expiresAt: 10 }, 10), selfItemState({ kind: 'want', state: 'open', expiresAt: 10 }, 9), selfItemState({ kind: 'want', state: 'open', expiresAt: 10 }, 10),
-    selfItemState({ kind: 'want', state: 'done', expiresAt: 10 }, 99), selfItemState({ kind: 'selfdoc' }, 99)], ['active', 'expired', 'open', 'expired', 'done', 'active']);
+  assert.deepEqual([{ kind: 'wonder', expiresAt: 10 }, { kind: 'view', faded: true }, { kind: 'want', state: 'open' }, { kind: 'want', state: 'open', faded: true }, { kind: 'want', state: 'done' }, { kind: 'selfdoc' }].map(selfItemState), ['active', 'faded', 'open', 'faded', 'done', 'active']);
   const words = ['我上周末一个人去看了海边的日出'], names = ['MOCK阿树', '甲'];
   const check = text => refusedSelfText(text, SELF_ITEMS.wonder.chars, { words, names });
   assert.equal(check('MOCK 想多了解深海里的鱼怎么睡觉'), null);

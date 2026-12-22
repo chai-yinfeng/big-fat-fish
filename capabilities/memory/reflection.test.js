@@ -29,15 +29,18 @@ test('the request says what the reflection is for and carries one JSON message o
   const largest = task({ persona: '设'.repeat(REFLECTION.personaChars), doc: { text: '文'.repeat(SELF_ITEMS.selfdoc.chars), locked: true },
     diaries: rows('r', REFLECTION.diaries, REFLECTION.diaryChars, (ref, text) => ({ ref, day: '2026-11-10', text })), topics: rows('t', REFLECTION.topics, REFLECTION.topicChars, (ref, text) => ({ ref, text })), moods: rows('m', REFLECTION.moods, REFLECTION.moodChars, (ref, text) => ({ ref, time: '11-10 19:02', text })),
     essays: rows('e', REFLECTION.essays, REFLECTION.essayChars, (ref, text) => ({ ref, time: '11-10 19:02', text })), seen: rows('s', REFLECTION.seen, REFLECTION.seenChars - REFLECTION.seen * 80, (ref, note) => ({ ref, kind: 'learning', time: '11-10 19:02', title: '题'.repeat(80), note })),
-    items: rows('i', REFLECTION.items, REFLECTION.itemChars, (ref, text) => ({ ref, kind: 'wonder', text, source: 'diary', ageDays: 12, refreshed: 3 })) });
+    items: rows('i', 20, REFLECTION.itemChars, (ref, text) => ({ ref, kind: 'wonder', text, source: 'diary', ageDays: 12, refreshed: 3 })) });
   const large = reflectionMessages(largest);
   assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= 16000);
-  assert.deepEqual([JSON.parse(large[1].content).items.length, JSON.parse(large[1].content).topics.length, JSON.parse(large[1].content).doc.text.length], [REFLECTION.items, REFLECTION.topics, SELF_ITEMS.selfdoc.chars]);
+  assert.deepEqual([JSON.parse(large[1].content).items.length, JSON.parse(large[1].content).topics.length, JSON.parse(large[1].content).doc.text.length], [20, REFLECTION.topics, SELF_ITEMS.selfdoc.chars]);
   assert.equal(JSON.parse(large[1].content).persona.length, REFLECTION.personaChars, 'with every list full the persona is not cut');
   // Past the bound the persona gives way first, then the request is refused.
   const longer = reflectionMessages(task({ ...largest, essays: Array.from({ length: 8 }, (_, index) => ({ ref: 'e' + index, time: 'x', text: '长'.repeat(1000) })) }));
   assert.ok(longer.reduce((sum, message) => sum + message.content.length, 0) <= 16000 && JSON.parse(longer[1].content).persona.length < REFLECTION.personaChars);
   assert.throws(() => reflectionMessages(task({ essays: Array.from({ length: 17 }, (_, index) => ({ ref: 'e' + index, time: 'x', text: '长'.repeat(1000) })) })), { code: 'MEMORY_INPUT_BUDGET' });
+  // Many short items cost more as JSON than their characters: the stalest (first) give way, never the night.
+  const many = JSON.parse(reflectionMessages(task({ ...largest, items: Array.from({ length: 300 }, (_, index) => ({ ref: 'i' + (index + 1), kind: 'wonder', text: '想事', source: 'diary', ageDays: 1, refreshed: 0 })) }))[1].content).items;
+  assert.ok(many.length > 0 && many.length < 300 && many.at(-1).ref === 'i300');
   // A request without any material is never made; a malformed row is refused. Topics alone are material; a task
   // without the list has none.
   assert.throws(() => reflectionMessages(task({ diaries: [], topics: [], moods: [], essays: [], seen: [], items: [] })), { code: 'INVALID_MEMORY_BATCH' });

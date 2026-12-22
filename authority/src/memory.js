@@ -3,11 +3,11 @@ import { SELF_PERSON, GROUP_PREFIX, capability, closed, contextScope, enumeratio
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
-import { memoryContent, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
+import { memoryContent, outsideMark, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
-import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, LIVE_VIEW_SQL, selfItemState } from './self-items.js';
+import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, selfItemState } from './self-items.js';
 import { indexDiary, recordContent } from './self-records.js';
 import { ZEST_KEY } from './zest.js';
 import { SEMANTIC, EMBEDDED_COLLECTIONS_SQL, decodeVector, dot, embedText, encodeVector, fuse, queryVector } from './semantic.js';
@@ -32,16 +32,18 @@ const digestItem=(memory,chars,cardId,you=null)=>({
   // A group digest read in a member's private conversation: which member label in it is that person.
   ...(you?{you}:{})
 });
-/** What her memory tools give of one of her own records (self-records.js) or her private diaries, in her own
- * conversation only: its kind, what it is (a label), its text and its Beijing day. What she read or watched is a
- * machine excerpt of outside content, and is labelled so; a mood, an essay and a diary are her own words. */
-const RECORD_LABELS={mood:'你自己当时的心情（你自己记的）',essay:'你自己写的随笔',activity:'你自己读过、看过的东西（标题和摘录是机器从外部内容截取的，不是你的话，也不是谁的原话）',diary:'你自己写的私密日记'};
+/** What her memory tools give of one of her own records (self-records.js), her thoughts (self-items.js) or her private
+ * diaries, in her own conversation only: its kind, what it is (a label), its text and its Beijing day. What she read or
+ * watched is a machine excerpt of outside content, and is labelled so; the rest is her own words (`outside`: a thought
+ * all of whose material was outside content). */
+const RECORD_LABELS={mood:'你自己当时的心情（你自己记的）',essay:'你自己写的随笔',activity:'你自己读过、看过的东西（标题和摘录是机器从外部内容截取的，不是你的话，也不是谁的原话）',diary:'你自己写的私密日记',wonder:'你自己好奇过的事（你自己记的）',want:'你自己想做的事（你自己记的）',view:'你自己看过、读过之后的看法（你自己记的）'};
 const recordItem=(memory,chars)=>({
   id:memory.id,kind:memory.kind,label:RECORD_LABELS[memory.kind],text:recordContent(memory).slice(0,chars),...beijingDated(memory.at),
-  ...(memory.kind==='activity'?{activity:memory.activity==='video'?'video':'web'}:{})
+  ...(memory.kind==='activity'?{activity:memory.activity==='video'?'video':'web'}:{}),
+  ...(memory.kind==='want'&&memory.state==='done'?{done:true}:{}),...outsideMark(memory)
 });
 const diaryItem=(row,chars)=>{const body=JSON.parse(row.body);return{id:row.id,kind:'diary',label:RECORD_LABELS.diary,text:String(body.text??'').slice(0,chars),...(typeof body.day==='string'?{date:body.day}:beijingDated(row.world_at))};};
-const isRecord=memory=>memory?.personId===SELF_PERSON&&SELF_RECORD_KINDS.includes(memory.kind);
+const isRecord=memory=>memory?.personId===SELF_PERSON&&(SELF_RECORD_KINDS.includes(memory.kind)||THOUGHT_KINDS.includes(memory.kind));
 /** A machine digest of a group conversation (consolidation.js): bound to the group's scope key, never to a person. */
 const GROUP_DIGEST="(m.kind='digest' AND json_extract(m.body,'$.scope.kind')='group')";
 /** Whether the person (one `?`) is, through an account bound to them, a present member of the enabled group digest `m`
@@ -201,12 +203,12 @@ export class MemoryDomain {
     // Her own conversation (the private wake-up) is bound to the reserved person, who is nobody: it reads what is
     // hers, learning notes, and public material that belongs to no person. Public material of a person is left out
     // as well, so nothing of anybody (not even an opaque label) is in a wake-up.
-    // Of her own items (self-items.js) only a `view` that has not lapsed is retrieved: it is something she went
-    // through herself. `wonder`, `want` and `selfdoc` reach her through her briefing only, so none is shown twice.
-    // Her records (moods, essays, what she read or watched) only to her memory tools (`records`).
+    // Of her own items (self-items.js) a `view` is retrieved: it is something she went through herself. A `wonder` and a
+    // `want` are in her briefing, so only her memory tools (`records`) find them, as they do her records (moods,
+    // essays, what she read or watched). `selfdoc` reaches her through her briefing alone.
     if(scope.personId===SELF_PERSON)return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','wonder','want','selfdoc'"+(records===true?'':records==='activity'?",'mood','essay'":','+SELF_RECORD_KINDS_SQL)+") AND "+LIVE_VIEW_SQL+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
-      args:[this.now(),SELF_PERSON]
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','selfdoc'"+(records===true?'':records==='activity'?",'mood','essay'":",'wonder','want',"+SELF_RECORD_KINDS_SQL)+") AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
+      args:[SELF_PERSON]
     };
     if(digestsBefore!==undefined&&scope.audience==='private'&&policy==='conversation.v1'){
       // Without the group tables (a migration list of a test or a drill) there is no group and no such clause.
@@ -383,12 +385,12 @@ export class MemoryDomain {
   }
   /** What her memory tools gave back in her own conversation is told to the wake-up or work time out there
    * (initiations.js `recalledInRun`), as what its briefing showed her: by IDs, and whether any of it was made from
-   * outside content (what she read or watched; a mood or an essay written after a read; a view of a page or a video). */
+   * outside content (what she read or watched; a mood or an essay written after a read; a thought of a page or a video). */
   #recalled(capabilityId,streamId,scope,value){
     if(scope.personId!==SELF_PERSON||typeof this.recalledInRun!=='function')return value;
     const ids=[...(Array.isArray(value?.items)?value.items:[]),...(value?.item?[value.item]:[])].map(item=>item?.id).filter(id=>typeof id==='string');
     if(!ids.length)return value;
-    const outside=this.store.db.prepare(`SELECT 1 FROM memory_items WHERE entity_id=? AND person_id=? AND id IN (${placeholders(ids)}) AND (kind='activity' OR (kind IN ('mood','essay') AND json_extract(body,'$.afterRead')=1) OR (kind='view' AND (json_extract(body,'$.taint')=1 OR json_extract(body,'$.sourceType') IN ('web','video')))) LIMIT 1`).get(scope.entityId,SELF_PERSON,...ids)!==undefined;
+    const outside=this.store.db.prepare(`SELECT 1 FROM memory_items WHERE entity_id=? AND person_id=? AND id IN (${placeholders(ids)}) AND (kind='activity' OR (kind IN ('mood','essay') AND json_extract(body,'$.afterRead')=1) OR (kind IN (${THOUGHT_KINDS_SQL}) AND (json_extract(body,'$.taint')=1 OR json_extract(body,'$.sourceType') IN ('web','video')))) LIMIT 1`).get(scope.entityId,SELF_PERSON,...ids)!==undefined;
     this.recalledInRun(capabilityId,streamId,ids,outside);
     return value;
   }
@@ -502,8 +504,8 @@ export class MemoryDomain {
         ...entry,archived:r.status==='active'&&!r.pinned&&now-r.created_world_at>e.retention_days*DAY*4,
         // An intent as it is now: an open one past its time shows as expired.
         ...(r.kind==='intent'?{state:intentState(entry,this.now())}:{}),
-        // One of her own items as it is now: one past its time shows as expired.
-        ...(r.person_id===SELF_PERSON&&SELF_ITEM_KINDS.includes(r.kind)?{state:selfItemState(entry,this.now())}:{}),
+        // One of her own items as it is now (self-items.js).
+        ...(r.person_id===SELF_PERSON&&SELF_ITEM_KINDS.includes(r.kind)?{state:selfItemState(entry)}:{}),
         // For display: the same opaque label the people listing uses, never an account number.
         personLabel:r.person_id?opaquePerson(r.person_id):null,personIsOwner:r.person_id==='person:owner',
         // Owned by the reserved person, who is nobody: it is her own.
@@ -1083,8 +1085,8 @@ export class MemoryDomain {
   }
   /** Date recall: facts and experiences of that time, whatever their importance (background consolidation writes
    * facts at 0.7); pinned first, then by importance, newest first, bounded by `limit` and `budgetChars`. In her own
-   * conversation also her own records of that time (by when each was written; in her work time only what she read or
-   * watched, selfReach), newest first, then her private diaries, each as her memory tools show them. */
+   * conversation also her own records and thoughts of that time (by when each was written; in her work time no mood and
+   * no essay, selfReach), newest first, then her private diaries, each as her memory tools show them. */
   memoryRecall(capabilityId, input) {
     closed(input, ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'], ['streamId', 'fromAt', 'toAt']);
     const scope = contextScope(this.store, capabilityId, input.streamId);
@@ -1102,7 +1104,7 @@ export class MemoryDomain {
     budget = integer(input.budgetChars ?? 2400, 0, 16000);
     const rows = this.store.db.prepare(`SELECT m.* FROM memory_items m
       WHERE m.entity_id=? AND ${visible.sql} AND m.status='active'
-      AND (m.collection IN ('facts','experiences')${records ? ` OR (m.collection='notes' AND m.kind IN (${SELF_RECORD_KINDS_SQL}) AND m.person_id='${SELF_PERSON}')` : ''})
+      AND (m.collection IN ('facts','experiences')${records ? ` OR (m.collection='notes' AND m.kind IN (${SELF_RECORD_KINDS_SQL},${THOUGHT_KINDS_SQL}) AND m.person_id='${SELF_PERSON}')` : ''})
       AND COALESCE(json_extract(m.body,'$.eventAt'),json_extract(m.body,'$.evidence.at'),${records ? `CASE WHEN m.collection='notes' THEN json_extract(m.body,'$.at') END,` : ''}m.created_world_at) BETWEEN ? AND ?
       ORDER BY ${records ? "(m.collection='notes') DESC,COALESCE(json_extract(m.body,'$.at'),0) DESC," : ''}m.pinned DESC,m.importance DESC,m.revision DESC LIMIT ?`) .all(entity.id, ...visible.args, input.fromAt, input.toAt, limit);
     let remaining = budget;

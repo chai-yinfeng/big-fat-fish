@@ -39,7 +39,7 @@ function fixture(t) {
     a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', {
       id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: DEFAULT_CARD_ID, sourceType: 'diary', taint: false,
       derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0,
-      ...(kind === 'selfdoc' ? {} : { expiresAt: clock.now + SELF_ITEMS[kind].ttlMs, state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
+      ...(kind === 'selfdoc' ? {} : { state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
     }, a.worldStatus().worldNow, { importance: SELF_ITEMS.importance, status }));
     return id;
   };
@@ -152,7 +152,7 @@ test('zest: the block is given on the run the lively state begins and again only
   item('want', 'MOCK-ZIYOU 打算丙'); item('selfdoc', 'MOCK-ZIYOU 文档丁');
   const { id: other } = a.createPersonaCard({ title: 'MOCK-乙卡' });
   item('view', 'MOCK-ZIYOU 乙卡的看法', { cardId: other });
-  item('view', 'MOCK-ZIYOU 过期的看法', { expiresAt: clock.now - 1 });
+  item('view', 'MOCK-ZIYOU 过期的看法', { faded: true });
   lively(say, A, 10);
   const first = zest(A);
   assert.match(first.zestText, /好奇甲/); assert.match(first.zestText, /看法乙/);

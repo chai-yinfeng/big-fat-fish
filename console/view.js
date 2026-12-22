@@ -1804,7 +1804,6 @@ export function WorldConsole({ t, standalone = false }) {
       + (Object.keys(last.rejected ?? {}).length ? ` · ${t('consolidation.refused')}: ${Object.entries(last.rejected).map(([code, count]) => `${named(`selfPanel.rejected.${code}`, code)} ×${count}`).join('、')}` : '');
     // What she keeps for herself, persona card by persona card: her items (a curiosity, something she wants to do, a
     // view), her self document with the versions it replaced, the owner's lock. Read on request, like the status above.
-    const lapse = item => item.state === 'done' || !Number.isFinite(item.expiresAt) ? '—' : time(item.expiresAt);
     // Her self document goes into the persona editor as a draft (added to "identity"); nothing is saved until the owner saves there.
     const raise = card => run(async () => {
       const library = card.current ? null : cards ?? await loadCards(), base = card.current ? data.persona.value : library.cards.find(entry => entry.id === card.cardId)?.persona;
@@ -1827,7 +1826,7 @@ export function WorldConsole({ t, standalone = false }) {
           card.doc ? h('p', { style: { whiteSpace: 'pre-wrap' } }, card.doc.text) : h('p', { className: 'bff-muted' }, t(Number.isFinite(card.clearedAt) ? 'selfPanel.docCleared' : 'selfPanel.docEmpty')),
           ...card.items.map(item => h('div', { key: item.id, className: 'bff-list-row' },
             h('div', { className: 'bff-grow' }, h('p', { style: { whiteSpace: 'pre-wrap' } }, item.text),
-              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.lapses')} ${lapse(item)}`,
+              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.freshened')} ${time(item.refreshedAt ?? item.at)}`,
                 item.taint ? h(React.Fragment, null, ' ', badge(t('selfPanel.taint'), 'warn')) : null)),
             button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))),
           !card.doc && !card.items.length ? text('selfPanel.noItems') : null,
