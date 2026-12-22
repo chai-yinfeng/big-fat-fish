@@ -200,13 +200,6 @@ export class AuthorityClient {
     if (!text(value.id) || !Number.isSafeInteger(value.memoryEpoch) || !['bridge', 'executor'].includes(value.party) || value.report !== undefined && !object(value.report)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/cleanup/ack', value);
   }
-  async writeDiary(value) {
-    closed(value, ['taskId', 'kind', 'text', 'sourceIds'], ['kind', 'text', 'sourceIds']);
-    if (!['private', 'public'].includes(value.kind) || !text(value.text, 4000) || !Array.isArray(value.sourceIds) || !value.sourceIds.every(id => text(id))) throw fail('INVALID_REQUEST');
-    const taskId = value.taskId || this.maintenanceTasks?.[value.kind];
-    if (!text(taskId)) throw fail('INVALID_REQUEST');
-    return this.#request('POST', '/v1/maintenance/diary', { ...value, taskId });
-  }
   /** Maintenance credential: the next consolidation batch Authority chose, or `task: null` with a reason. */
   consolidationNext() { return this.#request('POST', '/v1/maintenance/consolidation/next', {}); }
   async consolidationCommit(value) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isPeak, overlapScore, tokenize, uniqueTokens } from "../src/util.js";
+import { isPeak, tokenize } from "../src/util.js";
 
 test("tokenize keeps Chinese bigrams and Latin words, drops stopwords", () => {
   const tokens = tokenize("我喜欢喝咖啡 and 2026年");
@@ -10,13 +10,6 @@ test("tokenize keeps Chinese bigrams and Latin words, drops stopwords", () => {
   assert.ok(tokens.includes("2026"));
   assert.ok(!tokens.includes("我"));
   assert.ok(!tokens.includes("的"));
-});
-
-test("overlapScore is normalized over the query", () => {
-  const query = uniqueTokens("咖啡");
-  assert.equal(overlapScore(query, new Set(["咖啡", "喜欢"])), 1);
-  assert.equal(overlapScore(query, new Set(["茶"])), 0);
-  assert.equal(overlapScore(query, new Set([])), 0);
 });
 
 test("peak windows match weekday and hour ranges", () => {

@@ -3,25 +3,6 @@
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
 
-export function clamp(value, min = 0, max = 100) {
-  if (!Number.isFinite(value)) return min;
-  return Math.min(max, Math.max(min, value));
-}
-
-/** Half-life decay factor for an elapsed span in milliseconds. */
-export function decayFactor(elapsedMs, halfLifeMs) {
-  if (elapsedMs <= 0 || halfLifeMs <= 0) return 1;
-  return Math.pow(0.5, elapsedMs / halfLifeMs);
-}
-
-export function deepClone(value) {
-  return JSON.parse(JSON.stringify(value));
-}
-
-export function isoDate(at) {
-  return new Date(at).toISOString().slice(0, 10);
-}
-
 const STOPWORDS = new Set([
   "的", "地", "得", "了", "是", "在", "和", "与", "及", "就", "都", "而",
   "着", "吗", "呢", "啊", "吧", "呀", "哦", "嗯", "我", "你", "他", "她",
@@ -56,31 +37,6 @@ export function uniqueTokens(text) {
   return [...new Set(tokenize(text))];
 }
 
-/** Overlap of query tokens against text tokens, in [0, 1]. */
-export function overlapScore(queryTokens, textTokens) {
-  const query = queryTokens instanceof Set ? queryTokens : new Set(queryTokens);
-  if (query.size === 0) return 0;
-  const text = textTokens instanceof Set ? textTokens : new Set(textTokens);
-  let matched = 0;
-  for (const token of query) {
-    if (text.has(token)) matched += 1;
-  }
-  return clamp(matched / query.size, 0, 1);
-}
-
-export function systemLocalParts(now) {
-  const date = new Date(now);
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return {
-    hour: date.getHours(),
-    minute: date.getMinutes(),
-    weekday: date.getDay(),
-    date: `${year}-${month}-${day}`,
-  };
-}
-
 export function isPeak(parts, windows) {
   if (!Array.isArray(windows)) return false;
   return windows.some(
@@ -90,14 +46,4 @@ export function isPeak(parts, windows) {
       parts.hour >= window.start &&
       parts.hour < window.end,
   );
-}
-
-export function truncate(text, maxChars) {
-  if (maxChars <= 0) return "";
-  if (text.length <= maxChars) return text;
-  return `${text.slice(0, Math.max(0, maxChars - 1))}…`;
-}
-
-export function randomId(prefix) {
-  return `${prefix}_${globalThis.crypto.randomUUID()}`;
 }

@@ -1,7 +1,4 @@
 /** Versioned identity documents. Facts and reflections never edit these implicitly. */
-import { createHash } from "node:crypto";
-
-export const PERSONA_SCHEMA_VERSION = 1;
 
 export const DEFAULT_PERSONA = Object.freeze({
   name: "大肥鱼",
@@ -83,20 +80,6 @@ export function normalizePersona(value = {}) {
   result.examples = merged.examples.map((entry) => ({ user: text(entry.user, "example.user"), assistant: text(entry.assistant, "example.assistant") }));
   validatePersonaPatch(result);
   return result;
-}
-
-export function normalizePersonaDocument(document) {
-  object(document, "persona document");
-  if (Object.keys(document).some((key) => !["schemaVersion", "revision", "persona"].includes(key))) throw new Error("unknown persona document field");
-  if (document.schemaVersion !== PERSONA_SCHEMA_VERSION) throw new Error("unsupported persona schemaVersion");
-  if (!Number.isSafeInteger(document.revision) || document.revision < 1) throw new Error("persona revision must be a positive safe integer");
-  object(document.persona, "persona");
-  for (const key of FIELDS) if (!Object.hasOwn(document.persona, key)) throw new Error(`persona document is missing ${key}`);
-  return { schemaVersion: PERSONA_SCHEMA_VERSION, revision: document.revision, persona: normalizePersona(document.persona) };
-}
-
-export function personaHash(persona) {
-  return createHash("sha256").update(JSON.stringify(normalizePersona(persona))).digest("hex");
 }
 
 export function renderPersona(persona) {
