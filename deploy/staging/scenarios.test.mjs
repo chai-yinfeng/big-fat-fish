@@ -660,14 +660,10 @@ agent.reset_replay(Path(sys.argv[2]))`;
 async function stack(t) {
   const root = path.join(fs.realpathSync(fs.mkdtempSync('/tmp/fscn-')), 'companion-staging'), base = path.join(root, 'companion-world-v1');
   const children = [];
-  // Every service asked to stop, as staging stops its units. The WeChat bridge stops once its long poll to the screen
-  // driver ends (25 s): the fake driver is asked to answer it now (fake-driver.mjs `POST /wake`), until all have exited.
-  const wakeDriver = () => new Promise(resolve => { const req = http.request({ socketPath: path.join(base, 'scenario/wechat.sock'), method: 'POST', path: '/wake', agent: false }, res => { res.resume(); res.on('end', resolve); }); req.on('error', resolve); req.end(); });
+  // Every service asked to stop, as staging stops its units, until all have exited.
   const stop = async running => {
     for (const child of running) child.kill('SIGTERM');
-    let exited = false;
-    const all = Promise.all(running.map(child => child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => child.once('exit', resolve)))).then(() => { exited = true; });
-    while (!exited) { await wakeDriver(); await Promise.race([all, new Promise(resolve => setTimeout(resolve, 200))]); }
+    await Promise.all(running.map(child => child.exitCode !== null || child.signalCode !== null ? null : new Promise(resolve => child.once('exit', resolve))));
   };
   t.after(async () => {
     await stop(children);

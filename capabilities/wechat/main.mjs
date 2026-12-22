@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { ConversationPort } from '../conversation/index.js';
@@ -67,11 +68,13 @@ async function main() {
     await new Promise((resolve, reject) => { const socket = net.connect(cfg.controlSocket); socket.once('connect', () => { socket.destroy(); reject(new Error('WECHAT_ALREADY_RUNNING')); }); socket.once('error', error => { if (!['ENOENT', 'ECONNREFUSED'].includes(error.code)) { reject(error); return; } fs.unlinkSync(cfg.controlSocket); resolve(); }); });
   }
   await new Promise(resolve => server.listen(cfg.controlSocket, resolve)); fs.chmodSync(cfg.controlSocket, 0o600);
-  let stopping = false;
-  // The driver's events: one long poll after another; a failed round (driver down) waits a few seconds.
+  // Aborted by the first stop signal.
+  const stopping = new AbortController(), { signal } = stopping;
+  // The driver's events: one long poll after another; a failed round (driver down) waits a few seconds. A stop ends
+  // either wait at once; an event being taken then is finished first.
   const events = (async () => {
-    while (!stopping) {
-      try { await bridge.pollEvents(); } catch { await new Promise(resolve => setTimeout(resolve, 3000)); }
+    while (!signal.aborted) {
+      try { await bridge.pollEvents(undefined, signal); } catch { await delay(3000, undefined, { signal }).catch(() => {}); }
     }
   })();
   void bridge.refreshState();
@@ -79,7 +82,7 @@ async function main() {
   void bridge.pollForget(); void bridge.refreshGroups();
   const initiationTimer = setInterval(() => { void bridge.pollForget(); void bridge.pollInitiations(); void bridge.refreshGroups(); }, cfg.initiationPollMs ?? defaults.initiationPollMs); initiationTimer.unref();
   const heartbeatTimer = setInterval(() => { void bridge.heartbeatTick(); }, HEARTBEAT_CHECK_MS); heartbeatTimer.unref();
-  const stop = () => { if (stopping) return; stopping = true; clearInterval(stateTimer); clearInterval(initiationTimer); clearInterval(heartbeatTimer); server.closeIdleConnections(); server.close(); void events.finally(() => process.exit(0)); };
+  const stop = () => { if (signal.aborted) return; stopping.abort(); clearInterval(stateTimer); clearInterval(initiationTimer); clearInterval(heartbeatTimer); server.closeIdleConnections(); server.close(); void events.finally(() => process.exit(0)); };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, stop);
   process.stdout.write('WeChat private transport ready (owner and remark-coded friends); waiting for the driver and the owner\'s configuration.\n');
 }

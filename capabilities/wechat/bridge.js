@@ -136,27 +136,30 @@ export class WeChatBridge {
   }
   /** One round of the driver's events: everything after the last one taken, in order. Each is taken (receive) before
    * the cursor moves past it, and the cursor is written at once. The first round ever starts at the driver's newest
-   * event: nothing from before the bridge existed is answered. -> the turns started (promises; tests wait on them). */
-  async pollEvents(wait = EVENTS_WAIT_S) {
+   * event: nothing from before the bridge existed is answered. signal: the process is stopping: the wait ends at once
+   * (DRIVER_ABORTED, which says nothing about the driver), and an event not begun yet is left for the next start (the
+   * cursor has not passed it). -> the turns started (promises; tests wait on them). */
+  async pollEvents(wait = EVENTS_WAIT_S, signal) {
     // What a restart found unanswered is taken up once, beside the first round (it does not hold the events back).
     void this.recover();
     if (this.state.cursor === null) {
-      const value = await this.driver.state();
+      const value = await this.driver.state({ signal });
       this.state.cursor = value.lastEventSeq; this.save();
       this.log(`wechat: reading events after ${value.lastEventSeq}`);
     }
     let answer;
-    try { answer = await this.driver.events({ after: this.state.cursor, wait }); this.connected = true; }
-    catch (error) { this.connected = false; throw error; }
+    try { answer = await this.driver.events({ after: this.state.cursor, wait, signal }); this.connected = true; }
+    catch (error) { if (error.code !== 'DRIVER_ABORTED') this.connected = false; throw error; }
     // The driver lost its counter: start again from its newest (what lies between is not known).
     if (answer.lastEventSeq < this.state.cursor) { this.log('wechat driver: event seq went back; reading from its newest'); this.state.cursor = answer.lastEventSeq; this.save(); return []; }
-    return this.takeEvents(answer.events);
+    return this.takeEvents(answer.events, signal);
   }
   /** Takes events after the cursor, in order, each once: one already taken or being taken (by the other caller) is
    * skipped, and the cursor only moves forward. -> the turns started. */
-  async takeEvents(events) {
+  async takeEvents(events, signal) {
     const turns = [];
     for (const raw of events.filter(event => Number.isSafeInteger(event?.seq) && event.seq > this.state.cursor).sort((a, b) => a.seq - b.seq)) {
+      if (signal?.aborted) break;
       if (raw.seq <= this.state.cursor || this.taking.has(raw.seq)) continue;
       this.taking.add(raw.seq);
       // A turn that fails is its record's status; nobody awaits it in the process (main.mjs), so it never goes unhandled.
