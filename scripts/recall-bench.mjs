@@ -20,7 +20,7 @@
 // Each is a mean over the cases it applies to (overall and per tag). `leaks` counts every visible item, in any case,
 // that belongs to anyone but the person of the case (another person, her own items, a group): it must be 0.
 //
-// The executor's arguments are used as they are, except two: `profile` is off (a person with a nightly portrait sees
+// The executor's arguments are used as they are, except two: `profile` is off (a person with a portrait sees
 // only pinned facts in the profile, so their other facts come by retrieval; none here is pinned), and `zest` is off
 // (her own lively-chat material is not memory retrieval). `windowFromAt` is when the first recent line was said.
 import fs from 'node:fs';

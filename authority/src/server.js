@@ -31,7 +31,6 @@ const SCHEMAS = {
   '/v1/turns/renew': ['leaseId'],
   '/v1/turns/end': ['leaseId'],
   '/v1/self': ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared', 'timer'],
-  '/v1/maintenance/diary': ['taskId', 'kind', 'text', 'sourceIds'],
   '/v1/maintenance/consolidation/next': [],
   '/v1/maintenance/consolidation/commit': ['taskId', 'outcome', 'digest', 'facts', 'intents', 'ops', 'portrait'],
   '/v1/maintenance/diary/next': [],
@@ -40,8 +39,6 @@ const SCHEMAS = {
   '/v1/maintenance/reflection/commit': ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'],
   '/v1/maintenance/night/next': [],
   '/v1/maintenance/night/commit': ['taskId', 'outcome', 'summary'],
-  '/v1/maintenance/portrait/next': [],
-  '/v1/maintenance/portrait/commit': ['taskId', 'outcome', 'sentences'],
   '/v1/maintenance/relations/next': [],
   '/v1/maintenance/relations/commit': ['taskId', 'outcome', 'relations', 'remove'],
   '/v1/maintenance/ceilings/hit': ['name'],
@@ -236,14 +233,11 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         // Her night: a summary of the earlier messages a person sent while she slept (initiations.js).
         else if (route === '/v1/maintenance/night/next') value = authority.nightNext(grant.entityId, body);
         else if (route === '/v1/maintenance/night/commit') value = authority.nightCommit(grant.entityId, body);
-        else if (route === '/v1/maintenance/portrait/next') value = authority.portraitNext(grant.entityId, body);
-        else if (route === '/v1/maintenance/portrait/commit') value = authority.portraitCommit(grant.entityId, body);
         // Relations between two people she talks with (relations.js).
         else if (route === '/v1/maintenance/relations/next') value = authority.relationsNext(grant.entityId, body);
         else if (route === '/v1/maintenance/relations/commit') value = authority.relationsCommit(grant.entityId, body);
         // A ceiling the worker reached (ceilings.js): its name only.
-        else if (route === '/v1/maintenance/ceilings/hit') value = authority.ceilingReport('maintenance', body);
-        else value = authority.maintenanceDiary(grant.entityId, body);
+        else value = authority.ceilingReport('maintenance', body);
       } else if (grant.role === 'maintenance') throw failure('FORBIDDEN');
       else if (req.method === 'GET' && route === '/v1/health') value = authority.health();
       else if (req.method === 'GET' && route === '/v1/admin/state') value = authority.snapshot();

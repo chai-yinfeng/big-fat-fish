@@ -226,11 +226,10 @@ test('"portrait": read-only, by label; each sentence with what it rests on, one 
       { text: 'MOCK-在上海工作。', shown: true, sources: [{ id: 'f-1', kind: 'fact', key: 'MOCK-城市', value: 'MOCK-上海' }, { id: 'd-1', kind: 'digest', summary: 'MOCK-聊了工作', date: '2026-12-06' }] },
       { text: 'MOCK-喜欢爬山。', shown: false, sources: [{ id: 'f-2', kind: 'gone' }] }] },
     versions: [{ id: 'portrait-1', at: 1, day: '2026-12-06', text: 'MOCK-旧的一版。' }],
-    state: { lastDay: '2026-12-07', lastAt: 2, last: { day: '2026-12-07', written: 'written', sentences: 2, rejected: { uncited: 1 } } },
   };
   assert.equal(validPortrait(view), true);
-  assert.equal(validPortrait({ ...view, current: null, versions: [], state: { lastDay: null, lastAt: null, last: null } }), true);
-  for (const bad of [{ ...view, person: 'person:qq:1' }, { ...view, locked: 'no' }, { ...view, current: { ...view.current, sentences: [{ text: 'x', shown: true, sources: [{ id: 'f', kind: 'other' }] }] } }, { ...view, state: { ...view.state, last: 'written' } }])
+  assert.equal(validPortrait({ ...view, current: null, versions: [] }), true);
+  for (const bad of [{ ...view, person: 'person:qq:1' }, { ...view, locked: 'no' }, { ...view, current: { ...view.current, sentences: [{ text: 'x', shown: true, sources: [{ id: 'f', kind: 'other' }] }] } }, { ...view, versions: null }])
     assert.equal(validPortrait(bad), false);
   assert.equal(portraitQuery({ person: 'p-bbbbbb' }), '?person=p-bbbbbb');
   for (const bad of [{}, { person: 'person:qq:1' }]) assert.throws(() => portraitQuery(bad), /invalid_portrait_query/);
@@ -249,7 +248,7 @@ test('"portrait": read-only, by label; each sentence with what it rests on, one 
   assert.deepEqual(calls.map(call => [call.method, call.url.slice(call.url.indexOf('/people'))]), [['GET', '/people/portrait?person=p-bbbbbb']]);
   const text = JSON.stringify(card());
   assert.ok(text.includes('MOCK-在上海工作。') && text.includes('peoplePanel.portrait.fact MOCK-城市: MOCK-上海') && text.includes('peoplePanel.portrait.digest 2026-12-06 MOCK-聊了工作'));
-  assert.ok(text.includes('peoplePanel.portrait.hidden') && text.includes('peoplePanel.portrait.gone') && text.includes('MOCK-旧的一版。') && text.includes('peoplePanel.portrait.written.written') && text.includes('uncited 1'));
+  assert.ok(text.includes('peoplePanel.portrait.hidden') && text.includes('peoplePanel.portrait.gone') && text.includes('MOCK-旧的一版。'));
   for (const raw of ['987654321', '123456789', 'person:qq:', 'person:owner']) assert.ok(!text.includes(raw), raw);
   // Read-only: no form, nothing posted, no input but the person select.
   assert.ok(!nodes(card()).some(node => node.type === 'form' || node.type === 'input'));
@@ -267,7 +266,7 @@ test('"relations": listed by opaque label with the relation each way and the nig
   assert.equal(validRelations(view), true);
   assert.equal(validRelations({ relations: [], state: { lastDay: null, lastAt: null, last: null, skipped: 0 } }), true);
   // A portrait sentence may rest on a relation (worded by Authority, no name).
-  assert.equal(validPortrait({ person: 'p-bbbbbb', owner: false, locked: false, current: { id: 'v', at: 1, day: null, text: 'x', sentences: [{ text: 'x', shown: true, sources: [{ id: 'r', kind: 'relation', text: '这个人是主人的妈妈' }] }] }, versions: [], state: { lastDay: null, lastAt: null, last: null } }), true);
+  assert.equal(validPortrait({ person: 'p-bbbbbb', owner: false, locked: false, current: { id: 'v', at: 1, day: null, text: 'x', sentences: [{ text: 'x', shown: true, sources: [{ id: 'r', kind: 'relation', text: '这个人是主人的妈妈' }] }] }, versions: [] }), true);
   for (const bad of [{ ...view, relations: [{ ...view.relations[0], a: 'person:qq:1' }] }, { ...view, relations: [{ ...view.relations[0], shown: 'yes' }] }, { ...view, state: null }, null])
     assert.equal(validRelations(bad), false);
   const states = { token: 'operator-test', input: '', data: world, draft: {}, tab: 'people' };

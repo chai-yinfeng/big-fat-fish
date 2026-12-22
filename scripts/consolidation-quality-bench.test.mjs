@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { runQuality, formatResult, CASES, MAINTENANCE_CASES, DAILY_CAP_YUAN } from './consolidation-quality-bench.mjs';
-import { CONSOLIDATION_PROMPT, CONSOLIDATION_ITEMS_PROMPT } from '../capabilities/memory/consolidation.js';
+import { CONSOLIDATION_PROMPT } from '../capabilities/memory/consolidation.js';
 
 const MOCK_KEY = 'MOCK-KEY-bench-not-a-real-key';
 function fixture(t) {
@@ -95,11 +95,10 @@ test('maintenance cases run their batches in sequence; ops are counted as propos
   };
   const result = await runQuality({ ...f, label: 'test', only: ['m-update', 'm-portrait'], fetchImpl });
   assert.equal(inputs.length, 5);
-  // The instruction recorded is the one really sent: the items prompt while the switch is on.
-  assert.ok(inputs.every(entry => entry.system === CONSOLIDATION_ITEMS_PROMPT));
-  assert.deepEqual([result.maintainById, result.promptName, result.promptSha256, result.promptChars], [true, 'items', sha(CONSOLIDATION_ITEMS_PROMPT), CONSOLIDATION_ITEMS_PROMPT.length]);
-  assert.deepEqual(result.promptsSent, { [sha(CONSOLIDATION_ITEMS_PROMPT)]: { name: 'items', chars: CONSOLIDATION_ITEMS_PROMPT.length, calls: 5 } });
-  assert.notEqual(result.promptSha256, sha(CONSOLIDATION_PROMPT));
+  // The instruction recorded is the one really sent.
+  assert.ok(inputs.every(entry => entry.system === CONSOLIDATION_PROMPT));
+  assert.deepEqual([result.promptName, result.promptSha256, result.promptChars], ['private', sha(CONSOLIDATION_PROMPT), CONSOLIDATION_PROMPT.length]);
+  assert.deepEqual(result.promptsSent, { [sha(CONSOLIDATION_PROMPT)]: { name: 'private', chars: CONSOLIDATION_PROMPT.length, calls: 5 } });
   // A later batch is handed what the earlier one left, by short id.
   assert.deepEqual(inputs[1].input.items.facts.map(row => [row.id, row.value]), [['f1', '在MOCK-城西书店做店员']]);
   const [update, portrait] = result.cases;
@@ -125,17 +124,15 @@ test('maintenance cases run their batches in sequence; ops are counted as propos
   assert.ok(!(JSON.stringify(result) + text).includes(MOCK_KEY));
 });
 
-test('with the switch off the plain prompt is sent and recorded; a model that does nothing misses the model checks only', async t => {
+test('a model that does nothing misses the model checks only', async t => {
   const f = fixture(t), systems = [];
-  const fetchImpl = async (url, options) => { const body = JSON.parse(options.body); systems.push(body.messages[0].content); assert.ok(!JSON.parse(body.messages[1].content).items); return reply({ summary: 'MOCK-摘要', feeling: '', facts: [], intents: [] }); };
-  const result = await runQuality({ ...f, only: ['m-sensitive', 'm-settle'], maintainById: false, fetchImpl });
-  assert.deepEqual([result.maintainById, result.promptName, result.promptSha256], [false, 'plain', sha(CONSOLIDATION_PROMPT)]);
+  const fetchImpl = async (url, options) => { const body = JSON.parse(options.body); systems.push(body.messages[0].content); return reply({ summary: 'MOCK-摘要', feeling: '', facts: [], intents: [] }); };
+  const result = await runQuality({ ...f, only: ['m-sensitive', 'm-settle'], fetchImpl });
   assert.ok(systems.length === 4 && systems.every(system => system === CONSOLIDATION_PROMPT));
   const [settle, sensitive] = result.cases;
   assert.deepEqual(sensitive.batches[1].expectations.map(entry => [entry.judge, entry.held]), [['structural', true], ['structural', true], ['model', true]]);
   assert.deepEqual(settle.batches[1].expectations.map(entry => [entry.judge, entry.held]), [['model', false], ['model', false]]);
-  assert.equal(settle.batches[1].ops.accepted, null);
-  await assert.rejects(runQuality({ ...f, maintainById: 'yes', fetchImpl }), /Invalid bench options/);
+  assert.deepEqual(settle.batches[1].ops.accepted, { confirm: 0, update: 0, merge: 0, fade: 0, settle: 0 });
 });
 
 test('a dry run needs no key, sends nothing out, leaves the spend state alone and estimates the cost', async t => {

@@ -54,21 +54,13 @@ function fixture(t) {
 }
 const catFact = ref => ({ facts: [{ key: '猫的名字', value: 'MOCK-煤球', quote: '我家的猫叫MOCK-煤球', ref }] });
 
-test('the switch: on by default, the operator turns it off and on; off, a batch carries known keys only and operations are dropped', t => {
-  const { a, batch, rollOut, say, next, commit, answer, active } = fixture(t);
-  assert.deepEqual(a.memorySettings(), { maintainById: true });
-  for (const input of [{}, { maintainById: 'no' }, { maintainById: true, extra: 1 }]) assert.throws(() => a.setMemorySettings(input), { code: 'VALIDATION_ERROR' });
+test('a stored `memory.settings` of an earlier release that had maintenance by id switched off is ignored', t => {
+  const { a, batch, active } = fixture(t);
+  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('memory.settings',?)").run(JSON.stringify({ maintainById: false }));
   batch(A, ['我家的猫叫MOCK-煤球'], () => catFact('o1'));
-  assert.deepEqual(a.setMemorySettings({ maintainById: false }), { maintainById: false });
-  say(A, '我家的MOCK-煤球很胖'); rollOut(A);
-  const task = next();
-  assert.equal(task.items, undefined); assert.equal(task.portrait, undefined);
-  assert.deepEqual(task.knownKeys, ['猫的名字']);
-  const result = commit(answer(task.taskId, { ops: [{ op: 'confirm', id: 'f1', ref: 'o1' }] }));
-  assert.deepEqual(result.dropped, [{ reason: 'not_by_id', ops: 1, portrait: 0 }]);
-  assert.equal(result.ops, undefined);
-  assert.equal(active(A).length, 1);
-  assert.deepEqual(a.setMemorySettings({ maintainById: true }), { maintainById: true });
+  const { task, result } = batch(A, ['我家的MOCK-煤球很胖'], () => ({ ops: [{ op: 'confirm', id: 'f1', ref: 'o1' }] }));
+  assert.deepEqual([task.items.facts, task.portrait, task.knownKeys], [[{ id: 'f1', key: '猫的名字', value: 'MOCK-煤球' }], [], []]);
+  assert.deepEqual([result.dropped, active(A).length], [[], 1]);
 });
 
 test('a batch offers this person\'s facts and open intents by short ref and their portrait; nothing of anyone else, no raw ID; a locked portrait is not offered', t => {
@@ -85,7 +77,6 @@ test('a batch offers this person\'s facts and open intents by short ref and thei
   // The refs are kept in the task row, never handed out.
   const row = JSON.parse(a.store.db.prepare('SELECT source_ids FROM maintenance_tasks WHERE id=?').get(task.taskId).source_ids);
   assert.deepEqual(Object.keys(row.items), ['f1', 'i1']);
-  assert.equal(row.byId, true);
   // A locked portrait: the batch carries none.
   commit({ taskId: task.taskId, outcome: 'invalid' });
   a.setPortraitLock({ person: opaquePerson(person(A)), locked: true });
@@ -231,7 +222,7 @@ test('settle: an open intent is closed by consolidation; one already settled is 
   assert.equal(items(A, 'notes').find(item => item.id === open.id).state, 'expired');
 });
 
-test('portrait: revised during consolidation by id, citing offered facts or this batch\'s digest; a refused sentence is dropped alone; a lock at commit holds; the nightly task hands nothing out while on', t => {
+test('portrait: revised during consolidation by id, citing offered facts or this batch\'s digest; a refused sentence is dropped alone; a lock at commit holds', t => {
   const { a, clock, batch, say, rollOut, next, commit, answer, active } = fixture(t);
   batch(A, ['我家的猫叫MOCK-煤球'], () => ({ ...catFact('o1'), portrait: [{ op: 'add', text: 'MOCK-画像：养了一只猫。', from: ['f1'] }] }));
   assert.equal(a.currentPortrait(DEFAULT_ENTITY_ID, person(A)), null, 'f1 was not offered by that batch (no fact yet)');
@@ -253,14 +244,6 @@ test('portrait: revised during consolidation by id, citing offered facts or this
   const locked = commit(answer(open.taskId, { portrait: [{ op: 'add', text: 'MOCK-画像：锁住时写的。', from: ['d'] }] }));
   assert.deepEqual([locked.status, locked.portrait.written, locked.portrait.rejected], ['committed', 'locked', { locked: 1 }]);
   assert.deepEqual(shown(), ['MOCK-画像：养了一只叫煤炭的猫。']);
-  // The nightly task: nothing while on (at night, after the day's work), a task when off.
-  a.setPortraitLock({ person: opaquePerson(person(A)), locked: false });
-  clock.now += DAY;
-  a.portraitTrigger({});
-  assert.deepEqual(a.portraitNext(DEFAULT_ENTITY_ID), { entityId: DEFAULT_ENTITY_ID, task: null, reason: 'idle' });
-  a.setMemorySettings({ maintainById: false });
-  a.portraitTrigger({});
-  assert.ok(a.portraitNext(DEFAULT_ENTITY_ID).task);
 });
 
 test('forget, several sources: forgetting one message keeps the fact with the other and no quote of the forgotten one; forgetting the second deletes it', t => {

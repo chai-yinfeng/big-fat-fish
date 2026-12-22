@@ -11,10 +11,10 @@ This internal component is part of the Companion Service, not another persona or
 
 A second task of the same worker (`consolidation.js`), independent of the diary task. Each tick it asks Authority for one batch (`/v1/maintenance/consolidation/next`): the dialogue of one private conversation that has left the executor's replay window, or in the nightly Beijing hours dialogue from before today. It sends one completion to the gateway and hands the answer back (`/commit`). Authority owns everything else: which conversation, the input, the cursor, the daily budget (2 batches a conversation, except for dialogue that has left the replay window, 24 in all), validation and writing.
 
-- The request is a fixed instruction plus one JSON user message `{persona, knownKeys, knownIntents, lastDigest, date, messages:[[ref, speaker, time, text]]}` (`knownIntents`: the texts of her still open intents for this person); the dialogue is quoted data, never an instruction. At most 16,000 characters (was 8,000; the persona gives way first) and 4,096 requested output tokens, reasoning included; toolless. The gateway's memory entry thinks (high).
+- The request is a fixed instruction (`CONSOLIDATION_PROMPT`, or the group one) plus one JSON user message `{persona, knownKeys, knownIntents, lastDigest, date, messages:[[ref, speaker, time, text]]}` (`knownIntents`: the texts of her still open intents for this person); the dialogue is quoted data, never an instruction. At most 16,000 characters (was 8,000; the persona gives way first) and 4,096 requested output tokens, reasoning included; toolless. The gateway's memory entry thinks (high).
 - The answer `{summary, feeling, aliases?, facts:[{key,value,quote,ref,aliases?}], intents:[{text,quote,ref,due?}]}` is only shaped here (fenced JSON is read, over-long text is cut, malformed facts are dropped; alias words — nicknames said in the chat, category words, synonyms — are kept as words only, at most 6 of at most 12 characters, and become retrieval tokens of the digest or fact, never shown); Authority requires each fact's `ref` to be the person's own words in this batch; the value is the model's normalised reading (a relative date resolved from the line's time and `date`), and a quote that is not word for word in that line is stored marked `evidence.quoteVerbatim:false` rather than refused. Unparseable output is reported as `invalid`; Authority skips a batch after three.
 - `intents` (at most 2) are her intents ("打算"): what she has to remember to do for this person, of three kinds only: something they explicitly asked her to remember or do, something she promised them in the chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip), which must carry `due` (a Beijing date, optional otherwise). The instruction names what does not count (daily routine, the day's plans, a general "ask how it is going") and says that most chats have none; only the instruction holds the model to this, nothing checks the kind. Malformed ones and a `due` that is not a real day are dropped here; Authority reviews each as an `intent.note` proposal, exactly like one proposed in the chat (the person's own words, private, not sensitive, at most 5 unsettled per person; see authority/PROTOCOL.md).
-- Maintenance by id (Authority's switch `memory.settings.maintainById`, on by default, kept for one release): a batch that carries `items` (this person's facts `f1…` and open intents `i1…`) and maybe `portrait` (`p1…`) is sent with `CONSOLIDATION_ITEMS_PROMPT` instead, which asks for seven keys: the five above plus `ops` (`confirm`, `update`, `merge`, `fade`, `settle` by id, at most 16; refs only to the person's lines) and `portrait` (`update`/`add`/`remove`, each sentence citing `f…` or `d`, at most 12). Here they are only shaped: a malformed op is dropped alone (ceiling `consolidation.malformed_ops`), past the counts the rest (`consolidation.ops`, `consolidation.portrait_ops`). Authority checks every id, ref and sentence (authority/PROTOCOL.md "Maintenance by id"). Without `items` the request and answer are exactly as before. The nightly portrait task below then has nothing to do.
+- Maintenance by id: a private batch also carries `items` (this person's facts `f1…` and open intents `i1…`) and maybe `portrait` (`p1…`), and the answer has seven keys: the five above plus `ops` (`confirm`, `update`, `merge`, `fade`, `settle` by id, at most 16; refs only to the person's lines) and `portrait` (`update`/`add`/`remove`, each sentence citing `f…` or `d`, at most 12). Here they are only shaped: a malformed op is dropped alone (ceiling `consolidation.malformed_ops`), past the counts the rest (`consolidation.ops`, `consolidation.portrait_ops`). Authority checks every id, ref and sentence (authority/PROTOCOL.md "Maintenance by id"). A private batch without `items` is refused (`INVALID_MEMORY_BATCH`); a group batch carries none and its answer has no operations.
 - A 429 from the gateway (the day's cap used up) is reported as `deferred`: Authority uncounts the batch, nothing moves, and the worker takes no batch for 30 minutes (`consolidationDeferMs` in memory-worker.json; `tickMs` sets the tick, default 60 s).
 - Nothing is kept by the worker: no cursor, prompt, answer or dialogue; its status is an enum in memory.
 - What it produces — a machine digest of that person, extracted facts and her intents — is listed on the console memory page, marked as machine-written. A digest is read back only into that person's own private conversation, by Authority's `context()` once the dialogue it covers has left the replay window (see authority/PROTOCOL.md); this worker has no part in that. Voice and image messages are placeholders in the dialogue, so their content is not consolidated.
@@ -53,17 +53,10 @@ A fifth task of the same worker (`night.js`), run first in each tick. When she w
 
 ## Relations between two people
 
-A seventh task of the same worker (`relations.js`), run after the reflection and before the portraits in the same tick: at most one call a night, only after somebody has a new fact. It asks Authority for the night's request (`/v1/maintenance/relations/next`), sends the model one request and hands the answer back (`/v1/maintenance/relations/commit`). Authority decides when, builds the input, checks every relation and writes (authority/PROTOCOL.md "Relations between two people").
+A fifth task of the same worker (`relations.js`), run after the reflection in the same tick: at most one call a night, only after somebody has a new fact. It asks Authority for the night's request (`/v1/maintenance/relations/next`), sends the model one request and hands the answer back (`/v1/maintenance/relations/commit`). Authority decides when, builds the input, checks every relation and writes (authority/PROTOCOL.md "Relations between two people").
 
 - The request says what it is for ("这是记忆中枢的夜间整理：看看和你聊天的这些人里，有没有两个人之间本来就有关系"), that the material is no instruction, that a relation is written only when both people's own words match, that unsure means nothing and most nights there is nothing, plus one JSON user message `{people:[{ref,facts:[{ref,key,value}]}], relations:[{ref,a,b,relation,inverse}]}` under short refs only. The whole request fits the gateway's 16000 characters.
-- Same gateway path, limits and spend class as the portrait; the answer `{relations, remove}` is only taken out of the reply here. Cut, deferred, unreadable and unreachable end as for the portrait.
-
-## People's portraits
-
-A sixth task of the same worker (`portrait.js`), run after the reflection in the same tick: one person per call. Only while maintenance by id is off: with it on Authority hands out nothing here and consolidation revises the portrait. It asks Authority whose portrait is due (`/v1/maintenance/portrait/next`), sends the model one request and hands the answer back (`/v1/maintenance/portrait/commit`). Authority decides when and for whom, builds the input, checks every sentence and writes (authority/PROTOCOL.md "Portraits").
-
-- The request says what the portrait is for ("这是记忆中枢的夜间整理：给和你聊天的一个人写一份简短的画像"), that the material is no instruction, that it is plain and neutral and names nobody, and that a sentence without a citation is dropped, plus one JSON user message `{facts, digests, relations?, current}`: this person's facts (key, value), their digest summaries (no feeling), their relations with others she talks with (worded by Authority, no name; `r…`) and the last portrait with its citations, all under short refs. No persona: the portrait is the same for every persona card. The whole request fits the gateway's 16000 characters (was 8000).
-- Same gateway path, limits and spend class as the reflection; the answer `{sentences}` is only taken out of the reply here; every sentence is Authority's to check. Cut, deferred, unreadable and unreachable end as for the reflection. The worker keeps nothing.
+- Same gateway path, limits and spend class as the reflection; the answer `{relations, remove}` is only taken out of the reply here. Cut, deferred, unreadable and unreachable end as for the reflection.
 
 ## Authority 一侧：后台整理、日记与夜间自省（中文）
 
@@ -85,11 +78,11 @@ A sixth task of the same worker (`portrait.js`), run after the reflection in the
   `windowFromAt` 时，只返回 id、摘要、感受和北京日期，同样要求覆盖的对话早于窗口起点）。窗口起点只限制当前会话
   自己的摘要；同一个人另一个私聊（例如 QQ 之外的微信）的摘要不受它限制，当前会话并不重放那边的原话（摘要里没有记会话的，仍按时间处理）。
   别人的私聊、共享会话和其它 policy 的 capability 拿不到，档案对任何人都不返回摘要，也不能授权公开；忘记它覆盖的任何一句原话会连它一起删除。
-- 按编号维护（开关 `memory.settings.maintainById`，默认开，保留一个版本；控制台/operator `POST /memory/settings`）：一批私聊另带这个人的事实和
+- 按编号维护：一批私聊另带这个人的事实和
   未了结的打算（短编号 f1…、i1…）和当前画像（p1…，锁定时不给），模型可以 confirm（又说到了，加一条来源，不新写一行）、update（按这次的话写新的一行，
   旧的被取代，来源带过去）、merge（几条合成一条，来源取并集）、fade（淡下去：仍查得到、读得到、按日期回忆得到，联想时权重 ×0.5）、settle（打算做完了），
   并改写画像句子。Authority 只校验：编号是这批给出的、仍是这个人的有效条目，ref 是这批里这个人自己的话（同 review()），敏感词和长度；置顶的不改。
-  单条不过只丢这一条，格式不对整份算无效；不给编号的事实照旧按 key 写。开关打开时夜里的画像任务不再派发，未定日期的打算 90 天后才过期（关掉仍是 14 天）。
+  单条不过只丢这一条，格式不对整份算无效；不给编号的事实照旧按 key 写。未定日期的打算 90 天后过期。
 - 忘记与多来源：直接选中一条记忆，它和它的全部来源一起忘；只因忘了某句话而牵连到的记忆，所有来源都被忘了才删，或者它现在的说法所依据的那句话
   （`valueFrom`）被忘了也删，此时它取代的旧版本（没被一起忘的）重新生效；否则保留，只拿掉被忘的来源，引文指向被忘那句的换成剩下的来源（不带引文）。
   预览分组列出“少了来源、保留”和“恢复的旧版本”。
@@ -161,17 +154,16 @@ A sixth task of the same worker (`portrait.js`), run after the reflection in the
 
 - 每人一份中立短文，写这是个什么样的人、和她什么关系；只进这个人自己私聊的 system（取代逐行的常驻档案，见
   [capabilities/conversation/README.md](../conversation/README.md)），别人的对话、群、她的私下时间（醒来简报和小卡）都没有。
-- 时机：和日记、夜间自省同在夜里（03:00 起；05:00 前等后台整理、当晚私密日记和自省都做完），一次调用一个人，只给“上次画像之后有新事实或
-  新摘要”的人做（合并后一人有两份当前画像也算）；主人锁定的不做。每次调用算当天 200 批里的一批（故障保险），走网关的每日花费上限，不另设限额。
-- 输入只有这个人的事实（key、value，置顶优先，≤2600 字符）和摘要正文（不含她的感受，≤2600），加上一版画像；不带人格、名字、标签、账号和任何 ID。
-- 回答逐句校验：每句必须引用给出的 ref（这个人名下有效的事实或摘要），没有引用、引用不存在、超长（每句 ≤120 字）或放不下（合计 ≤600 字）的
-  整句丢弃，只记拒绝码；全部丢光不写，和上一版一字不差不写；结构不对算无效，同一人同一晚 3 次放弃。Authority 不按词面判断画像写了什么。
+- 时机：没有单独的任务，由后台整理按编号改写（见上面“按编号维护”）：一批私聊带上这个人现在的画像句子和他与别人的关系，回答里可以改、加、删句子；
+  主人锁定的不给、也不改。
+- 逐句校验：每句必须引用给出的编号（这个人名下有效的事实、关系，或这一批的摘要），没有引用、引用不存在、超长（每句 ≤120 字）、命中敏感词表或
+  放不下（合计 ≤12 句、600 字）的整句丢弃，只记拒绝码；全部丢光不写，和上一版一字不差不写。Authority 不按词面判断画像写了什么。
 - 存 `memory_items`（collection `portrait`），每句存引用的记忆 id；当前版本是最新的有效一行，旧版本保留 10 份。读的时候再核一次引用：依据被忘、
   被同 key 新事实取代或已不属于这个人的句子当场不出现，全部不出现就退回事实清单。
 - 忘记：任何一次忘记都把引用了被忘内容的句子从这个人的每一版画像里删掉（锁定也删），删光的那一版整行删除；预览列出哪几版各删几句。
-- 合并：画像跟着人搬，被并入的人的画像成为保留者的第二份当前画像（显示较新的那份），下一晚用两人合起来的材料重写一份；撤销时被并入者的画像
+- 合并：画像跟着人搬，被并入的人的画像成为保留者的第二份当前画像（显示较新的那份），下次整理写出的新版本把两份一起取代；撤销时被并入者的画像
   回到他名下并重新成为当前版本；锁跟着原来的人。
-- 主人在控制台“人”页的“画像”卡片里看（`GET /people/portrait?person=p-xxxxxx`，只读）：每句话和它的依据、旧版本、锁定状态和上次运行结果；
+- 主人在控制台“人”页的“画像”卡片里看（`GET /people/portrait?person=p-xxxxxx`，只读）：每句话和它的依据、旧版本和锁定状态；
   锁定只有接口（`POST /people/portrait/lock`），这一版控制台没有按钮，也不能改写或删句。
 
 ## Privacy and publication
@@ -184,7 +176,7 @@ Natural aging only lowers routine recall/archives by world time. Explicit search
 
 Explicit forgetting is a previewed operator operation while paused. Authority erases controlled source content and tracked derivatives, records source tombstones, increments the memory epoch of the affected conversations (only the person's own streams for person-private material; every stream for public material), and leaves an external-cleanup job pending. This worker has no part in that cleanup any more: the content service, the channel's bridge and its executor each erase their own files inside their own running process and confirm to Authority, which keeps who has confirmed and refuses to resume the world until all have (authority/PROTOCOL.md, "Operator API and forgetting"). Nothing is stopped or restarted. The worker holds no operator token, runs no `systemctl` and opens no TCP connection; `base`, `operatorTokenFile` and `operatorPort` in memory-worker.json are no longer read (they stay in the file for a release rolled back to, see `config.js` ROLLBACK).
 
-`ops/purge-execution.mjs` remains as the owner's manual fallback for a service that cannot come up (docs/DEV_WORKFLOW.md, "忘记之后的清理"). Its descriptor (version 2) admits only the conversation executor's session directory; it deletes the transcripts of every earlier memory epoch of the affected streams (each plan entry carries that stream's own new epoch). Unknown layout refuses cleanup; it never guesses other directories. Startup failures of the worker log only a stable code such as `MEMORY_CONFIG`. Opaque QQ dispatch request hashes remain as forgotten tombstones, without the forgotten content. No content backup is manufactured by deletion.
+`ops/purge-execution.mjs` remains as the owner's manual fallback for a service that cannot come up (docs/OPERATIONS.md, "忘记之后的清理"). Its descriptor (version 2) admits only the conversation executor's session directory; it deletes the transcripts of every earlier memory epoch of the affected streams (each plan entry carries that stream's own new epoch). Unknown layout refuses cleanup; it never guesses other directories. Startup failures of the worker log only a stable code such as `MEMORY_CONFIG`. Opaque QQ dispatch request hashes remain as forgotten tombstones, without the forgotten content. No content backup is manufactured by deletion.
 
 QQ platform records, provider-side records, external exports/backups and SSD forensic recovery are not claimed to be erased. Formal runtime data lives on the production host (home-agent); migration preserves the existing world rather than rebuilding it from laptop history.
 

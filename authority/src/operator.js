@@ -115,8 +115,6 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       channels, bindings, model: modelControl ? await modelControl('/model', undefined, authorization) : { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' },
       // The world's conversation settings (whether everyday chat thinks).
       conversation: authority.conversationSettings(),
-      // Memory maintenance (whether consolidation maintains items by id and revises portraits).
-      memory: authority.memorySettings(),
       // Today's spend (Beijing day) from the model gateway; null when unavailable.
       spend: modelControl ? untagged(await modelControl('/spend', undefined, authorization).catch(() => null)) : null,
     };
@@ -327,7 +325,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Her self document of one persona card: locked against the nightly reflection, or emptied; and one of her
         // items removed (none of these is a forget; no pause needed).
         '/self/doc/lock': 'setSelfDocLock', '/self/doc/clear': 'clearSelfDoc', '/self/item/delete': 'deleteSelfItem',
-        // A person's portrait locked against the nightly run, or unlocked (not a forget; no pause needed).
+        // A person's portrait locked against consolidation, or unlocked (not a forget; no pause needed).
         '/people/portrait/lock': 'setPortraitLock',
         // A relation between two people removed by the owner, both rows (not a forget; no pause needed). No hand-written one.
         '/people/relations/delete': 'deleteRelation',
@@ -418,18 +416,11 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       } else if (req.url === '/memory/relations/trigger' && allowDiaryTrigger === true) {
         // Staging and tests only, under the same switch: the relations of the running day are looked for now.
         value = authority.relationsTrigger(object(body, []));
-      } else if (req.url === '/memory/portrait/trigger' && allowDiaryTrigger === true) {
-        // Staging and tests only, under the same switch: the portraits of the running day are written now.
-        value = authority.portraitTrigger(object(body, []));
       } else if (req.url === '/conversation/settings') {
         // Whether everyday chat thinks (runs she starts herself think regardless) and how many lines of the person make
         // a private conversation lively (zestMessages).
         // Applies from the next run on.
         value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages']));
-      } else if (req.url === '/memory/settings') {
-        // Whether consolidation maintains this person's items by id and revises their portrait (on unless turned off;
-        // kept for one release). Applies from the next batch on.
-        value = authority.setMemorySettings(object(body, ['maintainById']));
       } else if (req.url === '/initiative/settings') {
         value = authority.initiationSettings(object(body, ['wake', 'reach', 'followup']));
       } else if (req.url === '/initiative/wake') {

@@ -1,5 +1,5 @@
 {
-  "comment": "Scenario replay for staging (deploy/staging/scenarios.mjs). Everyone here is fake: names start with MOCK- and QQ numbers are 12 digits starting with 9999 (no real account has one). On the second, non-QQ channel (the MOCK-<n> scenarios) a person's account is their MOCK- name; \"channel\": \"mock\" marks a person admitted there rather than on QQ. Steps are documented in docs/DEV_WORKFLOW.md.",
+  "comment": "Scenario replay for staging (deploy/staging/scenarios.mjs). Everyone here is fake: names start with MOCK- and QQ numbers are 12 digits starting with 9999 (no real account has one). On the second, non-QQ channel (the MOCK-<n> scenarios) a person's account is their MOCK- name; \"channel\": \"mock\" marks a person admitted there rather than on QQ. Steps are documented in docs/STAGING.md.",
   "bot": { "name": "MOCK-BOT", "qq": "999900000001" },
   "people": {
     "MOCK-OWNER": { "qq": "999900000002", "owner": true, "friend": true },
@@ -975,20 +975,19 @@
     {
       "id": "PT1",
       "segment": 2,
-      "title": "portrait (maintenance by id switched off, the path kept for one release): at night a person's portrait is written from what they said, citing it; it stands in their own private conversation's system message and nowhere else; the request names nobody; forgetting the line it cites removes it from every version and from the conversation",
+      "title": "portrait: consolidation writes a person's portrait from what they said, citing it; it stands in their own private conversation's system message and nowhere else; the request names nobody; forgetting the line it cites removes it from every version and from the conversation",
       "model": [
         {"match": "请记住我的爱好", "propose": {"type": "fact.report", "payload": {"key": "爱好", "value": "MOCK-PT1-{run}-观鸟", "quote": "我的爱好是MOCK-PT1-{run}-观鸟"}}, "reply": "MOCK-REPLY-PT1 记住了"},
         {"match": "MOCK-PT1-{run}", "reply": "MOCK-REPLY-PT1 好"},
-        {"match": "MOCK-PT1-{run}-观鸟", "portrait": {"sentences": [{"text": "MOCK-画像PT1-{run} 周末常去观鸟。", "from": ["@MOCK-PT1-{run}-观鸟"]}]}}
+        {"match": "MOCK-PT1-{run}", "consolidate": {"summary": "MOCK-DIGEST-PT1-{run} 对方说起自己的爱好", "portrait": [{"op": "add", "text": "MOCK-画像PT1-{run} 周末常去观鸟。", "from": ["@MOCK-PT1-{run}-观鸟"]}]}}
       ],
       "steps": [
-        {"memorySettings": {"maintainById": false}},
         {"say": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 请记住我的爱好：我的爱好是MOCK-PT1-{run}-观鸟"}},
         {"expectReply": {"to": "MOCK-S", "contains": "MOCK-REPLY-PT1 记住了"}},
         {"expectMemory": {"person": "MOCK-S", "contains": "MOCK-PT1-{run}-观鸟"}},
-        {"triggerPortrait": {}},
-        {"expectPortrait": {"person": "MOCK-S", "contains": "MOCK-画像PT1-{run} 周末常去观鸟。", "written": "written"}},
-        {"expectPortraitInput": {"contains": "MOCK-PT1-{run}-观鸟", "count": 1, "absent": ["请记住我的爱好", "MOCK-REPLY-PT1"]}},
+        {"converse": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 第{n}轮", "times": 3, "reply": "MOCK-REPLY-PT1 好", "pad": 6000}},
+        {"expectPortrait": {"person": "MOCK-S", "contains": "MOCK-画像PT1-{run} 周末常去观鸟。"}},
+        {"expectConsolidationInput": {"contains": "MOCK-PT1-{run}-观鸟", "absent": "9999"}},
         {"say": {"from": "MOCK-S", "text": "MOCK-PT1-{run} 随便聊聊（MOCK-S 问）"}},
         {"expectReply": {"to": "MOCK-S", "contains": "MOCK-REPLY-PT1 好"}},
         {"say": {"from": "MOCK-A", "text": "MOCK-PT1-{run} 随便聊聊（MOCK-A 问）"}},
@@ -1005,8 +1004,7 @@
         {"expectPrompt": {"userText": "（MOCK-S 再问）", "absent": "MOCK-画像PT1-{run}"}}
       ],
       "finally": [
-        {"resume": {}},
-        {"memorySettings": {"maintainById": true}}
+        {"resume": {}}
       ]
     },
     {

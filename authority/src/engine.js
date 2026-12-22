@@ -6,7 +6,7 @@ import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
 import { renderContextParts, renderProfile, renderPortrait, renderContinuation, renderSelfDoc, PROFILE_CHARS, CONTINUATION_CHARS, RETRIEVED_ITEMS, RECENT_LINES, RECENT_CHARS, DEFAULT_CONTEXT_CHARS, personaBudget, personaContextText, opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { BACKGROUND_PROPOSAL, keptAliases, validAliases } from './consolidation.js';
-import { INTENT, parseAt } from './intents.js';
+import { parseAt } from './intents.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
 import { ZEST, ZEST_KEY, ZEST_KINDS, renderZest } from './zest.js';
@@ -776,7 +776,7 @@ export class Authority extends PortraitDomain {
           policy:row.policy,proposal:JSON.parse(row.body),observation,identity,state:{
             alreadyAppraised,
             // For an intent: the time it is reviewed at and how many unsettled ones this person already has.
-            ...(JSON.parse(row.body).type==='intent.note'?{now:this.now(),openIntents:identity.stream?this.openIntentCount(row.entity_id,identity.stream.personId):0,undatedDays:this.memorySettings().maintainById?INTENT.settledFallbackDays:INTENT.undatedDays,
+            ...(JSON.parse(row.body).type==='intent.note'?{now:this.now(),openIntents:identity.stream?this.openIntentCount(row.entity_id,identity.stream.personId):0,
               // A timed one: how many unsettled timed ones this person has, and whether its time falls in her night.
               ...(JSON.parse(row.body).payload?.at!==undefined?{openTimed:identity.stream?this.openTimedCount(row.entity_id,identity.stream.personId):0,atInNight:this.timedInNight(parseAt(JSON.parse(row.body).payload.at),JSON.parse(row.body).payload.repeat??'once')}:{})}:{})
           }
@@ -916,8 +916,8 @@ export class Authority extends PortraitDomain {
       ...rendered,
       // The entries rendered into memoryText, so the caller can pass them back as `exclude`.
       memoryIds:[...injected],
-      // Stable for a person until their pinned items or facts change (with a portrait: until it changes, at most once a
-      // night, a pinned fact changes or a source of one of its sentences goes); '' unless `profile` was asked for.
+      // Stable for a person until their pinned items or facts change (with a portrait: until consolidation
+      // revises it, a pinned fact changes or a source of one of its sentences goes); '' unless `profile` was asked for.
       profileText:profile.text,
       // Her self document; '' unless `selfDoc` was asked for in a person's private conversation and there is one.
       selfText:selfDoc.text,

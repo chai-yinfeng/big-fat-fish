@@ -23,7 +23,7 @@
 // person is void (status 'superseded') until the merge is undone. No retrieval, search, read, recall, listing or diary
 // reads the collection: the rows are shown only in the two people's own private conversations (context.js
 // `renderRelations`, after the portrait) and given to each one's portrait as material (portrait.js).
-// When: in the nightly phase with the portraits (from DIARY.fromHour, before DIARY.regardlessHour only once
+// When: in the nightly phase (from DIARY.fromHour, before DIARY.regardlessHour only once
 // consolidation, the private diary and the reflection of that day are done), one call a night at most, and only when
 // somebody has a new fact since the last run. The call is one of the entity's daily batches (CONSOLIDATION.perDay)
 // and goes through the gateway's daily spend cap. The marker `consolidation.<entity>.relations` `{lastDay,lastAt,
@@ -170,7 +170,7 @@ export class RelationsDomain extends ReflectionDomain {
       const taskId = sha256(canonical({ kind: 'relations', entityId: e.id, day, after: mine.lastAt ?? 0, people: material.people, refs: material.refs, known: material.known, epoch: e.memory_epoch, worldRevision: world.revision }));
       this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)')
         .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'relations', JSON.stringify({ day, people: material.people, refs: material.refs, known: material.known, revision: material.revision }));
-      // Counted when handed out, like a portrait.
+      // Counted when handed out, like a diary.
       own.calls++; mine.issued = taskId;
       if (material.left) this.ceilingHit('relations.input', { left: material.left });
       // Short refs only: no memory, person or conversation ID, no label, no account.

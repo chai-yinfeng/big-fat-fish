@@ -81,7 +81,7 @@ diaries, the nightly reflection) always thinks (enabled, high) with an output ca
 (`MAINTENANCE_MAX_TOKENS`, reasoning included; also the default); the caller cannot
 turn it off (the body is closed). Its input is at most 3 system/user messages and
 16000 characters (`MEMORY_INPUT_CHARS`, was 8000); the memory worker keeps each of its
-requests (consolidation, the diaries, the night summary, the reflection, the portrait)
+requests (consolidation, the diaries, the night summary, the reflection, the relations)
 within the same 16000. An answer may then end with
 `finish_reason: length`: the memory worker retries it instead of reporting it
 invalid. A paused world

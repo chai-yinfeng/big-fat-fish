@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope, enumeration, fail, groupScope, identifier, integer, jsonValue, text } from './identity.js';
+import { SELF_PERSON, GROUP_PREFIX, capability, closed, contextScope, enumeration, fail, groupScope, identifier, integer, jsonValue, text } from './identity.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
@@ -558,35 +558,6 @@ export class MemoryDomain {
       });
       return{
         id:row.id,status:'published',revision
-      };
-    });
-  }
-  maintenanceDiary(entityId,input){
-    closed(input,['taskId','kind','text','sourceIds']);
-    identifier(input.taskId);
-    enumeration(input.kind,['private','public']);
-    text(input.text,4000);
-    if(SENSITIVE.test(input.text))fail('FORBIDDEN','Sensitive automatic diary denied',403);
-    const ids=uniqueIds(input.sourceIds);
-    return this.store.transaction(()=>{
-      const e=this.entity(entityId),world=this.worldStatus(),task=this.store.db.prepare('SELECT * FROM maintenance_tasks WHERE id=? AND entity_id=?').get(input.taskId,e.id);
-      if(!task||task.mode!==input.kind||task.epoch!==e.memory_epoch||task.world_revision!==world.revision||world.paused)fail('CONFLICT','Maintenance batch is no longer current',409);
-      const allowed=new Set(JSON.parse(task.source_ids));
-      if(ids.some(id=>!allowed.has(id)))fail('FORBIDDEN','Sources outside admitted batch',403);
-      const encoding=canonical(input),old=this.store.db.prepare('SELECT * FROM diary_receipts WHERE task_id=? AND kind=?').get(task.id,input.kind);
-      if(old){
-        if(old.canonical!==encoding)fail('CONFLICT','Diary retry changed content',409);
-        const row=this.store.db.prepare('SELECT * FROM diaries WHERE id=?').get(old.diary_id);
-        return{
-          entityId:e.id,memoryEpoch:e.memory_epoch,cursor:task.cursor,receipt:{
-            id:row.id,status:row.status,revision:row.revision
-          },sourceIds:ids
-        };
-      }
-      const receipt=this.saveDiary(e.id,input.kind,input.text,ids);
-      this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(task.id,input.kind,receipt.id,encoding);
-      return{
-        entityId:e.id,memoryEpoch:e.memory_epoch,cursor:task.cursor,receipt,sourceIds:ids
       };
     });
   }

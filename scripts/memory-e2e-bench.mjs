@@ -24,7 +24,7 @@
 //   - No channel: no QQ/WeChat adapter, no reply splitting, no delivery. The executor is called directly; its reply is
 //     the text the channel would have sent.
 //   - `--profile none` (default) asks Authority's context with `profile: false`, as recall-bench.mjs does: a person with
-//     a nightly portrait sees no plain facts in the standing profile (only pinned ones, none here), so facts come by
+//     a portrait sees no plain facts in the standing profile (only pinned ones, none here), so facts come by
 //     retrieval; the portrait text itself is not simulated. `--profile facts`: the request is untouched, as for a person
 //     without a portrait (all their facts in the system text; such a fact counts as standing).
 //   - `zest` is asked off (her own lively-chat material is not memory retrieval), as in recall-bench.mjs.

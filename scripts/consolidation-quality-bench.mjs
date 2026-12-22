@@ -7,7 +7,7 @@
 // MAINTENANCE_CASES run several batches for one person in sequence (maintenance by id: ops on items by short id,
 // portrait revisions) and check the Authority state after each batch.
 //   node scripts/consolidation-quality-bench.mjs --key-file <file> [--label <name>] [--only daily,m-confirm]
-//        [--state-dir <dir>] [--model deepseek-flash] [--maintain-by-id on|off]
+//        [--state-dir <dir>] [--model deepseek-flash]
 //   node scripts/consolidation-quality-bench.mjs --dry-run [--only ...]   (no key, no network: a cost estimate)
 // The key file (or $BENCH_DEEPSEEK_KEY_FILE) holds the bare API key with mode 600. The key is never
 // printed or written to a result. The gateway's settings file (which must hold the key) lives in the
@@ -21,7 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { createModelGateway, MODELS } from '../model-gateway/server.mjs';
 import { DEFAULT_PRICING, beijingDay, isPeak, parseUsage, usageCost } from '../model-gateway/spend.mjs';
 import { Authority, DEFAULT_ENTITY_ID } from '../authority/src/engine.js';
-import { MemoryConsolidation, CONSOLIDATION_PROMPT, CONSOLIDATION_ITEMS_PROMPT, GROUP_CONSOLIDATION_PROMPT, CONSOLIDATION_MAX_TOKENS } from '../capabilities/memory/consolidation.js';
+import { MemoryConsolidation, CONSOLIDATION_PROMPT, GROUP_CONSOLIDATION_PROMPT, CONSOLIDATION_MAX_TOKENS } from '../capabilities/memory/consolidation.js';
 import { intentState } from '../authority/src/intents.js';
 import { opaquePerson } from '../authority/src/context.js';
 import { completeDiary } from '../capabilities/memory/model-client.js';
@@ -246,7 +246,7 @@ export const MAINTENANCE_CASES = Object.freeze([
   ] },
 ]);
 
-const PROMPTS = [['items', CONSOLIDATION_ITEMS_PROMPT], ['plain', CONSOLIDATION_PROMPT], ['group', GROUP_CONSOLIDATION_PROMPT]];
+const PROMPTS = [['private', CONSOLIDATION_PROMPT], ['group', GROUP_CONSOLIDATION_PROMPT]];
 const promptName = text => PROMPTS.find(([, prompt]) => prompt === text)?.[0] ?? 'unknown';
 /** Dry run: assumed tokens per request character (typical; worst is one per character, as the gateway reserves) and
  * output tokens per call (typical; worst is the full output cap). */
@@ -313,12 +313,11 @@ function spendState(stateDir, clock) {
 }
 
 /** One run over the chosen cases (CASES and MAINTENANCE_CASES, by id). Returns the result object (no key).
- * `fetchImpl` is the upstream transport. `maintainById` sets Authority's switch for the run (on by default, as in
- * production). `dryRun`: no key and no network; every call is answered by a stub with an empty answer, the spend state
+ * `fetchImpl` is the upstream transport. `dryRun`: no key and no network; every call is answered by a stub with an empty answer, the spend state
  * is a throwaway one, and the result carries an estimate of what the real run would cost. */
-export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', only = null, model = MODELS[0], maintainById = true, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
+export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', only = null, model = MODELS[0], dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
   const plain = CASES.filter(item => !only || only.includes(item.id)), maintenance = MAINTENANCE_CASES.filter(item => !only || only.includes(item.id));
-  if (!MODELS.includes(model) || typeof maintainById !== 'boolean' || !plain.length && !maintenance.length || only && plain.length + maintenance.length !== only.length) throw new Error('Invalid bench options');
+  if (!MODELS.includes(model) || !plain.length && !maintenance.length || only && plain.length + maintenance.length !== only.length) throw new Error('Invalid bench options');
   const apiKey = dryRun ? 'DRY-RUN-NOT-A-KEY' : readKey(keyFile);
   // Short base: Unix socket paths are limited to ~104 bytes on macOS.
   const temp = fs.realpathSync(fs.mkdtempSync(path.join(os.platform() === 'darwin' ? '/tmp' : os.tmpdir(), 'fish-cons-')));
@@ -328,9 +327,8 @@ export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label 
   const settingsFile = path.join(stateDir, 'model-settings.json');
   const token = randomBytes(32).toString('base64url'), tokenFile = path.join(temp, 'gateway.token');
   const hash = value => createHash('sha256').update(value).digest('hex');
-  const expected = maintainById ? CONSOLIDATION_ITEMS_PROMPT : CONSOLIDATION_PROMPT;
-  // The instruction a private batch is sent with under this switch; each call also records the one it really carried.
-  const result = { label, startedAt: new Date(clock()).toISOString(), model, ...(dryRun ? { dryRun: true } : {}), maintainById, promptName: promptName(expected), priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, promptSha256: hash(expected), promptChars: expected.length, promptsSent: {}, cases: [], stopped: null };
+  // The instruction a private batch is sent with; each call also records the one it really carried.
+  const result = { label, startedAt: new Date(clock()).toISOString(), model, ...(dryRun ? { dryRun: true } : {}), promptName: promptName(CONSOLIDATION_PROMPT), priceWindow: isPeak(DEFAULT_PRICING, clock()) ? 'peak' : 'offPeak', prices: DEFAULT_PRICING.models[model], dailyCapYuan: DAILY_CAP_YUAN, promptSha256: hash(CONSOLIDATION_PROMPT), promptChars: CONSOLIDATION_PROMPT.length, promptsSent: {}, cases: [], stopped: null };
   const upstreamTransport = dryRun ? async () => new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ summary: 'DRY-RUN', feeling: '', aliases: [], facts: [], intents: [], ops: [], portrait: [] }) }, finish_reason: 'stop' }], usage: { prompt_tokens: 0, prompt_cache_hit_tokens: 0, prompt_cache_miss_tokens: 0, completion_tokens: 0, total_tokens: 0 } }), { status: 200, headers: { 'content-type': 'application/json' } }) : fetchImpl;
   let gateway, authority, upstream = null, lastCommit = null;
   try {
@@ -358,7 +356,6 @@ export async function runQuality({ keyFile, stateDir = DEFAULT_STATE_DIR, label 
     await gateway.start();
     authority = new Authority({ file: path.join(temp, 'authority.sqlite'), clock, persona: mockPersona(randomBytes(4).toString('hex')) });
     authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-    authority.setMemorySettings({ maintainById });
     const worker = new MemoryConsolidation({ complete: completeDiary({ socketPath: path.join(temp, 'inference.sock'), tokenFile }), clock,
       authority: { consolidationNext: async () => authority.consolidationNext(DEFAULT_ENTITY_ID), consolidationCommit: async input => { const committed = authority.consolidationCommit(DEFAULT_ENTITY_ID, input); lastCommit = { input, result: committed }; return committed; } } });
     // Every batch of every case, one after another: the lines were said over the last hours, each batch after the one
@@ -487,7 +484,7 @@ function tally(expectations) {
 
 /** Readable summary: per case the model's raw answer and what Authority kept of it. */
 export function formatResult(result) {
-  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN: stub answers, no key, no network)' : ''}: model ${result.model}, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens, maintainById ${result.maintainById ? 'on' : 'off'}, instruction ${result.promptName} ${result.promptChars} chars (${result.promptSha256.slice(0, 12)})`];
+  const lines = [`${result.label}${result.dryRun ? ' (DRY RUN: stub answers, no key, no network)' : ''}: model ${result.model}, ${result.priceWindow} prices ${JSON.stringify(result.prices[result.priceWindow])} CNY per 1M tokens, instruction ${result.promptName} ${result.promptChars} chars (${result.promptSha256.slice(0, 12)})`];
   const sent = Object.entries(result.promptsSent ?? {});
   if (sent.length) lines.push(`instructions sent: ${sent.map(([sha, entry]) => `${entry.name} ${entry.chars} chars (${sha.slice(0, 12)}) x${entry.calls}`).join('; ')}`);
   const call = (item, indent) => {
@@ -529,9 +526,8 @@ async function main(argv) {
   const args = Object.fromEntries(rest.reduce((pairs, value, index, all) => index % 2 ? pairs : [...pairs, [value.replace(/^--/, ''), all[index + 1]]], []));
   const keyFile = args['key-file'] ?? process.env.BENCH_DEEPSEEK_KEY_FILE;
   if (!dryRun && (!keyFile || !fs.existsSync(keyFile))) { console.log('consolidation-quality-bench: no key file (--key-file or $BENCH_DEEPSEEK_KEY_FILE); skipped. --dry-run needs none.'); return 0; }
-  if (args['maintain-by-id'] !== undefined && !['on', 'off'].includes(args['maintain-by-id'])) throw new Error('--maintain-by-id is on or off');
   const stateDir = path.resolve(args['state-dir'] ?? DEFAULT_STATE_DIR), label = args.label ?? (dryRun ? 'dry-run' : 'run');
-  const result = await runQuality({ ...(dryRun ? { dryRun } : { keyFile: path.resolve(keyFile) }), stateDir, label, model: args.model ?? MODELS[0], maintainById: args['maintain-by-id'] !== 'off', ...(args.only ? { only: args.only.split(',') } : {}), log: line => console.log(line) });
+  const result = await runQuality({ ...(dryRun ? { dryRun } : { keyFile: path.resolve(keyFile) }), stateDir, label, model: args.model ?? MODELS[0], ...(args.only ? { only: args.only.split(',') } : {}), log: line => console.log(line) });
   console.log(formatResult(result));
   if (dryRun) return 0;
   const out = path.join(stateDir, 'results');

@@ -1413,7 +1413,7 @@ test('forget step: what of her own must go along is held against the preview by 
   await step({ items: 2 });
 });
 
-test('memory sources steps: the switch is posted as given; sources are counted; forgetting one source keeps or removes per the preview, an item itself goes with every source', async () => {
+test('memory sources steps: sources are counted; forgetting one source keeps or removes per the preview, an item itself goes with every source', async () => {
   const data = shipped(), person = 'person:qq:' + data.people['MOCK-P'].qq;
   const fact = { id: 'm1', type: 'facts', status: 'active', personId: person, key: 'MOCK 猫', value: 'MOCK-煤球', entityId: 'entity:test' };
   let preview, posted = [], sources = [{ id: 'o1', role: 'user', text: '我家的猫叫MOCK-煤球' }, { id: 'o2', role: 'user', text: 'MOCK-煤球今天又睡了一天' }], paused = false;
@@ -1423,7 +1423,6 @@ test('memory sources steps: the switch is posted as given; sources are counted; 
     if (route.startsWith('/memory/sources')) return { sources };
     if (route === '/memory/forget-preview') return preview;
     if (route === '/memory/forget') return {};
-    if (route === '/memory/settings') return body;
     if (route === '/memory/cleanup/status') return { jobs: [] };
     if (route === '/world') return { world: { paused, revision: 1 } };
     if (route === '/world/pause') { paused = !paused; return {}; }
@@ -1432,8 +1431,6 @@ test('memory sources steps: the switch is posted as given; sources are counted; 
   };
   const run = new Runner({ data, operator, sleep: async () => {} });
   run.poll = async (check, _ms, message) => { if (!await check()) throw new Error(message); };
-  await STEPS.memorySettings(run, {}, { maintainById: false });
-  assert.deepEqual(posted.at(-1), ['/memory/settings', { maintainById: false }]);
   await STEPS.expectSources(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', count: 2 });
   await assert.rejects(STEPS.expectSources(run, {}, { person: 'MOCK-P', contains: 'MOCK-煤球', count: 1 }), /does not have 1 sources/);
   // One source of two: the preview keeps it with a source fewer.

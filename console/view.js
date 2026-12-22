@@ -838,9 +838,9 @@ export function WorldConsole({ t, standalone = false }) {
         shown,
         h('button', { type: 'submit', disabled: busy || !ready }, t('peoplePanel.merge.save'))));
   }
-  // "Portrait": what the memory worker wrote of one person at night, read-only. Each sentence with what it rests on
+  // "Portrait": what consolidation wrote of one person, read-only. Each sentence with what it rests on
   // (a fact the person said, a digest of their chats, or gone); a sentence whose material is gone is not shown to her.
-  // It enters only that person's own private conversation. The versions it replaced, and how the last night went.
+  // It enters only that person's own private conversation. The versions it replaced are listed too.
   function portraitCard() {
     if (!people.people.length) return null;
     const name = person => person.owner ? t('peoplePanel.owner') : person.label;
@@ -853,10 +853,8 @@ export function WorldConsole({ t, standalone = false }) {
     const source = item => item.kind === 'fact' ? `${t('peoplePanel.portrait.fact')} ${item.key}: ${item.value}`
       : item.kind === 'relation' ? `${t('peoplePanel.portrait.relation')} ${item.text}`
       : item.kind === 'digest' ? `${t('peoplePanel.portrait.digest')}${item.date ? ` ${item.date}` : ''} ${item.summary}` : t('peoplePanel.portrait.gone');
-    const last = view?.state.last;
     const shown = view && h('div', { className: 'bff-stack-sm' },
-      h('p', { className: 'bff-small bff-muted' }, [view.locked ? t('peoplePanel.portrait.locked') : null,
-        last ? `${t('peoplePanel.portrait.last')} ${last.day} · ${t(`peoplePanel.portrait.written.${last.written}`)} · ${t('peoplePanel.portrait.sentences')} ${last.sentences}${Object.keys(last.rejected).length ? ` · ${t('peoplePanel.portrait.rejected')} ${Object.entries(last.rejected).map(([code, count]) => `${code} ${count}`).join(', ')}` : ''}` : t('peoplePanel.portrait.neverRun')].filter(Boolean).join(' · ')),
+      view.locked ? h('p', { className: 'bff-small bff-muted' }, t('peoplePanel.portrait.locked')) : null,
       view.current ? h('ol', { className: 'bff-small' }, ...view.current.sentences.map((sentence, index) => h('li', { key: index },
         h('span', null, sentence.text), sentence.shown ? null : h(React.Fragment, null, ' ', badge(t('peoplePanel.portrait.hidden'), 'warn')),
         h('ul', { className: 'bff-muted' }, ...sentence.sources.map(item => h('li', { key: item.id }, source(item))))))) : text('peoplePanel.portrait.none'),

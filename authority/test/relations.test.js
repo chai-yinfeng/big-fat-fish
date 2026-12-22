@@ -347,30 +347,7 @@ test('the model may remove a relation it no longer finds, and a new one between 
   assert.equal(a.relationsView().relations.length, 0);
 });
 
-test('portrait material: a relation is worded by Authority with no name, and a sentence citing it goes when it goes', t => {
-  const { a, clock, next, commit, family, answer } = fixture(t);
-  a.setMemorySettings({ maintainById: false });
-  family();
-  clock.now = at(1, 5);
-  const { task } = next();
-  commit({ taskId: task.taskId, outcome: 'ok', relations: [answer(task, { from: [sonRef(task), task.people[1].facts.find(f => f.key === '家人').ref] })] });
-  const tasks = [];
-  for (let portrait; (portrait = a.portraitNext(DEFAULT_ENTITY_ID).task);) {
-    tasks.push(portrait);
-    const cite = portrait.relations.length ? ['r1', 'f1'] : ['f1'];
-    a.portraitCommit(DEFAULT_ENTITY_ID, { taskId: portrait.taskId, outcome: 'ok', sentences: [{ text: 'MOCK-是另一位的家人。', from: cite }] });
-  }
-  const mother = tasks.find(item => item.facts.some(f => f.value === 'MOCK-林岚')), son = tasks.find(item => item.facts.some(f => f.value === 'MOCK-妈妈也在用这个'));
-  assert.deepEqual([mother.relations, son.relations], [[{ ref: 'r1', text: '这个人是另一个也在和你聊天的人的妈妈' }], [{ ref: 'r1', text: '这个人是另一个也在和你聊天的人的儿子' }]]);
-  assert.doesNotMatch(JSON.stringify(tasks.map(item => item.relations)), /MOCK-/);
-  assert.deepEqual(a.portraitShown(DEFAULT_ENTITY_ID, A).sentences, [{ text: 'MOCK-是另一位的家人。' }]);
-  assert.equal(a.portraitView({ person: opaquePerson(A) }).current.sentences[0].sources[0].kind, 'relation');
-  // The relation deleted: the sentence citing it is no longer shown.
-  a.deleteRelation({ id: a.relationsView().relations[0].id });
-  assert.equal(a.portraitShown(DEFAULT_ENTITY_ID, A), null);
-});
-
-test('portrait material by consolidation (maintenance by id): offered with the portrait as r…, worded with no name, citable', t => {
+test('portrait material: consolidation is offered a relation with the portrait as r…, worded with no name, citable; a sentence citing it goes when it goes', t => {
   const { a, clock, say, next, commit, family, answer } = fixture(t);
   family();
   clock.now = at(1, 5);
@@ -392,4 +369,8 @@ test('portrait material by consolidation (maintenance by id): offered with the p
   const done = a.consolidationCommit(DEFAULT_ENTITY_ID, { taskId: batch.taskId, outcome: 'ok', digest: { summary: 'MOCK-对方去接儿子。' }, facts: [], portrait: [{ op: 'add', text: 'MOCK-是另一位的妈妈。', from: ['r1', 'd'] }] });
   assert.equal(done.status, 'committed');
   assert.ok(a.portraitShown(DEFAULT_ENTITY_ID, A).sentences.some(sentence => sentence.text === 'MOCK-是另一位的妈妈。'));
+  assert.equal(a.portraitView({ person: opaquePerson(A) }).current.sentences[0].sources[0].kind, 'relation');
+  // The relation deleted: the sentences citing it are no longer shown.
+  a.deleteRelation({ id: a.relationsView().relations[0].id });
+  assert.equal(a.portraitShown(DEFAULT_ENTITY_ID, A), null);
 });

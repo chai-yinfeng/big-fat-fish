@@ -8,7 +8,7 @@
 // - memory, diary, wake-up and request IDs (crypto.randomUUID), a mood or note of an old release `<uuid>:<ms>`;
 //   job IDs `job:<uuid>`, persona card IDs `card:<name>`, consolidation proposal IDs `cons:...`, channel conversation and
 //   actor IDs (`qq:<self>:private:<uid>`, `qq:<self>:user:<uid>`, `wechat:private:Z01`, `qq:model`, `qq:self`);
-// - the short refs a worker's input names rows by (`d1`, `f2`, `r1`, `s1`, `i3`; reflection.js, portrait.js, diary.js);
+// - the short refs a worker's input names rows by (`d1`, `f2`, `r1`, `s1`, `i3`; reflection.js, consolidation.js, diary.js);
 // - test and staging markers `MOCK` and the replay placeholder `{run}` (deploy/staging/scenarios.mjs);
 // - cut text: wake.js `clip` ends a cut text with one '…' at exactly its limit.
 // A plain Chinese text must not hit (authority/test/anomalies.test.js holds a corpus of ordinary sentences to that).

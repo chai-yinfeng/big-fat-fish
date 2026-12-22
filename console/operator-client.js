@@ -150,15 +150,14 @@ export function portraitQuery({ person } = {}) {
   return `?${new URLSearchParams({ person }).toString()}`;
 }
 /** GET /people/portrait: the current portrait sentence by sentence (whether it is shown, what each rests on: a fact,
- * a digest, or gone), the versions it replaced, whether it is locked, and the last nightly run. */
+ * a digest, or gone), the versions it replaced, and whether it is locked. */
 export function validPortrait(value) {
   const day = item => item === null || typeof item === 'string', at = item => item === null || Number.isFinite(item);
   const source = item => typeof item?.id === 'string' && (item.kind === 'gone' || item.kind === 'fact' && typeof item.key === 'string' && typeof item.value === 'string' || item.kind === 'digest' && typeof item.summary === 'string' || item.kind === 'relation' && typeof item.text === 'string');
   const version = item => typeof item?.id === 'string' && at(item.at) && day(item.day) && typeof item.text === 'string';
   return typeof value?.person === 'string' && LABEL.test(value.person) && typeof value.owner === 'boolean' && typeof value.locked === 'boolean'
     && (value.current === null || version(value.current) && Array.isArray(value.current.sentences) && value.current.sentences.every(item => typeof item?.text === 'string' && typeof item.shown === 'boolean' && Array.isArray(item.sources) && item.sources.every(source)))
-    && Array.isArray(value.versions) && value.versions.every(version)
-    && Boolean(value.state) && day(value.state.lastDay) && at(value.state.lastAt) && (value.state.last === null || typeof value.state.last?.written === 'string' && Number.isFinite(value.state.last.sentences) && Boolean(value.state.last.rejected) && typeof value.state.last.rejected === 'object');
+    && Array.isArray(value.versions) && value.versions.every(version);
 }
 /** GET /people/relations: every relation kept between two people (relations.js), one per pair: the two opaque labels,
  * what a is to b and b to a, when it was written, whether it is shown now; and how the last nightly run went. No name. */

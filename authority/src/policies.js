@@ -110,7 +110,6 @@ export function review({ policy, proposal, observation, identity, state }) {
     case 'intent.note': {
       // Her own to-do about this person (intents.js): their words in their private chat are the source, and it is
       // theirs alone. `state.now` and `state.openIntents` (this person's unsettled ones) come from the reviewer.
-      // `state.undatedDays`: how long one without a date stays open (longer when consolidation settles intents).
       // A timed one (intents.js TIMED): its time must be to come; one in her night (`state.atInNight`, from the reviewer)
       // needs her choice of `night`; it has a fault guard of its own (`state.openTimed`) instead of the five.
       if (timed) {
@@ -121,7 +120,7 @@ export function review({ policy, proposal, observation, identity, state }) {
         const expiresAt = repeat === 'once' ? intentExpiresAt(dueDate, state.now) : TIMED.foreverAt;
         return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt, timedAt: atText(at), repeat, ...(payload.night ? { night: payload.night } : {}), nextAt: at }] };
       }
-      const dueDate = payload.due ?? null, expiresAt = intentExpiresAt(dueDate, state.now, state.undatedDays);
+      const dueDate = payload.due ?? null, expiresAt = intentExpiresAt(dueDate, state.now);
       if (expiresAt <= state.now) return rejected('intent_due_passed');
       if (state.openIntents >= INTENT.openPerPerson) return rejected('intent_limit_reached');
       return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt }] };

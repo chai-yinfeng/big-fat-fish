@@ -33,7 +33,7 @@
 // script can point a quote at the wrong row or misquote it. Without such a rule the answer is a plain
 // valid digest. Rules with `consolidate` never answer a chat, and chat rules never answer a consolidation.
 // It is logged with `consolidation: true`, its user message as `maintenance`, and an empty `userText`.
-// With maintenance by id (the request carries `items`), `consolidate` may also give `ops` and `portrait` as the worker
+// For a private conversation (the request carries `items`), `consolidate` may also give `ops` and `portrait` as the worker
 // prompt asks for them, where a value written "@text" stands for: in `ref`, the ref of the first row containing it; in
 // `id`/`ids` of an item op, the ref of the first offered fact (key or value) or open intent containing it; in `id` of a
 // portrait op, the ref of the first portrait sentence containing it; in `from`, the first offered fact containing it
@@ -50,8 +50,6 @@
 // A summary of the earlier messages of her night (not streamed; its user message is JSON with `lines` only) is answered
 // by the first rule that has `night` and whose `match` occurs in one of the lines: { match, night: { summary } }.
 // Without such a rule the answer is DEFAULT_NIGHT. Logged with `night: true` and its user message as `maintenance`.
-// A portrait request (one person's `facts`, `digests` and `current`, no `day`) is answered from the first rule with
-// `portrait` whose `match` occurs in one of its rows, and logged with `portrait: true` (see planReply).
 // A relations request (everybody's `people` with their facts and the kept `relations`, no `day`) is answered from the
 // first rule with `relations` whose `match` occurs in one of the facts, and logged with `relations: true` (see planReply).
 // A web search (the gateway's /v1/web/search) gets one fixed MOCK result and is logged with `search: true`
@@ -101,12 +99,6 @@ function maintenanceOf(scripted, rows, userText) {
   const ops = (scripted.ops ?? []).map(op => ({ ...op, ...(op.id !== undefined ? { id: item(op.id) } : {}), ...(Array.isArray(op.ids) ? { ids: op.ids.map(item) } : {}), ...(op.ref !== undefined ? { ref: ref(op.ref) } : {}) }));
   const revised = (scripted.portrait ?? []).map(op => ({ ...op, ...(op.id !== undefined ? { id: sentence(op.id) } : {}), ...(Array.isArray(op.from) ? { from: op.from.map(fact) } : {}) }));
   return { ...(scripted.ops ? { ops } : {}), ...(scripted.portrait ? { portrait: revised } : {}) };
-}
-/** The material rows of a portrait request of the memory worker (one person's facts and digests, each with a `ref`;
- * no day, unlike a diary), or null for any other request. */
-export function portraitRows(body, userText) {
-  if (body?.stream === true) return null;
-  try { const input = JSON.parse(userText); return input?.day === undefined && ['facts', 'digests', 'current'].every(key => Array.isArray(input?.[key])) ? [...input.facts, ...input.digests].filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
 /** The fact rows of a relations request of the memory worker (`people` with their facts, each fact with a `ref` and
  * the person's `ref` as `person`; no day), or null for any other request. */
@@ -184,19 +176,6 @@ export function planReply(body, rules = []) {
     const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
     return { kind: 'text', night: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify({ summary: scripted?.summary ?? DEFAULT_NIGHT }) };
 }
-  // A portrait request is answered by the first rule that has `portrait` and whose `match` occurs in one of its rows
-  // (that person's facts and digests): { match, portrait: { sentences: [{ text, from }] } }, where a ref written
-  // "@text" stands for the ref of the first row containing that text. Without such a rule the answer has no sentence
-  // (nothing is written). Logged with `portrait: true` and its user message as `maintenance`.
-  const portrayed = portraitRows(body, userText);
-  if (portrayed) {
-    const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
-    const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.portrait && portrayed.some(row => holds(row, item.match)))?.portrait ?? {};
-    const ref = value => typeof value === 'string' && value.startsWith('@') ? portrayed.find(row => holds(row, value.slice(1)))?.ref ?? 'x999' : value;
-    const answer = { sentences: (scripted.sentences ?? []).map(sentence => ({ text: sentence.text, from: Array.isArray(sentence.from) ? sentence.from.map(ref) : sentence.from })) };
-    const usage = { ...DEFAULT_USAGE, total_tokens: DEFAULT_USAGE.prompt_tokens + DEFAULT_USAGE.completion_tokens };
-    return { kind: 'text', portrait: true, maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
-  }
   // A relations request is answered by the first rule that has `relations` and whose `match` occurs in one of its facts:
   // { match, relations: { relations: [{ a, b, relation, inverse, aName, bName, from }], remove } }, where "@text" in
   // `from`, `aName` or `bName` stands for the ref of the first fact containing that text, and in `a` or `b` for the
@@ -220,7 +199,7 @@ export function planReply(body, rules = []) {
     const answer = { [field]: { text: scripted?.diary[field] ?? DEFAULT_DIARY[field] }, ...(!openMaterial && Array.isArray(scripted?.diary.topics) ? { topics: scripted.diary.topics.map(text => ({ text, from: usedIds })) } : {}), usedIds };
     return { kind: 'text', ...(openMaterial ? { openDiary: true } : { diary: true }), maintenance: userText, userText: '', system, context: '', rest: '', notes: [], turns: 1, hashes: [], afterTool: false, usage, stream: false, text: JSON.stringify(answer) };
   }
-  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && !item.night && !item.portrait && !item.relations && userText.includes(item.match)) ?? {};
+  const rule = rules.find(item => typeof item?.match === 'string' && item.match && !item.consolidate && !item.diary && !item.reflection && !item.night && !item.relations && userText.includes(item.match)) ?? {};
   const usage = { ...DEFAULT_USAGE, ...rule.usage };
   usage.total_tokens = usage.prompt_tokens + usage.completion_tokens;
   const users = messages.filter(message => message?.role === 'user');

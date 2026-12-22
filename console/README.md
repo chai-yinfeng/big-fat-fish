@@ -55,7 +55,7 @@ The card "合并到……" below "认成同一个人": pick the person who goes 
 
 ## A person's portrait (people page)
 
-The card "画像" below the people table, read-only: pick a person (the owner by the word, others by their opaque label), then "读取画像" reads GET `/people/portrait?person=<label>` and shows the current portrait sentence by sentence, each with what it rests on (a fact `key: value`, a digest with its day, or "依据已不可用"); a sentence whose material is gone is marked "不给她看" (Authority does not show it to her). Below: the day it was written, the versions it replaced, whether it is locked, and how the last night went (written / same / empty / locked, the number of sentences, the reason codes of dropped ones). The portrait enters only that person's own private conversation. The card sends nothing; the lock exists in the operator API (POST `/people/portrait/lock`) but has no control here yet.
+The card "画像" below the people table, read-only: pick a person (the owner by the word, others by their opaque label), then "读取画像" reads GET `/people/portrait?person=<label>` and shows the current portrait sentence by sentence, each with what it rests on (a fact `key: value`, a digest with its day, or "依据已不可用"); a sentence whose material is gone is marked "不给她看" (Authority does not show it to her). Below: the day it was written, the versions it replaced and whether it is locked. The portrait enters only that person's own private conversation. The card sends nothing; the lock exists in the operator API (POST `/people/portrait/lock`) but has no control here yet.
 
 ## Authorization and sensitive data
 

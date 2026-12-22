@@ -2,8 +2,8 @@
 // A stays; B's accounts with their private conversations are attached to A (engine.js attachAccount, done for every
 // account at once) and everything Authority keeps by person moves with them:
 //   - memory_items.person_id and the body's `personId` (facts, experiences and digests, notes and intents, appraisals,
-//     and the portrait versions, portrait.js: A then holds both current versions, the newer one is shown, and the next
-//     night writes one portrait from both people's material; the lock of a portrait stays with its person);
+//     and the portrait versions, portrait.js: A then holds both current versions, the newer one is shown, and the
+//     next one consolidation writes for A replaces both; the lock of a portrait stays with its person);
 //   - relations between two people (relations.js): B's rows move like any row, and a row of someone else whose other
 //     end is B names A instead; a relation whose two ends are then both A is void (status 'superseded') while the
 //     merge can be undone, and the nightly sweep deletes it once it cannot;
@@ -33,8 +33,8 @@
 //   - restores the two relationship rows as they were;
 //   - a relation's other end is B again where it was B, and a relation the merge made void is active again;
 //   - restores the metadata entries as they were before the merge (her reach-outs to A since then are not kept apart);
-//   - B's portrait is current again: when every version that went back to B was replaced on A's side since (a night
-//     wrote A's portrait from both), the newest one written for B is made current again.
+//   - B's portrait is current again: when every version that went back to B was replaced on A's side since (consolidation
+//     revised A's portrait), the newest one written for B is made current again.
 // Before a merge the whole database is copied with VACUUM INTO into `merge-backups/` beside it (0600, the newest
 // MERGE.backups kept): a last resort only. Undo never uses it (it would lose everything since).
 //

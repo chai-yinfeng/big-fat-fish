@@ -10,13 +10,12 @@
 // the cursor and the daily counters live under the metadata key 'consolidation', an admitted batch
 // is a maintenance_tasks row (mode 'consolidation') and a commit leaves a diary_receipts row
 // (kind 'consolidation') holding a hash only.
-// Maintenance by id (the operator's `maintainById`, metadata key 'memory.settings', on unless turned off; kept for one
-// release): a private batch also carries this person's current facts and open intents by short ref, and their
+// Maintenance by id: a private batch also carries this person's current facts and open intents by short ref, and their
 // portrait's sentences. The model may answer operations on them (`ops`: confirm, update, merge, fade, settle) and on
 // the portrait (`portrait`: update, add, remove); Authority checks only that each names an item it offered that is
 // still this person's and active, that a `ref` is this person's own words in this batch (the same review() a fact
 // goes through) and the floors (SENSITIVE, lengths, counts). A refused operation is dropped alone with its reason code;
-// an answer out of shape is unusable as a whole. Off: the batch carries known keys and intents only, as before.
+// an answer out of shape is unusable as a whole.
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, contextScope, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
 import { MemoryDomain, valueFrom } from './memory.js';
@@ -49,10 +48,8 @@ export const CONSOLIDATION = Object.freeze({
 export const ALIASES = Object.freeze({ words: 6, chars: 12 });
 export const validAliases = value => value === undefined || Array.isArray(value) && value.length <= ALIASES.words && value.every(word => bounded(word, ALIASES.chars));
 export const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !SENSITIVE.test(word) && !UNSAFE_DIGEST.test(word));
-/** Metadata key of the memory maintenance settings (no schema change): `{ maintainById }`. */
-export const MEMORY_SETTINGS_KEY = 'memory.settings';
 /** Maintenance by id: what a batch carries of this person's items (serialized characters of the fact rows and of the
- * intent rows; what does not fit is left out, its keys or texts go in `knownKeys`/`knownIntents` as before), and how
+ * intent rows; what does not fit is left out, its keys or texts go in `knownKeys`/`knownIntents`), and how
  * many operations an answer may hold (more is an unusable answer). */
 export const ITEMS = Object.freeze({ facts: 64, factChars: 2000, intentChars: 1200, ops: 16, mergeIds: 6, portraitOps: 12 });
 export const OPS = Object.freeze(['confirm', 'update', 'merge', 'fade', 'settle']);
@@ -84,25 +81,6 @@ export class ConsolidationDomain extends MemoryDomain {
   }
   #save(all) {
     this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('consolidation',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(all));
-  }
-  /** The memory maintenance settings: `maintainById` (on unless the operator turned it off). */
-  memorySettings() {
-    const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY), stored = row ? JSON.parse(row.value) : {};
-    return { maintainById: stored.maintainById !== false };
-  }
-  /** Operator only: `{maintainById:boolean}`. On, consolidation maintains this person's items by id and revises their
-   * portrait, the nightly portrait task hands nothing out, and an intent without a date lapses after
-   * INTENT.settledFallbackDays; off, all of it is as before (kept for one release). Applies from the next batch on; no
-   * pause needed (it changes no stored text). */
-  setMemorySettings(input) {
-    closed(input, ['maintainById'], ['maintainById']);
-    if (typeof input.maintainById !== 'boolean') fail('VALIDATION_ERROR', 'maintainById must be boolean');
-    return this.store.transaction(() => {
-      const row = this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(MEMORY_SETTINGS_KEY), stored = row ? JSON.parse(row.value) : {};
-      stored.maintainById = input.maintainById;
-      this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(MEMORY_SETTINGS_KEY, JSON.stringify(stored));
-      return this.memorySettings();
-    });
   }
   /** This entity's state for today (Beijing): the daily counters start again on a new day. */
   #today(all, entityId, now) {
@@ -228,13 +206,13 @@ export class ConsolidationDomain extends MemoryDomain {
       const { stream, key, state, found, reason } = this.#pick(e, own, now);
       if (found) {
         const shown = found.batch.filter(row => row.ref), epoch = this.streamEpoch(e, stream.capabilityId, stream.streamId), base = state.lastObservationId ?? null, ids = found.batch.map(row => row.id);
-        // Maintenance by id (memorySettings): a private batch carries this person's items by short ref (`items`,
+        // Maintenance by id: a private batch carries this person's items by short ref (`items`,
         // mapped back in the task row, never handed out) and their portrait. A group's scope key owns no fact, no
         // intent and no portrait, so a group batch carries none of it and both lists below are empty.
-        const byId = !stream.group && this.memorySettings().maintainById;
+        const byId = !stream.group;
         const offered = byId ? this.#offeredItems(e, stream.personId, now) : { facts: [], intents: [], refs: {}, factIds: new Set(), intentIds: new Set(), left: null };
         const portrait = byId ? this.portraitForConsolidation?.(e.id, stream.personId) ?? null : null;
-        const maintained = byId ? { byId: true, items: offered.refs, portrait: portrait && { currentId: portrait.currentId, refs: portrait.refs, ...(portrait.relations?.length ? { relations: portrait.relationRefs } : {}) } } : {};
+        const maintained = byId ? { items: offered.refs, portrait: portrait && { currentId: portrait.currentId, refs: portrait.refs, ...(portrait.relations?.length ? { relations: portrait.relationRefs } : {}) } } : {};
         // (What it offers is part of the batch: the same lines with other items are another batch.)
         const taskId = sha256(canonical({ entityId: e.id, capabilityId: stream.capabilityId, streamId: stream.streamId, base, ids, epoch, worldRevision: world.revision, ...maintained }));
         // A group batch: who said each line, as the member's kept card and its label in this group. No account, no person.
@@ -321,8 +299,8 @@ export class ConsolidationDomain extends MemoryDomain {
       // contain is an unusable answer.
       const groupDropped = task.group ? { facts: Array.isArray(input.facts) ? input.facts.length : 0, intents: Array.isArray(input.intents) ? input.intents.length : 0 } : null;
       let answer = input.outcome === 'ok' ? validAnswer(task.group ? { digest: input.digest, facts: [], intents: [] } : input) : null;
-      // Operations on items a batch did not offer (a group's, or one handed out with maintenance by id off) are dropped.
-      const opsDropped = answer && !task.byId && (input.ops?.length || input.portrait?.length) ? { ops: input.ops?.length ?? 0, portrait: input.portrait?.length ?? 0 } : null;
+      // A group batch offers no items: operations in its answer are dropped.
+      const opsDropped = answer && task.group && (input.ops?.length || input.portrait?.length) ? { ops: input.ops?.length ?? 0, portrait: input.portrait?.length ?? 0 } : null;
       if (answer && task.group) answer = (answer.summary.match(MEMBER_LABEL) ?? []).every(label => task.speakers.includes(label)) ? { ...answer, feeling: '' } : null;
       if (input.outcome === 'deferred') {
         // Only the batch that is out: a repeated report returns nothing twice.
@@ -367,9 +345,9 @@ export class ConsolidationDomain extends MemoryDomain {
       if (groupDropped && (groupDropped.facts || groupDropped.intents)) dropped.push({ reason: 'group_scope', ...groupDropped });
       if (opsDropped) dropped.push({ reason: 'not_by_id', ...opsDropped });
       // Maintenance by id: the operations on the items this batch offered, one by one, then the portrait's.
-      const maintained = task.byId ? this.#applyOps(e, task, stream, input.taskId, answer.ops, policy, world, now) : null;
+      const maintained = !task.group ? this.#applyOps(e, task, stream, input.taskId, answer.ops, policy, world, now) : null;
       if (maintained) dropped.push(...maintained.dropped);
-      const portrait = task.byId && answer.portrait.length ? this.portraitFromConsolidation?.({ entityId: e.id, personId: stream.personId, offered: task.portrait ?? null, ops: answer.portrait, refs: { ...task.items, ...maintained.replaced }, digestId, taskId: input.taskId, worldAt: world.worldNow, now }) ?? null : null;
+      const portrait = !task.group && answer.portrait.length ? this.portraitFromConsolidation?.({ entityId: e.id, personId: stream.personId, offered: task.portrait ?? null, ops: answer.portrait, refs: { ...task.items, ...maintained.replaced }, digestId, taskId: input.taskId, worldAt: world.worldNow, now }) ?? null : null;
       answer.facts.forEach((fact, index) => {
         const observationId = task.refs[fact.ref];
         if (!observationId) { dropped.push({ index, reason: 'ref_unavailable' }); return; }

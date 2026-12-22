@@ -6,6 +6,7 @@
 ## Unreleased
 
 - 代码清理：删除 `authority/src/ctl.js`、`capabilities/qq/ingress.js`、`deploy/qq/verify-media.mjs`、`deploy/authority/verify-live.mjs`、`verify-standalone-console.mjs`；`unifiedRecall`、`recentTurns` 固定为开，开关和关掉时聊天用的旧工具路径一起删；她的记录不再写回 metadata `initiative`。不改表结构、不迁移数据，提示契约与开关打开时相同。
+- 按编号维护固定为开：删掉开关 `memory.settings.maintainById`（存着的旧值忽略）、旧的整理提示和提交路径、operator `/memory/settings` 和 `/world` 的 `memory`。画像只由后台整理改写：只在开关关掉时才跑的夜间画像任务（`/v1/maintenance/portrait/*`、`/memory/portrait/trigger`、控制台的“上次运行”）一起删；已写的画像保留。另删没有调用方的 `/v1/maintenance/diary`。不改表结构、不迁移数据，提示契约与开关打开时相同。
 - 文档与测试清单：去掉已放弃路线的叙述；DEV_WORKFLOW 按读者拆成 STAGING、RELEASE、OPERATIONS、WECHAT_DRIVER；本文件按部署分节；完整测试和 `test:deploy` 改用 glob，补上原来漏掉的 6 个测试文件。不改表结构、不迁移数据，提示契约不变。
 
 ## 2026-12-22 · 95891b2

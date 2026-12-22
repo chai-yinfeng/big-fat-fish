@@ -303,8 +303,6 @@ test('a fact needs an observation of the person in this batch; a loose quote or 
 
 test('intents: at most two a batch, reviewed like one proposed in the chat, that person\'s alone; the next batch knows the open ones', t => {
   const { a, say, rollOut, next, commit } = fixture(t);
-  // Maintenance by id off: the batch knows open intents by their text only (on, it lists them by id: consolidation-ops.test.js).
-  a.setMemorySettings({ maintainById: false });
   say(A, 'MOCK-我明天下午面试'); say(A, 'MOCK-REPLY 加油', { she: true }); say(B, 'MOCK-B 下周考试');
   rollOut(A);
   let { task } = next();
@@ -333,13 +331,11 @@ test('intents: at most two a batch, reviewed like one proposed in the chat, that
   // The next batch of A's chat is told what is still open for A (B's was not).
   say(A, 'MOCK-面试是在下午三点'); rollOut(A);
   ({ task } = next());
-  assert.deepEqual(task.knownIntents, ['MOCK-明天问问面试怎么样']);
+  assert.deepEqual([task.items.intents, task.knownIntents], [[{ id: 'i1', text: 'MOCK-明天问问面试怎么样', due: '2027-01-16' }], []]);
 });
 
 test('an extracted fact never replaces a pinned fact or one recorded from words at least as recent', t => {
   const { a, clock, say, rollOut, next, commit } = fixture(t);
-  // Maintenance by id off: facts are known by key only and written by key (on: consolidation-ops.test.js).
-  a.setMemorySettings({ maintainById: false });
   const facts = () => Object.fromEntries(a.listMemory({ limit: 100 }).items.filter(item => item.type === 'facts' && item.status === 'active').map(item => [item.key, item.value]));
   const live = (key, value, text) => { const observationId = say(A, text); a.submit('qq', { proposalId: `live-${key}`, observationId, type: 'fact.report', payload: { key, value, quote: text } }); a.processPending(); };
   say(A, '我住在MOCK-旧城'); say(A, '我养MOCK-金鱼'); say(A, '我爱喝MOCK-红茶');
@@ -347,7 +343,7 @@ test('an extracted fact never replaces a pinned fact or one recorded from words 
   live('住处', 'MOCK-新城', '我搬到MOCK-新城了');
   rollOut(A);
   let { task } = next();
-  assert.deepEqual(task.knownKeys, ['住处'], 'known keys are offered for reuse');
+  assert.deepEqual([task.items.facts.map(row => row.key), task.knownKeys], [['住处'], []], 'what is kept is offered');
   commit(answer(task.taskId, { facts: [{ key: '住处', value: 'MOCK-旧城', quote: '我住在MOCK-旧城', ref: 'o1' }, { key: '宠物', value: 'MOCK-金鱼', quote: '我养MOCK-金鱼', ref: 'o2' }, { key: '茶', value: 'MOCK-红茶', quote: '我爱喝MOCK-红茶', ref: 'o3' }] }));
   assert.deepEqual(a.processPending().map(receipt => receipt.reason ?? receipt.status), ['newer_fact_kept', 'accepted', 'accepted']);
   assert.deepEqual(facts(), { 住处: 'MOCK-新城', 宠物: 'MOCK-金鱼', 茶: 'MOCK-红茶' });

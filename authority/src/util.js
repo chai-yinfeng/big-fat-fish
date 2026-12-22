@@ -1,8 +1,5 @@
 /** Shared pure helpers. No I/O, no dependencies. */
 
-export const HOUR_MS = 60 * 60 * 1000;
-export const DAY_MS = 24 * HOUR_MS;
-
 const STOPWORDS = new Set([
   "的", "地", "得", "了", "是", "在", "和", "与", "及", "就", "都", "而",
   "着", "吗", "呢", "啊", "吧", "呀", "哦", "嗯", "我", "你", "他", "她",

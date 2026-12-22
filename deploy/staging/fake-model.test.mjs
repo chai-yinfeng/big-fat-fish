@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
-import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, nightLines, DEFAULT_NIGHT, portraitRows, relationsRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
+import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, nightLines, DEFAULT_NIGHT, relationsRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
 const system = 'persona';
@@ -72,25 +72,25 @@ test('scripted model: rule by newest user message, propose first, reply after th
 
 test('scripted model: a consolidation request is answered by a `consolidate` rule, with refs taken from its rows', async () => {
   const { consolidationMessages, parseConsolidation } = await import('../../capabilities/memory/consolidation.js');
-  const task = { taskId: 't', personaText: 'MOCK 人设', knownKeys: [], lastDigest: '', observations: [
+  const task = { taskId: 't', personaText: 'MOCK 人设', items: { facts: [], intents: [] }, knownKeys: [], lastDigest: '', observations: [
     { ref: 'o1', role: 'user', time: '2026-11-10 21:03', text: 'MOCK-甲 我的生日是MOCK-三月' }, { ref: 'o2', role: 'assistant', time: '2026-11-10 21:04', text: 'MOCK-REPLY 好' }] };
   const body = { stream: false, messages: consolidationMessages(task) };
   const scripted = [{ match: 'MOCK-甲', reply: 'MOCK-聊天回复' }, { match: 'MOCK-乙', consolidate: { summary: 'MOCK-别人的' } },
     { match: 'MOCK-甲', consolidate: { summary: 'MOCK-DIGEST 甲', feeling: 'MOCK-感受', facts: [{ key: '生日', value: 'MOCK-三月', quote: '我的生日是MOCK-三月' }, { key: '生日', value: 'MOCK-三月', quote: '我生日是MOCK-三月', in: 'MOCK-甲' }, { key: '话', value: 'MOCK-REPLY 好', quote: 'MOCK-REPLY 好' }, { key: '无', value: 'x', quote: '没有这句' }] } }];
   const plan = planReply(body, scripted);
   // What the worker makes of it: the refs point at the rows the script named; a quote found nowhere gets a ref outside the batch.
-  assert.deepEqual(parseConsolidation(plan.text), { digest: { summary: 'MOCK-DIGEST 甲', feeling: 'MOCK-感受' }, intents: [], facts: [
+  assert.deepEqual(parseConsolidation(plan.text), { digest: { summary: 'MOCK-DIGEST 甲', feeling: 'MOCK-感受' }, intents: [], ops: [], portrait: [], facts: [
     { key: '生日', value: 'MOCK-三月', quote: '我的生日是MOCK-三月', ref: 'o1' }, { key: '生日', value: 'MOCK-三月', quote: '我生日是MOCK-三月', ref: 'o1' }, { key: '话', value: 'MOCK-REPLY 好', quote: 'MOCK-REPLY 好', ref: 'o2' }, { key: '无', value: 'x', quote: '没有这句', ref: 'o999' }] });
   // Logged apart from chats: no `userText` for the chat steps to match, the whole input under `maintenance`.
   assert.deepEqual([plan.consolidation, plan.userText, plan.stream, plan.maintenance], [true, '', false, body.messages[1].content]);
-  assert.deepEqual(parseConsolidation(planReply(body, []).text), { digest: { summary: DEFAULT_DIGEST.summary, feeling: '' }, intents: [], facts: [] });
+  assert.deepEqual(parseConsolidation(planReply(body, []).text), { digest: { summary: DEFAULT_DIGEST.summary, feeling: '' }, intents: [], ops: [], portrait: [], facts: [] });
   // A chat is never answered by a `consolidate` rule, and other non-streamed requests are not consolidations.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-乙 在吗' }] }, scripted).text, DEFAULT_REPLY);
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-甲 在吗' }] }, scripted).text, 'MOCK-聊天回复');
   for (const content of ['Reply OK.', JSON.stringify({ persona: '', sources: [] }), JSON.stringify({ messages: [['o1', '对方']] })]) assert.deepEqual([consolidationRows({ stream: false }, content), planReply({ stream: false, messages: [{ role: 'user', content }] }, scripted).consolidation], [null, undefined]);
 });
 
-test('scripted model: with maintenance by id a `consolidate` rule gives ops and portrait changes, "@text" resolved against the rows, the offered items and the portrait', async () => {
+test('scripted model: a `consolidate` rule gives ops and portrait changes, "@text" resolved against the rows, the offered items and the portrait', async () => {
   const { consolidationMessages, parseConsolidation } = await import('../../capabilities/memory/consolidation.js');
   const task = { taskId: 't', personaText: '', knownKeys: [], knownIntents: [], lastDigest: '', items: { facts: [{ id: 'f1', key: '住处', value: 'MOCK-旧城' }, { id: 'f2', key: '宠物', value: 'MOCK-煤球' }], intents: [{ id: 'i1', text: 'MOCK-推荐书' }] },
     portrait: [{ id: 'p1', text: 'MOCK-画像 住在旧城。' }], observations: [{ ref: 'o1', role: 'user', time: '2026-11-10 21:03', text: 'MOCK-甲 我搬到MOCK-新城了' }] };
@@ -101,7 +101,7 @@ test('scripted model: with maintenance by id a `consolidate` rule gives ops and 
   assert.deepEqual(answer.ops, [{ op: 'update', id: 'f1', value: 'MOCK-新城', ref: 'o1' }, { op: 'confirm', id: 'f2', ref: 'o1' }, { op: 'settle', id: 'i1' }, { op: 'fade', id: 'x999' }]);
   assert.deepEqual(answer.portrait, [{ op: 'update', id: 'p1', text: 'MOCK-画像 住在新城。', from: ['f1', 'd'] }, { op: 'remove', id: 'x999' }]);
   // The worker drops what names nothing it was offered and hands the rest to Authority.
-  const parsed = parseConsolidation(planReply(body, scripted).text, { byId: true });
+  const parsed = parseConsolidation(planReply(body, scripted).text);
   assert.deepEqual([parsed.ops.length, parsed.portrait.length], [3, 1]);
   // A rule without them answers as before.
   assert.deepEqual(Object.keys(JSON.parse(planReply(body, [{ match: 'MOCK-甲', consolidate: { summary: 'MOCK-DIGEST' } }]).text)), ['summary', 'feeling', 'facts']);
@@ -345,33 +345,16 @@ test('scripted model: a night summary request is answered by a `night` rule whos
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-夜里二' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });
 
-test('scripted model: a portrait request is answered by a `portrait` rule, "@text" standing for the ref of the row that holds the text; without a rule no sentence', async () => {
-  const { portraitMessages, parsePortrait } = await import('../../capabilities/memory/portrait.js');
-  const task = { taskId: 't', day: '2026-12-07', facts: [{ ref: 'f1', key: 'MOCK-爱好', value: 'MOCK-观鸟' }], digests: [{ ref: 'd1', date: '2026-12-06', summary: 'MOCK-聊了周末' }], current: [] };
-  const body = { stream: false, messages: portraitMessages(task) };
-  assert.deepEqual(portraitRows(body, body.messages[1].content).map(row => row.ref), ['f1', 'd1']);
-  assert.equal(portraitRows({ stream: true, messages: body.messages }, body.messages[1].content), null);
-  for (const other of [diaryRows, openDiaryRows, reflectionRows, consolidationRows]) assert.equal(other(body, body.messages[1].content), null);
-  const rules = [{ match: 'MOCK-观鸟', reply: 'MOCK-聊天回复' }, { match: 'MOCK-别的', portrait: { sentences: [{ text: 'MOCK-不该用', from: ['f1'] }] } },
-    { match: 'MOCK-观鸟', portrait: { sentences: [{ text: 'MOCK-喜欢观鸟。', from: ['@MOCK-观鸟', '@MOCK-聊了周末'] }, { text: 'MOCK-没依据。', from: ['@MOCK-没有这行'] }] } }];
-  const plan = planReply(body, rules);
-  assert.deepEqual([plan.portrait, plan.diary, plan.reflection, plan.userText, plan.stream, plan.maintenance], [true, undefined, undefined, '', false, body.messages[1].content]);
-  assert.deepEqual(parsePortrait(plan.text), { sentences: [{ text: 'MOCK-喜欢观鸟。', from: ['f1', 'd1'] }, { text: 'MOCK-没依据。', from: ['x999'] }] });
-  assert.deepEqual(parsePortrait(planReply(body, [{ match: 'MOCK-观鸟', reply: 'MOCK-聊天回复' }]).text), { sentences: [] });
-  // A rule with `portrait` answers no chat.
-  assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-观鸟' }] }, rules.slice(1)).text, DEFAULT_REPLY);
-});
-
 test('scripted model: a relations request is answered by a `relations` rule, "@text" standing for the fact (or its person) that holds the text; without a rule no relation', async () => {
   const { relationsMessages, parseRelations } = await import('../../capabilities/memory/relations.js');
   const task = { taskId: 't', day: '2026-12-07', people: [{ ref: 'r1', facts: [{ ref: 'r1.f1', key: 'MOCK-儿子', value: 'MOCK-周屿' }, { ref: 'r1.f2', key: 'MOCK-名字', value: 'MOCK-林岚' }] }, { ref: 'r2', facts: [{ ref: 'r2.f1', key: 'MOCK-称呼', value: 'MOCK-周屿' }, { ref: 'r2.f2', key: 'MOCK-妈妈', value: 'MOCK-林岚' }] }], relations: [] };
   const body = { stream: false, messages: relationsMessages(task) };
   assert.deepEqual(relationsRows(body, body.messages[1].content).map(row => [row.person, row.ref]), [['r1', 'r1.f1'], ['r1', 'r1.f2'], ['r2', 'r2.f1'], ['r2', 'r2.f2']]);
   assert.equal(relationsRows({ stream: true, messages: body.messages }, body.messages[1].content), null);
-  for (const other of [diaryRows, openDiaryRows, reflectionRows, consolidationRows, portraitRows]) assert.equal(other(body, body.messages[1].content), null);
+  for (const other of [diaryRows, openDiaryRows, reflectionRows, consolidationRows]) assert.equal(other(body, body.messages[1].content), null);
   const rules = [{ match: 'MOCK-周屿', reply: 'MOCK-聊天回复' }, { match: 'MOCK-周屿', relations: { relations: [{ a: '@MOCK-儿子', b: '@MOCK-妈妈', relation: '妈妈', inverse: '儿子', aName: '@MOCK-名字', bName: '@MOCK-称呼', from: ['@MOCK-儿子', '@MOCK-妈妈', '@MOCK-没有这行'] }] } }];
   const plan = planReply(body, rules);
-  assert.deepEqual([plan.relations, plan.portrait, plan.userText, plan.stream, plan.maintenance], [true, undefined, '', false, body.messages[1].content]);
+  assert.deepEqual([plan.relations, plan.userText, plan.stream, plan.maintenance], [true, '', false, body.messages[1].content]);
   assert.deepEqual(parseRelations(plan.text), { relations: [{ a: 'r1', b: 'r2', relation: '妈妈', inverse: '儿子', aName: 'r1.f2', bName: 'r2.f1', from: ['r1.f1', 'r2.f2', 'x999'] }], remove: [] });
   assert.deepEqual(parseRelations(planReply(body, rules.slice(0, 1)).text), { relations: [], remove: [] });
   // A rule with `relations` answers no chat.
