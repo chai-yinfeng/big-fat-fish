@@ -423,10 +423,9 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         value = authority.portraitTrigger(object(body, []));
       } else if (req.url === '/conversation/settings') {
         // Whether everyday chat thinks (runs she starts herself think regardless) and how many lines of the person make
-        // a private conversation lively (zestMessages), whether retrieval also asks by the earlier lines (recentTurns), whether
-        // the executor offers the unified memory tools (unifiedRecall).
+        // a private conversation lively (zestMessages).
         // Applies from the next run on.
-        value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages', 'recentTurns', 'unifiedRecall']));
+        value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages']));
       } else if (req.url === '/memory/settings') {
         // Whether consolidation maintains this person's items by id and revises their portrait (on unless turned off;
         // kept for one release). Applies from the next batch on.

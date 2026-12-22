@@ -1328,7 +1328,7 @@ export const STEPS = {
     for (const file of list(files)) if (!page.workspace?.list?.some(item => item.path === file)) fail(`her workspace as reported does not list ${JSON.stringify(file)}`);
   },
   /** The model requests of her work time in this scenario (the typed text starts with the work-time marker): each
-   * offers the tool companion_workspace (and `recall` when the operator's `unifiedRecall` is on) and holds nothing that identifies a person (no account number, person ID
+   * offers the tools companion_workspace and recall and holds nothing that identifies a person (no account number, person ID
    * or conversation ID, no label of `noCards`) and none of the `absent` texts (what people said). Some answer to a tool
    * result holds `read` (what a file of hers gave back). Every other chat request of the scenario offers no
    * companion_workspace and holds none of the `onlyHere` texts (what she wrote into her files). */
@@ -1338,7 +1338,7 @@ export const STEPS = {
     if (!works.length) fail('the model received no work-time request');
     const labels = []; for (const name of list(noCards)) labels.push(await run.personLabel(name));
     for (const entry of works) {
-      if (!['companion_workspace', 'companion_workspace,recall'].includes(entry.tools.join(','))) fail(`a work-time request offers the tools ${JSON.stringify(entry.tools)}`);
+      if (entry.tools.join(',') !== 'companion_workspace,recall') fail(`a work-time request offers the tools ${JSON.stringify(entry.tools)}`);
       const text = whole(entry), account = [run.data.bot, ...Object.values(run.data.people)].find(item => text.includes(item.qq));
       if (account) fail(`a work-time request contains the account number ${account.qq}`);
       const found = /private:|person:/.exec(text) ?? [...list(absent), ...labels].find(value => text.includes(value));
@@ -1357,7 +1357,7 @@ export const STEPS = {
     if (none ? fuse !== null : fuse?.name !== name) fail(`the fuse on the page is ${JSON.stringify(fuse)}, expected ${none ? 'none' : name}`);
   },
   /** The model requests of her wake-up in this scenario (the typed text starts with the wake-up marker): each offers
-   * the tool companion_self (and `recall` when the operator's `unifiedRecall` is on) and holds nothing that identifies a person outside Authority (no account number, no
+   * the tools companion_self and recall and holds nothing that identifies a person outside Authority (no account number, no
    * person ID, no conversation ID) and none of the `absent` texts (what people said; anything of somebody who has no
    * card). The newest one's briefing has a card for each of `cards` (names; their opaque labels) and none for
    * `noCards`. Every other chat request of the scenario offers no such tool and holds none of the `onlyHere` texts
@@ -1368,7 +1368,7 @@ export const STEPS = {
     const whole = entry => [entry.system, entry.context, entry.userText, entry.rest].join('\n'), wakes = log.filter(entry => entry.userText.startsWith(OPEN));
     if (!wakes.length) fail('the model received no wake-up request');
     for (const entry of wakes) {
-      if (!['companion_self', 'companion_self,recall'].includes(entry.tools.join(','))) fail(`a wake-up request offers the tools ${JSON.stringify(entry.tools)}`);
+      if (entry.tools.join(',') !== 'companion_self,recall') fail(`a wake-up request offers the tools ${JSON.stringify(entry.tools)}`);
       const text = whole(entry), account = [run.data.bot, ...Object.values(run.data.people)].find(item => text.includes(item.qq));
       if (account) fail(`a wake-up request contains the account number ${account.qq}`);
       const found = /private:|person:/.exec(text) ?? list(absent).find(value => text.includes(value));
@@ -1497,12 +1497,6 @@ export const STEPS = {
   async zestMessages(run, _ctx, { value }) {
     const set = await run.operator('POST', '/conversation/settings', { zestMessages: value });
     if (set?.zestMessages !== value) fail(`the lively-chat threshold is ${JSON.stringify(set?.zestMessages)}, expected ${value}`);
-  },
-  /** The unified memory tools (operator POST /conversation/settings `unifiedRecall`): `recall` and `remember` in a
-   * chat in place of companion_scope, `recall` in her wake-ups and work time as well; the answer must carry the switch. */
-  async unifiedRecall(run, _ctx, { enabled }) {
-    const set = await run.operator('POST', '/conversation/settings', { unifiedRecall: enabled });
-    if (set?.unifiedRecall !== enabled) fail(`the unified memory tools switch is ${JSON.stringify(set?.unifiedRecall)}, expected ${enabled}`);
   },
   /** Her own next line while a private chat is lively (operator POST /initiative/settings `followup`); the answer must
    * carry the switch as set. The requests of that kind already on the list are remembered, so `expectFollowups` looks

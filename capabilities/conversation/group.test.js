@@ -51,7 +51,7 @@ test('a group run: its own system text with the channel\'s group part and the pe
   assert.equal(f.gateway.state.bodies[1].messages[0].content, system);
   assert.deepEqual(f.gateway.state.bodies[1].messages.map(m => m.role), ['system', 'user', 'assistant', 'user']);
   // A tool call the model makes up anyway runs nothing: no proposal, no memory or content request reaches Authority.
-  f.gateway.state.script.push(toolCall('companion_scope', { action: 'propose', type: 'fact.report', payload: { key: 'MOCK', value: 'MOCK', quote: 'MOCK' } }), reply('群里记不了'));
+  f.gateway.state.script.push(toolCall('remember', { ref: 'obs-1', type: 'fact.report', payload: { key: 'MOCK', value: 'MOCK', quote: 'MOCK' } }), reply('群里记不了'));
   await f.executor.execute(request(GROUP, { group: true }, 'qq-message-group-3')).catch(() => {});
   assert.deepEqual(f.authority.state.requests.filter(r => r.route !== '/v1/context'), []);
   // Her self document never goes into a group: an Authority that sent one anyway is refused before any provider request.

@@ -43,7 +43,7 @@ test('context() records what it injected: entry IDs per block and sizes, for an 
   const other = tell(B, 'fact.report', { key: 'MOCK-代号', value: 'MOCK-蓝鲸队长二号' }, 'MOCK-蓝鲸队长二号');
   assert.deepEqual(a.contextTrace(), { capacity: TRACE_LIMIT, recorded: 0, traces: [] });
   const query = 'MOCK-蓝鲸队长 是谁', context = a.context('qq', { streamId: stream(A), query });
-  assert.deepEqual(Object.keys(context).sort(), ['capabilityId', 'chatThinking', 'continuationIds', 'continuationText', 'entityId', 'memoryEpoch', 'memoryIds', 'memoryText', 'personaRevision', 'personaText', 'profileText', 'revision', 'scope', 'selfText', 'text', 'unifiedRecall', 'world', 'zestIds', 'zestText']);
+  assert.deepEqual(Object.keys(context).sort(), ['capabilityId', 'chatThinking', 'continuationIds', 'continuationText', 'entityId', 'memoryEpoch', 'memoryIds', 'memoryText', 'personaRevision', 'personaText', 'profileText', 'revision', 'scope', 'selfText', 'text', 'world', 'zestIds', 'zestText']);
   assert.deepEqual([...context.memoryIds].sort(), [fact, experience].sort(), 'the response names the entries it rendered');
   const { traces: [trace], recorded } = a.contextTrace();
   assert.equal(recorded, 1);
@@ -372,7 +372,7 @@ test('the spend tag: a keyed hash of a person and the Beijing day for everyone b
   assert.notEqual(tag(A), first);
 });
 
-test('recent: the earlier lines of a conversation are asked by below the current message; closed and bounded; the operator\'s switch turns them off', t => {
+test('recent: the earlier lines of a conversation are asked by below the current message; closed and bounded; a stored setting of a release before this changes nothing', t => {
   const { a, tell, stream } = fixture(t);
   const cat = tell(A, 'fact.report', { key: 'MOCK-宠物', value: 'MOCK 养了一只叫团子的橘猫' }, 'MOCK 我养了一只叫团子的橘猫');
   const job = tell(A, 'fact.report', { key: 'MOCK-工作', value: 'MOCK 在广告公司做文案' }, 'MOCK 我在广告公司做文案');
@@ -391,12 +391,9 @@ test('recent: the earlier lines of a conversation are asked by below the current
   for (const recent of ['x', {}, null, [1], [null], [''], ['  '], ['x'.repeat(RECENT_CHARS + 1)], Array(RECENT_LINES + 1).fill('x')]) assert.throws(() => a.context('qq', { streamId: stream(A), query: 'x', recent }), { code: 'VALIDATION_ERROR' }, JSON.stringify(recent));
   assert.deepEqual(ask('x', Array(RECENT_LINES).fill('x'.repeat(RECENT_CHARS))).memoryIds, []);
   assert.deepEqual(ask('x', []).memoryIds, []);
-  // Off: asked by the current message alone, as before; on again by default for nothing else.
-  assert.equal(a.setConversationSettings({ recentTurns: false }).recentTurns, false);
-  assert.deepEqual(ask('它今天又把花盆打翻了', ['团子今天好调皮']).memoryIds, []);
-  assert.equal(a.contextTrace({ limit: 1 }).traces[0]?.recentLines ?? 0, 0);
-  assert.throws(() => a.setConversationSettings({ recentTurns: 'no' }), { code: 'VALIDATION_ERROR' });
-  assert.equal(a.setConversationSettings({ recentTurns: true }).recentTurns, true);
+  // The world's settings may still hold two switches of a release before this: ignored, whatever they say.
+  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('conversation.settings',?)").run(JSON.stringify({ zestMessages: 7, recentTurns: false, unifiedRecall: false }));
+  assert.deepEqual(a.conversationSettings(), { chatThinking: false, zestMessages: 7 });
   assert.deepEqual(ask('它今天又把花盆打翻了', ['团子今天好调皮']).memoryIds, [cat]);
   // A channel's fact proposal may carry alias words (the conversation's `remember`) within consolidation's bounds; a word
   // the retention guard refuses is left out alone; no other type carries them.

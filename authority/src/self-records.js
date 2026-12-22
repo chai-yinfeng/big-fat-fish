@@ -9,20 +9,16 @@
 // it name); a note of such a release written in the same call as a mood has the same name, so its row is
 // `<wakeId>:<at>:note`. Each row is in the token index
 // (`memory_tokens`): the text of a mood or an essay, the title and excerpt of an activity.
-// Rollback (this release only, to be removed in the next one): the newest SELF_RECORDS.jsonKept of each list are written
-// back to 'initiative' as well (`mirror`), so the release before this one still reads its lists after a rollback; at
-// each start what such a release added meanwhile is taken in (`reconcileSelfRecords`).
+// The metadata lists are gone from 'initiative': a copy there would outlive a forget of its row (`dropListCopies`).
 // Her private diaries' token index (`diary_tokens`, migration 3): only the tokens of a private diary's text, no text.
 // This file imports nothing that imports the store, so migrations.js may use it.
 import { tokenize } from './util.js';
-import { SELF_PERSON } from './identity.js';
+import { SELF_PERSON, fail } from './identity.js';
 
 const DEFAULT_ENTITY = 'entity:big-fat-fish';
 export const SELF_RECORDS = Object.freeze({
   /** The metadata list of 'initiative' -> the kind of the row. */
   lists: Object.freeze({ moods: 'mood', notes: 'essay', activities: 'activity' }),
-  /** Rollback only (remove in the next release): how many of each list are still written back to 'initiative'. */
-  jsonKept: 30,
   /** Stored importance (they are not ranked by the retention half-life: nothing removes them by age). */
   importance: 0.5,
 });
@@ -39,7 +35,7 @@ export function recordBody(list, item) {
     ? { ...item, ...named, kind, activity: item.kind, personId: SELF_PERSON, visibility: 'private' }
     : { ...item, ...named, kind, personId: SELF_PERSON, visibility: 'private' };
 }
-/** A row body as the record its metadata list held (for the rollback copy and for what is read). */
+/** A row body as the record its metadata list held (for what is read). */
 export function recordOf(body) {
   const { kind, activity, personId: _person, visibility: _visibility, ...rest } = body;
   return kind === 'activity' ? { ...rest, kind: activity } : rest;
@@ -72,7 +68,7 @@ const initiative = db => { const row = db.prepare("SELECT value FROM metadata WH
 const has = db => db.prepare('SELECT 1 FROM memory_items WHERE id=?');
 
 /** Migration 2: every mood, note and activity record of 'initiative' becomes a row, with its ID and time. The metadata
- * lists stay as they are (the rollback copy). Returns the counts; an audit entry records them (counts only). */
+ * lists go after it, at the same start (`dropListCopies`). Returns the counts; an audit entry records them (counts only). */
 export function migrateSelfRecords(db, now = Date.now()) {
   const own = initiative(db), counts = { moods: 0, notes: 0, activities: 0 }, entityId = recordEntity(db), exists = has(db);
   // A database without her private time (a new one included) has nothing to move and records nothing.
@@ -87,27 +83,19 @@ export function migrateSelfRecords(db, now = Date.now()) {
   db.prepare('INSERT INTO audit(body) VALUES(?)').run(JSON.stringify({ type: 'migration.self-records', ...counts, at: now }));
   return counts;
 }
-/** At each start after migration 2 (store.js): what the release before this one added to the metadata lists while it
- * ran after a rollback is taken in, and an activity record it finished is brought up to date. A record this release
- * removed is never in the lists (they are written back in the same transaction), so nothing removed comes back.
- * Rollback only: remove with the rollback copy in the next release. */
-export function reconcileSelfRecords(db) {
-  const own = initiative(db), entityId = recordEntity(db), read = db.prepare('SELECT body FROM memory_items WHERE id=?');
-  if (!entityId) return 0;
-  let changed = 0;
-  for (const list of Object.keys(SELF_RECORDS.lists)) for (const item of Array.isArray(own[list]) ? own[list] : []) {
+/** At each start after migration 2 (store.js): the lists `moods`, `notes` and `activities` leave the metadata key
+ * 'initiative' (releases up to 95891b2 kept copies of the rows there). Every record in them must have its row: with one
+ * that has none nothing is removed and the start is refused. Inside the caller's transaction. */
+export function dropListCopies(db) {
+  const own = initiative(db), lists = Object.keys(SELF_RECORDS.lists).filter(list => Object.hasOwn(own, list));
+  if (!lists.length) return;
+  const row = db.prepare("SELECT 1 FROM memory_items WHERE id=? AND person_id=? AND collection='notes' AND kind=?");
+  for (const list of lists) for (const item of Array.isArray(own[list]) ? own[list] : []) {
     if (!item || typeof item !== 'object') continue;
-    const body = recordBody(list, item), row = read.get(body.id), stored = row && JSON.parse(row.body);
-    if (!row) { writeRecord(db, entityId, body, Number.isSafeInteger(item.at) ? item.at : 0); changed++; }
-    else if (body.kind === 'activity' && stored.status === 'started' && body.status !== 'started') { writeRecord(db, entityId, { ...stored, ...body }, 0); changed++; }
+    if (!row.get(recordBody(list, item).id, SELF_PERSON, SELF_RECORDS.lists[list])) fail('SELF_RECORD_WITHOUT_ROW', `A record of metadata initiative.${list} has no row; nothing was removed`, 500);
   }
-  return changed;
-}
-/** The rollback copy (remove in the next release): the newest SELF_RECORDS.jsonKept of each kind, oldest first, as
- * the metadata lists held them. */
-export function mirrorLists(db) {
-  const rows = db.prepare(`SELECT body FROM memory_items WHERE person_id=? AND collection='notes' AND kind=? ORDER BY json_extract(body,'$.at') DESC,rowid DESC LIMIT ?`);
-  return Object.fromEntries(Object.entries(SELF_RECORDS.lists).map(([list, kind]) => [list, rows.all(SELF_PERSON, kind, SELF_RECORDS.jsonKept).map(row => recordOf(JSON.parse(row.body))).reverse()]));
+  for (const list of lists) delete own[list];
+  db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(own));
 }
 
 /** Whether the diary token index (migration 3) is there: a migration list of a test or a drill may not have it. */

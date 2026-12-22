@@ -22,7 +22,7 @@ test('through the real model gateway: thinking is on with the switch and reasoni
   const authority = await fakeAuthority(t, root);
   authority.state.chatThinking = true;
   const inference = tokenFile(root, 'inference.token'), operator = 'operator-token-for-test-only-0000000000';
-  const upstream = [], script = [toolCall('companion_scope', { action: 'evidence' }, 'R1-upstream'), reply('好的', 'R2')];
+  const upstream = [], script = [toolCall('recall', { query: 'MOCK' }, 'R1-upstream'), reply('好的', 'R2')];
   const gateway = createModelGateway({
     settingsFile: path.join(root, 'model/settings.json'), usageFile: path.join(root, 'model/usage.json'),
     inferenceSocket: path.join(root, 'model/infer.sock'), controlSocket: path.join(root, 'model/control.sock'),
@@ -67,7 +67,7 @@ test('through the real model gateway: a history of runs with and without thinkin
   const inference = tokenFile(root, 'inference.token'), operator = 'operator-token-for-test-only-0000000000';
   const MARK = 'MOCK-THINKING-MARK-c41e';
   const upstream = [], script = [
-    toolCall('companion_scope', { action: 'evidence' }, `${MARK}-1`), reply('一号', `${MARK}-2`),
+    toolCall('recall', { query: 'MOCK' }, `${MARK}-1`), reply('一号', `${MARK}-2`),
     reply('二号'), reply('三号', `${MARK}-3`), reply('四号'), reply('五号', `${MARK}-4`)];
   const gateway = createModelGateway({
     settingsFile: path.join(root, 'model/settings.json'), usageFile: path.join(root, 'model/usage.json'),
@@ -110,7 +110,7 @@ test('through the real model gateway: a history of runs with and without thinkin
   assert.deepEqual(upstream[5].body.messages.filter(message => message.role === 'assistant').map(message => message.content ?? null), [null, '一号', '二号', '三号', '四号']);
   // The session file has every reply and tool call, and none of the reasoning.
   const [file] = fs.readdirSync(sessions), stored = fs.readFileSync(path.join(sessions, file), 'utf8');
-  for (const said of ['一号', '二号', '三号', '四号', '五号', 'companion_scope']) assert.ok(stored.includes(said), said);
+  for (const said of ['一号', '二号', '三号', '四号', '五号', 'recall']) assert.ok(stored.includes(said), said);
   assert.doesNotMatch(stored, new RegExp(MARK));
   assert.doesNotMatch(stored, /"type":"thinking"/);
 });

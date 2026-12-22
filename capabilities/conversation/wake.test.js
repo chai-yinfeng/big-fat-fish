@@ -12,7 +12,7 @@ import { createConversationExecutor, thinkingFor, briefingRecall, NOTE_OPEN, NOT
 import { renderBriefing, renderCard } from '../../authority/src/wake.js';
 import { renderWorkBriefing } from '../../authority/src/work.js';
 import { REST_MARK } from './executor.js';
-import { SELF_TOOL_SCHEMA, SCOPE_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createWorkTools } from './tools.js';
+import { SELF_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createWorkTools } from './tools.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const OWN = { streamId: 'qq:self', memoryEpoch: 0 }, PERSON = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
@@ -27,16 +27,16 @@ async function setup(t) {
 const lastUser = body => body.messages.findLast(m => m.role === 'user');
 const blocks = message => message.content.map(part => part.text);
 
-test('wake-up: her own system text and session, the briefing where a message would be, companion_self as the only tool, thinking on, counted as proactive work', async t => {
+test('wake-up: her own system text and session, the briefing where a message would be, companion_self and recall as the only tools, thinking on, counted as proactive work', async t => {
   const f = await setup(t);
   f.authority.state.text = '[人格]\n大肥鱼，说话简短';
   f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { mood: 'MOCK 有点想出去走走', reach: [{ label: 'p-0a1b2c', reason: 'MOCK 想问问近况' }] }, 'MOCK thinking'), reply('记好了，再眯一会儿。'));
   assert.equal(await f.executor.execute(wakeRequest()), '记好了，再眯一会儿');
   const [body, second] = f.gateway.state.bodies;
-  // The one tool, with nothing in it that could name anyone.
-  assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self']);
+  // Her own tool (then recall), with nothing in it that could name anyone.
+  assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self', 'recall']);
   assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity', 'work', 'timer']);
-  assert.equal(JSON.stringify(body.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
+  assert.equal(JSON.stringify(body.tools[0]).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
   // It holds for both kinds of wake-up: one with cards, and one that is her own.
@@ -89,7 +89,7 @@ test('wake-up: she may do nothing (<休息>), or write something down and say no
   assert.equal(bodies[3].messages.filter(m => m.role === 'assistant').at(-1).content, REST_MARK);
 });
 
-test('wake-up and a conversation with a person never share a tool, a system text or a session', async t => {
+test('wake-up and a conversation with a person share no tool but recall, no system text and no session', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('你好呀'), reply(REST_MARK), reply('在呢'));
   const ordinary = text => ({ scope: PERSON, requestId: 'qq-message-' + text.length, input: { text, evidence: [{ ref: 'obs-1', eventId: 'onebot:v11:message:7', role: 'user' }] }, timeoutMs: 10000 });
@@ -98,16 +98,16 @@ test('wake-up and a conversation with a person never share a tool, a system text
   await f.executor.execute(ordinary('MOCK-PERSON 还在吗'));
   const [first, wake, later] = f.gateway.state.bodies;
   for (const body of [first, later]) {
-    assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_scope', 'companion_content', 'companion_activity']);
+    assert.deepEqual(body.tools.map(tool => tool.function.name), ['recall', 'remember', 'companion_content', 'companion_activity']);
     assert.doesNotMatch(JSON.stringify(body), /companion_self|私下时间|这里是你自己的时间|现在可以去找的人/);
   }
-  assert.deepEqual(wake.tools.map(tool => tool.function.name), ['companion_self']);
+  assert.deepEqual(wake.tools.map(tool => tool.function.name), ['companion_self', 'recall']);
   // The person's words are in their own conversation only; the wake-up request has none of them.
-  assert.doesNotMatch(JSON.stringify(wake), /MOCK-PERSON|你好呀|companion_scope|companion_content|companion_activity/);
+  assert.doesNotMatch(JSON.stringify(wake), /MOCK-PERSON|你好呀|remember|companion_content|companion_activity/);
   assert.equal(later.messages.length, first.messages.length + 2);
   assert.deepEqual(fs.readdirSync(f.sessionsDir).sort(), [conversationSessionId(OWN.streamId, 0), conversationSessionId(PERSON.streamId, 0)].map(id => id + '.jsonl').sort());
-  // The tool is not one of the three, and the three are not offered beside it.
-  assert.ok(![SCOPE_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL_SCHEMA.name].includes(SELF_TOOL_SCHEMA.name));
+  // Her own tool is not one of a chat's, and a chat does not offer it.
+  assert.ok(![REMEMBER_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL_SCHEMA.name].includes(SELF_TOOL_SCHEMA.name));
   assert.ok(!createCompanionTools({ authority: {}, scope: PERSON, requestId: 'r', evidence: [], guard: async () => {} }).some(tool => tool.name === SELF_TOOL_SCHEMA.name));
 });
 
@@ -297,8 +297,8 @@ test('wake-up with an activity: the searches and the read of one run, through Au
   for (const request of f.authority.state.requests.filter(r => r.route === '/v1/content')) assert.deepEqual(Object.keys(request.body).sort(), request.body.action === 'search' ? ['action', 'memoryEpoch', 'query', 'streamId'] : ['action', 'memoryEpoch', 'streamId', 'url']);
   const [, afterSearch, afterRead] = f.gateway.state.bodies, tool = body => JSON.parse(body.messages.findLast(m => m.role === 'tool').content);
   assert.deepEqual([tool(afterSearch).results[0].url, tool(afterRead).content, tool(afterRead).isNewEvidence], [URL_A, 'MOCK 正文', false]);
-  // Every provider request of the run is still counted as proactive work, with the one tool.
-  assert.deepEqual([f.gateway.state.marks, f.gateway.state.bodies.every(body => body.tools.length === 1 && body.tools[0].function.name === 'companion_self')], [['initiated', 'initiated', 'initiated', 'initiated'], true]);
+  // Every provider request of the run is still counted as proactive work, with her tools and no other.
+  assert.deepEqual([f.gateway.state.marks, f.gateway.state.bodies.every(body => body.tools.map(item => item.function.name).join() === 'companion_self,recall')], [['initiated', 'initiated', 'initiated', 'initiated'], true]);
   // The next wake-up replays the earlier run, link included, and still cannot read it: no search of this run returned it.
   f.authority.state.requests.length = 0;
   f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'read', url: URL_A } }), reply(REST_MARK));

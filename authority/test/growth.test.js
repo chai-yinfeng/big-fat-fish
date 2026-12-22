@@ -140,7 +140,7 @@ test('zest: decided by Authority from this conversation alone: both wrote within
   assert.equal(zest(B).zestText, '');
   lively(say, B, 1);
   assert.match(zest(B).zestText, /好奇云怎么散开/);
-  assert.deepEqual(a.conversationSettings(), { chatThinking: false, zestMessages: 3, recentTurns: true, unifiedRecall: true });
+  assert.deepEqual(a.conversationSettings(), { chatThinking: false, zestMessages: 3 });
   for (const bad of [{ zestMessages: 0 }, { zestMessages: 201 }, { zestMessages: 2.5 }, { zestMessages: '10' }, {}]) assert.throws(() => a.setConversationSettings(bad), { code: 'VALIDATION_ERROR' }, JSON.stringify(bad));
   assert.throws(() => zest(A, { zest: 'yes' }), { code: 'VALIDATION_ERROR' });
 });

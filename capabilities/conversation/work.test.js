@@ -29,7 +29,7 @@ async function setup(t, { workspace = true } = {}) {
 const toolText = body => JSON.parse(body.messages.findLast(m => m.role === 'tool').content);
 const call = (args, id) => toolCall(WORK_TOOL_SCHEMA.name, args, undefined, id);
 
-test('work time: its own system text and session, the briefing marked as such, companion_workspace as the only tool, thinking on, counted as proactive work; files written, listed and read; the operator\'s summary reported', async t => {
+test('work time: its own system text and session, the briefing marked as such, companion_workspace and recall as the only tools, thinking on, counted as proactive work; files written, listed and read; the operator\'s summary reported', async t => {
   const f = await setup(t);
   f.authority.state.text = '[人格]\n大肥鱼，说话简短';
   f.gateway.state.script.push(
@@ -41,7 +41,7 @@ test('work time: its own system text and session, the briefing marked as such, c
     reply(REST_MARK));
   assert.equal(await f.executor.execute(workRequest()), REST_MARK);
   const bodies = f.gateway.state.bodies, [first] = bodies;
-  assert.deepEqual(first.tools.map(tool => tool.function.name), [WORK_TOOL_SCHEMA.name]);
+  assert.deepEqual(first.tools.map(tool => tool.function.name), [WORK_TOOL_SCHEMA.name, 'recall']);
   assert.equal(JSON.stringify(first.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|label/), null);
   const system = first.messages[0].content;
   assert.match(system, /这里是你自己的工作区时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /不要把任何人说过的话或别人的私事写进文件/);
@@ -68,7 +68,7 @@ test('work time: its own system text and session, the briefing marked as such, c
   assert.deepEqual(fs.readdirSync(f.sessionsDir), [workSessionId(conversationSessionId(OWN.streamId, 0)) + '.jsonl']);
 });
 
-test('work time and wake-up never share a session or a tool; the next work time replays the last one in its larger window, the wake-up replays only wake-ups', async t => {
+test('work time and wake-up never share a session, or a tool but recall; the next work time replays the last one in its larger window, the wake-up replays only wake-ups', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(call({ action: 'write', path: 'a.md', text: 'MOCK-WORK-LINE' }), reply(REST_MARK));
   await f.executor.execute(workRequest('w1'));
@@ -76,7 +76,7 @@ test('work time and wake-up never share a session or a tool; the next work time 
   f.gateway.state.script.push(reply(REST_MARK));
   await f.executor.execute({ scope: OWN, requestId: 'k1', input: { text: 'MOCK-WAKE-BRIEFING', wake: true }, timeoutMs: 10000 });
   const wake = f.gateway.state.bodies.at(-1);
-  assert.deepEqual(wake.tools.map(tool => tool.function.name), ['companion_self']);
+  assert.deepEqual(wake.tools.map(tool => tool.function.name), ['companion_self', 'recall']);
   assert.doesNotMatch(JSON.stringify(wake.messages), /MOCK-WORK-LINE/);
   f.authority.state.work = true;
   f.gateway.state.script.push(reply(REST_MARK));

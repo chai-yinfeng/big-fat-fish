@@ -889,8 +889,7 @@ export class Authority extends PortraitDomain {
     // run it begins and when a new one appears; '' otherwise. Never while the world is paused.
     const zest=input.zest===true&&personal&&!this.worldStatus().paused?this.#zest(e,capabilityId,input.streamId,scope.personId):{text:'',ids:[]};
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
-    // The operator's switch (`recentTurns`, on unless turned off): off, the earlier lines are not asked by (as before them).
-    recent=this.conversationSettings().recentTurns?input.recent??[]:[],
+    recent=input.recent??[],
     matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent}),
     // Asked by earlier lines alone (her wake-up or work time, her own next line in a lively chat): what they match first,
     // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
@@ -932,9 +931,6 @@ export class Authority extends PortraitDomain {
       // Whether everyday chat thinks (the console's switch, off by default). The executor decides each run's thinking
       // with it; runs she starts herself think regardless.
       chatThinking:this.conversationSettings().chatThinking,
-      // Whether the executor offers the unified memory tools (`recall`, `remember`) in place of companion_scope (the
-      // console's switch, on by default; kept for one release).
-      unifiedRecall:this.conversationSettings().unifiedRecall,
       // With the tag the person's paid calls are counted under, when they have one (spendTag).
       scope:this.tagged(scope),
       world:this.worldStatus()
@@ -1036,25 +1032,19 @@ export class Authority extends PortraitDomain {
   }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages,recentTurns:stored.recentTurns!==false,unifiedRecall:stored.unifiedRecall!==false};
+    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages};
   }
-  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer,recentTurns?:boolean,unifiedRecall?:boolean}`, at
-   * least one. `zestMessages`: how many lines of the person within `recentMinutes` make a private conversation lively
-   * (zest.js). `recentTurns`: whether retrieval also asks by the earlier lines a context() call sends (`recent`); on
-   * unless turned off, kept for one release to go back to asking by the current message alone. `unifiedRecall`: whether
-   * the executor offers the memory tools `recall` and `remember` (in her wake-up and work time `recall` too) in place of
-   * companion_scope; on unless turned off, kept for one release to go back to the old tools byte for byte. Applies from
-   * the next run on; no pause needed (it changes no stored text). */
+  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer}`, at least one. `zestMessages`: how many lines of the
+   * person within `recentMinutes` make a private conversation lively (zest.js). Applies from the next run on; no pause
+   * needed (it changes no stored text). */
   setConversationSettings(input){
-    closed(input,['chatThinking','zestMessages','recentTurns','unifiedRecall'],[]);
-    if(input.chatThinking===undefined&&input.zestMessages===undefined&&input.recentTurns===undefined&&input.unifiedRecall===undefined)fail('VALIDATION_ERROR','chatThinking, zestMessages, recentTurns or unifiedRecall is required');
+    closed(input,['chatThinking','zestMessages'],[]);
+    if(input.chatThinking===undefined&&input.zestMessages===undefined)fail('VALIDATION_ERROR','chatThinking or zestMessages is required');
     if(input.chatThinking!==undefined&&typeof input.chatThinking!=='boolean')fail('VALIDATION_ERROR','chatThinking must be boolean');
-    if(input.recentTurns!==undefined&&typeof input.recentTurns!=='boolean')fail('VALIDATION_ERROR','recentTurns must be boolean');
-    if(input.unifiedRecall!==undefined&&typeof input.unifiedRecall!=='boolean')fail('VALIDATION_ERROR','unifiedRecall must be boolean');
     if(input.zestMessages!==undefined&&!validZestMessages(input.zestMessages))fail('VALIDATION_ERROR','zestMessages is out of range');
     return this.store.transaction(()=>{
       const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-      for(const key of ['chatThinking','zestMessages','recentTurns','unifiedRecall'])if(input[key]!==undefined)stored[key]=input[key];
+      for(const key of ['chatThinking','zestMessages'])if(input[key]!==undefined)stored[key]=input[key];
       this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(CONVERSATION_SETTINGS_KEY,JSON.stringify(stored));
       return this.conversationSettings();
     });

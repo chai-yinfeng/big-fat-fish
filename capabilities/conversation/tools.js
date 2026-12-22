@@ -24,12 +24,11 @@ const payloadKeys = {
   'fact.report': ['key', 'value', 'quote'],
   'experience.remember': ['summary', 'quote'],
   'appraisal.record': ['kind', 'quote'],
-  'learning.note': ['text', 'quote'],
   'self.note': ['text', 'quote', 'kind'],
   'intent.note': ['text', 'quote', 'due'],
 };
 /** What `remember` adds to an intent: a Beijing time to the minute, how it repeats, and her choice when that time is in
- * her night (authority/src/intents.js TIMED). companion_scope's propose does not take them. */
+ * her night (authority/src/intents.js TIMED). */
 const TIMED_KEYS = ['at', 'repeat', 'night'], TIMED_REPEATS = ['once', 'daily', 'weekly'], TIMED_NIGHTS = ['stay', 'rise'];
 const TIMED_AT = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d\+08:00$/;
 const rememberKeys = type => type === 'intent.note' ? [...payloadKeys[type], ...TIMED_KEYS] : payloadKeys[type];
@@ -53,7 +52,6 @@ const SETTLE_TRIES = 5, SETTLE_MS = 150;
 export const REJECTION_HINTS = {
   real_user_required: '这种类型只能用对方说的话作证据：ref 要选 role 为 user 的那条。',
   conversation_role_required: 'self.note 的证据只能是这段对话里对方或你自己说过的话。',
-  conversation_policy_kind_denied: '聊天里不能用 learning.note；改用 fact.report、experience.remember、appraisal.record 或 self.note。',
   observation_already_appraised: '这条消息已经记过一次评价，不能再记。不用重试。',
   sensitive_retention_denied: '内容涉及密码、证件、健康等敏感信息，按规定不保存。不要重试，也不要说已经记下。',
   sensitive_source: '引用的那句原话涉及密码、证件、健康等敏感信息，由它得出的内容都不保存。这条不要记，不要换说法或换引文重试，也不要说已经记下。',
@@ -69,8 +67,8 @@ export const REJECTION_HINTS = {
   timed_at_night: '这时候你一般睡了：选 night=stay（晚点睡）或 rise（到点起来一趟），加上 night 再调用一次。',
   timed_limit_reached: '给这个人定时的事已经太多了，这件先不定。不要重试；等之前的做完或取消了再定。',
 };
-/** The reasons only `remember` meets (Authority's memoryMaintain, consolidation.js #applyOps; a retired appraisal kind),
- * and the one about learning.note in its words. */
+/** The same for one operation by id (Authority's memoryMaintain, consolidation.js #applyOps), and for a kind of memory a
+ * chat does not keep. */
 export const REMEMBER_HINTS = {
   conversation_policy_kind_denied: '聊天里不能记这种类型。',
   appraisal_kind_retired: 'appraisal.record 只记 boundary。',
@@ -86,47 +84,18 @@ export const REMEMBER_HINTS = {
   source_forgotten: '那条消息已经被忘掉了，不能当依据。不要重试。',
   source_person_mismatch: 'ref 必须是对方本人说的话。',
 };
-/** A receipt as the model reads it: its own key, whether the memory exists, and what to do next. */
-function explained(receipt, id, pending = '还在审核，尚未记住；可以用 action=receipt 和这个 id 查结果，得到 accepted 之前不要说已经记下。', hints = REJECTION_HINTS) {
+/** A receipt as the model reads it: whether the memory exists, and what to do next. */
+function explained(receipt) {
   if (!isObject(receipt)) return receipt;
   const hint = receipt.status === 'accepted' ? '已经记住。'
-    : receipt.status === 'rejected' ? `没有记住。${hints[receipt.reason] ?? `被拒收（${receipt.reason}）。`}`
-      : pending;
-  return { ...receipt, ...(id === undefined ? {} : { id }), remembered: receipt.status === 'accepted', hint };
+    : receipt.status === 'rejected' ? `没有记住。${REMEMBER_HINTS[receipt.reason] ?? REJECTION_HINTS[receipt.reason] ?? `被拒收（${receipt.reason}）。`}`
+      : '还在审核，尚未记住；用同样的参数再调用一次 remember 就能看到结果，得到 accepted 之前不要说已经记下。';
+  return { ...receipt, remembered: receipt.status === 'accepted', hint };
 }
 
-export const SCOPE_TOOL_SCHEMA = {
-  name: 'companion_scope',
-  description: 'Search, read or date-recall this companion’s memory, inspect current evidence, propose memory, or check a receipt. Only a proposal whose status is accepted is remembered; pending or rejected is not. Propose only worthwhile findings.',
-  parameters: {
-    type: 'object', additionalProperties: false,
-    properties: {
-      action: { type: 'string', enum: ['evidence', 'propose', 'receipt', 'search', 'read', 'recall'] },
-      id: { type: 'string', description: 'propose: optional key (1–96 chars); omit it and one is generated and returned; a retry with changed content needs a new key or none. receipt: the id a propose returned. read: memory ID returned by search.' },
-      query: { type: 'string', minLength: 1, maxLength: 512, description: 'Non-empty memory search query; search only. Returns bounded excerpts and IDs for read.' },
-      from: { type: 'string', maxLength: 40, description: 'Recall start: ISO 8601 date-time with seconds and explicit Z or ±HH:mm offset. Use the 北京时间 line (现在是 …, +08:00) of the newest 记忆中枢 note as the anchor.' },
-      to: { type: 'string', maxLength: 40, description: 'Recall end, inclusive; same timezone-explicit ISO format. Recall returns existing important events, never new evidence.' },
-      ref: { type: 'string', description: 'Observed evidence ref; propose only.' },
-      type: { type: 'string', enum: Object.keys(payloadKeys) },
-      payload: {
-        type: 'object', additionalProperties: false,
-        properties: {
-          quote: { type: 'string', description: 'The source: copy the words of the evidence message as closely as you can; each field ≤1200 characters (fact.report key ≤128, value ≤1000; intent.note text ≤500).' },
-          key: { type: 'string' }, value: { type: 'string' }, summary: { type: 'string' }, text: { type: 'string' }, due: { type: 'string' },
-          kind: { type: 'string', enum: ['gratitude', 'support', 'repair', 'boundary', 'outer', 'inner'] },
-        },
-        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; learning.note: text,quote; self.note: text,quote,kind; intent.note: text,quote,due? — only something they explicitly asked you to remember or do, something you promised them in this chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip; due is then required); never daily routine, today\'s plans or a general “ask how it is going”, and most chats have none. due is a Beijing date YYYY-MM-DD, left out when there is none. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
-      },
-    }, required: ['action'],
-  },
-};
-
-// The unified memory tools (the operator's `unifiedRecall`, on unless turned off; kept for one release): `recall` in
-// place of companion_scope's search, read and recall, in a chat, her wake-up and her work time alike, and `remember` in
-// place of its propose, receipt and evidence, in a chat only. Off, a chat has companion_scope exactly as before and her
-// own time no memory tool. Whose memory a call reaches is Authority's: the conversation the run is bound to.
-// The proposal types `remember` takes: companion_scope's, without learning.note (a chat never keeps one).
-const REMEMBER_TYPES = Object.keys(payloadKeys).filter(type => type !== 'learning.note');
+// The memory tools: `recall` in a chat, her wake-up and her work time alike, and `remember` in a chat only. Whose memory
+// a call reaches is Authority's: the conversation the run is bound to.
+const REMEMBER_TYPES = Object.keys(payloadKeys);
 /** The kinds an appraisal may name in `remember`: boundary only (Authority no longer keeps gratitude, support, repair). */
 const REMEMBER_APPRAISALS = ['boundary'];
 /** Alias words a fact may carry (Authority's floor, authority/src/consolidation.js ALIASES). */
@@ -192,12 +161,12 @@ export const CONTENT_TOOL_SCHEMA = {
   },
 };
 
-// The third tool, added after the two above so their definitions stay byte for byte what they were. The whole
+// The last tool of a chat, added after the ones above so their definitions stay byte for byte what they were. The whole
 // definition is generated from the capability declarations (capabilities/providers).
 export const ACTIVITY_TOOL_SCHEMA = ACTIVITY_TOOL_DEFINITION;
 
 // The one tool of her private wake-up (agent.js `input.wake`): what she writes down for herself, and whom she wants to
-// reach out to. It is offered in her own conversation only and never beside the three above, whose definitions it does
+// reach out to. It is offered in her own conversation only and never beside a chat's tools, whose definitions it does
 // not touch. It sends nothing: Authority stores what passes its checks (authority/src/wake.js) for the wake-up that is
 // out. A person is named by the label on a card of this wake-up's briefing and in no other way; whether a turn towards
 // that person is then started is Authority's decision.
@@ -394,60 +363,14 @@ export function createRecallTool({ authority, scope, guard, windowed = {}, onOut
  *                  started the run herself; decides what companion_activity may do in it
  * @param neutralize the executor's replacement of memory-hub note delimiters, applied to the external text an
  *                  activity returns (a video's title or description can be written by anybody)
- * @param unified   the operator's `unifiedRecall`: `recall` and `remember` in place of companion_scope (the other two
- *                  tools as they are)
  */
-export function createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn = { text: '', initiated: false }, neutralize = text => text, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = line => process.stderr.write(line + '\n'), unified = false }) {
+export function createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn = { text: '', initiated: false }, neutralize = text => text, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), log = line => process.stderr.write(line + '\n') }) {
   const refs = new Set(evidence.map(item => item.ref));
   const windowed = windowFromAt === undefined ? {} : { windowFromAt };
-  async function scopeAction(args) {
-    if (!isObject(args) || !['propose', 'receipt', 'evidence', 'search', 'read', 'recall'].includes(args.action)) throw invalid('action 必须是 evidence、propose、receipt、search、read、recall 之一');
-    if (args.action !== 'receipt') await guard();
-    if (args.action === 'evidence') { closed(args, ['action']); return { evidence: evidence.map(({ ref, eventId, role }) => ({ ref, eventId, role })), unavailable: [] }; }
-    if (args.action === 'recall') {
-      closed(args, ['action', 'from', 'to']);
-      const fromAt = isoTime(args.from), toAt = isoTime(args.to);
-      if (!Number.isSafeInteger(fromAt) || fromAt < 0 || !Number.isSafeInteger(toAt) || toAt < fromAt) throw invalid('from、to 必须是带秒和时区的 ISO 时间（如 2026-11-11T08:00:00+08:00），且 to 不早于 from');
-      return bounded(await authority.memoryRecall({ streamId: scope.streamId, fromAt, toAt, limit: 4, budgetChars: 1600, ...windowed }));
-    }
-    if (args.action === 'search' || args.action === 'read') {
-      closed(args, args.action === 'search' ? ['action', 'query'] : ['action', 'id']);
-      if (!string(args.action === 'search' ? args.query : args.id, 512) || args.action === 'search' && !args.query.trim()) throw invalid(args.action === 'search' ? 'query 必须是 1–512 个字符的非空字符串' : 'id 必须是 search 返回的记忆 ID');
-      return bounded(args.action === 'search'
-        ? await authority.memorySearch({ streamId: scope.streamId, query: args.query, limit: 4, budgetChars: 1600, ...windowed })
-        : await authority.memoryRead({ streamId: scope.streamId, id: args.id, ...windowed }));
-    }
-    if (args.action === 'receipt') {
-      closed(args, ['action', 'id'], ['action', 'id'], 'receipt');
-      if (!string(args.id, 96)) throw invalid('id 必须是 propose 结果里返回的 id（1–96 个字符）');
-      try { return explained(await authority.getReceipt(proposalIdFor(scope.streamId, args.id)), args.id); }
-      catch (error) { if (error.status === 404) return null; throw error; }
-    }
-    closed(args, ['action', 'id', 'ref', 'type', 'payload'], ['action', 'ref', 'type', 'payload'], 'propose');
-    if (args.id !== undefined && !string(args.id, 96)) throw invalid('id 可以不填；填的话必须是 1–96 个字符的字符串');
-    // Quote/value checks against the immutable observation are Authority's job.
-    if (!refs.has(args.ref)) throw Object.assign(new Error('UNOBSERVED_EVIDENCE: ref 必须是本轮附注“本轮可引用的聊天证据”里的 ref（也可用 action=evidence 查看）'), { code: 'UNOBSERVED_EVIDENCE' });
-    if (!Object.hasOwn(payloadKeys, args.type)) throw invalid(`type 必须是 ${Object.keys(payloadKeys).join('、')} 之一`);
-    closed(args.payload, payloadKeys[args.type], requiredKeys(args.type), `payload（${args.type}）`);
-    const bad = payloadKeys[args.type].find(key => Object.hasOwn(args.payload, key) && !string(args.payload[key], fieldChars(args.type, key)));
-    if (bad) throw invalid(`payload.${bad} 必须是 1–${fieldChars(args.type, bad)} 个字符的非空字符串`);
-    if (args.type === 'intent.note' && Object.hasOwn(args.payload, 'due') && !/^\d{4}-\d{2}-\d{2}$/.test(args.payload.due)) throw invalid('intent.note 的 payload.due 必须是北京日期 YYYY-MM-DD（如 2026-11-25），没有具体日期就不填');
-    if (args.type === 'appraisal.record' && !['gratitude', 'support', 'repair', 'boundary'].includes(args.payload.kind)) throw invalid('appraisal.record 的 payload.kind 必须是 gratitude、support、repair、boundary 之一');
-    if (args.type === 'self.note' && !['outer', 'inner'].includes(args.payload.kind)) throw invalid('self.note 的 payload.kind 必须是 outer 或 inner');
-    // The key only makes a repeated submit idempotent and names the receipt. Without one it derives from the
-    // content, so the same proposal sent twice is one proposal and a corrected one is a new one.
-    const id = args.id ?? 'auto-' + createHash('sha256').update(JSON.stringify([args.ref, args.type, payloadKeys[args.type].map(key => args.payload[key])])).digest('hex').slice(0, 32);
-    return explained(await submitted(id, { observationId: args.ref, type: args.type, payload: args.payload }), id);
-  }
   /** One proposal under its key, and the review decision when it comes within a short wait. */
   async function submitted(id, proposal) {
     const proposalId = proposalIdFor(scope.streamId, id);
-    let receipt;
-    try { receipt = await authority.submit({ proposalId, ...proposal }); }
-    catch (error) {
-      if (error.status === 409) throw Object.assign(new Error('PROPOSAL_ID_REUSED: 这个 id 已经用于另一份内容。改了内容再提交时换一个 id，或者不填 id。'), { code: 'PROPOSAL_ID_REUSED' });
-      throw error;
-    }
+    let receipt = await authority.submit({ proposalId, ...proposal });
     // Review is asynchronous: wait briefly for the decision, so a rejection can be corrected in this run.
     for (let attempt = 0; receipt?.status === 'pending' && attempt < SETTLE_TRIES; attempt++) {
       if (attempt) await sleep(SETTLE_MS);
@@ -455,7 +378,7 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
     }
     return receipt;
   }
-  /** `remember`: something new (a proposal, reviewed as companion_scope's propose), or one operation by id on this
+  /** `remember`: something new (a proposal), or one operation by id on this
    * person's own items (Authority memoryMaintain, the rules of consolidation's operations). The ref is always a message
    * observed in this run; which items it may touch is Authority's. */
   async function rememberAction(args) {
@@ -504,7 +427,7 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
     const payload = args.aliases?.length ? { ...args.payload, aliases: args.aliases } : args.payload;
     const id = 'auto-' + createHash('sha256').update(JSON.stringify([args.ref, args.type, payloadKeys[args.type].map(key => args.payload[key]), args.aliases ?? [], ...(timed ? [TIMED_KEYS.map(key => args.payload[key] ?? null)] : [])])).digest('hex').slice(0, 32);
     const { id: _id, proposalId: _proposalId, ...receipt } = await submitted(id, { observationId: args.ref, type: args.type, payload }) ?? {};
-    const told = explained(receipt, undefined, '还在审核，尚未记住；用同样的参数再调用一次 remember 就能看到结果，得到 accepted 之前不要说已经记下。', { ...REJECTION_HINTS, ...REMEMBER_HINTS });
+    const told = explained(receipt);
     // Set: when it first goes out, in her words (from `at`, which Authority accepted as it is).
     if (timed && told?.status === 'accepted') {
       const [day, minute] = args.payload.at.slice(0, 16).split('T');
@@ -552,17 +475,13 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
       throw error;
     }
   };
-  const SCOPE_ACTIONS = SCOPE_TOOL_SCHEMA.parameters.properties.action.enum;
   const known = (tool, params) => MODEL_ACTIONS.find(item => item.tool === tool && item.action === params.action && (tool !== ACTIVITY_TOOL || item.capability === params.capability));
-  const scopeRun = logged(SCOPE_TOOL_SCHEMA.name, params => SCOPE_ACTIONS.includes(params.action) && params.action, async params => result(bounded(await scopeAction(params))));
   const contentRun = logged(CONTENT_TOOL_SCHEMA.name, params => known(CONTENT_TOOL, params)?.action, async (params, signal) => result(await contentAction(params, signal)));
   const activityRun = logged(ACTIVITY_TOOL_SCHEMA.name, params => { const item = known(ACTIVITY_TOOL, params); return item && `${item.capability}.${item.action}`; }, async (params, signal) => result(await activityAction(params, signal)));
   const rememberRun = logged(REMEMBER_TOOL_SCHEMA.name, params => REMEMBER_TOOL_SCHEMA.parameters.properties.op.enum.includes(params.op) ? params.op : params.op === undefined && params.type !== undefined ? 'add' : null, async params => result(bounded(await rememberAction(params))));
   return [
-    ...(unified ? [
-      createRecallTool({ authority, scope, guard, windowed, log }),
-      { ...REMEMBER_TOOL_SCHEMA, label: 'Companion remember', executionMode: 'sequential', execute: async (_id, params) => rememberRun(params) },
-    ] : [{ ...SCOPE_TOOL_SCHEMA, label: 'Companion memory', executionMode: 'sequential', execute: async (_id, params) => scopeRun(params) }]),
+    createRecallTool({ authority, scope, guard, windowed, log }),
+    { ...REMEMBER_TOOL_SCHEMA, label: 'Companion remember', executionMode: 'sequential', execute: async (_id, params) => rememberRun(params) },
     { ...CONTENT_TOOL_SCHEMA, label: 'Companion content', executionMode: 'sequential', execute: async (_id, params, signal) => contentRun(params, signal) },
     { ...ACTIVITY_TOOL_SCHEMA, label: 'Companion activity', executionMode: 'sequential', execute: async (_id, params, signal) => activityRun(params, signal) },
   ];
@@ -659,16 +578,16 @@ function workTold(check) {
   return `这次去不了：${{ budget: '今天的开销已经到了限度。', fuse: '今天不能再做这些了。', daily_limit: '今天自己做的事已经够多了，明天再说。' }[why] ?? '被拒绝了。'}不要重试。`;
 }
 
-/** The tool of her private wake-up, in place of the three above.
+/** The tool of her private wake-up, in place of a chat's.
  * @param authority AuthorityClient bound to this channel's capability credential
  * @param content   ContentClient for the same credential (optional; without it she cannot search, read or watch)
  * @param scope     {streamId, memoryEpoch} of her own conversation, from the trusted execution request
  * @param guard     re-checks Authority pause/entity/epoch before anything is written or looked up
  * @param neutralize the executor's replacement of memory-hub note delimiters, applied to the outside text a search or
  *                  a read returns
- * @param unified   the operator's `unifiedRecall`: `recall` after it, in her own conversation's scope (her own records
- *                  and diaries, never a person's; Authority decides) */
-export function createSelfTools({ authority, content, scope, guard, neutralize = text => text, log = line => process.stderr.write(line + '\n'), unified = false }) {
+ * `recall` comes after it, in her own conversation's scope (her own records and diaries, never a person's; Authority
+ * decides). */
+export function createSelfTools({ authority, content, scope, guard, neutralize = text => text, log = line => process.stderr.write(line + '\n') }) {
   const { activity } = webActivity({ authority, content, scope, guard, neutralize, videos: true });
   async function run(args, signal) {
     const keys = ['mood', 'note', 'reach'];
@@ -731,7 +650,7 @@ export function createSelfTools({ authority, content, scope, guard, neutralize =
       try { log(`conversation tool failed: ${SELF_TOOL_SCHEMA.name} - ${code}`); } catch {}
       throw error;
     }
-  } }, ...(unified ? [createRecallTool({ authority, scope, guard, log })] : [])];
+  } }, createRecallTool({ authority, scope, guard, log })];
 }
 
 // The tool of her work time (agent.js, Authority's `work`): her own workspace (workspace.js) and the web as in her
@@ -784,7 +703,7 @@ export function windowHoldsOutside(messages) {
  * @param tainted   something from outside is already in this run's window (`windowHoldsOutside`)
  * Other parameters as `createSelfTools` (`recall` here reaches what she read or watched, and none of her moods, essays
  * or diaries: Authority's rule for her work time). */
-export function createWorkTools({ authority, content, scope, guard, workspace, tainted = false, neutralize = text => text, log = line => process.stderr.write(line + '\n'), unified = false }) {
+export function createWorkTools({ authority, content, scope, guard, workspace, tainted = false, neutralize = text => text, log = line => process.stderr.write(line + '\n') }) {
   let outside = tainted;
   const { activity } = webActivity({ authority, content, scope, guard, neutralize, onOutside: () => { outside = true; } });
   const keysOf = { list: ['path'], read: ['path', 'from'], write: ['path', 'text', 'mode'], edit: ['path', 'old', 'new'], delete: ['path'], search: ['query', 'about'], web_read: ['url', 'about'] };
@@ -835,5 +754,5 @@ export function createWorkTools({ authority, content, scope, guard, workspace, t
       try { log(`conversation tool failed: ${WORK_TOOL_SCHEMA.name} - ${code}`); } catch {}
       throw error;
     }
-  } }, ...(unified ? [createRecallTool({ authority, scope, guard, log, onOutside: () => { outside = true; } })] : [])];
+  } }, createRecallTool({ authority, scope, guard, log, onOutside: () => { outside = true; } })];
 }

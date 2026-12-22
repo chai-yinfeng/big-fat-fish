@@ -68,9 +68,9 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 
 `src/intents.js`（不改表结构，本身**不发任何消息**）：她给自己留的一句待办，属于某一个人，可带北京日期。
 只记三类：对方明确托她记住或去做的、她在聊天里答应过的、对方有确定日期的要紧事（考试、面试、手术、出远门，必须带日期）；日常作息和泛泛的
-关心不算。这个口径只写在后台整理的提示和 `companion_scope` 的工具说明里，Authority 不判断类别。
+关心不算。这个口径只写在后台整理的提示和 `remember` 的工具说明里，Authority 不判断类别。
 
-- 两个来源：聊天当场 `companion_scope` 的提案类型 `intent.note {text,quote,due?}`，和后台整理同一次调用多出的 `intents`（每批 ≤2）；
+- 两个来源：聊天当场 `remember` 的提案类型 `intent.note {text,quote,due?}`，和后台整理同一次调用多出的 `intents`（每批 ≤2）；
   都走同一个 `review()`：只在私聊、出处是这段对话里对方本人的一句话（引文规则同其它提案）、敏感不存、每人最多 5 条未了结
   （`INTENT.openPerPerson`，超出拒收 `intent_limit_reached` 并告诉模型原因）。
 - 存 `memory_items`（`notes`，`kind:'intent'`，挂在那个人名下、私有），正文带 `dueDate`、`state`（open/done/expired）和写入时定下的
@@ -254,8 +254,8 @@ dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用
 
 - 心情、随笔和她自己读过看过的记录是 `memory_items` 的行（迁移 2，`person:self`，kind `mood`/`essay`/`activity`，带写它时的人格卡 id），
   全部保留，不按条数删；读回来的范围由 SQL 按时间取（简报最新的心情和随笔、当天日记、近 7 天的夜间自省），别的会话一律看不到，她自己的会话里
-  只有记忆工具查得到（自动检索不取）。控制台分页看（`?before=`）。这一版回退兼容：每次变动把各最新 30 条写回 `initiative` 键，
-  启动时把回退期间旧版写进去的收回来；**下一版去掉**。契约见 PROTOCOL.md“Her own records”。日志（`initiative.log`，
+  只有记忆工具查得到（自动检索不取）。控制台分页看（`?before=`）。`initiative` 键里不留它们的副本（忘记管不到那里）：
+  旧版留下的副本启动时清掉，只要有一条在表里没有对应的行就拒绝启动、什么都不删（`SELF_RECORD_WITHOUT_ROW`）。契约见 PROTOCOL.md“Her own records”。日志（`initiative.log`，
   最近 90 天）每次醒来一条：时间、起因、小卡张数和没出卡的原因计数、她做了什么、她点名的每个人（匿名标签、校验结果、通过的理由原文、
   请求结局）、命中的保险。不记账号、打算正文、摘要正文、被拒的理由。
 - 忘记：小卡的内容会留在她自己这段会话的会话文件里，所以**任何一次忘记都连带退役 `<渠道>:self` 的会话代**（`forgetPreview` 把它加进

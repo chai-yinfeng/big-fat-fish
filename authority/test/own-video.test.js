@@ -9,6 +9,7 @@ import http from 'node:http';
 import { createHash, randomUUID } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { opaquePerson } from '../src/context.js';
+import { recordOf } from '../src/self-records.js';
 import { SELF_PERSON, ACTIVITY, renderBriefing, renderWatchedBriefing } from '../src/wake.js';
 import { createAuthorityServer } from '../src/server.js';
 
@@ -43,6 +44,8 @@ function fixture(t) {
     /** The finished job of that video as the content service lists it (with what it hands over). */
     job: (activityId, change = {}) => ({ id: 'job:' + randomUUID(), capability: 'video-self', status: 'done', failureCode: null, scope: { entityId: DEFAULT_ENTITY_ID, streamId: OWN, personId: SELF_PERSON, audience: 'private', memoryEpoch: 0 }, source: { requestId: null, sourceEventId: null }, endedAt: clock.now, worldRevision: a.worldStatus().revision, expiresAt: clock.now + 7 * DAY, notice: 'pending', own: { activityId, title: 'MOCK 视频标题', note: NOTE, excerpt: 'MOCK-摘要正文' }, ...change }),
     stored: () => JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value),
+    /** Her records of a kind ('mood', 'essay', 'activity'), oldest first. */
+    records: kind => a.store.db.prepare('SELECT body FROM memory_items WHERE person_id=? AND kind=? ORDER BY created_world_at,rowid').all(SELF_PERSON, kind).map(row => recordOf(JSON.parse(row.body))),
     item: (id, kind, text, extra = {}) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false,
       derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0, expiresAt: clock.now + 7 * DAY, state: kind === 'want' ? 'open' : 'active', via: 'reflection', revision: a.store.nextRevision(), ...extra }, clock.now, { importance: 0.5 })),
     forget: ids => {
@@ -72,16 +75,16 @@ test('the briefing says that there is a list to choose from, never what is on it
 test('looking at the list marks nothing and does not stop a reach-out; starting a video does both; one not started after all leaves no trace', t => {
   const f = fixture(t);
   f.say(A, 'MOCK-A 早'); f.clock.now += HOUR;
-  const reach = () => f.self({ reach: [{ label, reason: 'MOCK 想聊聊最近' }] }).reach[0], afterRead = () => f.stored().notes.at(-1).afterRead === true;
+  const reach = () => f.self({ reach: [{ label, reason: 'MOCK 想聊聊最近' }] }).reach[0], afterRead = () => f.records('essay').at(-1).afterRead === true;
   const wake = f.wake();
   assert.deepEqual(f.self({ activity: { action: 'videos' } }), { activity: 'accepted' });
   f.self({ note: 'MOCK 看了一眼有什么' });
-  assert.deepEqual([reach(), afterRead(), f.stored().videoDay, f.stored().activities], ['accepted', false, undefined, []]);
+  assert.deepEqual([reach(), afterRead(), f.stored().videoDay, f.records('activity')], ['accepted', false, undefined, []]);
   // The content service refused to start it: the slot of the wake-up and of the day are free again.
   const refused = f.watch();
   assert.deepEqual([refused.activity, typeof refused.activityId, f.stored().videoDay.count], ['accepted', 'string', 1]);
   assert.deepEqual(f.self({ activityResult: { id: refused.activityId, outcome: 'refused' } }), { activityResult: 'recorded' });
-  assert.deepEqual([f.stored().videoDay.count, f.stored().activities, reach()], [0, [], 'accepted']);
+  assert.deepEqual([f.stored().videoDay.count, f.records('activity'), reach()], [0, [], 'accepted']);
   const started = f.watch();
   assert.deepEqual(f.self({ activityResult: { id: started.activityId, outcome: 'watching' } }), { activityResult: 'recorded' });
   f.self({ note: 'MOCK 开始看了' });
@@ -104,7 +107,7 @@ test('one video a wake-up and twelve a day, counted apart from what she reads; r
   assert.deepEqual([g.watch().activity, g.a.ceilingsView().rows.map(row => row.name)], ['rejected:wake_limit', ['wake.videos']]);
   // The shape is closed: no link, no title, and a page's report is not a video's.
   for (const activity of [{ action: 'watch', url: 'https://example.com/' }, { action: 'videos', about: 'i1' }, { action: 'watch', query: 'x' }, { action: 'watch', pick: 'v1' }]) assert.throws(() => g.self({ activity }), { code: 'VALIDATION_ERROR' });
-  const page = g.self({ activity: { action: 'read', url: 'https://example.com/MOCK' } }), video = g.stored().activities.find(row => row.kind === 'video');
+  const page = g.self({ activity: { action: 'read', url: 'https://example.com/MOCK' } }), video = g.records('activity').find(row => row.kind === 'video');
   assert.deepEqual([g.self({ activityResult: { id: page.activityId, outcome: 'watching' } }), g.self({ activityResult: { id: video.id, title: 'MOCK' } })], [{ activityResult: 'rejected:unknown' }, { activityResult: 'rejected:unknown' }]);
   assert.throws(() => g.self({ activityResult: { id: video.id, outcome: 'watching', title: 'MOCK' } }), { code: 'VALIDATION_ERROR' });
 });
@@ -128,7 +131,7 @@ test('watched to its end: taken in once, told to nobody, and shown to her in one
   f.end(initiation.id);
   assert.equal(f.next([]).initiation, null, 'once only');
   const view = f.a.initiativeView(), entry = view.log.find(row => row.id === initiation.id);
-  assert.deepEqual([entry.reason, entry.outcome, view.wokeToday, f.stored().moods.at(-1).afterRead], ['watched', 'done', woke, true]);
+  assert.deepEqual([entry.reason, entry.outcome, view.wokeToday, f.records('mood').at(-1).afterRead], ['watched', 'done', woke, true]);
   assert.deepEqual(f.a.selfActivities().items.map(row => [row.id, row.kind, row.status, row.title, row.excerpt]), [[id, 'video', 'done', 'MOCK 视频标题', 'MOCK-摘要正文']]);
   // Material of the next reflection, and what she wanted to do is done. Nobody's inbox ever held it.
   assert.deepEqual(f.a.selfMaterial('card:default').activities, [{ id, kind: 'video', title: 'MOCK 视频标题', text: 'MOCK-摘要正文', at: START + HOUR }]);
@@ -186,7 +189,7 @@ test('a forget and the owner\'s deletion reach a video of hers: what is still be
   f.a.drainJobNotices();
   const preview = f.forget([line]);
   assert.deepEqual([preview.initiative.activityIds.sort(), preview.initiative.moodIds.length], [[shown, under].sort(), 1]);
-  assert.deepEqual([f.stored().activities, f.stored().moods], [[], []]);
+  assert.deepEqual([f.records('activity'), f.records('mood')], [[], []]);
   const late = f.job(under);
   assert.equal(f.next([late]).initiation, null);
   assert.deepEqual([f.a.drainJobNotices(), f.a.selfActivities().items], [[{ id: late.id, state: 'closed', outcome: 'dropped:forgotten' }], []]);

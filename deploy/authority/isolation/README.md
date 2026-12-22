@@ -63,7 +63,7 @@ ReadWritePaths, InaccessiblePaths, PrivateTmp, PrivateNetwork, also with
 PrivateUsers), so the unit lists only options that take effect: `NoNewPrivileges`
 and seccomp/prctl-based `RestrictAddressFamilies=AF_UNIX` (network limited to Unix
 sockets), `SystemCallArchitectures=native`, `LockPersonality`, `RestrictRealtime`,
-`RestrictSUIDSGID`, plus `UMask`. The model can reach only `companion_scope`,
+`RestrictSUIDSGID`, plus `UMask`. The model can reach only `recall`, `remember`,
 `companion_content` and `companion_activity`, which have no filesystem access, and, in her work time,
 `companion_workspace`: list, read, create, edit and delete (one regular file at a time: never a folder, nothing
 recursive) text files under `<base>/workspace` only (`operator/workspace.json`, written by

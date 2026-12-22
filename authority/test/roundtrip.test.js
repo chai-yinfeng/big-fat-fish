@@ -7,7 +7,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { Authority } from '../src/engine.js';
 import { createAuthorityServer } from '../src/server.js';
 import { AuthorityClient } from '../src/client.js';
-import { createCompanionTools } from '../../capabilities/conversation/tools.js';
+import { createCompanionTools, proposalIdFor } from '../../capabilities/conversation/tools.js';
 import { observationFromOneBot } from '../../capabilities/qq/source.js';
 
 async function fixture(t) {
@@ -46,21 +46,21 @@ test('conversation tools -> restricted UDS -> serial authority -> same-person ch
   const { authority, clients, settled } = await fixture(t);
   const observed = await clients.native.observe({ eventId: 'native:1', streamId: 'a', actorId: 'native-owner', role: 'user', text: '我喜欢红茶', at: 1000 });
   const evidence = [{ ref: observed.observationId, eventId: 'native:1', role: 'user' }];
-  const scopeTool = streamId => createCompanionTools({ authority: clients.native, scope: { streamId, memoryEpoch: 0 }, requestId: 'request-1', evidence, guard: async () => {} })[0];
+  const rememberTool = streamId => createCompanionTools({ authority: clients.native, scope: { streamId, memoryEpoch: 0 }, requestId: 'request-1', evidence, guard: async () => {} }).find(tool => tool.name === 'remember');
   const call = async (tool, args) => JSON.parse((await tool.execute('call', args)).content[0].text);
-  assert.deepEqual((await call(scopeTool('a'), { action: 'evidence' })).evidence, evidence);
-  const submitted = await call(scopeTool('a'), { action: 'propose', id: 'tea', ref: observed.observationId, type: 'fact.report', payload: { key: '饮料', value: '红茶', quote: '我喜欢红茶' } });
-  assert.equal((await settled(clients.native, submitted.proposalId)).status, 'accepted');
+  const tea = { ref: observed.observationId, type: 'fact.report', payload: { key: '饮料', value: '红茶', quote: '我喜欢红茶' } };
+  assert.equal((await call(rememberTool('a'), tea)).status, 'accepted');
   // The quote is compared with the immutable observation by Authority, not the executor: one that is not
   // word for word is stored, marked, and still traced to the observation it cites.
-  const loose = await call(scopeTool('a'), { action: 'propose', id: 'coffee', ref: observed.observationId, type: 'fact.report', payload: { key: '别的饮料', value: 'MOCK-咖啡', quote: '我也喜欢咖啡' } });
-  assert.equal((await settled(clients.native, loose.proposalId)).status, 'accepted');
+  const loose = await call(rememberTool('a'), { ref: observed.observationId, type: 'fact.report', payload: { key: '别的饮料', value: 'MOCK-咖啡', quote: '我也喜欢咖啡' } });
+  assert.equal(loose.status, 'accepted');
   const marked = authority.snapshot().facts.find(fact => fact.key === '别的饮料');
   assert.deepEqual([marked.evidence.observationId, marked.evidence.quoteVerbatim, marked.visibility], [observed.observationId, false, 'private']);
   assert.equal(authority.snapshot().facts.find(fact => fact.key === '饮料').evidence.quoteVerbatim, undefined);
   assert.match((await clients.native.context({ streamId: 'b', query: '记得我喜欢红茶吗' })).text, /红茶/);
-  assert.equal((await call(scopeTool('a'), { action: 'receipt', id: 'tea' })).status, 'accepted');
-  assert.equal(await call(scopeTool('b'), { action: 'receipt', id: 'tea' }), null, 'another stream derives a different proposal ID');
+  // The same call again is the same proposal; another stream derives a different proposal ID.
+  assert.equal((await call(rememberTool('a'), tea)).status, 'accepted');
+  assert.notEqual(proposalIdFor('a', 'tea'), proposalIdFor('b', 'tea'));
   assert.match((await clients['qq-fixture'].context({ streamId: 'qq:123:private:456', query: '红茶' })).text, /红茶/);
   for (const streamId of ['qq:123:private:789', 'qq:123:group:999']) assert.doesNotMatch((await clients['qq-fixture'].context({ streamId, query: '红茶' })).text, /红茶/);
   assert.doesNotMatch((await clients.reader.context({ streamId: 'reading', query: '红茶' })).text, /红茶/);

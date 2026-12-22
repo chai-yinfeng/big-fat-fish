@@ -14,9 +14,10 @@
 // The others, one the operator asked for and her work time (work.js) are what they were.
 // What leaves that space is checked by Authority, never by her: a label must be one of this wake-up's cards, the
 // forced rules and the high fuses apply, and the reason passes the filter below or the whole entry is dropped.
-// Storage (no schema change): the metadata keys 'initiative' (settings, schedule, moods, notes, per-person switches and
-// reach-out records, the wake that is out) and 'initiative.log' (the newest wake-ups and, merged per Beijing day, why
-// one that was due did not happen). The reserved conversation is an ordinary `streams` row.
+// Storage (no schema change): the metadata keys 'initiative' (settings, schedule, per-person switches and reach-out
+// records, the wake that is out; her moods and notes are rows, self-records.js) and 'initiative.log' (the newest wake-ups
+// and, merged per Beijing day, why one that was due did not happen). The reserved conversation is an ordinary `streams`
+// row.
 import { SENSITIVE } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { UNSAFE_DIGEST } from './consolidation.js';

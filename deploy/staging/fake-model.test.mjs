@@ -27,7 +27,7 @@ test('scripted model: `delayMs` holds the answer of that rule back and is logged
 // The executor's request shape: the memory-hub note is the first text block of the newest user message.
 const note = '<<<记忆中枢附注开始>>>\n[记忆中枢版本 revision=3; personaRevision=2]\n"MOCK 记忆"\n本轮可引用的聊天证据：[{"ref":"obs-1","eventId":"onebot:v11:message:1","role":"user"}]\n<<<记忆中枢附注结束>>>\n';
 const user = text => ({ role: 'user', content: [{ type: 'text', text: note }, { type: 'text', text }] });
-const tools = [{ type: 'function', function: { name: 'companion_scope' } }];
+const tools = ['recall', 'remember'].map(name => ({ type: 'function', function: { name } }));
 const rules = [
   { match: '记住', propose: { type: 'fact.report', payload: { key: '代号', value: '蓝鲸', quote: '我是蓝鲸' } }, reply: 'MOCK-记住了' },
   { match: '贵', reply: 'MOCK-贵', usage: { prompt_tokens: 30000, completion_tokens: 10000 } },
@@ -41,8 +41,7 @@ test('scripted model: rule by newest user message, propose first, reply after th
   // The request apart: system prompt, note, typed text, and everything else (earlier dialogue, tool traffic).
   assert.deepEqual([first.system, first.context, first.userText], [system, note, '请记住 我是蓝鲸']);
   assert.equal(first.rest, JSON.stringify([{ role: 'user', content: '旧的 贵' }, { role: 'assistant', content: 'x' }]));
-  assert.deepEqual({ ...first.call.arguments, id: null }, { action: 'propose', id: null, ref: 'obs-1', type: 'fact.report', payload: rules[0].propose.payload });
-  assert.match(first.call.arguments.id, /^mock-[a-f0-9]{16}$/);
+  assert.deepEqual(first.call.arguments, { ref: 'obs-1', type: 'fact.report', payload: rules[0].propose.payload });
   const second = planReply({ stream: true, tools, messages: [{ role: 'system', content: system }, user('请记住 我是蓝鲸'), { role: 'assistant', tool_calls: [] }, { role: 'tool', content: '{"status":"pending"}' }] }, rules);
   assert.match(second.rest, /pending/);
   assert.deepEqual([second.kind, second.text, second.afterTool, second.toolResult], ['text', 'MOCK-记住了', true, '{"status":"pending"}']);
@@ -66,7 +65,7 @@ test('scripted model: rule by newest user message, propose first, reply after th
   assert.deepEqual(longer.hashes.slice(0, 6), logged.hashes);
   assert.notEqual(planReply({ stream: true, messages: [{ role: 'system', content: system + ' ' }, ...history.slice(1)] }, rules).hashes[0], logged.hashes[0]);
   const sse = renderReply(first).split('\n\n');
-  assert.equal(JSON.parse(sse[0].slice(6)).choices[0].delta.tool_calls[0].function.name, 'companion_scope');
+  assert.equal(JSON.parse(sse[0].slice(6)).choices[0].delta.tool_calls[0].function.name, 'remember');
   assert.equal(JSON.parse(sse[1].slice(6)).choices[0].finish_reason, 'tool_calls');
   assert.equal(sse[2], 'data: [DONE]');
 });
@@ -160,14 +159,14 @@ test('the launcher refuses a data root outside companion-staging', () => {
   assert.match(result.stderr, /Refusing a path outside companion-staging/);
 });
 
-test('scripted model: `retry` answers the first tool result with a second propose without an id, then replies', () => {
+test('scripted model: `retry` answers the first tool result with a second remember call, then replies', () => {
   const retry = { type: 'fact.report', payload: { key: '代号', value: '蓝鲸', quote: '我是蓝鲸' } };
   const script = [{ match: '记住', propose: { type: 'fact.report', payload: { ...retry.payload, value: '蓝鲸队长' } }, retry, reply: 'MOCK-记住了' }];
   const turn = [{ role: 'system', content: system }, user('请记住 我是蓝鲸')], call = { role: 'assistant', tool_calls: [] }, result = text => ({ role: 'tool', content: text });
   assert.equal(planReply({ stream: true, tools, messages: turn }, script).call.arguments.payload.value, '蓝鲸队长');
   const second = planReply({ stream: true, tools, messages: [...turn, call, result('{"status":"rejected"}')] }, script);
   assert.deepEqual([second.kind, second.afterTool, second.toolResult], ['tool', true, '{"status":"rejected"}']);
-  assert.deepEqual(second.call.arguments, { action: 'propose', ref: 'obs-1', type: 'fact.report', payload: retry.payload });
+  assert.deepEqual(second.call.arguments, { ref: 'obs-1', type: 'fact.report', payload: retry.payload });
   const third = planReply({ stream: true, tools, messages: [...turn, call, result('{"status":"rejected"}'), call, result('{"status":"accepted"}')] }, script);
   assert.deepEqual([third.kind, third.text, third.toolResult], ['text', 'MOCK-记住了', '{"status":"accepted"}']);
   // Without `retry` the first tool result is answered with the reply, as before.
@@ -204,7 +203,7 @@ test('scripted model: a rule with `propose` and `activity` proposes first, calls
   const offered = [...tools, { type: 'function', function: { name: 'companion_activity' } }], turn = [{ role: 'system', content: system }, user('记住再看看：我是蓝鲸')];
   const result = content => [{ role: 'assistant', tool_calls: [] }, { role: 'tool', content }];
   const first = planReply({ stream: true, tools: offered, messages: turn }, script);
-  assert.deepEqual([first.kind, first.call.name, first.call.arguments.action], ['tool', 'companion_scope', 'propose']);
+  assert.deepEqual([first.kind, first.call.name, first.call.arguments.type], ['tool', 'remember', 'fact.report']);
   const second = planReply({ stream: true, tools: offered, messages: [...turn, ...result('{"status":"accepted"}')] }, script);
   assert.deepEqual([second.kind, second.call], ['tool', { name: 'companion_activity', arguments: activity }]);
   const third = planReply({ stream: true, tools: offered, messages: [...turn, ...result('{"status":"accepted"}'), ...result('{"status":"processing"}')] }, script);
@@ -213,33 +212,31 @@ test('scripted model: a rule with `propose` and `activity` proposes first, calls
   assert.equal(planReply({ stream: true, tools, messages: [...turn, ...result('{"status":"accepted"}')] }, script).kind, 'text');
 });
 
-test('scripted model: `scope` is a companion_scope call with the scripted arguments, then the reply', () => {
+test('scripted model: `scope` is a recall call with the scripted words, then the reply', () => {
   const scope = { action: 'search', query: 'MOCK 仓鼠' };
   const script = [{ match: '查一查', scope, reply: 'MOCK-查到了' }];
   const turn = [{ role: 'system', content: system }, user('查一查')];
   const first = planReply({ stream: true, tools, messages: turn }, script);
-  assert.deepEqual([first.kind, first.call], ['tool', { name: 'companion_scope', arguments: scope }]);
+  assert.deepEqual([first.kind, first.call], ['tool', { name: 'recall', arguments: { query: scope.query } }]);
   const second = planReply({ stream: true, tools, messages: [...turn, { role: 'assistant', tool_calls: [] }, { role: 'tool', content: '{"items":[]}' }] }, script);
   assert.deepEqual([second.kind, second.text, second.toolResult], ['text', 'MOCK-查到了', '{"items":[]}']);
 });
 
-test('scripted model: with the unified memory tools on offer, `propose` and `retry` are remember calls and `scope` a recall call', () => {
-  const unified = [{ type: 'function', function: { name: 'recall' } }, { type: 'function', function: { name: 'remember' } }, { type: 'function', function: { name: 'companion_activity' } }];
+test('scripted model: `propose` and `retry` are remember calls and `scope` a recall call', () => {
+  const offered = [...tools, { type: 'function', function: { name: 'companion_activity' } }];
   const result = content => [{ role: 'assistant', tool_calls: [] }, { role: 'tool', content }];
-  const propose = { type: 'learning.note', payload: { text: 'MOCK 笔记', quote: '我是蓝鲸' } }, retry = { type: 'fact.report', payload: { key: '代号', value: '蓝鲸', quote: '我是蓝鲸' } };
+  const propose = { type: 'experience.remember', payload: { summary: 'MOCK 笔记', quote: '我是蓝鲸' } }, retry = { type: 'fact.report', payload: { key: '代号', value: '蓝鲸', quote: '我是蓝鲸' } };
   const turn = [{ role: 'system', content: system }, user('记住 我是蓝鲸')];
   const once = [{ match: '记住', propose: retry, reply: 'MOCK-记住了' }], twice = [{ match: '记住', propose, retry, reply: 'MOCK-记住了' }];
-  assert.deepEqual(planReply({ stream: true, tools: unified, messages: turn }, once).call, { name: 'remember', arguments: { ref: 'obs-1', ...retry } });
-  assert.equal(planReply({ stream: true, tools: unified, messages: [...turn, ...result('{"status":"accepted"}')] }, once).text, 'MOCK-记住了');
-  assert.deepEqual(planReply({ stream: true, tools: unified, messages: turn }, twice).call.arguments.type, 'learning.note');
-  assert.deepEqual(planReply({ stream: true, tools: unified, messages: [...turn, ...result('{"status":"rejected"}')] }, twice).call, { name: 'remember', arguments: { ref: 'obs-1', ...retry } });
-  assert.equal(planReply({ stream: true, tools: unified, messages: [...turn, ...result('{"status":"rejected"}'), ...result('{"status":"accepted"}')] }, twice).text, 'MOCK-记住了');
-  const look = scope => planReply({ stream: true, tools: unified, messages: [{ role: 'system', content: system }, user('查一查')] }, [{ match: '查一查', scope, reply: 'MOCK-查到了' }]).call;
+  assert.deepEqual(planReply({ stream: true, tools: offered, messages: turn }, once).call, { name: 'remember', arguments: { ref: 'obs-1', ...retry } });
+  assert.equal(planReply({ stream: true, tools: offered, messages: [...turn, ...result('{"status":"accepted"}')] }, once).text, 'MOCK-记住了');
+  assert.deepEqual(planReply({ stream: true, tools: offered, messages: turn }, twice).call.arguments.type, 'experience.remember');
+  assert.deepEqual(planReply({ stream: true, tools: offered, messages: [...turn, ...result('{"status":"rejected"}')] }, twice).call, { name: 'remember', arguments: { ref: 'obs-1', ...retry } });
+  assert.equal(planReply({ stream: true, tools: offered, messages: [...turn, ...result('{"status":"rejected"}'), ...result('{"status":"accepted"}')] }, twice).text, 'MOCK-记住了');
+  const look = scope => planReply({ stream: true, tools: offered, messages: [{ role: 'system', content: system }, user('查一查')] }, [{ match: '查一查', scope, reply: 'MOCK-查到了' }]).call;
   assert.deepEqual(look({ action: 'search', query: 'MOCK 仓鼠' }), { name: 'recall', arguments: { query: 'MOCK 仓鼠' } });
   assert.deepEqual(look({ action: 'read', id: 'mem-1' }), { name: 'recall', arguments: { id: 'mem-1' } });
   assert.deepEqual(look({ action: 'recall', from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' }), { name: 'recall', arguments: { from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' } });
-  // companion_scope on offer: as before.
-  assert.equal(planReply({ stream: true, tools: [...tools, ...unified], messages: turn }, once).call.name, 'companion_scope');
 });
 
 test('scripted model: `content` is a companion_content call with the scripted arguments, then the reply; the fake web has one long page', async () => {

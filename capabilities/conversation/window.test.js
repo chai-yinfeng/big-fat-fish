@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitActiveWindow, fitActiveWindowFolding, withFolded, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, FOLDED_NOTE } from './window.js';
+import { fitActiveWindow, fitActiveWindowFolding, withFolded, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, FOLDED_NOTE } from './window.js';
 
 const system = { role: 'system', content: 'prompt', timestamp: 0 };
 const run = (n, size = 400) => [
   { role: 'user', content: [{ type: 'text', text: 'u' + n + 'x'.repeat(size) }] },
-  { role: 'assistant', content: [{ type: 'toolCall', id: 'c' + n, name: 'companion_scope', arguments: {} }], stopReason: 'toolUse' },
-  { role: 'toolResult', toolCallId: 'c' + n, toolName: 'companion_scope', content: [{ type: 'text', text: 'r' + n }] },
+  { role: 'assistant', content: [{ type: 'toolCall', id: 'c' + n, name: 'recall', arguments: {} }], stopReason: 'toolUse' },
+  { role: 'toolResult', toolCallId: 'c' + n, toolName: 'recall', content: [{ type: 'text', text: 'r' + n }] },
   { role: 'assistant', content: [{ type: 'text', text: 'a' + n }], stopReason: 'stop' },
 ];
 
@@ -59,7 +59,7 @@ test('trimming is batched: one cut down to the low-water mark, then the cut stay
     // The request for run n is sent with only its user message; the stored transcript then gains the answer.
     transcript.push(user);
     const fitted = fitActiveWindow(transcript, limit, low);
-    assert.ok(size(fitted) + (fitted === transcript ? 0 : WINDOW_MARKER.length) <= limit);
+    assert.ok(size(fitted) + (fitted === transcript ? 0 : WINDOW_MARKER_RESERVE) <= limit);
     assert.deepEqual(fitActiveWindow([...transcript], limit, low), fitted, 'the same transcript always gives the same cut');
     requests.push({ n, cut: firstKept(fitted), sent: [...transcript], kept: size(fitted) - JSON.stringify(user).length });
     transcript.push(...answer);
@@ -71,10 +71,10 @@ test('trimming is batched: one cut down to the low-water mark, then the cut stay
   for (const move of moves) {
     const previous = requests[move.n - 2];
     // It moved only because keeping the previous cut would have overflowed, by several runs, down to the low-water mark.
-    assert.ok(size(from(move.sent, previous.cut)) + (previous.cut > 1 ? WINDOW_MARKER.length : 0) > limit, `run ${move.n}`);
+    assert.ok(size(from(move.sent, previous.cut)) + (previous.cut > 1 ? WINDOW_MARKER_RESERVE : 0) > limit, `run ${move.n}`);
     assert.ok(move.cut - previous.cut >= 2);
     // (The mark is measured without the run that was newest when the cut was made: this one or the one before.)
-    assert.ok(move.kept - size(from(move.sent, move.n - 1).slice(0, -1)) + WINDOW_MARKER.length <= low);
+    assert.ok(move.kept - size(from(move.sent, move.n - 1).slice(0, -1)) + WINDOW_MARKER_RESERVE <= low);
   }
 });
 
@@ -95,9 +95,9 @@ test('default marks: above 16000 characters one cut brings the earlier runs down
   }
   const fitted = fitActiveWindow(transcript), kept = fitted.slice(1), newest = run(n, 700);
   assert.ok(fitted[0].content.endsWith(WINDOW_MARKER));
-  assert.ok(size(kept) - size(newest) + WINDOW_MARKER.length <= ACTIVE_CONTEXT_LOW_CHARS);
+  assert.ok(size(kept) - size(newest) + WINDOW_MARKER_RESERVE <= ACTIVE_CONTEXT_LOW_CHARS);
   // Not more than needed: one more run would have been above the low-water mark.
-  assert.ok(size(kept) - size(newest) + size(run(1, 700)) + WINDOW_MARKER.length > ACTIVE_CONTEXT_LOW_CHARS);
+  assert.ok(size(kept) - size(newest) + size(run(1, 700)) + WINDOW_MARKER_RESERVE > ACTIVE_CONTEXT_LOW_CHARS);
   assert.deepEqual(activeDialogue(transcript), kept);
   // A custom limit keeps the same proportion.
   assert.deepEqual(fitActiveWindow(transcript, 6000), fitActiveWindow(transcript, 6000, 3000));
@@ -128,8 +128,8 @@ test('persona change: the first run under a new revision keeps two earlier runs;
 
 test('folding: the current run\'s tool results, oldest first, until it fits; never the person\'s message; still too large is the old error', () => {
   const big = (n, size) => [
-    { role: 'assistant', content: [{ type: 'toolCall', id: 'big' + n, name: 'companion_scope', arguments: {} }], stopReason: 'toolUse' },
-    { role: 'toolResult', toolCallId: 'big' + n, toolName: 'companion_scope', content: [{ type: 'text', text: 'r'.repeat(size) }], details: { outside: true } },
+    { role: 'assistant', content: [{ type: 'toolCall', id: 'big' + n, name: 'recall', arguments: {} }], stopReason: 'toolUse' },
+    { role: 'toolResult', toolCallId: 'big' + n, toolName: 'recall', content: [{ type: 'text', text: 'r'.repeat(size) }], details: { outside: true } },
   ];
   const current = [{ role: 'user', content: [{ type: 'text', text: 'MOCK-问' }] }, ...big(1, 3000), ...big(2, 3000), ...big(3, 1000)];
   const folded = new Set();
@@ -139,7 +139,7 @@ test('folding: the current run\'s tool results, oldest first, until it fits; nev
   const sent = fitActiveWindowFolding([system, ...run(1), ...current], folded, 6000);
   assert.deepEqual([...folded], ['big1']);
   const results = sent.filter(m => m.role === 'toolResult' && m.toolCallId.startsWith('big'));
-  assert.deepEqual(JSON.parse(results[0].content[0].text), { truncated: true, folded: true, tool: 'companion_scope', note: FOLDED_NOTE });
+  assert.deepEqual(JSON.parse(results[0].content[0].text), { truncated: true, folded: true, tool: 'recall', note: FOLDED_NOTE });
   assert.deepEqual(results[0].details, { outside: true });
   assert.equal(results[1].content[0].text.length, 3000);
   assert.equal(sent.find(m => m.role === 'user' && m.content[0].text === 'MOCK-问').content[0].text, 'MOCK-问');

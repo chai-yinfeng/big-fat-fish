@@ -24,7 +24,7 @@ test('the released single-file bundle starts and completes a tool round with rea
   child.stdout.on('data', data => { output += data; }); child.stderr.on('data', data => { output += data; });
   for (let i = 0; i < 200 && !/ready|could not start/.test(output); i++) await new Promise(resolve => setTimeout(resolve, 25));
   assert.match(output, /executor ready/);
-  gateway.state.script.push(toolCall('companion_scope', { action: 'evidence' }, 'R-bundle'), reply('打包可用'));
+  gateway.state.script.push(toolCall('recall', { query: 'MOCK' }, 'R-bundle'), reply('打包可用'));
   const text = await createConversationClient({ socketPath, tokenFile: caller.file }).execute({ scope: { streamId: 'qq:1:private:2', memoryEpoch: 0 }, requestId: 'bundle-1', input: { text: '你好', evidence: [{ ref: 'obs', eventId: 'e', role: 'user' }] }, timeoutMs: 10000 });
   assert.equal(text, '打包可用');
   assert.equal(gateway.state.bodies[1].messages.find(message => message.role === 'assistant').reasoning_content, 'R-bundle');

@@ -172,8 +172,8 @@ export class MemoryDomain {
    * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
    * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
-   * Her wake-up and work time reach them by the `recall` tool (capabilities/conversation/tools.js, the operator's
-   * `unifiedRecall` switch), which runs in her own conversation's scope; a person's chat runs in that person's scope
+   * Her wake-up and work time reach them by the `recall` tool (capabilities/conversation/tools.js),
+   * which runs in her own conversation's scope; a person's chat runs in that person's scope
    * and never reaches them. In her work time (`selfReach`) only what she read or watched (`records: 'activity'`) and no
    * diary: the work time holds nothing written with people's cards before her (work.js).
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */

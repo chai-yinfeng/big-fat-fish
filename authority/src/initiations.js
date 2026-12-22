@@ -86,7 +86,7 @@ import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intent
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
-import { mirrorLists, recordBody, recordOf, writeRecord } from './self-records.js';
+import { recordBody, recordOf, writeRecord } from './self-records.js';
 import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderReachEvent, renderTimedEvent, repeatsWords, selfStream, webHost, withOwnTimes, withoutLabels } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
@@ -293,7 +293,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       }
       close('taken');
     }
-    this.#mirror(own); this.#saveInitiative(own);
+    this.#saveInitiative(own);
   }
   /** A finished job is handed out: from here on it is never offered again. */
   #issue(state, job, capabilityId, now, carried, mergedInto = null) {
@@ -842,7 +842,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const row = this.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get();
     return row ? JSON.parse(row.value) : {};
   }
-  #saveInitiative(own) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(own)); }
+  /** Never with the lists her records were kept in before they were rows (self-records.js): a forget would not reach them. */
+  #saveInitiative({ moods: _moods, notes: _notes, activities: _activities, ...own }) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(own)); }
   // Her own records (self-records.js): memory_items rows, all kept, read back by time.
   /** Her records of one kind ('mood', 'essay' or 'activity'), newest first, each as the metadata list held it (an
    * activity's `kind` is 'web' or 'video'). Optional: `entityId`; `cardId` (one written without a card is the default
@@ -868,10 +869,6 @@ export class InitiationDomain extends OpenDiaryDomain {
   #putRecord(entityId, list, item) { writeRecord(this.store.db, entityId, recordBody(list, item), this.worldStatus().worldNow); }
   /** Removes records of hers by ID (their tokens go with them). */
   #deleteRecords(ids) { for (const id of ids) this.store.db.prepare("DELETE FROM memory_items WHERE id=? AND person_id=? AND collection='notes' AND kind IN ('mood','essay','activity')").run(id, SELF_PERSON); }
-  /** Rollback copy, this release only (remove in the next one): the newest SELF_RECORDS.jsonKept of each list are written
-   * back to 'initiative' (`moods`, `notes`, `activities`), so the release before this one still reads them. Nothing
-   * reads them here. Called before `#saveInitiative` wherever a record changed. */
-  #mirror(own) { Object.assign(own, mirrorLists(this.store.db)); }
   #wakeLog() {
     const row = this.store.db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get();
     return row ? JSON.parse(row.value) : [];
@@ -1650,7 +1647,7 @@ export class InitiationDomain extends OpenDiaryDomain {
           if (record.about) this.#useSelfItem(out.entityId, record.about, now, true);
         }
       }
-      this.#mirror(own); this.#saveInitiative(own);
+      this.#saveInitiative(own);
       return result;
     });
   }
@@ -1759,7 +1756,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     for (const row of this.store.db.prepare("SELECT entity_id AS entityId,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind='activity' AND json_extract(body,'$.activity')='video' AND json_extract(body,'$.status')='started'").all(SELF_PERSON)) {
       this.#putRecord(row.entityId, 'activities', { ...recordOf(JSON.parse(row.body)), status: 'failed', code: 'interrupted' });
     }
-    this.#mirror(own); this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
+    this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);
   }
   /** Her reasons for reaching out, of the `affected` wake-ups: `{reasons,requestIds}`, how many there are and which
    * requests still wait. With `apply` they are blanked (the caller saves) and those requests are closed. */
@@ -1828,7 +1825,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (!this.#record('activity', input.id)) fail('CONFLICT', 'Record not found', 409);
       this.#deleteRecords([input.id]);
       if (own.watched) own.watched = own.watched.filter(item => item.activityId !== input.id);
-      this.#mirror(own); this.#saveInitiative(own);
+      this.#saveInitiative(own);
       const selfItemIds = this.removeSelfItemsFrom(input.id), revision = this.store.nextRevision();
       this.store.audit({ type: 'initiative.record-deleted', kind: input.kind, id: input.id, selfItemIds, revision, at: this.now() });
       return { kind: input.kind, id: input.id, deleted: true, selfItemIds, revision };

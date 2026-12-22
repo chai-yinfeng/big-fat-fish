@@ -263,8 +263,7 @@ test('forget preview: every item that goes is listed by category with its date, 
   const diaryId = diary('有人要去走很远的山路，我也想知道高处是什么样。');
   clock.now += HOUR;
   wake({ mood: '想看看很高的地方', note: '想起了山。' });
-  const own = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value);
-  const moodId = own.moods.at(-1).id;
+  const moodId = a.store.db.prepare("SELECT id FROM memory_items WHERE kind='mood' ORDER BY created_world_at DESC,rowid DESC").get().id;
   const fromDiary = selfItem('wonder', '想多了解高处的天气', { diaries: [diaryId] });
   const fromMood = selfItem('wonder', '想知道云从上面看是什么样', { initiative: [moodId] });
   const fromItem = selfItem('want', '想找一篇讲山上天气的文章', { memories: [fromDiary] });

@@ -7,11 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { createHash } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { createOperatorServer } from '../src/operator.js';
 import { MIGRATIONS, BACKUP_DIR, listBackups } from '../src/migrations.js';
 import { SELF_PERSON } from '../src/identity.js';
-import { recordOf } from '../src/self-records.js';
+import { dropListCopies, recordBody, recordOf, writeRecord } from '../src/self-records.js';
 import { BRIEFING } from '../src/self-items.js';
 
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012', OWN = 'qq:self';
@@ -63,7 +64,7 @@ function fixture(t, { file } = {}) {
   return { a, root, clock, say, chat, wake, rows, forget };
 }
 
-test('migration 2 moves every mood, note and activity record of the metadata lists into rows, ID, time and text one by one; backed up, recorded, run once; the lists stay for a rollback, and what a rolled-back release adds is taken in', t => {
+test('migration 2 moves every mood, note and activity record of the metadata lists into rows, ID, time and text one by one; backed up, recorded, run once; the lists are gone after it', t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-self-records-m2-')), file = path.join(root, 'authority.sqlite');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   // The database as the release before this one leaves it (migration 1 only), with her private time in the metadata lists.
@@ -87,8 +88,6 @@ test('migration 2 moves every mood, note and activity record of the metadata lis
   a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?)").run(JSON.stringify(own));
   a.close();
   const stored = () => { const db = new Authority({ file, migrations: MIGRATIONS.slice(0, 1) }); try { return db.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value; } finally { db.close(); } };
-  const before = stored();
-
   a = new Authority({ file });
   assert.deepEqual(a.store.migrated.applied, [{ id: 2, name: 'self-records' }, { id: 3, name: 'diary-tokens' }]);
   assert.match(path.basename(a.store.migrated.backup), /^authority-m1-m3-\d{8}T\d{9}Z\.sqlite$/);
@@ -113,25 +112,66 @@ test('migration 2 moves every mood, note and activity record of the metadata lis
   assert.deepEqual(audit.map(({ moods, notes, activities }) => ({ moods, notes, activities })), [{ moods: 30, notes: 2, activities: 3 }]);
   assert.doesNotMatch(JSON.stringify(audit), /MOCK/);
   a.close();
-  // The metadata lists are as they were: the release before this one reads them after a rollback.
-  assert.equal(stored(), before);
+  // The lists are gone, the rest of the key is as it was.
+  assert.deepEqual(JSON.parse(stored()), { wake: { enabled: true } });
   // Reopening moves nothing again and makes no backup.
   a = new Authority({ file });
   assert.deepEqual([a.store.migrated, kinds('mood').length, kinds('essay').length, kinds('activity').length], [{ applied: [], backup: null }, 30, 2, 3]);
   a.close();
   assert.equal(listBackups(path.join(root, BACKUP_DIR)).length, 1);
-  // A rollback: the release before this one adds a mood to its list and finishes the video. Back on this release,
-  // both are taken in; nothing already there is written twice.
-  const db = new Authority({ file, migrations: MIGRATIONS.slice(0, 1) });
-  const back = JSON.parse(db.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value);
-  back.moods.push({ id: 'mood-rollback', text: 'MOCK-回退期间的心情', at: T + 9 * DAY, wakeId: 'w-r', cardId: 'card:default' });
-  back.activities[1] = { ...back.activities[1], title: 'MOCK-视频标题', excerpt: 'MOCK-视频笔记', status: 'done', doneAt: T + 9 * DAY };
-  db.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(back));
-  db.close();
+});
+
+test('copies of her records that a release before this left in the metadata are gone once the database is open, the rows stay; after a forget the text is nowhere in the file', t => {
+  const { a, root, clock, chat, wake, rows, forget } = fixture(t);
+  chat(A, 'MOCK-A 我在学游泳', 'MOCK-摘要甲 对方在学游泳');
+  clock.now += HOUR;
+  wake(self => {
+    self({ mood: 'MOCK-COPY-MOOD', note: 'MOCK-COPY-NOTE' });
+    const { activityId } = self({ activity: { action: 'read', url: 'https://example.com/MOCK/copy' } });
+    self({ activityResult: { id: activityId, title: 'MOCK-COPY-TITLE', excerpt: 'MOCK-COPY-EXCERPT' } });
+  });
+  const kinds = { moods: 'mood', notes: 'essay', activities: 'activity' }, all = () => Object.values(kinds).map(kind => rows(kind).map(row => row.id)), before = all();
+  const own = () => JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value), clean = own();
+  const copies = Object.fromEntries(Object.entries(kinds).map(([list, kind]) => [list, a.store.db.prepare('SELECT body FROM memory_items WHERE person_id=? AND kind=?').all(SELF_PERSON, kind).map(row => recordOf(JSON.parse(row.body)))]));
+  assert.deepEqual(Object.values(copies).map(list => list.length), [1, 1, 1]);
+  const put = value => a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(value));
+  put({ ...clean, ...copies });
+  // What each start does (Store): the copies go, everything else of the key and every row stays.
+  a.store.transaction(() => dropListCopies(a.store.db));
+  assert.deepEqual([own(), all()], [clean, before]);
+  // Any save of the key leaves them out as well.
+  put({ ...clean, ...copies });
+  clock.now += MINUTE;
+  wake();
+  assert.deepEqual(Object.keys(copies).filter(list => Object.hasOwn(own(), list)), []);
+  // Forgotten: the bytes of the file hold the text nowhere (secure_delete; the journal goes when the database is closed).
+  forget(Object.values(before).flat().filter(id => !rows('activity').some(row => row.id === id)));
+  a.deleteSelfRecord({ kind: 'activity', id: rows('activity')[0].id });
+  a.close();
+  for (const name of fs.readdirSync(root).filter(name => name.startsWith('world.sqlite'))) assert.ok(!fs.readFileSync(path.join(root, name)).includes('MOCK-COPY'), name);
+});
+
+test('a copy in the metadata whose row is missing: the start is refused and nothing is removed; with its row there the copy goes at the start and the row stays', t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-self-records-copy-')), file = path.join(root, 'authority.sqlite');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  new Authority({ file }).close();
+  const read = fn => { const db = new DatabaseSync(file); try { return fn(db); } finally { db.close(); } };
+  const own = JSON.stringify({ wake: { enabled: true }, moods: [{ id: 'mood-alone', text: 'MOCK-只在旧副本里', at: 1, wakeId: 'w' }], notes: [], activities: [] });
+  read(db => db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(own));
+  assert.throws(() => new Authority({ file }), error => error.code === 'SELF_RECORD_WITHOUT_ROW' && !error.message.includes('MOCK'));
+  assert.equal(read(db => db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value), own);
+  // With the row there, the same database opens: the copy is gone (from the file too, but for the row), the row is not.
+  const item = JSON.parse(own).moods[0], edit = value => read(db => db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(value));
+  edit(JSON.stringify({ wake: { enabled: true } }));
+  let a = new Authority({ file });
+  a.store.transaction(() => writeRecord(a.store.db, DEFAULT_ENTITY_ID, recordBody('moods', item), item.at));
+  a.close();
+  edit(own);
   a = new Authority({ file });
   t.after(() => a.close());
-  assert.deepEqual([kinds('mood').length, recordOf(JSON.parse(kinds('activity').find(row => row.id === 'act-video').body)).status], [31, 'done']);
-  assert.equal(JSON.parse(kinds('mood').find(row => row.id === 'mood-rollback').body).text, 'MOCK-回退期间的心情');
+  assert.deepEqual(JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value), { wake: { enabled: true } });
+  assert.deepEqual(recordOf(JSON.parse(a.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(item.id).body)), item);
+  assert.equal(fs.readFileSync(file).toString('utf8').split(item.text).length, 2);
 });
 
 test('her records are read in her own conversation only, and there by her memory tools: no private chat, no group, no context, no listing, no portrait', t => {
@@ -179,9 +219,9 @@ test('all of them are kept: past 30 moods and essays nothing goes, her briefing 
   assert.doesNotMatch(briefing, /MOCK-心情 第33条/);
   for (let index = 34; index > 34 - BRIEFING.essays; index--) assert.match(briefing, new RegExp(`MOCK-随笔 第${index}篇`));
   assert.doesNotMatch(briefing, new RegExp(`MOCK-随笔 第${34 - BRIEFING.essays}篇`));
-  // The rollback copy: the newest 30 of each, in the old shape (this release only).
+  // No copy of them in the metadata.
   const own = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value);
-  assert.deepEqual([own.moods.length, own.moods[0].text, own.moods.at(-1).text, own.notes.length], [30, 'MOCK-心情 第5条', 'MOCK-心情 第34条', 30]);
+  assert.deepEqual(['moods', 'notes', 'activities'].filter(list => Object.hasOwn(own, list)), []);
   // The reflection reads moods and essays of the last 7 days and what she read of the last 14: by time, from the rows.
   clock.now = at(8, 9);
   wake(self => self({ mood: 'MOCK-心情 一周以后' }));

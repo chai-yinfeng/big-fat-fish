@@ -128,7 +128,7 @@ test('prefix steps compare whole logged requests: stable prefix, batch trim, rep
   const log = path.join(dir, 'requests.jsonl'), run = new Runner({ data: shipped(), modelLog: log }), ctx = { logOffset: 0 };
   const hub = text => `<<<记忆中枢附注开始>>>\n${text}\n<<<记忆中枢附注结束>>>\n`;
   const user = (text, memory = '') => ({ role: 'user', content: [{ type: 'text', text: hub(memory) }, { type: 'text', text }] }), answer = text => ({ role: 'assistant', content: text });
-  const call = { role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'companion_scope', arguments: '{}' } }] }, result = { role: 'tool', tool_call_id: 'c', content: '{"status":"pending"}' };
+  const call = { role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'recall', arguments: '{}' } }] }, result = { role: 'tool', tool_call_id: 'c', content: '{"status":"pending"}' };
   // What fake-model.mjs logs for a request body.
   const entry = (system, messages) => { const plan = planReply({ stream: true, messages: [{ role: 'system', content: system }, ...messages] }); return { stream: true, userText: plan.userText, system: plan.system, context: plan.context, rest: plan.rest, notes: plan.notes, turns: plan.turns, hashes: plan.hashes, afterTool: plan.afterTool }; };
   const write = entries => fs.writeFileSync(log, entries.map(item => JSON.stringify(item)).join('\n') + '\n');
@@ -1016,8 +1016,8 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   const dir = fs.realpathSync(fs.mkdtempSync('/tmp/fscn-wake-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const people = [{ personId: 'person:qq:999900000035', label: 'p-0a1b2c' }, { personId: 'person:qq:999900000036', label: 'p-3d4e5f' }, { personId: 'person:owner', label: 'p-6a7b8c' }];
   const log = path.join(dir, 'requests.jsonl'), run = new Runner({ data: shipped(), modelLog: log, operator: async () => ({ people }) });
-  const OPEN = '[私下时间 · 这不是任何人发来的话] ', entry = (userText, extra = {}) => ({ stream: true, tools: ['companion_scope', 'companion_content', 'companion_activity'], system: 'MOCK system', context: 'MOCK note', rest: '[]', userText, ...extra });
-  const wake = (extra = {}) => entry(OPEN + '现在是 2027年1月15日 周五 16:00（北京时间）。\n现在可以去找的人有 1 个：\n[p-0a1b2c] 上次聊天是 3 天前。\n  你留给这个人的打算：\n  - （没定日子）"MOCK 问问看牙"', { tools: ['companion_self'], ...extra });
+  const OPEN = '[私下时间 · 这不是任何人发来的话] ', entry = (userText, extra = {}) => ({ stream: true, tools: ['recall', 'remember', 'companion_content', 'companion_activity'], system: 'MOCK system', context: 'MOCK note', rest: '[]', userText, ...extra });
+  const wake = (extra = {}) => entry(OPEN + '现在是 2027年1月15日 周五 16:00（北京时间）。\n现在可以去找的人有 1 个：\n[p-0a1b2c] 上次聊天是 3 天前。\n  你留给这个人的打算：\n  - （没定日子）"MOCK 问问看牙"', { tools: ['companion_self', 'recall'], ...extra });
   const check = (entries, args = {}) => { fs.writeFileSync(log, entries.map(item => JSON.stringify(item)).join('\n') + '\n'); return STEPS.expectWakeRequest(run, { logOffset: 0 }, args); };
   const said = 'MOCK-W 我下周去看牙', mood = 'MOCK 有点想找人说话';
   await check([entry(said), wake(), wake({ rest: JSON.stringify([{ role: 'tool', content: mood }]) }), entry('MOCK-W 还在吗')], { cards: ['MOCK-T'], noCards: ['MOCK-U', 'MOCK-OWNER'], absent: [said], onlyHere: [mood] });
@@ -1029,9 +1029,8 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
     [JSON.stringify(said)]: wake({ rest: JSON.stringify([{ role: 'user', content: said }]) }),
   };
   for (const [what, leaked] of Object.entries(leaks)) await assert.rejects(check([wake(), leaked], { absent: [said] }), new RegExp('a wake-up request contains ' + what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
-  await assert.rejects(check([wake({ tools: ['companion_self', 'companion_scope'] })]), /a wake-up request offers the tools/);
-  // With the unified memory tools on, `recall` beside companion_self, nothing else.
-  await check([wake({ tools: ['companion_self', 'recall'] })]);
+  await assert.rejects(check([wake({ tools: ['companion_self'] })]), /a wake-up request offers the tools/);
+  // `recall` beside companion_self, nothing else.
   await assert.rejects(check([wake({ tools: ['companion_self', 'recall', 'remember'] })]), /a wake-up request offers the tools/);
   await assert.rejects(check([entry(said)]), /the model received no wake-up request/);
   // The cards are those of the newest briefing: one that is missing, one that should not be there.
@@ -1040,7 +1039,7 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await check([wake({ userText: OPEN + '[p-3d4e5f] 之前那次' }), wake()], { noCards: ['MOCK-U'] });
   // What belongs to the wake-up must stay there; and no other request offers her tool.
   await assert.rejects(check([wake(), entry('MOCK-W 还在吗', { context: 'MOCK note ' + mood })], { onlyHere: [mood] }), /the request for "MOCK-W 还在吗" contains "MOCK 有点想找人说话", which belongs to her wake-up/);
-  await assert.rejects(check([wake(), entry('MOCK-W 还在吗', { tools: ['companion_scope', 'companion_self'] })]), /offers companion_self/);
+  await assert.rejects(check([wake(), entry('MOCK-W 还在吗', { tools: ['recall', 'companion_self'] })]), /offers companion_self/);
   // A request log without the fields these checks read is refused, not passed.
   await assert.rejects(check([wake({ tools: undefined })]), /lacks system\/context\/rest\/tools/);
 
@@ -1327,13 +1326,6 @@ test('zestMessages posts the lively-chat threshold alone and holds the answer to
   await STEPS.zestMessages(run, {}, { value: 3 });
   assert.deepEqual(posted, [['POST', '/conversation/settings', { zestMessages: 3 }]]);
   await assert.rejects(STEPS.zestMessages(run, {}, { value: 7 }), /threshold is 6, expected 7/);
-});
-
-test('unifiedRecall posts the unified memory tools switch alone and holds the answer to it', async () => {
-  const posted = [], run = { operator: async (method, route, body) => { posted.push([method, route, body]); return { unifiedRecall: body.unifiedRecall === false ? true : body.unifiedRecall }; } };
-  await STEPS.unifiedRecall(run, {}, { enabled: true });
-  assert.deepEqual(posted, [['POST', '/conversation/settings', { unifiedRecall: true }]]);
-  await assert.rejects(STEPS.unifiedRecall(run, {}, { enabled: false }), /switch is true, expected false/);
 });
 
 test('her self document steps: the document of the card now current, its lock and clear; a mood that should be gone; batches counted from a noted point; a reflection held back by the spend tier; a reflection settled on the running day', async () => {

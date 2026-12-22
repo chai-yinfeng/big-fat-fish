@@ -1,18 +1,18 @@
-// The unified memory tools (the operator's `unifiedRecall`, Authority context): `recall` and `remember` in a chat in
-// place of companion_scope, and `recall` in her wake-up and work time. Off (or an Authority that sends nothing), every
-// request is byte for byte what it was.
+// The memory tools: `recall` and `remember` in a chat, and `recall` in her wake-up and work time. (The definitions'
+// bytes are pinned in service.test.js.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
+import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { ContentClient } from '../media/client.js';
-import { SessionStore } from './sessions.js';
+import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
 import { createConversationExecutor } from './agent.js';
-import { WINDOW_MARKER, UNIFIED_WINDOW_MARKER } from './window.js';
+import { WINDOW_MARKER, WINDOW_MARKER_RESERVE } from './window.js';
 import { Workspace } from './workspace.js';
-import { createCompanionTools, createSelfTools, createWorkTools, windowHoldsOutside, proposalIdFor, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, REMEMBER_HINTS, SCOPE_TOOL_SCHEMA, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
+import { createCompanionTools, createSelfTools, createWorkTools, windowHoldsOutside, proposalIdFor, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, REMEMBER_HINTS, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const PERSON = { streamId: 'qq:100:private:200', memoryEpoch: 0 }, OWN = { streamId: 'qq:self', memoryEpoch: 0 };
@@ -29,33 +29,8 @@ async function setup(t, options = {}) {
 const names = body => body.tools.map(tool => tool.function.name);
 const toolResult = body => JSON.parse(body.messages.findLast(m => m.role === 'tool').content);
 
-// The tool definitions with the switch on. Changing them is a deliberate act: every conversation pays one cache miss.
-// They changed once, deliberately (owner-approved memory redesign step 4): `recall` and `remember` in place of
-// companion_scope; companion_content and companion_activity follow them unchanged. The system text is the same bytes
-// either way (service.test.js PINNED_SYSTEM_SHA256). And once more for timed tasks: `remember` takes at, repeat and
-// night, and the op settle.
-const PINNED_UNIFIED_TOOLS_SHA256 = '282364b2b082ab02483697bd039fc7d06ec09587b58b2c6c40dda890e463e7aa';
-const PINNED_SYSTEM_SHA256 = '2df6033d2df3068853c885677867df3dcde8b0b49ffe06bd9776bacc33c0cb3c', PINNED_ALL_TOOLS_SHA256 = '57b9eda9df6b98e7322bf31b2aa1cf1c8641d696f142b868e54e30be059574db';
-
-test('switch off, or an Authority that says nothing: the system text and the tools are byte for byte the pinned ones of the release before', async t => {
-  for (const unifiedRecall of [undefined, false]) {
-    const f = await setup(t, () => ({}));
-    f.authority.state.unifiedRecall = unifiedRecall;
-    f.gateway.state.script.push(reply('好'));
-    await f.executor.execute(chat('MOCK 你好'));
-    const [body] = f.gateway.state.bodies;
-    assert.deepEqual([sha(body.messages[0].content), sha(JSON.stringify(body.tools))], [PINNED_SYSTEM_SHA256, PINNED_ALL_TOOLS_SHA256]);
-    assert.deepEqual(names(body), ['companion_scope', 'companion_content', 'companion_activity']);
-  }
-});
-
-test('switch on: recall and remember in place of companion_scope, the other two unchanged after them; the system text unchanged; the prefix stable from run to run', async t => {
-  const off = await setup(t, () => ({}));
-  off.gateway.state.script.push(reply('〇'));
-  await off.executor.execute(chat('MOCK 第一轮'));
-  const offTools = off.gateway.state.bodies[0].tools.slice(1);
+test('a chat offers recall, remember, companion_content and companion_activity, in every kind of run; the prefix stable from run to run', async t => {
   const f = await setup(t, () => ({}));
-  f.authority.state.unifiedRecall = true;
   f.gateway.state.script.push(reply('一'), reply('二'), reply('三'));
   await f.executor.execute(chat('MOCK 第一轮'));
   await f.executor.execute(chat('MOCK 第二轮', { event: 'MOCK-EVENT' }));
@@ -63,43 +38,53 @@ test('switch on: recall and remember in place of companion_scope, the other two 
   const bodies = f.gateway.state.bodies;
   for (const body of bodies) {
     assert.deepEqual(names(body), ['recall', 'remember', 'companion_content', 'companion_activity']);
-    assert.deepEqual([sha(body.messages[0].content), sha(JSON.stringify(body.tools))], [PINNED_SYSTEM_SHA256, PINNED_UNIFIED_TOOLS_SHA256]);
-    // The last two are the old definitions, byte for byte.
-    assert.equal(JSON.stringify(body.tools.slice(2)), JSON.stringify(offTools));
     for (const tool of body.tools) assert.equal(JSON.stringify(tool.function.parameters).match(/streamId|memoryEpoch|entityId|personId|requestId|path/), null);
   }
   for (let n = 1; n < bodies.length; n++) assert.equal(JSON.stringify(bodies[n].messages.slice(0, bodies[n - 1].messages.length)), JSON.stringify(bodies[n - 1].messages));
 });
 
-test('the new definitions: short, no nudge, no retired appraisal kind, no learning.note, nothing that selects a scope', () => {
+test('a stored session with calls of companion_scope, a tool no longer offered, is replayed as it was: the call, its result and the reply', async t => {
+  const f = await setup(t, () => ({}));
+  f.gateway.state.script.push(toolCall('recall', { query: 'MOCK 茶' }, undefined, 'call_old'), reply('记得'), reply('还记得'));
+  await f.executor.execute(chat('MOCK 以前'));
+  // The same run as a release that offered companion_scope stored it.
+  const file = path.join(f.root, 'sessions', conversationSessionId(PERSON.streamId, 0) + '.jsonl'), stored = fs.readFileSync(file, 'utf8');
+  const old = stored.replaceAll('"name":"recall","arguments":{"query":"MOCK 茶"}', '"name":"companion_scope","arguments":{"action":"search","query":"MOCK 茶"}').replaceAll('"toolName":"recall"', '"toolName":"companion_scope"');
+  assert.notEqual(old, stored); assert.ok(!old.includes('"recall"'));
+  fs.writeFileSync(file, old);
+  const { model, streamFn } = createGatewayStream(f.gateway.config);
+  const restarted = createConversationExecutor({ authority: new AuthorityClient(f.authority.config), content: new ContentClient(f.authority.config), store: new SessionStore(path.join(f.root, 'sessions')), model, streamFn, log: () => {} });
+  assert.equal(await restarted.execute(chat('MOCK 现在')), '还记得');
+  const body = f.gateway.state.bodies.at(-1), [call] = body.messages.find(m => m.tool_calls).tool_calls;
+  assert.deepEqual([call.function.name, JSON.parse(call.function.arguments)], ['companion_scope', { action: 'search', query: 'MOCK 茶' }]);
+  assert.deepEqual(body.messages.map(m => m.role), ['system', 'user', 'assistant', 'tool', 'assistant', 'user']);
+  assert.equal(body.messages[3].tool_call_id, call.id);
+  assert.deepEqual(names(body), ['recall', 'remember', 'companion_content', 'companion_activity']);
+});
+
+test('the definitions: short, no nudge, no retired appraisal kind, no learning.note, nothing that selects a scope', () => {
   const text = JSON.stringify([RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA]);
   assert.doesNotMatch(text, /gratitude|support|repair|learning\.note|remember to|always|must search|记得先/i);
   assert.deepEqual(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.properties.kind.enum, ['boundary', 'outer', 'inner']);
   assert.deepEqual(REMEMBER_TOOL_SCHEMA.parameters.properties.type.enum, ['fact.report', 'experience.remember', 'appraisal.record', 'self.note', 'intent.note']);
   assert.deepEqual(Object.keys(RECALL_TOOL_SCHEMA.parameters.properties), ['query', 'from', 'to', 'id']);
   assert.ok(RECALL_TOOL_SCHEMA.description.length < 300 && REMEMBER_TOOL_SCHEMA.description.length < 500);
-  // The old definition is untouched.
-  assert.deepEqual(SCOPE_TOOL_SCHEMA.parameters.properties.payload.properties.kind.enum, ['gratitude', 'support', 'repair', 'boundary', 'outer', 'inner']);
 });
 
-test('switch on: her wake-up offers companion_self then recall, her work time companion_workspace then recall; off, their one tool as before', async t => {
-  for (const unifiedRecall of [true, false]) {
-    const f = await setup(t, root => ({ workspace: new Workspace({ root: path.join(root, 'workspace') }) }));
-    f.authority.state.unifiedRecall = unifiedRecall;
-    f.gateway.state.script.push(reply('<休息>'), reply('<休息>'));
-    await f.executor.execute(own('qq:init:wake-1'));
-    f.authority.state.work = true;
-    await f.executor.execute(own('qq:init:work-1'));
-    const [wake, work] = f.gateway.state.bodies;
-    assert.deepEqual(names(wake), unifiedRecall ? [SELF_TOOL_SCHEMA.name, 'recall'] : [SELF_TOOL_SCHEMA.name]);
-    assert.deepEqual(names(work), unifiedRecall ? [WORK_TOOL_SCHEMA.name, 'recall'] : [WORK_TOOL_SCHEMA.name]);
-    if (unifiedRecall) assert.equal(JSON.stringify(wake.tools[1]), JSON.stringify(f.gateway.state.bodies[1].tools[1]));
-  }
+test('her wake-up offers companion_self then recall, her work time companion_workspace then recall', async t => {
+  const f = await setup(t, root => ({ workspace: new Workspace({ root: path.join(root, 'workspace') }) }));
+  f.gateway.state.script.push(reply('<休息>'), reply('<休息>'));
+  await f.executor.execute(own('qq:init:wake-1'));
+  f.authority.state.work = true;
+  await f.executor.execute(own('qq:init:work-1'));
+  const [wake, work] = f.gateway.state.bodies;
+  assert.deepEqual(names(wake), [SELF_TOOL_SCHEMA.name, 'recall']);
+  assert.deepEqual(names(work), [WORK_TOOL_SCHEMA.name, 'recall']);
+  assert.equal(JSON.stringify(wake.tools[1]), JSON.stringify(work.tools[1]));
 });
 
 test('recall in her wake-up asks Authority in her own conversation, by each of the three ways; Authority decides what that reaches', async t => {
   const f = await setup(t, () => ({}));
-  f.authority.state.unifiedRecall = true;
   f.authority.state.search = () => ({ items: [{ id: 'r1', kind: 'essay', label: '你自己写的随笔', text: 'MOCK 随笔' }], text: '' });
   f.authority.state.read = () => ({ item: { id: 'd1', kind: 'diary', label: '你自己写的私密日记', text: 'MOCK 日记' } });
   f.gateway.state.script.push(toolCall('recall', { query: 'MOCK 星光' }, undefined, 'a'), toolCall('recall', { id: 'd1' }, undefined, 'b'), toolCall('recall', { from: '2027-01-14T00:00:00+08:00', to: '2027-01-15T00:00:00+08:00' }, undefined, 'c'), reply('<休息>'));
@@ -113,9 +98,8 @@ test('recall in her wake-up asks Authority in her own conversation, by each of t
   ]);
 });
 
-test('recall in a chat asks in that person\'s conversation with the window start, as companion_scope did', async t => {
+test('recall in a chat asks in that person\'s conversation with the window start', async t => {
   const f = await setup(t, () => ({}));
-  f.authority.state.unifiedRecall = true;
   f.gateway.state.script.push(toolCall('recall', { query: 'MOCK 猫' }), reply('好'));
   await f.executor.execute(chat('MOCK 我的猫'));
   const [search] = f.authority.state.requests.filter(r => r.route === '/v1/memory/search');
@@ -123,19 +107,17 @@ test('recall in a chat asks in that person\'s conversation with the window start
   assert.ok(Number.isSafeInteger(search.body.windowFromAt));
 });
 
-test('a cut window says to use recall when the tools are the unified ones, and is no longer than the old marker', async t => {
+test('a cut window says to use recall; the marker fits in what a cut counts for it', async t => {
   const f = await setup(t, () => ({ limit: 3500 }));
-  f.authority.state.unifiedRecall = true;
   for (let i = 0; i < 4; i++) f.gateway.state.script.push(reply('答' + i + '。'.repeat(150)));
   for (let i = 0; i < 4; i++) await f.executor.execute(chat('问' + i + '。'.repeat(150)));
   const last = f.gateway.state.bodies[3].messages;
-  assert.ok(last[0].content.endsWith('\n\n' + UNIFIED_WINDOW_MARKER), last[0].content.slice(-220));
-  assert.ok(!last[0].content.includes(WINDOW_MARKER));
-  assert.ok(UNIFIED_WINDOW_MARKER.length <= WINDOW_MARKER.length);
+  assert.ok(last[0].content.endsWith('\n\n' + WINDOW_MARKER), last[0].content.slice(-220));
+  assert.ok(WINDOW_MARKER.length <= WINDOW_MARKER_RESERVE);
 });
 
 // The tools over a stand-in Authority.
-function chatTools({ review = () => ({ status: 'accepted', revision: 7 }), maintain = () => ({ status: 'accepted', id: 'm-new' }), unified = true } = {}) {
+function chatTools({ review = () => ({ status: 'accepted', revision: 7 }), maintain = () => ({ status: 'accepted', id: 'm-new' }) } = {}) {
   const calls = [], receipts = new Map();
   const authority = {
     submit: async body => { calls.push(['submit', body]); if (!receipts.has(body.proposalId)) receipts.set(body.proposalId, { proposalId: body.proposalId, policy: 'conversation.v1', ...review(body) }); return { proposalId: body.proposalId, status: 'pending', policy: 'conversation.v1' }; },
@@ -146,14 +128,14 @@ function chatTools({ review = () => ({ status: 'accepted', revision: 7 }), maint
     memoryRecall: async body => { calls.push(['recall', body]); return { items: [] }; },
   };
   const logs = [];
-  const tools = createCompanionTools({ authority, scope: PERSON, requestId: 'r1', evidence, guard: async () => { calls.push(['guard']); }, sleep: async () => {}, log: line => logs.push(line), unified });
+  const tools = createCompanionTools({ authority, scope: PERSON, requestId: 'r1', evidence, guard: async () => { calls.push(['guard']); }, sleep: async () => {}, log: line => logs.push(line) });
   const byName = Object.fromEntries(tools.map(tool => [tool.name, tool]));
   const run = async (name, args) => JSON.parse((await byName[name].execute('c', args)).content[0].text);
   return { tools, run, calls, logs };
 }
 const fact = { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' };
 
-test('remember without a target: a proposal as companion_scope\'s propose, keyed by its content, aliases only with a fact', async () => {
+test('remember without a target: a proposal, keyed by its content, aliases only with a fact', async () => {
   const t = chatTools();
   const result = await t.run('remember', { ref: 'obs-1', type: 'fact.report', payload: fact, aliases: ['猫咪', '宠物'] });
   assert.deepEqual(result, { status: 'accepted', policy: 'conversation.v1', revision: 7, remembered: true, hint: '已经记住。' });
@@ -220,7 +202,7 @@ test('recall: one way per call, checked before Authority; every result bounded; 
   await t.run('recall', { from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' });
   assert.deepEqual(t.calls.filter(call => call[0] !== 'guard').map(call => call[0]), ['search', 'read', 'recall']);
   // Bounded as every tool's output.
-  const big = createSelfTools({ authority: { memorySearch: async () => ({ items: [{ id: 'x', text: '长'.repeat(9000) }] }) }, scope: OWN, guard: async () => {}, unified: true, log: () => {} });
+  const big = createSelfTools({ authority: { memorySearch: async () => ({ items: [{ id: 'x', text: '长'.repeat(9000) }] }) }, scope: OWN, guard: async () => {}, log: () => {} });
   const value = JSON.parse((await big[1].execute('c', { query: '长' })).content[0].text);
   assert.equal(value.truncated, true);
 });
@@ -228,7 +210,7 @@ test('recall: one way per call, checked before Authority; every result bounded; 
 test('work time: a recall that brings what she read or watched marks the run as holding outside content, so a file written after it is marked', async t => {
   const root = tempRoot(t), ws = new Workspace({ root: path.join(root, 'workspace') });
   const authority = { memorySearch: async ({ query }) => ({ items: query === 'web' ? [{ id: 'a1', kind: 'activity', label: '你自己读过、看过的东西', text: 'MOCK 外面的摘录' }] : [{ id: 'v1', text: 'MOCK 看法' }] }), selfRecord: async () => ({}) };
-  const [workspace, recall] = createWorkTools({ authority, scope: OWN, guard: async () => {}, workspace: ws, unified: true, log: () => {} });
+  const [workspace, recall] = createWorkTools({ authority, scope: OWN, guard: async () => {}, workspace: ws, log: () => {} });
   assert.equal(recall.name, 'recall');
   const plain = await recall.execute('a', { query: 'own' });
   assert.deepEqual(plain.details, {});
@@ -239,7 +221,7 @@ test('work time: a recall that brings what she read or watched marks the run as 
   assert.deepEqual([ws.read('一.md').outside ?? false, ws.read('二.md').outside], [false, true]);
   assert.equal(windowHoldsOutside([{ role: 'toolResult', toolName: 'recall', details: { outside: true } }]), true);
   // Her wake-up has no workspace: nothing is marked there.
-  const [, wakeRecall] = createSelfTools({ authority, scope: OWN, guard: async () => {}, unified: true, log: () => {} });
+  const [, wakeRecall] = createSelfTools({ authority, scope: OWN, guard: async () => {}, log: () => {} });
   assert.deepEqual((await wakeRecall.execute('e', { query: 'web' })).details, {});
 });
 

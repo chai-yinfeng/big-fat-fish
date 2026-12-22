@@ -121,18 +121,18 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
 
 ## 模型工具
 
-- 两个受限模型工具 `companion_scope`、`companion_content` 的作用域由执行请求绑定，模型不能指定 entity/person/stream/path/epoch；
-  evidence 只返回本回合渠道桥传入的 observation ref。
-- 第三个工具 `companion_activity {capability, action, input}` 是“她自己去做一件要花时间的事”，可选的能力和动作由能力声明生成
-  （`capabilities/providers` 的 `ACTIVITIES`，目前只有 `video` 的 `watch`/`status`/`page`/`frames`）；它排在前两个之后，前两个工具的
-  定义逐字节不变（`service.test.js` 用哈希钉住）。`watch` 的链接必须原样出现在对方这条消息里，来源消息由执行器从本回合的证据里取、
+- 聊天的工具固定是 `recall`、`remember`、`companion_content`、`companion_activity`，顺序和定义都写死（`service.test.js` 用哈希钉住），新工具
+  只能排在后面。它们的作用域由执行请求绑定，模型不能指定 entity/person/stream/path/epoch；能引用的 ref 只有本回合渠道桥传入的 observation。
+- `companion_activity {capability, action, input}` 是“她自己去做一件要花时间的事”，可选的能力和动作由能力声明生成
+  （`capabilities/providers` 的 `ACTIVITIES`，目前只有 `video` 的 `watch`/`status`/`page`/`frames`）。
+  `watch` 的链接必须原样出现在对方这条消息里，来源消息由执行器从本回合的证据里取、
   Authority 核对，模型不能指定；她自己开口的回合（包括任务做完的那一回合）不能用这个工具；活动返回的外部文字里的定界标记同样被
   中和。
-- 第四个工具 `companion_self` 只属于醒来的回合（见 [authority/README.md](../../authority/README.md)“醒来”）：那个回合只有它，别的
-  回合没有它，三个工具的定义和哈希不因它改变（`consistency.test.js` 把它单独登记）。它的 `activity` 除了 `search`/`read`，还有
+- `companion_self` 只属于醒来的回合（见 [authority/README.md](../../authority/README.md)“醒来”）：那个回合只有它和 `recall`，别的
+  回合没有它（`consistency.test.js` 把它单独登记）。它的 `activity` 除了 `search`/`read`，还有
   `videos`（关注的账号新发的视频：编号、标题、UP 主、分钟数，没有链接）和 `watch {pick}`（只认本次醒来里 `videos` 给过的编号）：都先问
   Authority，`watch` 再报有没有真的开始；工作区时间里没有这两个。
-- 第五个工具 `companion_workspace` 只属于她的工作区时间（Authority 的 `context` 对她自己的会话回 `work: true` 时）：那个回合只有它，
+- `companion_workspace` 只属于她的工作区时间（Authority 的 `context` 对她自己的会话回 `work: true` 时）：那个回合只有它和 `recall`，
   用另一份会话历史（`sessions.js` `workSessionId`，和醒来那份同一代，一起退役）、自己的 system（`WORK_PROMPT`）、开头
   `[工作区时间 · 这不是任何人发来的话]`，重放窗口放大到 48000 字。动作：`list`/`read`/`write`/`edit`/`delete` 在她的工作区里，`search`/`web_read`
   和醒来时的网页活动是同一条路（同样计数、同样只读自己搜到的链接）。文件操作全在 `workspace.js`：路径只能是相对路径、普通段名（字母数字
@@ -146,17 +146,13 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   一起）。执行器在这次 run 之前清空（`workspace.js` `clear`：`files/` 下的文件、子目录全删，`files/` 本身留着，链接只删链接本身、不跟随，
   `state.json` 重置），再经 `/v1/self` 报 `workspaceCleared: {files, dirs}`（失败时带 `failed` 错误码）和清空后的概况。清空失败或没报上去都不
   拦这次 run，Authority 留着请求下次再带。
-- 统一的记忆工具（记忆重做第 4 步；运维的 `unifiedRecall`，默认开，Authority 的 `context` 带回）：开着时聊天的工具是 `recall`、
-  `remember`、`companion_content`、`companion_activity`（`companion_scope` 不再提供；后两个定义逐字节不变），醒来是 `companion_self` 加
-  `recall`，工作区时间是 `companion_workspace` 加 `recall`；system 文本不变，重放窗口的说明多一句（`window.js` `UNIFIED_WINDOW_MARKER`）。
-  关着时工具和提示的字节与上一版一样（`unified-recall.test.js` 钉住两边的哈希）。切换一次，每段对话的提示缓存前缀失效一次。
+- 记忆工具：
   - `recall {query | from,to | id}`：一次只用一种方式，三处是同一个定义；作用域由执行请求绑定（聊天是这个人的，醒来和工作区时间是她自己的，
     Authority 的 `selfReach` 决定能看到什么：她自己的会话能找到自己的心情、随笔、读过看过的和私密日记，工作区时间只有读过看过的；人的聊天
     找不到这些）。每次最多 4 条、1600 字，只读不写。工作区时间里结果有外部内容（读过看过的）时，这一轮之后写的文件同样标成外部内容。
-  - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`，同 `companion_scope propose`，去掉了 `learning.note`；
+  - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`；
     `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，敏感词 Authority 单个丢掉）；带 `target`/`targets`
     加 `op`（`confirm`/`update`/`fade`/`merge`）是改 recall 给过的、关于对方本人的一条，走 Authority 的 `/v1/memory/maintain`（和整理同一套
     校验）。`ref` 都必须是本轮证据里对方的话。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
     `companion_self` 写。
-- 估算：两个模型工具的 schema 按 4chars/token 估计比旧 memory-only 多约 252 tokens（估算，非 provider 实测）。第三个工具
-  `companion_activity` 的 schema 约 1100 字符，同样估算约 275 tokens；加它使每段对话的提示缓存失效一次。
+- 估算：`companion_activity` 的 schema 约 1100 字符，按 4chars/token 约 275 tokens（非 provider 实测）。

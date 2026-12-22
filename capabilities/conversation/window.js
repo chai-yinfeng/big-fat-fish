@@ -4,15 +4,10 @@ export const ACTIVE_CONTEXT_CHARS = 16000;
 /** Low-water mark: one cut brings the runs before the newest one down to this. */
 export const ACTIVE_CONTEXT_LOW_CHARS = 8000;
 const lowFor = limit => Math.floor(limit * ACTIVE_CONTEXT_LOW_CHARS / ACTIVE_CONTEXT_CHARS);
-export const WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Retrieve authoritative long-term memory with companion_scope search/read when needed.';
-/** The same marker where the memory tool is `recall` (the operator's `unifiedRecall`). Not longer than WINDOW_MARKER,
- * so a window cut by WINDOW_MARKER's length still fits with it. */
-export const UNIFIED_WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Look up authoritative long-term memory with recall when needed.';
-/** `fitActiveWindow`'s output with UNIFIED_WINDOW_MARKER in place of WINDOW_MARKER (only where the cut put it). */
-export function withUnifiedMarker(messages) {
-  const [head, ...rest] = messages;
-  return head?.role === 'system' && typeof head.content === 'string' && head.content.endsWith('\n\n' + WINDOW_MARKER) ? [{ ...head, content: head.content.slice(0, -WINDOW_MARKER.length) + UNIFIED_WINDOW_MARKER }, ...rest] : messages;
-}
+export const WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Look up authoritative long-term memory with recall when needed.';
+/** What a cut counts for the marker, whatever its wording (it must fit in this): a fixed number, so a stored transcript
+ * keeps its cut, and with it its cached prefix, when the wording changes. */
+export const WINDOW_MARKER_RESERVE = 200;
 
 /** Where the window starts: the leading system messages, the runs, and the index of the first kept run. */
 function cut(messages, limit, low) {
@@ -36,16 +31,16 @@ function cut(messages, limit, low) {
       if (persona !== undefined && revision !== persona) while (start < last - 2) total -= sizes[start++];
       persona = revision;
     }
-    if (total + (start ? WINDOW_MARKER.length : 0) <= limit) continue;
+    if (total + (start ? WINDOW_MARKER_RESERVE : 0) <= limit) continue;
     const protectedFrom = Math.max(0, last - 2);
     // The low-water mark is measured without the newest run, so the cut is the same whether that run
     // is still only its user message (request time) or complete (stored); then make that run fit.
-    while (total - sizes[last] + WINDOW_MARKER.length > low && start < protectedFrom) total -= sizes[start++];
-    while (total + WINDOW_MARKER.length > limit && start < protectedFrom) total -= sizes[start++];
+    while (total - sizes[last] + WINDOW_MARKER_RESERVE > low && start < protectedFrom) total -= sizes[start++];
+    while (total + WINDOW_MARKER_RESERVE > limit && start < protectedFrom) total -= sizes[start++];
     // Still too large: give up the newest completed runs as well rather than leave the message unanswered.
-    while (total + WINDOW_MARKER.length > limit && start < last) total -= sizes[start++];
+    while (total + WINDOW_MARKER_RESERVE > limit && start < last) total -= sizes[start++];
   }
-  if (total + (start ? WINDOW_MARKER.length : 0) > limit) throw fail('ACTIVE_CONTEXT_LIMIT');
+  if (total + (start ? WINDOW_MARKER_RESERVE : 0) > limit) throw fail('ACTIVE_CONTEXT_LIMIT');
   return { lead, runs, start };
 }
 

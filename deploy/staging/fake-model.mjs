@@ -8,17 +8,14 @@
 // `delayMs` (1..10000): every answer of that rule comes that much later (logged as `delayMs`; `at` is when it was asked),
 // so a scenario can tell two turns that overlapped from two that ran one after the other.
 // The first rule whose `match` occurs in the newest user message applies. `propose` makes the
-// first answer a companion_scope propose tool call (evidence ref taken from the memory-hub note
+// first answer a remember tool call (evidence ref taken from the memory-hub note
 // that leads the newest user message); the answer after the tool result is `reply`. `retry` (with `propose`)
-// makes the answer to the first tool result a second propose, without an id; `reply` follows its result.
+// makes the answer to the first tool result a second remember call; `reply` follows its result.
 // `activity` makes the first answer a companion_activity tool call with exactly these arguments (only when the
 // request offers that tool); the answer after its result is `reply`.
 // A rule with both `propose` and `activity` makes the propose call first and the activity call after its result.
-// `scope` makes the first answer a companion_scope call with exactly these arguments (a search, read or recall);
-// the answer after its result is `reply`.
-// When the request offers `remember` and `recall` instead of companion_scope (the operator's `unifiedRecall`, on by
-// default), `propose` and `retry` are a remember call { ref, type, payload } and `scope` a recall call (search: query;
-// read: id; recall: from and to).
+// `scope` makes the first answer a recall call (`action` search: query; read: id; recall: from and to); the answer after
+// its result is `reply`.
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
 // that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
 // call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
@@ -230,23 +227,17 @@ export function planReply(body, rules = []) {
   const shape = { notes: users.map(message => splitUser(message.content).context).filter(Boolean), turns: users.length, hashes: messages.map(message => createHash('sha256').update(JSON.stringify(message)).digest('hex').slice(0, 16)) };
   const base = { userText, system, context, rest, ...shape, afterTool, ...(afterTool ? { toolResult: textOf(toolResult.content) } : {}), usage, stream: body?.stream === true, ...(Number.isInteger(rule.delayMs) && rule.delayMs >= 1 && rule.delayMs <= 10000 ? { delayMs: rule.delayMs } : {}) };
   const ref = evidenceRef(context), offers = name => body.tools?.some(tool => tool?.function?.name === name);
-  // The unified memory tools in place of companion_scope.
-  if (base.stream && !offers('companion_scope') && offers('remember')) {
+  if (base.stream && offers('remember')) {
     const tools = messages.slice(last + 1).filter(message => message?.role === 'tool').length;
     if (rule.propose && ref && (!afterTool || rule.retry && tools === 1)) {
       const { type, payload } = afterTool ? rule.retry : rule.propose;
       return { ...base, kind: 'tool', call: { name: 'remember', arguments: { ref, type, payload } } };
     }
   }
-  if (base.stream && rule.scope && !afterTool && !offers('companion_scope') && offers('recall')) {
+  if (base.stream && rule.scope && !afterTool && offers('recall')) {
     const { action, query, id, from, to } = rule.scope;
     return { ...base, kind: 'tool', call: { name: 'recall', arguments: action === 'search' ? { query } : action === 'read' ? { id } : { from, to } } };
   }
-  if (base.stream && rule.propose && !afterTool && ref && body.tools?.some(tool => tool?.function?.name === 'companion_scope')) {
-    const id = 'mock-' + createHash('sha256').update(ref).digest('hex').slice(0, 16);
-    return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: { action: 'propose', id, ref, type: rule.propose.type, payload: rule.propose.payload } } };
-  }
-  if (base.stream && rule.scope && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_scope')) return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: rule.scope } };
   if (base.stream && rule.activity && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: rule.content } };
   const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self], answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
@@ -264,9 +255,6 @@ export function planReply(body, rules = []) {
   const workCalls = rule.workspace === undefined ? [] : Array.isArray(rule.workspace) ? rule.workspace : [rule.workspace];
   if (base.stream && answered < workCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_workspace')) return { ...base, kind: 'tool', call: { name: 'companion_workspace', arguments: workCalls[answered] } };
   if (base.stream && rule.propose && rule.activity && !rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1 && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
-  if (base.stream && rule.propose && rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1) {
-    return { ...base, kind: 'tool', call: { name: 'companion_scope', arguments: { action: 'propose', ref, type: rule.retry.type, payload: rule.retry.payload } } };
-  }
   return { ...base, kind: 'text', text: typeof rule.reply === 'string' ? rule.reply : base.stream ? DEFAULT_REPLY : 'OK' };
 }
 

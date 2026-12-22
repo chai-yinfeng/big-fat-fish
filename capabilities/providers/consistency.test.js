@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
 import { TOOL_RULES } from '../conversation/tool-rules.js';
-import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, SCOPE_TOOL_SCHEMA, SELF_TOOL_SCHEMA, createCompanionTools, createSelfTools } from '../conversation/tools.js';
+import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, SELF_TOOL_SCHEMA, createCompanionTools, createSelfTools } from '../conversation/tools.js';
 import { CATEGORIES, RESERVED_CATEGORIES } from '../../model-gateway/spend.mjs';
 import { CONTENT_SERVICE_ACTIONS, checkContentActions } from '../media/service.js';
 import { CHANNELS } from '../channels/index.js';
@@ -92,25 +92,26 @@ test('executor (tools.js): the frozen companion_content tool offers exactly the 
   assert.equal(asked.length, 0);
 });
 
-// The two older model tools, written out: the whole list of what they offer. An approval gate, not a ban: an action
+// The older model tools, written out: the whole list of what they offer. An approval gate, not a ban: an action
 // that belongs in one of them by meaning is added there, by changing this list with the owner's approval (the tool
 // definition changes, so the prompt cache is lost once).
 const FROZEN_TOOLS = Object.freeze({
-  // Her own memory, which Authority owns. No capability declaration offers anything through it today.
-  // `proposeTypes`: the kinds of memory `propose` offers. intent.note (her intents) was added with the owner's approval
-  // of 11-14 (design §3.2); the tool definition changed and the prompt cache is lost once.
-  companion_scope: Object.freeze({ actions: ['evidence', 'propose', 'receipt', 'search', 'read', 'recall'], proposeTypes: ['fact.report', 'experience.remember', 'appraisal.record', 'learning.note', 'self.note', 'intent.note'], declared: [] }),
+  // Her own memory, which Authority owns. No capability declaration offers anything through it today. `actions`: the ways
+  // recall looks and the operations remember does by id; `types`: the kinds of memory remember keeps.
+  recall: Object.freeze({ actions: ['query', 'from', 'to', 'id'], declared: [] }),
+  remember: Object.freeze({ actions: ['confirm', 'update', 'fade', 'merge', 'settle'], types: ['fact.report', 'experience.remember', 'appraisal.record', 'self.note', 'intent.note'], declared: [] }),
   // `read` gained the optional field `page` (a long page read in pages) with the owner's approval of 11-24 (主人 11-24 批准);
   // the tool definition changed and the prompt cache is lost once.
   companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'media.attach'] }),
 });
 
-test('frozen tools: companion_scope and companion_content offer the written-out actions, and no declaration adds one', () => {
-  const how = '按语义选工具：同步只读查阅→companion_content；她的记忆→companion_scope；要花时间或有副作用→companion_activity。往前两个工具加动作需要更新冻结名单（consistency.test.js 的 FROZEN_TOOLS；经主人批准，会让提示缓存失效一次）。';
-  assert.deepEqual(SCOPE_TOOL_SCHEMA.parameters.properties.action.enum, FROZEN_TOOLS.companion_scope.actions, how);
+test('frozen tools: recall, remember and companion_content offer the written-out actions, and no declaration adds one', () => {
+  const how = '按语义选工具：同步只读查阅→companion_content；她的记忆→recall、remember；要花时间或有副作用→companion_activity。往前三个工具加动作需要更新冻结名单（consistency.test.js 的 FROZEN_TOOLS；经主人批准，会让提示缓存失效一次）。';
+  assert.deepEqual(Object.keys(RECALL_TOOL_SCHEMA.parameters.properties), FROZEN_TOOLS.recall.actions, how);
+  assert.deepEqual(REMEMBER_TOOL_SCHEMA.parameters.properties.op.enum, FROZEN_TOOLS.remember.actions, how);
   assert.deepEqual(CONTENT_TOOL_SCHEMA.parameters.properties.action.enum, FROZEN_TOOLS.companion_content.actions, how);
-  assert.deepEqual(SCOPE_TOOL_SCHEMA.parameters.properties.type.enum, FROZEN_TOOLS.companion_scope.proposeTypes, how);
-  assert.deepEqual([SCOPE_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, CONTENT_TOOL], ['companion_scope', 'companion_content', 'companion_content']);
+  assert.deepEqual(REMEMBER_TOOL_SCHEMA.parameters.properties.type.enum, FROZEN_TOOLS.remember.types, how);
+  assert.deepEqual([RECALL_TOOL_SCHEMA.name, REMEMBER_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, CONTENT_TOOL], ['recall', 'remember', 'companion_content', 'companion_content']);
   for (const item of DECLARATIONS) for (const action of item.actions) {
     if (!action.model || !Object.hasOwn(FROZEN_TOOLS, action.model.tool)) continue;
     const frozen = FROZEN_TOOLS[action.model.tool], name = `${item.id}.${action.name}`;
@@ -120,13 +121,13 @@ test('frozen tools: companion_scope and companion_content offer the written-out 
   for (const [tool, frozen] of Object.entries(FROZEN_TOOLS)) assert.deepEqual(DECLARATIONS.flatMap(item => item.actions.filter(action => action.model && action.model.tool === tool).map(action => `${item.id}.${action.name}`)), frozen.declared, how);
 });
 
-// The fourth model tool, written out: companion_self is the one tool of her private wake-up (design §3.0). It is a
-// tool of its own, offered in her own conversation only: it is not among the three tools of a conversation with a
+// companion_self, written out: her own tool in her private wake-up, with recall after it (design §3.0). It is a
+// tool of its own, offered in her own conversation only: it is not among the tools of a conversation with a
 // person (whose definitions and pinned hashes it leaves alone), no capability declaration offers anything through it,
 // and the frozen list above does not apply to it. Changing what it takes is changing this list.
 const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read', 'videos', 'watch'], fields: ['action', 'query', 'url', 'pick', 'about'], query: 64, url: 2048, pick: 8 }, work: 'boolean', timer: { fields: ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], ref: 4, text: 200, at: 40, repeats: ['once', 'daily', 'weekly'], nights: ['stay', 'rise'] } });
 
-test('companion_self: the private wake-up\'s own tool, apart from the three tools of a conversation and from every declaration', () => {
+test('companion_self: the private wake-up\'s own tool, apart from the tools of a conversation and from every declaration', () => {
   const { name, parameters } = SELF_TOOL_SCHEMA;
   assert.equal(name, SELF_TOOL.name);
   assert.deepEqual([parameters.additionalProperties, parameters.required, Object.keys(parameters.properties)], [false, undefined, ['mood', 'note', 'reach', 'activity', 'work', 'timer']]);
@@ -147,12 +148,12 @@ test('companion_self: the private wake-up\'s own tool, apart from the three tool
     ['object', false, undefined, SELF_TOOL.timer.fields, SELF_TOOL.timer.ref, SELF_TOOL.timer.text, SELF_TOOL.timer.at, SELF_TOOL.timer.repeats, SELF_TOOL.timer.nights, 'boolean']);
   // Nothing in it selects a conversation or a scope, or takes an identifier other than that label.
   assert.equal(JSON.stringify(SELF_TOOL_SCHEMA).match(/streamId|memoryEpoch|entityId|personId|requestId/), null);
-  assert.ok(!Object.hasOwn(FROZEN_TOOLS, name) && ![SCOPE_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL, CONTENT_TOOL].includes(name));
+  assert.ok(!Object.hasOwn(FROZEN_TOOLS, name) && ![ACTIVITY_TOOL, CONTENT_TOOL].includes(name));
   for (const item of DECLARATIONS) for (const action of item.actions) assert.notEqual(action.model && action.model.tool, name, `${item.id}.${action.name}`);
   assert.ok(!MODEL_ACTIONS.some(action => action.tool === name));
   const conversation = createCompanionTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, requestId: 'r1', evidence: [], guard: async () => {} }).map(tool => tool.name);
-  assert.deepEqual(conversation, [SCOPE_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL]);
-  assert.deepEqual(createSelfTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, guard: async () => {} }).map(tool => tool.name), [name]);
+  assert.deepEqual(conversation, [RECALL_TOOL_SCHEMA.name, REMEMBER_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL]);
+  assert.deepEqual(createSelfTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, guard: async () => {} }).map(tool => tool.name), [name, RECALL_TOOL_SCHEMA.name]);
 });
 
 test('executor (tools.js): every declared model action runs with its declared fields and reaches its declared content action', async () => {

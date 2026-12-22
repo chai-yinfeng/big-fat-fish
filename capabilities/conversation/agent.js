@@ -1,6 +1,6 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { conversationSessionId, retiredSessions, workSessionId } from './sessions.js';
-import { fitActiveWindowFolding, activeDialogue, withFolded, withUnifiedMarker, ACTIVE_CONTEXT_CHARS } from './window.js';
+import { fitActiveWindowFolding, activeDialogue, withFolded, ACTIVE_CONTEXT_CHARS } from './window.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
 import { createCompanionTools, createSelfTools, createWorkTools, summaryOf, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { DECLINE_MARK, REST_MARK, GROUP_CALLED, validDelivery } from './executor.js';
@@ -350,9 +350,6 @@ export function createConversationExecutor({ authority, content, store, model, s
         note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, zestText, evidence, initiated, followup, timed, carried, wake, work, heartbeat, morning, brevity: initiated || wake || heartbeat ? '' : brevityLine(typedChars(input.text, group), group) }),
         memoryIds: [...context.memoryIds, ...continuationIds], personaRevision: context.personaRevision,
         chatThinking: context.chatThinking === true,
-        // The operator's switch (Authority context `unifiedRecall`; an Authority of the release before sends none): the
-        // unified memory tools in place of companion_scope. Off, the tools are byte for byte what they were.
-        unified: context.unifiedRecall === true,
         // Whose per-person spend count this conversation goes under (none for the owner). Only for the gateway's
         // request header: never part of the system text, the note or the stored session.
         person: /^[A-Za-z0-9_-]{22}$/.test(context.scope?.spendTag ?? '') ? context.scope.spendTag : undefined,
@@ -372,16 +369,16 @@ export function createConversationExecutor({ authority, content, store, model, s
     signal.throwIfAborted();
     const agent = new Agent({
       initialState: { systemPrompt: BASE_PROMPT, model, thinkingLevel: thinkingFor({ initiated, light: input.light === true, carried, chatThinking: prompt.chatThinking, wake, heartbeat }), messages: history,
-        // Her private wake-up has its own one tool; the tools of a conversation with a person are not offered in it.
+        // Her private wake-up has its own tool; the tools of a conversation with a person are not offered in it.
         // A group run has no tool: nothing is proposed, looked up or started from a group.
-        // With the unified memory tools (`prompt.unified`), `recall` comes after her own tool there, in her own scope.
-        tools: work ? createWorkTools({ authority, content, scope, guard, workspace, tainted: windowHoldsOutside(replayed), neutralize: neutralizeNoteMarkers, log, unified: prompt.unified }) : wake ? createSelfTools({ authority, content, scope, guard, neutralize: neutralizeNoteMarkers, log, unified: prompt.unified }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log, unified: prompt.unified }) },
+        // `recall` comes after her own tool there, in her own scope.
+        tools: work ? createWorkTools({ authority, content, scope, guard, workspace, tainted: windowHoldsOutside(replayed), neutralize: neutralizeNoteMarkers, log }) : wake ? createSelfTools({ authority, content, scope, guard, neutralize: neutralizeNoteMarkers, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
       // The gateway's fixed error code (e.g. BUDGET_EXHAUSTED) is a side channel; the model never sees it.
       streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },
       transformContext: async messages => {
         const before = folded.size;
-        try { const fitted = fitActiveWindowFolding(messages, folded, windowChars); return prompt.unified ? withUnifiedMarker(fitted) : fitted; }
+        try { return fitActiveWindowFolding(messages, folded, windowChars); }
         catch (error) {
           failure = error.code;
           if (error.code === 'ACTIVE_CONTEXT_LIMIT') reportCeiling(authority, log, 'conversation.window', { chars: messages.reduce((total, message) => total + JSON.stringify(message).length, 0), max: windowChars, folded: folded.size });

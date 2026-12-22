@@ -21,17 +21,17 @@
 // reads GATEWAY_PURPOSES and SPEND_CATEGORIES (server.mjs, spend.mjs), and the
 // content service refuses to start unless its registry of actions is CONTENT_ACTIONS (capabilities/media/service.js
 // checkContentActions). Authority's /v1/content reads CONTENT_ACTIONS and CONTENT_FIELDS (authority/src/server.js), and
-// the console's spend card the SPEND_CATEGORIES the gateway's /spend reports. The texts of the two older model tools
+// the console's spend card the SPEND_CATEGORIES the gateway's /spend reports. The texts of the older model tools
 // still carry their own lists; consistency.test.js holds them against the tables derived below.
 //
-// The three model tools. A new action goes where its meaning puts it (按语义选工具：同步只读查阅→companion_content；
-// 她的记忆→companion_scope；要花时间或有副作用→companion_activity):
-// - companion_scope: her own memory, which Authority owns: looking it up and proposing to it.
+// The model tools of a chat. A new action goes where its meaning puts it (按语义选工具：同步只读查阅→companion_content；
+// 她的记忆→recall、remember；要花时间或有副作用→companion_activity):
+// - recall, remember: her own memory, which Authority owns: looking it up, and keeping or changing something in it.
 // - companion_content: read-only looking-up and looking again at material, answered within the same turn (the web,
 //   an image, a transcript, queueing a sticker for this reply).
 // - companion_activity: anything that takes time or has an effect, whose result a background job reports later.
-// The first two are written out in a frozen list (consistency.test.js FROZEN_TOOLS). The list is an approval gate, not
-// a ban: 往前两个工具加动作需要更新冻结名单（经主人批准，会让提示缓存失效一次）. An action that belongs in one of
+// The first three are written out in a frozen list (consistency.test.js FROZEN_TOOLS). The list is an approval gate, not
+// a ban: 往前三个工具加动作需要更新冻结名单（经主人批准，会让提示缓存失效一次）. An action that belongs in one of
 // them by meaning goes there; it is not pushed into companion_activity to leave the list alone.
 import chat from './chat/manifest.js';
 import consolidation from './consolidation/manifest.js';
