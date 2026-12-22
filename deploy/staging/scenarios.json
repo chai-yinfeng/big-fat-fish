@@ -506,7 +506,7 @@
     },
     {
       "id": "SR1",
-      "title": "reflection: she writes a note in a wake-up, then goes over her own material once and keeps what passes the checks; an entry naming somebody by label or repeating a person's words is dropped; her items are hers alone and reach nobody's conversation (the two exceptions, her self document in private chats and her views and wonders in a lively private chat, are SR2's); the request holds no label, account or line of anyone",
+      "title": "reflection: she writes a note in a wake-up, then goes over her own material once and keeps what passes the checks; an entry naming somebody by label or repeating a person's words is dropped; her items are hers alone and reach nobody's conversation (the two exceptions, her self document in private chats and a view or a wonder a private message calls up, are SR2's); the request holds no label, account or line of anyone",
       "model": [
         {
           "match": "私下时间",
@@ -828,7 +828,7 @@
     {
       "id": "SR2",
       "segment": 2,
-      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written, and from then on a person's private system text carries it while a group's does not; once a private chat is lively, one note of it carries her views and wonders (not her wants); while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
+      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written, and from then on a person's private system text carries it while a group's does not; a private message that touches on them is given her view and her wonder (not her want), marked as her own thoughts, the view of a page as outside content, once; the same words in a group are not; while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
       "model": [
         {"match": "MOCK-SR2-{run} 群里问", "reply": "MOCK-REPLY-SR2 群里答"},
         {"match": "MOCK-SR2-{run}", "reply": "MOCK-REPLY-SR2 好"},
@@ -869,16 +869,17 @@
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "contains": "[自我认识：", "in": "system"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "contains": "MOCK-文档SR2 我好像喜欢慢慢想一件事", "in": "system"}},
         {"groupEnable": {"group": "MOCK-GROUP-A"}},
-        {"groupSay": {"group": "MOCK-GROUP-A", "from": "MOCK-GA", "text": "MOCK-SR2-{run} 群里问", "at": ["self"]}},
+        {"groupSay": {"group": "MOCK-GROUP-A", "from": "MOCK-GA", "text": "MOCK-SR2-{run} 群里问 那一页讲得很细吗", "at": ["self"]}},
         {"expectGroupReply": {"group": "MOCK-GROUP-A", "contains": "MOCK-REPLY-SR2 群里答"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "MOCK-文档SR2"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "自我认识"}},
-        {"zestMessages": {"value": 3}},
-        {"converse": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 兴头第{n}句", "times": 4, "reply": "MOCK-REPLY-SR2 好"}},
-        {"zestMessages": {"value": 10}},
+        {"say": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 那一页讲得很细吗，潮水为什么有涨落，要不要去海边走一走"}},
+        {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-SR2 好"}},
         {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "MOCK-自省SR2 那一页讲得很细也很长"}},
-        {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "最近在好奇的事（你自己的"}},
-        {"expectPrompt": {"userText": "MOCK-SR2-{run} 兴头第4句", "absent": "想去海边走一走"}},
+        {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "MOCK-自省SR2 想弄明白潮水为什么有涨落"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 那一页讲得很细吗", "contains": "你自己的想法（你的看法，或你在好奇的事；你自己记的，不是对方说的）", "in": "context"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 那一页讲得很细吗", "contains": "由外部内容整理而来", "in": "context"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 那一页讲得很细吗", "absent": "标记乙 想去海边走一走"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "那一页讲得很细也很长"}},
         {"selfDocLock": {"locked": true}},
         {"triggerReflection": {}},
@@ -890,7 +891,6 @@
         {"expectSelfItem": {"contains": "MOCK-自省SR2", "count": 5}}
       ],
       "finally": [
-        {"zestMessages": {"value": 10}},
         {"selfDocLock": {"locked": false}},
         {"wake": {"enabled": false}}
       ]
@@ -1683,15 +1683,16 @@
     },
     {
       "id": "Z1",
-      "title": "followup-in-a-lively-chat: with the switch on, MOCK-F's private chat lively (two of their lines within a minute; they last wrote in M12, long before) gets one line of hers 20-60 s after her reply, with the follow-up note in the context and nothing in the system prompt; more lines in the same lively stretch start nothing; in MOCK-G's lively chat, MOCK-G writing first drops the waiting one (dropped:person_spoke, the chance not used) and her reply to that registers the next, which goes out (the cool-down before a second chance in one chat needs a real minute of quiet: authority/test/followup.test.js)",
+      "title": "followup-in-a-lively-chat: with the switch on, MOCK-F's private chat lively (ten of their lines within a minute; they last wrote in M12, long before) gets one line of hers 20-60 s after her reply, with the follow-up note in the context and nothing in the system prompt; more lines in the same lively stretch start nothing; in MOCK-G's lively chat, MOCK-G writing first drops the waiting one (dropped:person_spoke, the chance not used) and her reply to that registers the next, which goes out (the cool-down before a second chance in one chat needs a real minute of quiet: authority/test/followup.test.js)",
       "model": [
         { "match": "对方还没有接着说", "reply": "MOCK-FOLLOW-Z1-{run} 还想问一句" },
         { "match": "MOCK-Z1-{run}", "reply": "MOCK-REPLY-Z1-{run} 好" }
       ],
       "steps": [
         { "followup": { "enabled": true } },
-        { "zestMessages": { "value": 2 } },
         { "reach": { "recentMinutes": 1 } },
+        { "converse": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 连着说{n}", "times": 8 } },
+        { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
         { "say": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 第一句" } },
         { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
         { "say": { "from": "MOCK-F", "text": "MOCK-Z1-{run} 第二句" } },
@@ -1707,6 +1708,8 @@
         { "expectReply": { "to": "MOCK-F", "contains": "MOCK-REPLY-Z1-{run} 好" } },
         { "expectSilence": { "to": "MOCK-F", "afterMs": 70000 } },
         { "expectSentCount": { "to": "MOCK-F", "contains": "MOCK-FOLLOW-Z1-{run}", "count": 1 } },
+        { "converse": { "from": "MOCK-G", "text": "MOCK-Z1-{run} 连着说{n}", "times": 8 } },
+        { "expectReply": { "to": "MOCK-G", "contains": "MOCK-REPLY-Z1-{run} 好" } },
         { "say": { "from": "MOCK-G", "text": "MOCK-Z1-{run} 第五句" } },
         { "expectReply": { "to": "MOCK-G", "contains": "MOCK-REPLY-Z1-{run} 好" } },
         { "say": { "from": "MOCK-G", "text": "MOCK-Z1-{run} 第六句" } },
@@ -1721,8 +1724,7 @@
       ],
       "finally": [
         { "followup": { "enabled": false } },
-        { "reach": { "recentMinutes": 30 } },
-        { "zestMessages": { "value": 10 } }
+        { "reach": { "recentMinutes": 30 } }
       ]
     },
     {

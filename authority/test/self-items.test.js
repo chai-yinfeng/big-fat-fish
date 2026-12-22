@@ -77,15 +77,19 @@ function fixture(t) {
   return { a, clock, say, chat, diary, item, reads, ids, forget };
 }
 
-test('her own items are read in no person\'s private conversation, no group and no learning capability: not in context, search, recall or read, not even one wrongly marked public', t => {
+test('her own items are read in no group and no learning capability, and by no memory tool of a person\'s conversation, not even one wrongly marked public; a private conversation associates her view and wonder only', t => {
   const { a, item, reads } = fixture(t);
   a.enableGroup({ capabilityId: 'qq', streamId: G1 });
   const own = { wonder: item('wonder', 'MOCK-ZIYOU 想多了解深海的鱼'), want: item('want', 'MOCK-ZIYOU 想找个讲深海的片子', { activity: 'video' }), view: item('view', 'MOCK-ZIYOU 那篇讲深海的文章写得很慢'), selfdoc: item('selfdoc', 'MOCK-ZIYOU 我好像对安静的东西更有耐心') };
-  const everywhere = () => [['qq', stream(A)], ['qq', stream(B)], ['qq', stream(OWNER)], ['qq', G1], ['reader', 'reader:mock']].map(([capabilityId, streamId]) => reads(capabilityId, streamId, 'MOCK-ZIYOU 深海 安静', Object.values(own))).join('\n');
-  assert.doesNotMatch(everywhere(), /ZIYOU|深海|self-\d/);
+  const query = 'MOCK-ZIYOU 深海 安静', people = [A, B, OWNER].map(stream), far = a.now() + 1;
+  const closed = () => [['qq', G1], ['reader', 'reader:mock']].map(([capabilityId, streamId]) => reads(capabilityId, streamId, query, Object.values(own))).join('\n');
+  const tools = () => JSON.stringify(people.map(streamId => [a.memorySearch('qq', { streamId, query, limit: 32, windowFromAt: far }), a.memorySearch('qq', { streamId, query: '', limit: 32 }), a.memoryRecall('qq', { streamId, fromAt: 0, toAt: far, limit: 16, windowFromAt: far }).items, Object.values(own).map(id => a.memoryRead('qq', { streamId, id, windowFromAt: far }).item)]));
+  const associated = () => people.map(streamId => a.context('qq', { streamId, query, budgetChars: 16000, windowFromAt: far }).memoryIds.sort());
+  const check = () => { assert.doesNotMatch(closed() + tools(), /ZIYOU|深海|self-\d/); assert.deepEqual(associated(), people.map(() => [own.wonder, own.view].sort())); };
+  check();
   // Were one ever marked public (no route does it), it would still be nobody else's.
   a.store.db.prepare("UPDATE memory_items SET visibility='public' WHERE person_id=?").run(SELF_PERSON);
-  assert.doesNotMatch(everywhere(), /ZIYOU|深海|self-\d/);
+  check();
 });
 
 test('in her own conversation a view is associated; a wonder and a want are found by her memory tools only, the self document by nothing; an old, a dropped or a settled one is still found, and an earlier release\'s expiresAt means nothing', t => {

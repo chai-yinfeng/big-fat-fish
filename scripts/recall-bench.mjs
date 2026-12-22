@@ -26,11 +26,10 @@
 //   mrr        per case: 1 / rank of the first expected item among the retrieved (0 if none)
 //   visible    per case: expected items retrieved or standing / expected items
 // Each is a mean over the cases it applies to (overall and per tag). `leaks` counts every visible item, in any case,
-// that belongs to anyone but the person of the case (another person, her own items, a group): it must be 0.
+// that belongs to anyone but the person of the case (another person, a group): it must be 0. Her own view in a private conversation is no leak; `hers` counts those.
 //
-// The executor's arguments are used as they are, except two: `profile` is off (a person with a portrait sees
-// only pinned facts in the profile, so their other facts come by retrieval; none here is pinned), and `zest` is off
-// (her own lively-chat material is not memory retrieval). `windowFromAt` is when the first recent line was said.
+// The executor's arguments are used as they are, except one: `profile` is off (a person with a portrait sees
+// only pinned facts in the profile, so their other facts come by retrieval; none here is pinned). `windowFromAt` is when the first recent line was said.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -199,19 +198,19 @@ export function runConfig(config, { cases = CASES, noise = 0, unigrams = false, 
       if (config.semantic) embedPending();
       const semantic = config.semantic ? { model: embedded.model, vector: combineQuery(queryMode(config), semanticTexts(config, item).map(text => embedded.vectors.get(text))), state: 'ok' } : undefined;
       const started = performance.now();
-      const context = authority.context('qq', { streamId: stream(item.person), query, ...(recent ? { recent } : {}), budgetChars: 4000, profile: false, selfDoc: true, zest: false, windowFromAt: now - (item.recent.length + 1) * MINUTE }, semantic ? { semantic } : {});
+      const context = authority.context('qq', { streamId: stream(item.person), query, ...(recent ? { recent } : {}), budgetChars: 4000, profile: false, selfDoc: true, windowFromAt: now - (item.recent.length + 1) * MINUTE }, semantic ? { semantic } : {});
       contextMs.push(performance.now() - started);
       // The injection trace keeps the rank order of what was injected (its `hits` follow the ranked list).
       const trace = authority.contextTrace({ limit: 1 }).traces[0];
       const retrieved = Object.keys(trace?.hits ?? {});
       if (retrieved.length !== context.memoryIds.length || retrieved.some(id => !context.memoryIds.includes(id)) || retrieved.length > RETRIEVED_ITEMS) throw new Error('Trace and memoryIds disagree in case ' + item.id);
       const standing = context.continuationIds, visible = [...retrieved, ...standing];
-      const leaks = visible.filter(id => owners.get(id) !== personId(item.person));
+      const leaks = visible.filter(id => ![personId(item.person), SELF_PERSON].includes(owners.get(id)));
       const pending = item.expect.filter(id => !standing.includes(id));
       const first = retrieved.findIndex(id => pending.includes(id));
       results.push({
         id: item.id, person: item.person, day: item.day, tags: item.tags, expect: item.expect, queryChars: query.length,
-        retrieved, standing, leaks,
+        retrieved, standing, leaks, hers: visible.filter(id => owners.get(id) === SELF_PERSON).length,
         recall: pending.length ? pending.filter(id => retrieved.includes(id)).length / pending.length : null,
         rr: pending.length ? (first < 0 ? 0 : 1 / (first + 1)) : null,
         visible: item.expect.length ? item.expect.filter(id => visible.includes(id)).length / item.expect.length : null,
@@ -232,7 +231,7 @@ function summarize(results) {
   return {
     overall: block(results),
     byTag: Object.fromEntries(TAGS.map(tag => [tag, block(results.filter(row => row.tags.includes(tag)))])),
-    leaks: results.reduce((sum, row) => sum + row.leaks.length, 0),
+    leaks: results.reduce((sum, row) => sum + row.leaks.length, 0), hers: results.reduce((sum, row) => sum + row.hers, 0),
   };
 }
 
@@ -263,7 +262,7 @@ export function formatResult(result, { misses = false } = {}) {
     const row = (name, block) => `${config.id.padEnd(7)} ${name.padEnd(12)} ${String(block.cases).padStart(5)} ${String(block.scored).padStart(6)}  ${cell(block.recall6)}  ${cell(block.mrr)}  ${cell(block.visible)}`;
     lines.push(row('overall', config.overall));
     for (const tag of TAGS) lines.push(row(tag, config.byTag[tag]));
-    lines.push(`${config.id.padEnd(7)} leaks ${config.leaks}   context() p50 ${config.contextMs.p50} ms, p95 ${config.contextMs.p95} ms${config.vectors.n ? `, ${config.vectors.n} vectors ${Math.round(config.vectors.bytes / 1024)} KiB` : ''}   (${config.about})`, '');
+    lines.push(`${config.id.padEnd(7)} leaks ${config.leaks}   hers ${config.hers}   context() p50 ${config.contextMs.p50} ms, p95 ${config.contextMs.p95} ms${config.vectors.n ? `, ${config.vectors.n} vectors ${Math.round(config.vectors.bytes / 1024)} KiB` : ''}   (${config.about})`, '');
   }
   if (misses) for (const config of result.configs) {
     lines.push(`misses of ${config.id}:`);

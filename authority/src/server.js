@@ -12,7 +12,7 @@ const SCHEMAS = {
   '/v1/sleep/observe': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
   '/v1/sleep/state': [],
   '/v1/proposals': ['proposalId', 'observationId', 'type', 'payload'],
-  '/v1/context': ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'zest', 'windowFromAt'],
+  '/v1/context': ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'windowFromAt'],
   '/v1/admin/capabilities': ['id', 'policy'],
   '/v1/admin/actors': ['capabilityId', 'externalActorId', 'personId'],
   '/v1/admin/streams': ['capabilityId', 'streamId', 'personId', 'audience', 'entityId'],

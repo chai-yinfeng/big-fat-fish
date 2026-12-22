@@ -9,7 +9,6 @@ import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
 import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, selfItemState } from './self-items.js';
 import { indexDiary, recordContent } from './self-records.js';
-import { ZEST_KEY } from './zest.js';
 import { SEMANTIC, EMBEDDED_COLLECTIONS_SQL, decodeVector, dot, embedText, encodeVector, fuse, queryVector } from './semantic.js';
 import { channel } from '../../capabilities/channels/index.js';
 
@@ -171,7 +170,8 @@ export class MemoryDomain {
    * only: no person's private conversation and no group reads one.
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
    * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
-   * (engine.js `context()` gives a person's private conversation some of them by a path of its own, not by retrieval.)
+   * One exception, `thoughts: true`, given by engine.js `context()` for the association of a person's own private
+   * conversation only: her `view`s and `wonder`s (never a `want`). The memory tools of that conversation do not give it.
    * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
    * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
@@ -182,6 +182,7 @@ export class MemoryDomain {
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
+    if(options.thoughts===true&&scope.audience==='private'&&policy==='conversation.v1'&&scope.personId!==SELF_PERSON)v.sql=`(${v.sql} OR (m.person_id='${SELF_PERSON}' AND m.collection='notes' AND m.kind IN ('view','wonder')))`;
     return{sql:`${CARD_BOUND_SQL} AND ${v.sql}`,args:[this.currentCardId(scope.entityId),...v.args]};
   }
   #visibility(scope,policy,{digestsBefore,records=false}={}){
@@ -229,9 +230,10 @@ export class MemoryDomain {
    * vector came in time: the token match's ranking and the items nearest in meaning (SEMANTIC.semanticLimit at most, at
    * least SEMANTIC.minSimilarity, under the same filter: visibility, status, collections, retention, `exclude`) are
    * merged by reciprocal rank fusion. Without it, the token match alone, as before. */
-  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false, recent = [], semantic } = {}){
+  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false, recent = [], semantic, thoughts = false } = {}){
     const e=this.entity(scope.entityId),
-    v=this.visibility(scope,policy,{digestsBefore,records}),
+    // Her thoughts only when something calls them up: asked by nothing, the newest items fill the room instead.
+    v=this.visibility(scope,policy,{digestsBefore,records,thoughts:thoughts&&Boolean(query.trim()||recent.some(line=>line.trim()))}),
     {weights,own,norm}=queryWeights(query,recent),
     tokens=[...weights.keys()],
     now=this.worldStatus().worldNow,
@@ -898,7 +900,6 @@ export class MemoryDomain {
       this.forgetInitiativeApply(preview.initiative);
       // Her night: a summary made from a forgotten message is dropped and made again (initiations.js `forgetNight`).
       this.forgetNight(preview);
-      this.forgetZest(input.entityId,preview);
       // Entity-wide: bump the entity epoch (every conversation restarts). Scoped:
       // bump only the affected streams, so other people's sessions survive.
       if(preview.epochScope==='entity')this.store.db.prepare('UPDATE entities SET memory_epoch=? WHERE id=?').run(preview.memoryEpoch+1,input.entityId);
@@ -930,21 +931,6 @@ export class MemoryDomain {
         },complete:false
       };
     });
-  }
-  /** What a forget does to the records of lively conversations (zest.js, metadata `zest`): every conversation it
-   * retires loses its record (all of them when it is entity-wide), and every other record loses the forgotten IDs.
-   * Inside the caller's transaction. */
-  forgetZest(entityId,preview){
-    const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(ZEST_KEY);
-    if(!row)return;
-    const all=JSON.parse(row.value),gone=new Set(preview.memoryIds);
-    if(preview.epochScope==='entity')delete all[entityId];
-    else{
-      const own=all[entityId]??{};
-      for(const stream of preview.affectedStreams)delete own[`${stream.capabilityId}\u0000${stream.streamId}`];
-      for(const record of Object.values(own))for(const list of ['pool','shown'])record[list]=(record[list]??[]).filter(id=>!gone.has(id));
-    }
-    this.store.db.prepare('UPDATE metadata SET value=? WHERE key=?').run(JSON.stringify(all),ZEST_KEY);
   }
   /** Removes her own items (self-items.js) made from one of her moods or notes (`derivedFrom.initiative`), and what
    * was made from those items; returns their IDs. Inside the caller's transaction (initiations.js `deleteSelfRecord`). */

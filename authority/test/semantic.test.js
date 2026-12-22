@@ -117,7 +117,7 @@ test('on: the background pass embeds what retrieval reads; a question that share
   assert.deepEqual(both.memoryIds.sort(), [cat, hotpot].sort());
 });
 
-test('visibility: the semantic channel ranks only what the conversation may read (no other person, no group, nothing of hers)', t => {
+test('visibility: the semantic channel ranks only what the conversation may read (no other person, no group; of hers, a view in a private conversation alone)', t => {
   const { a, tell, embedAll, semantic } = fixture(t);
   a.setMemorySettings({ semanticRecall: true });
   const mine = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
@@ -129,12 +129,12 @@ test('visibility: the semantic channel ranks only what the conversation may read
   const owned = new Map(a.store.db.prepare('SELECT id,person_id FROM memory_items').all().map(row => [row.id, row.person_id]));
   for (const query of [CAT_QUERY, '主子', '猫咪 喵星人 主子']) {
     const forA = a.context('qq', { streamId: stream(A), query }, { semantic: semantic(query) }).memoryIds;
-    assert.ok(forA.includes(mine) && forA.every(id => owned.get(id) === `person:qq:${A}`), JSON.stringify(forA));
+    assert.deepEqual(new Set(forA), new Set([mine, 'view-cat']));
     const forB = a.context('qq', { streamId: stream(B), query }, { semantic: semantic(query) }).memoryIds;
-    assert.ok(forB.includes(theirs) && forB.every(id => owned.get(id) === `person:qq:${B}`), JSON.stringify(forB));
+    assert.deepEqual(new Set(forB), new Set([theirs, 'view-cat']));
     assert.deepEqual(a.context('qq', { streamId: GROUP_STREAM, query }, { semantic: semantic(query) }).memoryIds, []);
     const searched = a.memorySearch('qq', { streamId: stream(A), query, limit: 32 }, { semantic: semantic(query) }).items.map(item => item.id);
-    assert.ok(searched.every(id => owned.get(id) === `person:qq:${A}`), JSON.stringify(searched));
+    assert.ok(searched.includes(mine) && searched.every(id => owned.get(id) === `person:qq:${A}`), JSON.stringify(searched));
   }
 });
 

@@ -591,9 +591,6 @@ export function WorldConsole({ t, standalone = false }) {
         save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
       ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
-      // How many lines of the person within the recent-chat gap make a private conversation lively (Authority zest.js).
-      { id: 'zestMessages', value: Number.isInteger(data.conversation?.zestMessages) ? String(data.conversation.zestMessages) : null, input: { type: 'number', min: 1, max: 200, step: 1 },
-        save: value => write('/conversation/settings', () => ({ zestMessages: number(value, 1, 200) }), load) },
       // Her own next line while a private chat is lively (an Authority before it sends none: unknown).
       { id: 'followup', toggle: typeof wake?.followup?.enabled === 'boolean' ? wake.followup.enabled : null, save: next => write('/initiative/settings', { followup: { enabled: next } }, loadWake) },
       // Her night (an Authority before it sends none): the two centres, the first may be the evening before.

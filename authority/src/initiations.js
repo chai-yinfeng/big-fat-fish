@@ -28,7 +28,7 @@
 // that person and the finished jobs of the same conversation (at most INITIATION.mergeJobs), or several finished jobs of
 // one conversation. Authority still never carries a job's result: it hands out the job references, and the bridge reads
 // each result in that conversation's own scope. A bridge that does not say so is handed exactly what it was before.
-// - `followup` (`source: 'zest'`): her own next line while a private conversation is lively (zest.js), when the operator
+// - `followup` (`source: 'followup'`): her own next line while a private conversation is lively, when the operator
 //   turned it on (`own.followup.enabled`, off by default). After a line of hers was delivered in a person's lively private
 //   conversation (engine.js `observe` calls `followupAfterReply`), one request is registered for that conversation; it
 //   may go out after a random FOLLOWUP.minDelayMs..maxDelayMs and is void after FOLLOWUP.ttlMs. Once per lively stretch:
@@ -107,7 +107,7 @@ export const INITIATION = Object.freeze({
 /** Her own next line while a chat is lively (`kind: 'followup'`): how long after her line it may go out (a random time
  * in between), how long it is good for, and how many of the conversation's newest lines are looked at for the quiet
  * gap that renews the chance. */
-export const FOLLOWUP = Object.freeze({ minDelayMs: 20000, maxDelayMs: 60000, ttlMs: 5 * MINUTE, scanRows: 2000 });
+export const FOLLOWUP = Object.freeze({ minDelayMs: 20000, maxDelayMs: 60000, ttlMs: 5 * MINUTE, scanRows: 2000, messages: 10 });
 /** The scheduler's rules, by name: why something in a person's inbox has not been handed out (the operator's inbox
  * view), and, for a waiting request it closes, its outcome `dropped:<name>`. Hard rules first (each closes the
  * request), then the ones that only hold it until the bridge's next ask. */
@@ -188,7 +188,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       else if (item.status === 'waiting') { const refusal = item.kind === 'morning' ? this.#morningRefusal(item, now) : this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
       else continue;
       if (item.status === 'closed' && item.source === 'reach') this.#reachEnded(state, item, now, world);
-      if (item.status === 'closed' && item.source === 'zest') this.#followupEnded(item, now);
+      if (item.status === 'closed' && item.kind === 'followup') this.#followupEnded(item, now);
       if (item.status === 'closed' && item.kind === 'timed') this.#timedEnded(item);
     }
   }
@@ -471,7 +471,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       // The gateway's spend cap refused the run (it stops this kind of work first): recorded, nothing is retried.
       if (input.outcome === 'deferred:budget') state.deferredAt = now;
       if (item.source === 'reach') this.#reachEnded(state, item, now, this.worldStatus());
-      if (item.source === 'zest') this.#followupEnded(item, now);
+      if (item.kind === 'followup') this.#followupEnded(item, now);
       if (item.kind === 'timed') this.#timedEnded(item);
       this.#save(state);
       return { status: 'recorded' };
@@ -896,7 +896,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     };
   }
   /** How recent a chat keeps a person out of her wake-up (`recentMinutes`), in ms; also the window in which a private
-   * conversation counts as lively (zest.js). */
+   * conversation counts as lively (FOLLOWUP). */
   recentChatMs() { return this.#reachSettings(this.#initiative()).recentMs; }
   /** One person's switch: on until the operator turns it off (a switch stored off stays off). It holds back her reaching
    * out only: a timed turn the person asked for is not hers to start, and no switch holds it. */
@@ -976,7 +976,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   #fuse(own, items, now) {
     const day = beijingMidnight(now);
     const sent = [...Object.values(own.reach?.people ?? {}).flatMap(record => record.ats ?? []), ...Object.values(own.followup?.people ?? {}).flat(),
-      ...items.filter(item => (item.source === 'reach' || item.source === 'zest') && item.status !== 'closed').map(item => item.createdAt)];
+      ...items.filter(item => (item.source === 'reach' || item.kind === 'followup') && item.status !== 'closed').map(item => item.createdAt)];
     return sent.filter(at => at >= day).length >= this.#reachSettings(own).fuses.per_day ? 'per_day' : null;
   }
   /** A high fuse was hit: a fault, not a limit. It is counted in the day's log, and the first one of a Beijing day
@@ -1011,7 +1011,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     this.#save(state);
     return true;
   }
-  // ---- Her next line while a chat is lively (`kind: 'followup'`, `source: 'zest'`). ----
+  // ---- Her next line while a chat is lively (`kind: 'followup'`, `source: 'followup'`). ----
   /** Inside observe's transaction (engine.js), after a line of hers was kept that was not there before: when the switch
    * is on and this is a person's private conversation that is lively now with its chance not used, one request for her
    * next line, to go out after a random wait. Nothing while she is asleep, the world is paused, the fuse was hit today
@@ -1026,7 +1026,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     const state = this.#state();
     // One still waiting that can no longer go out (the person spoke first, ...) is closed now, so this line of hers
     // may register the next; one still waiting otherwise, or handed out, keeps its place.
-    const open = state.items.find(item => item.source === 'zest' && item.status !== 'closed' && item.capabilityId === capabilityId && item.streamId === streamId);
+    const open = state.items.find(item => item.kind === 'followup' && item.status !== 'closed' && item.capabilityId === capabilityId && item.streamId === streamId);
     if (open) {
       const refusal = open.status === 'waiting' ? this.#refusal(open, world, now) : null;
       if (!refusal) return;
@@ -1041,17 +1041,17 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     const wait = FOLLOWUP.minDelayMs + Math.floor((this.random ?? Math.random)() * (FOLLOWUP.maxDelayMs - FOLLOWUP.minDelayMs + 1));
     state.items.push({
-      id: randomUUID(), kind: 'followup', source: 'zest', capabilityId, streamId, personId: stream.personId, entityId: stream.entityId,
+      id: randomUUID(), kind: 'followup', source: 'followup', capabilityId, streamId, personId: stream.personId, entityId: stream.entityId,
       memoryEpoch: this.streamEpoch(this.entity(stream.entityId), capabilityId, streamId), worldRevision: world.revision, afterRow: this.#lastRow(),
       createdAt: now, notBefore: now + wait, expiresAt: now + FOLLOWUP.ttlMs, status: 'waiting',
     });
     this.#save(state);
   }
-  /** Lively now (zest.js: within `recentMinutes` she wrote and the person wrote at least `zestMessages` lines), with the
+  /** Lively now (within `recentMinutes` she wrote and the person wrote at least FOLLOWUP.messages lines), with the
    * chance of this stretch not used: never used here, or, since it was, both sides were quiet for `recentMinutes` and
    * the threshold was reached again after that quiet (so neither her next line nor the answer to it starts the next). */
   #followupChance(own, capabilityId, streamId, now) {
-    const recentMs = this.recentChatMs(), { zestMessages } = this.conversationSettings();
+    const recentMs = this.recentChatMs();
     if (!(recentMs > 0)) return false;
     let since = now - recentMs;
     const usedAt = own.followup?.streams?.[`${capabilityId}\u0000${streamId}`]?.usedAt;
@@ -1069,7 +1069,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     const counts = this.store.db.prepare(`SELECT COALESCE(SUM(json_extract(body,'$.role')='user'),0) AS user,COALESCE(SUM(json_extract(body,'$.role')='assistant'),0) AS her
       FROM observations WHERE capability_id=? AND stream_id=? AND forgotten=0 AND json_extract(body,'$.at')>=?`).get(capabilityId, streamId, since);
-    return counts.her >= 1 && counts.user >= zestMessages;
+    return counts.her >= 1 && counts.user >= FOLLOWUP.messages;
   }
   /** Why her next line may not go out now (`dropped:<reason>`), or null (pause and expiry are checked before). */
   #followupRefusal(item, now) {

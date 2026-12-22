@@ -10,12 +10,12 @@
 // written again; both stay and her memory tools still find them. (An `expiresAt` an earlier release wrote is ignored.)
 // `derivedFrom` holds internal IDs only (diaries, memory items, her moods and notes): it is what a forget follows
 // (memory.js `forgetPreview`) and is never given to a model. Nothing in a body says who said what.
-// Who reads them (memory.js `visibility()`): no person's private conversation, no group, no recall. In her own
-// conversation a `view` is retrieved like her other notes; `wonder` and `want` only by her memory tools (her briefing
+// Who reads them (memory.js `visibility()`): in a person's private conversation the current card's `view`s and `wonder`s
+// may be associated like any memory (never a `want`, and not by the memory tools there); no group, no learning
+// capability. In her own conversation a `view` is retrieved like her other notes; `wonder` and `want` only by her memory tools (her briefing
 // shows the freshest), `selfdoc` by nothing. None can be made public. Apart from retrieval,
 // engine.js `context()` gives a person's private conversation the current card's `selfdoc` for the system text
-// (`selfDoc`, context.js `renderSelfDoc`) and, while that conversation is lively, live `view`s and `wonder`s for the
-// run's note (`zest`, zest.js); never a group, her own conversation or a learning capability.
+// (`selfDoc`, context.js `renderSelfDoc`).
 // This file is constants and plain functions; it imports nothing, so memory.js may read it.
 
 export const SELF_ITEM_KINDS = Object.freeze(['wonder', 'want', 'view', 'selfdoc']);

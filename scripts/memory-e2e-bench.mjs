@@ -28,7 +28,6 @@
 //     a portrait sees no plain facts in the standing profile (only pinned ones, none here), so facts come by
 //     retrieval; the portrait text itself is not simulated. `--profile facts`: the request is untouched, as for a person
 //     without a portrait (all their facts in the system text; such a fact counts as standing).
-//   - `zest` is asked off (her own lively-chat material is not memory retrieval), as in recall-bench.mjs.
 //   - No content service (web search, media) is wired: such a tool call fails as unavailable.
 //   - Every case has a fresh session of three earlier lines; no older runs, so nothing is excluded as already shown.
 //     Cases run in day order in one Authority, so a memory the model proposes in one case exists in later ones.
@@ -259,14 +258,14 @@ async function readUsage(response, streaming) {
 /** What a stored tool call did: another tool's `action`; recall's way (query, id or time); remember's `op` (add without one). */
 const toolAction = ({ name, arguments: args }) => name === 'recall' ? (args?.query !== undefined ? 'query' : args?.id !== undefined ? 'id' : args?.from !== undefined || args?.to !== undefined ? 'time' : null)
   : name === 'remember' ? args?.op ?? 'add' : args?.action ?? null;
-/** The capability client the executor gets: the real AuthorityClient, with what the bench must see recorded and the two
- * context switches of the header (`profile`, `zest`) applied to the request. Nothing else is changed. */
+/** The capability client the executor gets: the real AuthorityClient, with what the bench must see recorded and the
+ * context switch of the header (`profile`) applied to the request. Nothing else is changed. */
 function observedClient(client, record, profileMode, afterContext = () => {}) {
   const ids = value => [...(value?.items ?? []).map(entry => entry?.id), value?.item?.id].filter(id => typeof id === 'string');
   const tool = (action, call) => async input => { const value = await call(input); record.tools.push({ action, ...(input.query !== undefined ? { query: input.query } : {}), ...(input.id !== undefined ? { id: input.id } : {}), ...(input.fromAt !== undefined ? { fromAt: input.fromAt, toAt: input.toAt } : {}), ids: ids(value) }); return value; };
   return {
     context: async input => {
-      const sent = { ...input, ...(input.profile !== undefined && profileMode === 'none' ? { profile: false } : {}), ...(input.zest !== undefined ? { zest: false } : {}) };
+      const sent = { ...input, ...(input.profile !== undefined && profileMode === 'none' ? { profile: false } : {}) };
       const value = await client.context(sent);
       afterContext();
       if (input.budgetChars === 4000) record.contexts.push(value);
