@@ -67,12 +67,11 @@ companion-conversation QQ delivery adapter → 实际回执
 ### 写入与所有权
 
 - Authority 是世界、实体、身份、人格和记忆的唯一权威，也是唯一的 SQLite writer。控制台、渠道桥、执行器、内容服务、记忆 worker
-  都只能经它的接口请求；Authority 没有 Cordis、DSH Session、QQ SDK 或供应商 SDK 依赖。
+  都只能经它的接口请求；Authority 没有渠道 SDK 或供应商 SDK 依赖。
 - 默认对话执行器是 companion-conversation（pi-agent-core 的 Agent/tool loop），只经私有 model-gateway 访问 DeepSeek；不手写 agent loop。
 - 模型使用的模型工具的作用域由执行请求绑定：模型不能指定 entity/person/stream/path/epoch，不能选择路径、QQ 号、平台凭据、entity 或
-  requestId；evidence 只返回本回合渠道桥传入的 observation ref。`companion_scope`、`companion_content` 的定义是冻结的（哈希钉住），
-  新工具只能排在它们之后。运维的 `unifiedRecall`（默认开）把聊天里的 `companion_scope` 换成 `recall`、`remember`，醒来和工作区时间
-  各加一个 `recall`；关着时与上一版逐字节相同，两边都钉住哈希。
+  requestId；evidence 只返回本回合渠道桥传入的 observation ref。聊天里的工具是 `recall`、`remember`、`companion_content`、`companion_activity`，
+  醒来和工作区时间各有一个 `recall`。工具定义的字节用哈希钉住：改动会让提示缓存失效，只能有意为之，新工具排在已有的之后。
 - 记忆的读写只经 Authority：`recall` 能看到什么由 Authority 按会话决定（人的会话看不到她自己的记录和日记，她自己的会话看不到任何人的
   私有内容，工作区时间只看到她读过看过的）；`remember` 改已有的一条走 `/v1/memory/maintain`，和整理共用同一套按 ID 的校验，只能改
   对方本人、私有、有效的事实或打算，依据必须是对方在这个会话里的话。
@@ -183,7 +182,7 @@ companion-conversation QQ delivery adapter → 实际回执
 ### 主动行为（醒来与主动找人）
 
 - 什么时候醒由 Authority 里确定性的调度器决定（不调模型），开关默认关：每天在一个时间窗里醒几次，时刻按段随机、当天定下不变，其中一部分（默认三分之二）是她自己的时间：简报里没有人物小卡和日记，也不能找人；桥只执行、不发送。醒来在她自己的保留会话 `<渠道>:self`（绑定到
-  保留的“人” `person:self`，不是任何人，不落 observation）里跑，那个回合只有 `companion_self` 一个工具。
+  保留的“人” `person:self`，不是任何人，不落 observation）里跑，那个回合只有 `companion_self` 和只读的 `recall`。
 - **隔离口径在这里放宽了一处（主人 11-24 定）**：醒来时她能在自己的私下空间里看到多个人的材料（每个可候选的人一张小卡），和私密日记同一
   个口径；从这里带出去的只有一句经过校验的理由。不可候选的人不出卡，连标签都没有；账号、人 ID、会话号、原话不进简报。
 - 她每次醒来最多点名一个人，理由必须过 Authority 的敏感过滤（命中整条丢弃、理由哪里都不留，宁可误拒）；开口时交给桥的事件块只有理由、这个人自己的
@@ -222,7 +221,7 @@ companion-conversation QQ delivery adapter → 实际回执
   计入每日花费上限，做不出就如实说“未能概括”）；她可以回 `<不说>`。对方先开口时这条随对方那一回合一起给她。主人在控制台可以“现在叫醒她”
   （只结束今晚）。忘记覆盖夜里的消息和摘要，人的合并按会话当前的归属交付。
 - **工作区时间**：她可以在一次醒来里要一段工作区时间（`companion_self` `work`，计入当天自己做的事的故障保险），醒来正常结束后由同一个调度器
-  马上交出（约十分钟）。还在她自己的会话 `<渠道>:self`，但执行器另开一份会话历史，工具只有 `companion_workspace`：在她自己的文件夹
+  马上交出（约十分钟）。还在她自己的会话 `<渠道>:self`，但执行器另开一份会话历史，工具只有 `companion_workspace` 和只读的 `recall`：前者在她自己的文件夹
   （`<数据根>/workspace`）里列、读、新建、修改、删除文本文件，以及照常查网页；不执行命令或代码。简报只有时间、工作区概况、她自己的条目和自我认识、
   她最近自己读过的网页，**没有任何人的小卡、日记、心情或随笔**；这段时间里到点的醒来等它结束再来、重新出卡。文件内容不进任何人的会话；
   读过网页之后写的文件永久标成外部内容，读回时照样标着。控制台只看到执行器报给 Authority 的大小、文件名和时间。
@@ -259,7 +258,7 @@ companion-conversation QQ delivery adapter → 实际回执
   一起落成 observation 并交给模型（条数和字数上限见 [capabilities/qq/README.md](capabilities/qq/README.md)“群聊的数值”）。
 - **群里记什么**：只有群摘要（`kind:'digest'`、`scope.kind:'group'`，挂在群作用域键上，人写成“名片〔m-标签〕”，没有她的感受）。群里不接受任何
   提案，后台整理时模型即使返回事实或打算也一律丢弃。群回合用自己的固定 system 文字（`GROUP_PROMPT` + 渠道的群段 + 人格），没有档案、没有
-  工具；`BASE_PROMPT` 和三个工具的定义没有动。
+  工具，`BASE_PROMPT` 和私聊的工具定义不受群影响。
 - **可见性**（`memory.js` `visibility()`）：群里只读得到主人点过“公开”的素材和这个群自己的群摘要，任何人私聊里的东西都读不到。群摘要另外只
   出现在“当时已在群里、现在仍在群里的已绑定成员”的私聊检索里（带一句“你在那个群里的标签是哪个”）；成员退群、群被停用，立刻读不到；数据
   不删。她的私下时间、小卡、明面日记和私密日记里都没有群的内容。
@@ -294,7 +293,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
   凭据。每一方都幂等，离线的一方上线后自己补做；**全部确认之前世界不能恢复**，控制台记忆页“刷新受控清理状态”会说还差谁。三个服务都不重启：
   执行器把删除排进该会话自己的运行队列，桥和内容服务的清理是一步同步操作，所以不会和它们自己的写入交错（细节与论证见
   [authority/PROTOCOL.md](authority/PROTOCOL.md)“Operator API and forgetting”）。服务起不来时的离线兜底是主人手动跑 `ops/purge-execution.mjs`
-  （见 [docs/DEV_WORKFLOW.md](docs/DEV_WORKFLOW.md)）。
+  （见 [docs/OPERATIONS.md](docs/OPERATIONS.md)“忘记之后的清理”）。
 - 忘记无法清除平台客户端、供应商或外部导出中的副本。
 
 ### 当前限制
@@ -303,7 +302,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 - QQ 开发暂停：QQ 桥仍在生产上运行，但新功能先做微信。控制台的接入配置卡片只有 QQ（`/qq`）和微信（`/wechat`）的主人绑定；
   别的渠道的主人账号用“认成同一个人”挂到主人身上。
 - 执行器以 companion 用户运行、没有文件系统隔离（home-agent 的非特权 user manager 会静默跳过挂载/命名空间类选项）；网络经 seccomp 限制为
-  Unix socket；模型平时只能调用三个受限工具，它们不访问文件系统（看视频时的 yt-dlp 和 ffmpeg 是内容服务的子进程，装了 bubblewrap 就在里面跑，见
+  Unix socket；模型平时只能调用几个受限工具，它们不访问文件系统（看视频时的 yt-dlp 和 ffmpeg 是内容服务的子进程，装了 bubblewrap 就在里面跑，见
   [capabilities/providers/video/README.md](capabilities/providers/video/README.md)）。工作区时间的 `companion_workspace` 是唯一碰文件的工具：
   执行器在自己进程里按路径校验读写 `<数据根>/workspace`（不跟随链接、不碰特殊文件、写前写后都核对真实路径），没有单独的沙箱进程；两个
   执行器（QQ、微信）共用同一个工作区配置 `operator/workspace.json`。
@@ -326,10 +325,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 | 看视频 | yt-dlp、笔记、静帧、Cookie、沙盒 | [capabilities/providers/video/README.md](capabilities/providers/video/README.md) |
 | 控制台 | 三区页面、参数面板、授权与敏感数据 | [console/README.md](console/README.md) |
 | 房间 | 静态页、room 凭据、日记口令 | [room/README.md](room/README.md) |
-| 部署 | 开发、staging、发布与回退 | [docs/DEV_WORKFLOW.md](docs/DEV_WORKFLOW.md) |
-
-DSH 时代的遗留目录（`plugin/`、`adapter-plugin/`、`asr-plugin/`、`tts-plugin/`、`preset/`、`ui/`、`adapters/`、`asr/`、`tts/`、`voice-runtime/`、
-`experiments/`、`core/`）已删除，`test:legacy*` 脚本随之去掉；需要时查 git 历史。
+| 开发与部署 | 日常开发（含文档目录）、staging、发布与回退、生产运维、微信驱动容器 | [docs/DEV_WORKFLOW.md](docs/DEV_WORKFLOW.md)、[STAGING](docs/STAGING.md)、[RELEASE](docs/RELEASE.md)、[OPERATIONS](docs/OPERATIONS.md)、[WECHAT_DRIVER](docs/WECHAT_DRIVER.md) |
 
 ### 附：内容服务与能力声明的细节（这两个目录还没有自己的 README，暂放这里）
 
@@ -357,10 +353,10 @@ DSH 时代的遗留目录（`plugin/`、`adapter-plugin/`、`asr-plugin/`、`tts
 - `capabilities/providers/`：能力声明（注册表）。每个能力一个目录、一份无依赖的数据声明（`manifest.js`：动作、计量方式、凭据位置、产物、运行方式），
   `index.js` 是唯一入口。读它的有能力用量账本、控制台花费页、执行器（`tools.js`：`companion_activity` 的定义、模型动作到内容动作的对应）、Authority
   的 `/v1/content` 动作与字段白名单（`server.js`）、内容服务的分发（`media/service.js`、`client.js`、`main.mjs` 启动前核对）和网关的 purpose、默认
-  上限、花费类别（`server.mjs`、`spend.mjs`）；前两个模型工具（`companion_scope`、`companion_content`）的定义仍是写死冻结的。声明里另有
+  上限、花费类别（`server.mjs`、`spend.mjs`）；`companion_content` 的定义仍是写死冻结的。声明里另有
   `model`/`content`/`meter.via`/`config`/`forget` 字段和三份不计量的声明（`media`、`sticker-library`、`job`，没有账本行），`index.js` 由此导出各处
   应有的派生表（`companion_activity` 定义、`/v1/content` 动作与字段、网关 purpose/默认上限、花费类别、配置加载器、清理负责方）；上面这些地方已改为
-  读派生表，`consistency.test.js` 核对它们确实在读，并把仍然写死的列表（冻结的两个工具 `FROZEN_TOOLS` 等）和声明逐项对账。`video`（看视频）除了
+  读派生表，`consistency.test.js` 核对它们确实在读，并把仍然写死的列表（冻结名单 `FROZEN_TOOLS` 等）和声明逐项对账。`video`（看视频）除了
   声明还有实现（`provider.js` 等，由内容服务运行）：任何已准入的人在自己的私聊里发一个视频链接，她去看，做完在那段私聊里说一句（不限主人；内容
   服务只核对作用域是私聊）。只含“调用 yt-dlp 的通用视频来源”，任何具体站点的链接规则、要跳过的主机和“被拦截”的特征都在数据根
   `operator/providers/video.json`（没有这个文件能力就是关的），仓库和测试只出现 MOCK 站点；流程、笔记格式、缓存与沙盒见该目录的 README。

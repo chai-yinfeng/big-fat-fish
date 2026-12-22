@@ -2,14 +2,13 @@
 
 Companion for the user's family and friends (about 20 people at most). Start with
 README.md, then load only the relevant section of ARCHITECTURE.md or
-docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git history if needed.
+docs/DEV_WORKFLOW.md.
 
 ## Hard boundaries
 - Authority alone owns persona, world and canonical memory. Console and QQ are
   adapters. The default conversation executor is companion-conversation, built on
   pi-agent-core behind the capabilities/conversation executor port; do not
-  hand-write an agent loop. DSH has been removed; channels (QQ etc.) are the
-  chat entry points.
+  hand-write an agent loop. Channels are the chat entry points.
 - Keep operator APIs/tokens, production state, reference recordings, model weights
   and platform credentials out of the model worker and Git. Never read old local
   credentials to populate a new environment. The configured origin is public.
@@ -26,15 +25,14 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
   installing models, spending provider budget, or any data migration.
 - Test messages/voice to the user's own bound QQ: one approval from the user covers
   the rest of that session. Sending to anyone else or to a group needs its own approval.
-- Production diagnostic exports (docs/DEV_WORKFLOW.md "生产问题的按次导出"): read /srv/companion-diag only after the
+- Production diagnostic exports (docs/OPERATIONS.md "生产问题的按次导出"): read /srv/companion-diag only after the
   user says an export for a named problem is ready, and only that export. Do not ask for more than the window and
   conversation it covers. Never copy exported chat content into notes/, commit messages, CHANGELOG or any
   Git-tracked file, never send it to an external service, and keep no copy on the Mac once the diagnosis is done.
 
-## Release to production (details: docs/DEV_WORKFLOW.md "发布与回退")
+## Release to production (details: docs/RELEASE.md "发布与回退")
 - Develop only on the Mac; the production host (SSH alias home-agent, x86_64;
-  override with COMPANION_HOST) is production only. Never patch it. The old arm64
-  VM myvm is legacy, awaiting retirement.
+  override with COMPANION_HOST) is production only. Never patch it.
 - home-agent (mainland China) reaches GitHub/PyPI/Docker Hub poorly; its proxy
   http://127.0.0.1:7890 is the first fix (git repo-local http.https://github.com/.proxy,
   HTTPS_PROXY/-x, Docker daemon proxy), plus https://hf-mirror.com and the tuna PyPI
@@ -56,7 +54,7 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
   ports 3001/3082/6099.
 - A failed health check auto-restores the previous release: diagnose from the logs,
   fix on the Mac, release again.
-- Use a separate checkout/data root for development, and never let two QQ bridges
+- Use a separate checkout/data root for development; never let two QQ bridges
   answer the same real conversation.
 
 ## Git
@@ -77,3 +75,5 @@ docs/DEV_WORKFLOW.md. The DSH-era legacy directories are deleted; use git histor
 - Batch remote commands and return bounded summaries, not whole logs.
 - Report what really ran and what remains unverified; claim nothing without evidence.
 - Each version gets short entries in CHANGELOG.md. No long per-round acceptance notes.
+- Abandoning a route: delete its code, tests and docs in the same change.
+- A switch or old path kept for rollback names its removal version; act before the next release.
