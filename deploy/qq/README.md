@@ -1,6 +1,6 @@
 # 生产主机 QQ 最小运行准备
 
-> **NapCat 上游已下架（2026-11）**：源码仓库、Docker 镜像和文档站都已撤下，固定的 `v4.18.42` 镜像在 Docker Hub 上已不存在。生产上正在运行的容器守着用到失效，镜像另有离线备份（`napcat-backup:v4.18.42`）。**不要 pull、重建、重新创建或 prune 这个容器和镜像**；下文的拉取与启动步骤和官方链接只作历史记录。
+> **NapCat 上游已下架（2026-11）**：源码仓库、Docker 镜像和文档站都已撤下，固定的 `v4.18.42` 镜像在 Docker Hub 上已不存在。生产上正在运行的容器守着用到失效，镜像另有离线备份（`napcat-backup:v4.18.42`）。**不要 pull、重建、重新创建或 prune 这个容器和镜像**。
 
 只使用官方 NapCat-Docker，不装 NapCat-Desktop，不新建 UI。工具本身不安装 Docker、不 pull、不启动容器、不读取账号。仅支持非 root 的 Linux arm64 或 x64 主机（当前生产主机 home-agent 为 x86_64）；Node 使用现有 companion Node。
 
@@ -34,7 +34,7 @@ sudo docker info >/dev/null
 
 再次运行只确认已有准备，不覆盖配置、不轮换 token。中断后的不完整目录会拒绝，须操作人私下检查，工具不会自动删除、备份或修复。不要在源码目录生成 runtime。
 
-首次启动当时由操作人执行 `docker compose pull` 与 `up -d`。上游镜像下架后这条路已经走不通，也不要在现有主机上重跑；换主机或容器失效时怎么接 QQ 另行决定，不要自行从备份恢复或重建。
+首次启动用的 `docker compose pull` 与 `up -d` 在上游镜像下架后已经走不通，不要在现有主机上重跑；换主机或容器失效时怎么接 QQ 另行决定，不要自行从备份恢复或重建。
 
 仅发布 `127.0.0.1:6099:6099` 和 `127.0.0.1:3001:3001`；不使用 host 网络、privileged 或额外 capabilities。不要开放公网端口；宿主防火墙同样应拒绝外部 6099/3001，旧 Docker 的 localhost publish 不应当作唯一隔离措施。运行 NapCat 是运行第三方代码，不是对容器内插件的硬沙箱；不要安装未知插件。
 
@@ -44,7 +44,7 @@ sudo docker info >/dev/null
 node deploy/qq/open-login.mjs            # 默认 home-agent；可写主机别名或设 COMPANION_HOST
 ```
 
-SSH 使用已有主机别名（默认 `home-agent`）。helper 只占本机 6099，不碰现有 3081/3082 隧道；端口已占用则拒绝。它通过 `ssh -t` 以 `sudo -u companion` 在内存读取生产主机实际 WebUI token（终端提示输入 sudo 密码），以 `http://127.0.0.1:6099/webui/web_login?token=…` 交给 macOS 默认浏览器（Linux 为 `xdg-open`），不输出含 token URL。登录页收到 URL token 会自动提交；不用上游日志里的 `/webui/?token=`，因为浏览器里留有过期 WebUI 凭证（1 小时或 NapCat 重启即失效）时，那个入口会先进仪表盘、鉴权失败后跳到不带 token 的登录页。若仍停在登录页，手动粘贴 token 即可。用户在官方页面手动扫码；终端保持运行，Ctrl-C 只关闭这个 SSH 隧道。不要把登录页 URL、二维码、账号或私有配置贴进会话。浏览器历史/本机进程参数仍可能留有 token URL，操作人应把本机浏览器视为可信入口。
+SSH 使用已有主机别名（默认 `home-agent`）。helper 只占本机 6099，不碰现有 3082 隧道；端口已占用则拒绝。它通过 `ssh -t` 以 `sudo -u companion` 在内存读取生产主机实际 WebUI token（终端提示输入 sudo 密码），以 `http://127.0.0.1:6099/webui/web_login?token=…` 交给 macOS 默认浏览器（Linux 为 `xdg-open`），不输出含 token URL。登录页收到 URL token 会自动提交；不用上游日志里的 `/webui/?token=`，因为浏览器里留有过期 WebUI 凭证（1 小时或 NapCat 重启即失效）时，那个入口会先进仪表盘、鉴权失败后跳到不带 token 的登录页。若仍停在登录页，手动粘贴 token 即可。用户在官方页面手动扫码；终端保持运行，Ctrl-C 只关闭这个 SSH 隧道。不要把登录页 URL、二维码、账号或私有配置贴进会话。浏览器历史/本机进程参数仍可能留有 token URL，操作人应把本机浏览器视为可信入口。
 
 首次 QQ 登录后，上游 `ConfigBase` 会从 `onebot11.json` 继承并生成账号命名配置，保留随机 WS token，**不用手填 QQid，不存在先开无鉴权 WS 再补 token 的窗口**。默认未指定 `ACCOUNT`，由用户选择扫码。若以后 WebUI 修改 OneBot token，须操作人同步 worker 的 `private/onebot.token`；不要重跑准备工具期望覆盖已有账号配置。当前 helper 要求 WebUI token 仍为生成的 64 位 hex、端口及 prefix 未改。
 
@@ -52,12 +52,7 @@ SSH 使用已有主机别名（默认 `home-agent`）。helper 只占本机 6099
 
 安全日志：上游 WebUI 启动代码会打印 token 和带 token URL，QQ 日志也可能含私人内容；compose 设置 `logging.driver: none`，不持久化 Docker stdout。不要 `docker logs`、不要输出不带 `--quiet` 的 `docker compose config` 或 `docker inspect`（会展开 env）。内部 QQ/NapCat 文件仍属私有运行数据，不承诺第三方永不记录。
 
-## 官方核对（2026-11-01，仅 HTTP 元数据，未拉镜像；以下链接已随上游下架失效）
-
-- [稳定 release v4.18.42](https://github.com/NapNeko/NapCatQQ/releases/tag/v4.18.42)：非 prerelease。
-- [Docker Hub release tag](https://hub.docker.com/v2/repositories/mlikiowa/napcat-docker/tags/v4.18.42)：active linux/arm64，597,540,043 B；2026-11-07 复核同一 index `sha256:696e9574…` 另含 active linux/amd64，612,180,984 B；OCI index digest 已固定到 compose。
-- [Docker 官方入口](https://github.com/NapNeko/NapCat-Docker/blob/76f3e6639c93ddd2914022f4387f03df9335518f/entrypoint.sh)、[WS 模板](https://github.com/NapNeko/NapCat-Docker/blob/76f3e6639c93ddd2914022f4387f03df9335518f/templates/templates/ws.json)：初始化 env 与路径。
-- [v4.18.42 配置继承](https://github.com/NapNeko/NapCatQQ/blob/v4.18.42/packages/napcat-core/helper/config-base.ts)、[OneBot WS schema](https://github.com/NapNeko/NapCatQQ/blob/v4.18.42/packages/napcat-onebot/config/config.ts)、[WebUI token 与启动日志](https://github.com/NapNeko/NapCatQQ/blob/v4.18.42/packages/napcat-webui-backend/index.ts)。
+## 本地测试
 
 本地仅纯内容测试，不生成真实 token 或运行目录：
 
@@ -65,7 +60,7 @@ SSH 使用已有主机别名（默认 `home-agent`）。helper 只占本机 6099
 node --test deploy/qq/*.test.mjs
 ```
 
-上述初始内容检查不冒充真实运行验收。后续曾在旧 VM（myvm，arm64，已退役为旧环境）实际拉取、启动并由用户扫码，QQ 私聊和暂停边界通过；现生产在 home-agent（x86_64）。绑定、授权及 Authority 生命周期仍由产品管理面负责。
+内容测试不冒充真实运行验收。绑定、授权及 Authority 生命周期仍由产品管理面负责。
 
 ## 开机恢复（0.7.1）
 
@@ -86,4 +81,4 @@ QQ 服务依赖 companion-conversation 执行器服务（systemd Requires）；W
 ~/.local/opt/companion/bin/node ~/src/companion/current/deploy/qq/verify-recovery.mjs --new-boot
 ```
 
-不要在重启验收前再次运行配置命令覆盖基线。此前已在旧 VM（myvm）实测同容器 restart 与完整 VM 重启免再次扫码（home-agent 尚未验证），后台在首次 SSH 检查前启动；世界仍暂停、数据与绑定保留。不能保证 QQ 凭据永久有效或任何容器重建都免扫。
+不要在重启验收前再次运行配置命令覆盖基线。同容器 restart 与整机重启免再次扫码只在旧主机上实测过，home-agent 尚未验证。不能保证 QQ 凭据永久有效或任何容器重建都免扫。

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `node --run test`: `node --test` on the files given and, at the same time, `node --run test:python`, whose output is
+// `node --run test`: `node --test` on the files or globs given and, at the same time, `node --run test:python`, whose output is
 // held back and shown after the node tests' so that the two do not interleave. Fails when either fails.
 import { spawn } from 'node:child_process';
 

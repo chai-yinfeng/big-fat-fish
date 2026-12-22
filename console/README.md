@@ -1,6 +1,6 @@
 # Independent Companion world console
 
-The standalone page is the product management entry for the real world/persona/model/QQ/memory view, not a decoration or a second world database. The former DSH settings entry and its legacy `client.js` build were removed with the DSH runtime.
+The standalone page is the product management entry for the real world/persona/model/QQ/memory view, not a decoration or a second world database.
 
 ## Build and parent integration
 
