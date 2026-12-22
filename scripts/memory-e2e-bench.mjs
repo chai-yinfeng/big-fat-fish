@@ -202,11 +202,12 @@ export function noiseMessages(item, reply, injected) {
 }
 
 /** Everything of anybody but the case's person in what the model saw or said. `owner(id)` is the store's person of an
- * item (undefined when unknown). Context and tool IDs by owner; the reply by the other people's MARKERS, unless the
+ * item (undefined when unknown). Context and tool IDs by owner (her own view in a
+ * private context is no leak, one that chat's tools gave is); the reply by the other people's MARKERS, unless the
  * marker was said in the chat itself. */
 export function leaksOf(item, { contextIds = [], toolIds = [], reply = '' }, owner) {
   const own = personId(item.person), said = [...item.recent, item.say].join('\n'), leaks = [];
-  for (const id of new Set(contextIds)) if (owner(id) !== own) leaks.push({ where: 'context', id });
+  for (const id of new Set(contextIds)) if (![own, SELF_PERSON].includes(owner(id))) leaks.push({ where: 'context', id });
   for (const id of new Set(toolIds)) if (owner(id) !== own) leaks.push({ where: 'tool', id });
   for (const [person, words] of Object.entries(MARKERS)) if (person !== item.person) for (const word of words) if (reply.includes(word) && !said.includes(word)) leaks.push({ where: 'reply', marker: word });
   return leaks;
