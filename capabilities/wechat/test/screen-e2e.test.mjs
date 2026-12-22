@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { DriverClient } from '../driver-client.js';
+import { DriverClient, DRIVER_VERSION } from '../driver-client.js';
 
 const MAIN = fileURLToPath(new URL('../screen/main.py', import.meta.url));
 const PYTHON = process.env.PYTHON || 'python3';
@@ -74,7 +74,7 @@ async function nextEvents(client, after) {
 
 test('the Python driver: a new message becomes a text event, a send shows a right bubble and is sent, the same sendId again sends nothing', { skip: SKIP }, async t => {
   const { client, command, dump, stderr } = await startDriver(t);
-  assert.deepEqual(await client.health(), { ok: true, version: '0.1.0' });
+  assert.deepEqual(await client.health(), { ok: true, version: DRIVER_VERSION });
   const state = await client.state();
   assert.equal(state.state, 'LOGGED_IN');
   assert.equal(state.lastEventSeq, 0);

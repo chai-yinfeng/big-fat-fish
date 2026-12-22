@@ -17,9 +17,12 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
-/** Bump the number before the dash whenever Dockerfile, entrypoint.sh, wx-vnc, wx-netcheck, wxscreen.json,
- * requirements.lock or capabilities/wechat/screen change: a new tag is a new image, and compose names exactly one. */
-export const IMAGE = 'companion-wechat-driver:1-wechat4.1.13.29';
+/** The image: the driver's version (capabilities/wechat/screen/config.py VERSION) and WeChat's. A new tag is a new image,
+ * and compose names exactly one. When what goes into the image changes, raise VERSION, driver-client.js DRIVER_VERSION
+ * and this tag together, then record the new IMAGE_CONTENT_SHA256 (prepare.test.mjs computes it and says so). The
+ * container that is running keeps the image in its own compose.yaml until `--upgrade` and a recreate. */
+export const IMAGE = 'companion-wechat-driver:0.2.0-wechat4.1.13.29';
+export const IMAGE_CONTENT_SHA256 = '219dfeebbb80cc00d18e8f1eae59dd0718fa913aac4f0a6a88a873e93e84319a';
 export const PROJECT = 'companion-world-wechat';
 export const CONTAINER = 'companion-wechat-driver';
 export const LOGIN_PORT = 6080;

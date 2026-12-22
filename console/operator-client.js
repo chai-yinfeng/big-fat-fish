@@ -41,7 +41,8 @@ export function wechatPayload(ownerAccount) {
 /** GET /wechat: what the WeChat bridge reports (absent until ops/prepare-wechat.mjs has run). */
 export function validWeChat(value) {
   return Boolean(value) && ['connected', 'loggedIn', 'configured', 'paused'].every(key => typeof value[key] === 'boolean')
-    && (value.driverState === null || typeof value.driverState === 'string');
+    && (value.driverState === null || typeof value.driverState === 'string')
+    && (value.driver === undefined || (typeof value.driver?.expected === 'string' && (value.driver.version === null || typeof value.driver.version === 'string')));
 }
 /** The daily cap (CNY, 0.01–1000): the only spend setting. Below it everything runs; at it every model call stops. */
 export function spendPayload(draft) {

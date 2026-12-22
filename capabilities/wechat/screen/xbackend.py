@@ -1,9 +1,8 @@
 """Everything that touches X lives behind XBackend, so tests can replace it.
 
 XdotoolBackend is the production implementation (xdotool + xclip + the
-Xvfb -fbdir frame buffer). It is not exercised by the unit tests and is
-未验证 until phase 1 runs it inside the container. Text for the clipboard
-goes through xclip's stdin, never argv, so it does not show up in ps.
+Xvfb -fbdir frame buffer). It is not exercised by the unit tests.
+Text for the clipboard goes through xclip's stdin, never argv, so it does not show up in ps.
 """
 
 import os

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { DRIVER_VERSION } from './driver-client.js';
 import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT, FACTS, THUMBNAIL_SEEN } from './source.js';
 import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
@@ -88,7 +89,8 @@ export class WeChatBridge {
     this.state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { cursor: null, records: {}, sends: {} };
     this.state.records ||= {}; this.state.sends ||= {}; if (this.state.cursor === undefined) this.state.cursor = null;
     for (const send of Object.values(this.state.sends)) if (send.status === 'sending') send.status = 'unknown';
-    this.connected = false; this.driverState = null; this.admitted = new Set();
+    // driverVersion: what the driver says it is, asked once per connection.
+    this.connected = false; this.driverState = null; this.driverVersion = null; this.admitted = new Set();
     // Driver events being taken now (by seq): the long poll and the look before a send may both get one.
     this.taking = new Set();
     // The serial queue per conversation, the slots and the bursts (capabilities/channels/turns.js, as on QQ).
@@ -117,13 +119,17 @@ export class WeChatBridge {
   save() { this.write(this.stateFile, this.state); }
   /** Reads the driver's state; unreachable: not connected, state unknown. */
   async refreshState() {
-    try { const value = await this.driver.state(); this.connected = true; this.driverState = value.state; this.learnGroups(value.groups); return value; }
-    catch { this.connected = false; this.driverState = null; return null; }
+    let value;
+    try { value = await this.driver.state(); this.connected = true; this.driverState = value.state; this.learnGroups(value.groups); }
+    catch { this.connected = false; this.driverState = null; this.driverVersion = null; return null; }
+    if (this.driverVersion === null) this.driverVersion = await this.driver.health().then(({ version }) => version, () => null);
+    return value;
   }
   get loggedIn() { return this.connected && this.driverState === 'LOGGED_IN'; }
+  /** `driver`: the version of the running driver (null: not known now) and the one this release was made with. */
   async status() {
     const world = (await this.authority.health()).world;
-    return { connected: this.connected, loggedIn: this.loggedIn, driverState: this.driverState, configured: Boolean(this.settings?.ownerAccount), paused: world.paused };
+    return { connected: this.connected, loggedIn: this.loggedIn, driverState: this.driverState, configured: Boolean(this.settings?.ownerAccount), paused: world.paused, driver: { version: this.driverVersion, expected: DRIVER_VERSION } };
   }
   /** The owner's own conversation: the remark code the owner has as a friend of this account. Only while paused. */
   async configure({ ownerAccount }) {
@@ -149,7 +155,7 @@ export class WeChatBridge {
     }
     let answer;
     try { answer = await this.driver.events({ after: this.state.cursor, wait, signal }); this.connected = true; }
-    catch (error) { if (error.code !== 'DRIVER_ABORTED') this.connected = false; throw error; }
+    catch (error) { if (error.code !== 'DRIVER_ABORTED') { this.connected = false; this.driverVersion = null; } throw error; }
     // The driver lost its counter: start again from its newest (what lies between is not known).
     if (answer.lastEventSeq < this.state.cursor) { this.log('wechat driver: event seq went back; reading from its newest'); this.state.cursor = answer.lastEventSeq; this.save(); return []; }
     return this.takeEvents(answer.events, signal);

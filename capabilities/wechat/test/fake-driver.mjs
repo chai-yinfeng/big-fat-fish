@@ -3,6 +3,7 @@
 // Never part of a release. In-process use (tests):
 //   const driver = await startFakeDriver({ socketPath });
 //   driver.setState('QR_SHOWN')                     what GET /state answers
+//   driver.version    what GET /health answers
 //   driver.groups     the list GET /state answers as `groups` (push { account, title, lastSeen, memberCount? })
 //   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in); a group message:
 //                    account 'group:<title>' and group: { title, speaker, mentionsSelf, system, memberCount? }; a send whose
@@ -47,7 +48,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
   const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set(), media = new Map();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events, groups, media,
+    sent, calls, events, groups, media, version: 'fake-0',
     putMedia(mediaId, png = MOCK_PNG) { media.set(mediaId, png); },
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
@@ -68,7 +69,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://driver');
-      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: 'fake-0' });
+      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: driver.version });
       const mediaRoute = req.method === 'GET' && /^\/media\/([A-Za-z0-9_-]{8,64})$/.exec(url.pathname);
       if (mediaRoute) {
         const png = media.get(mediaRoute[1]);

@@ -4,8 +4,8 @@ Values for WeChat Linux 4.1.13.29, its main window filling a 1280x800x24
 Xvfb at the origin, light theme, default font size. Measured on the real
 screen (2026-12-10, PoC container): regions, nav colour, list rows and
 avatar, badge search zone, chat background, both bubble colours, avatar
-and content columns, pointer rest. Everything else is still a guess,
-待第 1 阶段实测标定. The synthetic tests draw their screens from these
+and content columns, pointer rest, and what a comment below calls
+measured. Everything else is an estimate. The synthetic tests draw their screens from these
 same numbers, so a passing test proves the logic, not the numbers.
 
 Coordinates are full-frame pixels; a box is (x0, y0, x1, y1), half-open.
@@ -107,7 +107,7 @@ CALIBRATION = {
     # --- quote block under a peer's text bubble (bubbles.py) ---
     # 4.1 draws a reply's quoted message as a short light-gray box right under
     # the bubble, left-aligned with it, one line of gray "名字：内容". All of
-    # these are estimates, 待第 1 阶段实测标定.
+    # these are estimates.
     'quote': {
         'background': (236, 236, 236),  # the box's fill (estimate)
         'tolerance': 6,                # per channel, for the fill

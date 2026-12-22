@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fixture, OWNER } from './fixture.mjs';
+import { startFakeDriver } from './fake-driver.mjs';
 import { sendIdOf, STALE_EVENT_MS, IN_PROGRESS_ASKS } from '../bridge.js';
+import { DRIVER_VERSION } from '../driver-client.js';
 import { FACTS, wechatRequestId } from '../source.js';
 import { channel } from '../../channels/index.js';
 
@@ -73,7 +75,20 @@ test('nothing is read before the owner\'s conversation is configured, and config
   await assert.rejects(f.bridge.configure({ ownerAccount: OWNER }), /NOT_READY/);
   f.world.paused = true;
   for (const ownerAccount of ['妈妈', 'Z1', undefined]) await assert.rejects(f.bridge.configure({ ownerAccount }), /NOT_READY/);
-  assert.deepEqual(await f.bridge.configure({ ownerAccount: OWNER }), { connected: true, loggedIn: true, driverState: 'LOGGED_IN', configured: true, paused: true });
+  assert.deepEqual(await f.bridge.configure({ ownerAccount: OWNER }), { connected: true, loggedIn: true, driverState: 'LOGGED_IN', configured: true, paused: true, driver: { version: 'fake-0', expected: DRIVER_VERSION } });
+});
+
+test('the status says which driver is running beside the one this release was made with; an older driver, a swapped one and none', async t => {
+  const f = await fixture(t), driver = async () => (await f.bridge.status()).driver;
+  assert.deepEqual(await driver(), { version: 'fake-0', expected: DRIVER_VERSION });
+  // Asked once per connection: a driver swapped behind the socket is asked again once the connection broke.
+  f.driver.version = '0.1.0';
+  await f.bridge.refreshState(); assert.equal((await driver()).version, 'fake-0');
+  await f.driver.close();
+  await f.bridge.refreshState(); assert.deepEqual(await driver(), { version: null, expected: DRIVER_VERSION });
+  const older = await startFakeDriver({ socketPath: path.join(f.dir, 'driver.sock') }); t.after(() => older.close());
+  older.version = '0.1.0';
+  await f.bridge.refreshState(); assert.equal((await driver()).version, '0.1.0');
 });
 
 test('a low-confidence read is marked as possibly misread in her input; an unknown confidence counts as low', async t => {

@@ -4,7 +4,9 @@ error so a typo cannot silently fall back to a default path."""
 
 import json
 
-VERSION = '0.1.0'
+# What GET /health answers. Raised with every new image (deploy/wechat/prepare.mjs IMAGE carries it), so the
+# bridge can tell a driver that is not the one its release was made with. 0.1.0: no thumbnails, no quotes.
+VERSION = '0.2.0'
 
 DEFAULTS = {
     'socket_path': '/run/wxscreen/wxscreen.sock',

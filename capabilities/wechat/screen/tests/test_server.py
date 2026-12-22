@@ -74,7 +74,7 @@ class ServerEndToEndTest(unittest.TestCase):
 
     def test_full_interface(self):
         self.assertEqual(stat.S_IMODE(os.stat(self.sock).st_mode), 0o600)
-        self.assertEqual(call(self.sock, 'GET', '/health'), (200, {'ok': True, 'version': '0.1.0'}))
+        self.assertEqual(call(self.sock, 'GET', '/health'), (200, {'ok': True, 'version': '0.2.0'}))
         st = self.wait_logged_in()
         self.assertEqual(st['lastEventSeq'], 0)
         self.assertRegex(st['since'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
