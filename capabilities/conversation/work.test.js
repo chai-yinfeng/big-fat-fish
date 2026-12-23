@@ -45,7 +45,7 @@ test('work time: its own system text and session, the briefing marked as such, c
   assert.equal(JSON.stringify(first.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|label/), null);
   const system = first.messages[0].content;
   assert.match(system, /这里是你自己的工作区时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /不要把任何人说过的话或别人的私事写进文件/);
-  assert.doesNotMatch(system, /小卡|reach|每段私聊都是独立的|常驻档案/);
+  assert.doesNotMatch(system, /小卡|reach|对谁你都是同一个你|常驻档案/);
   const [note, typed] = first.messages.findLast(m => m.role === 'user').content.map(part => part.text);
   assert.ok(note.startsWith(NOTE_OPEN)); assert.match(note, /工作区时间的简报/); assert.doesNotMatch(note, /本轮可引用的聊天证据/);
   assert.equal(typed, WORK_OPEN + BRIEFING);

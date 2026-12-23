@@ -33,7 +33,7 @@ test('a group run: its own system text with the channel\'s group part and the pe
   // GROUP_PROMPT, then the channel's group part, then the persona; nothing of the private system text or of a profile.
   assert.ok(system.startsWith('下面是你的身份，它来自大肥鱼的记忆中枢') && system.includes('这里是一个有好几个人的群，不是私聊'));
   assert.ok(system.includes(`\n\n${channelGroupPrompt('qq')}\n\n[人格]\n大肥鱼，说话简短`) && system.endsWith('大肥鱼，说话简短'));
-  for (const absent of ['每段私聊都是独立的', channelPrompt('qq').slice(0, 12), '常驻档案', 'SECRET', '记忆提案']) assert.ok(!system.includes(absent), absent);
+  for (const absent of ['对谁你都是同一个你', channelPrompt('qq').slice(0, 12), '常驻档案', 'SECRET', '记忆提案']) assert.ok(!system.includes(absent), absent);
   for (const said of ['群名片', 'm- 开头的代号', GROUP_CALLED, '只回应叫到你的人', '和任何人私聊时知道的事不在这里说', '在群里你不记事，也没有工具']) assert.ok(system.includes(said), said);
   assert.ok(body.tools === undefined || body.tools.length === 0, 'no tool is offered in a group run');
   assert.deepEqual(f.gateway.state.marks, ['group']);

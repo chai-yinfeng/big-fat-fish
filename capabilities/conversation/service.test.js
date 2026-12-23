@@ -65,7 +65,7 @@ test('plain reply: persona in the system prompt, the memory-hub note leads the u
   assert.equal(said(lastUser(body)), '你好'.repeat(400));
   assert.match(body.messages[0].content, /对方想听你说话时，你的回复会用你自己的声音以语音发出/);
   // Several private chats, each independent; the model never sees "owner" or raw person IDs.
-  assert.match(body.messages[0].content, /每段私聊都是独立的/);
+  assert.match(body.messages[0].content, /对谁你都是同一个你/);
   assert.doesNotMatch(JSON.stringify(body), /owner|person:/i);
   // `windowFromAt`: nothing is stored yet, so the replayed window starts with this run.
   const [{ windowFromAt, ...asked }] = contexts(f.authority.state).map(r => r.body);
@@ -780,8 +780,8 @@ test('carried event: a background result rides on a real message of the person, 
 // PINNED_NEUTRAL_SYSTEM_SHA256 is the same without any channel part.
 // Both system hashes changed once more, deliberately (owner-decided 12-08): the base prompt's sentence on the standing
 // profile says it was put together from earlier chats about this person, not words the person is saying now.
-const PINNED_NEUTRAL_SYSTEM_SHA256 = '651a58da72c1601e8e1c36be1a39eb4e55bf47af2c13545e8adc2f40caa1e9c8';
-const PINNED_SYSTEM_SHA256 = '2df6033d2df3068853c885677867df3dcde8b0b49ffe06bd9776bacc33c0cb3c';
+const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
+const PINNED_SYSTEM_SHA256 = '0fd2c03468b42430f78d846db89472a105a9510bcf41adf4534e52db475d3e7f';
 // The four tool definitions together, to be changed only on purpose.
 const PINNED_ALL_TOOLS_SHA256 = '282364b2b082ab02483697bd039fc7d06ec09587b58b2c6c40dda890e463e7aa';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {

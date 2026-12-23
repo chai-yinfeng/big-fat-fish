@@ -42,7 +42,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   // It holds for both kinds of wake-up: one with cards, and one that is her own.
   assert.match(system, /有的完全留给你自己，简报里会写明这次不找人，也没有任何人的小卡；有的很短，是你之前自己挑的视频看完了.*不找人；其余的还有你最近一篇日记，和现在可以去找的每个人一张小卡/);
   assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /只回复 <休息>/);
-  assert.doesNotMatch(system, /每段私聊都是独立的|语音|QQ|常驻档案/);
+  assert.doesNotMatch(system, /对谁你都是同一个你|语音|QQ|常驻档案/);
   // The note says nobody wrote; there is no evidence line; then the briefing, marked.
   const [note, typed] = blocks(lastUser(body));
   assert.ok(note.startsWith(NOTE_OPEN) && note.endsWith(NOTE_CLOSE + '\n'));
