@@ -1105,7 +1105,8 @@ export class InitiationDomain extends OpenDiaryDomain {
   /** Is her wake-up due on this channel, and may it happen now? Returns the request to hand out, 'out' while one is
    * out, or null. Only the channel the owner last spoke on carries wake-ups (so one bridge runs them). Decided here
    * and nowhere else: the caller only says whether it has turns queued. A wake-up that is due and may not happen is
-   * counted with its reason and not made up for (a busy bridge only puts it off by a few minutes). */
+   * counted with its reason and not made up for (a busy bridge only puts it off by a few minutes; one the operator
+   * asked for, like a timer of hers, just waits for the bridge's next ask). */
   #wakeNext(capabilityId, { busy, world, now, state, asleep = false, videos = false }) {
     const target = this.#recentStream(OWNER);
     if (!target || target.capabilityId !== capabilityId) return null;
@@ -1142,13 +1143,15 @@ export class InitiationDomain extends OpenDiaryDomain {
     // One of her own timers whose time has come: a wake-up of its own (reason `timer`), before anything scheduled. Her
     // night does not hold it back (asleep, it is her own time: nothing of anybody is put before her).
     const due = this.#dueTimer(own, log, now), scheduled = now >= own.nextAt;
-    if (!due && (!manual && !scheduled || now < (own.holdUntil ?? 0))) return done(null);
+    // The hold a busy bridge caused is a scheduled wake-up's only.
+    if (!due && !manual && (!scheduled || now < (own.holdUntil ?? 0))) return done(null);
     if (!due) delete own.holdUntil;
     const streamId = selfStream(capabilityId), reason = due ? 'timer' : manual ? 'manual' : 'schedule';
     const bound = this.store.db.prepare('SELECT person_id AS personId,audience,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId);
     const blocked = this.#wakeBlocked(own, world, now, asleep && !due) ?? (busy ? 'busy' : bound && (bound.personId !== SELF_PERSON || bound.audience !== 'private') ? 'target' : null);
-    // A timer waits for the bridge's next ask (within TIMED.lateMs); a scheduled one is put off a little.
-    if (blocked === 'busy') { if (due) return done(null); this.#skip(log, blocked, now); own.holdUntil = now + WAKE.busyRetryMs; return done(null); }
+    // A timer waits for the bridge's next ask (within TIMED.lateMs), and so does one the operator asked for (also when a
+    // scheduled one is due too); a scheduled one is put off a little.
+    if (blocked === 'busy') { if (due || manual) return done(null); this.#skip(log, blocked, now); own.holdUntil = now + WAKE.busyRetryMs; return done(null); }
     // From here on what was due is used up, whether or not she wakes.
     if (due) this.#timerMoved(own, due.timer, now); else { delete own.manualAt; if (scheduled) delete own.nextAt; }
     if (blocked) { this.#skip(log, due ? `timer_${blocked}` : blocked, now); return done(null); }

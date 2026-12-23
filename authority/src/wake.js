@@ -41,7 +41,7 @@ export const WAKE = Object.freeze({
   count: 6, maxCount: 12, from: 9 * 60, to: 23 * 60,
   /** A wake-up due this long ago that nobody fetched (the bridge down, or busy all along) is missed, not made up for. */
   lateMs: 60 * MINUTE,
-  /** A wake-up held back because the bridge had turns queued is tried again this much later. */
+  /** A scheduled wake-up held back because the bridge had turns queued is tried again this much later. */
   busyRetryMs: 5 * MINUTE,
   moodChars: 120, noteChars: 400,
   /** The wake log keeps this many days of entries (initiations.js `#saveWakeLog`). Her moods and notes are all kept (self-records.js). */

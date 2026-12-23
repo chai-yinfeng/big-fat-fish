@@ -272,16 +272,14 @@ test('her own time shows the pages she read lately by title and site only, as ou
   assert.deepEqual([...scheduled().briefing.matchAll(/第(\d)页/g)].map(match => match[1]), ['7', '6', '5', '4', '3']);
 });
 
-test('she does not wake while the world is paused, once the spend cap refused or with turns queued (each is counted with its reason); late at night she wakes like by day', t => {
+test('she does not wake while the world is paused, once the spend cap refused (each is counted with its reason) or with turns queued (then it waits); late at night she wakes like by day', t => {
   const { a, next, view, clock, settings, wakeNow, done } = fixture(t);
   settings({ wake: { enabled: true } });
   const counts = () => view().log.find(entry => entry.type === 'skip' && entry.day === new Date(clock.now + 8 * HOUR).toISOString().slice(0, 10))?.counts ?? {};
-  // Busy: put off by five minutes, what was asked for is kept.
+  // Busy: what the operator asked for is kept for the next ask, neither put off nor counted, however often it is asked.
   a.initiativeWake();
-  assert.deepEqual(next({ busy: true }), { initiation: null, reason: 'idle' });
-  assert.deepEqual(next({ busy: true }), { initiation: null, reason: 'idle' });
-  assert.deepEqual(counts(), { busy: 1 });
-  clock.now += WAKE.busyRetryMs;
+  for (let ask = 0; ask < 20; ask++) { assert.deepEqual(next({ busy: true }), { initiation: null, reason: 'idle' }); clock.now += 1000; }
+  assert.deepEqual(view().log, []);
   const first = next().initiation;
   assert.equal(first.kind, 'wake'); done(first.id);
   // 23:45 (once the quiet hours): nothing stands in the way, and she wakes.
@@ -306,6 +304,32 @@ test('she does not wake while the world is paused, once the spend cap refused or
   assert.deepEqual(counts(), { paused: 1, budget: 1 });
   clock.now += DAY;
   assert.equal(wakeNow().kind, 'wake');
+});
+
+test('a busy bridge puts a scheduled wake-up off by five minutes, once counted; one the operator asks for meanwhile is given at the next ask that is not busy', t => {
+  const { a, next, view, clock, settings, done } = fixture(t);
+  settings({ wake: { enabled: true } }); next();
+  const due = () => { clock.now = view().nextAt; }, skips = () => view().log.filter(entry => entry.type === 'skip').map(entry => entry.counts);
+  due();
+  for (let ask = 0; ask < 3; ask++) assert.equal(next({ busy: true }).initiation, null);
+  assert.deepEqual(skips(), [{ busy: 1 }]);
+  clock.now += WAKE.busyRetryMs - 1;
+  assert.equal(next().initiation, null, 'still put off');
+  clock.now += 1;
+  const scheduled = next().initiation;
+  assert.equal(scheduled.kind, 'wake'); done(scheduled.id);
+  assert.equal(view().log[0].reason, 'schedule');
+  // Put off again; the operator asks during the delay. Both are due: it is the operator's, and the scheduled one is used up with it.
+  next(); due(); next({ busy: true });
+  assert.deepEqual(skips(), [{ busy: 2 }]);
+  a.initiativeWake();
+  assert.equal(next({ busy: true }).initiation, null);
+  assert.deepEqual(skips(), [{ busy: 2 }]);
+  const asked = next().initiation;
+  assert.equal(asked.kind, 'wake'); done(asked.id);
+  assert.equal(view().log.find(entry => entry.id === asked.id).reason, 'manual');
+  clock.now += WAKE.busyRetryMs;
+  assert.equal(next().initiation, null);
 });
 
 test('the briefing: her diary and mood, and one card for each person she may reach out to; whoever she may not reach out to gets none', t => {
@@ -781,7 +805,6 @@ test('routes: the executor writes through /v1/self with its channel credential a
   for (const token of [tokens.maintenance, tokens.admin]) assert.equal((await call('api.sock', token, 'POST', '/v1/self', { streamId: OWN, mood: 'MOCK' })).status, 403);
   assert.equal((await call('api.sock', tokens.qq, 'POST', '/v1/self', { streamId: OWN, mood: 'MOCK 太早' })).status, 409);
   assert.equal((await call('api.sock', tokens.qq, 'POST', '/v1/initiations/next', { busy: true })).value.initiation, null);
-  clock.now += WAKE.busyRetryMs;
   const { initiation } = (await call('api.sock', tokens.qq, 'POST', '/v1/initiations/next', { busy: false })).value;
   assert.equal(initiation.kind, 'wake');
   assert.equal((await call('api.sock', tokens.qq, 'POST', '/v1/self', { streamId: OWN, mood: 'MOCK 还行', person: A })).status, 400);
@@ -791,7 +814,7 @@ test('routes: the executor writes through /v1/self with its channel credential a
   const out = (await call('api.sock', tokens.qq, 'POST', '/v1/initiations/next', {})).value.initiation;
   assert.deepEqual([out.kind, out.streamId, out.light, typeof out.event], ['proactive', stream(A), true, 'string']);
   const shown = (await call('op.sock', tokens.operator, 'GET', '/initiative')).value;
-  assert.deepEqual([shown.wake, shown.moods.map(mood => mood.text), shown.log.map(entry => [entry.type, entry.outcome ?? entry.counts])], [{ enabled: true, count: 1, ownCount: 1, from: '09:00', to: '10:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, ['MOCK 还行'], [['wake', 'done'], ['skip', { busy: 1 }]]]);
+  assert.deepEqual([shown.wake, shown.moods.map(mood => mood.text), shown.log.map(entry => [entry.type, entry.outcome ?? entry.counts])], [{ enabled: true, count: 1, ownCount: 1, from: '09:00', to: '10:00', maxCount: 12, activityPerDay: 50, videosPerDay: 12 }, ['MOCK 还行'], [['wake', 'done']]]);
   // The mood is on no other operator listing and in no capability answer.
   assert.doesNotMatch(JSON.stringify([(await call('op.sock', tokens.operator, 'GET', '/initiative/log')).value, (await call('op.sock', tokens.operator, 'GET', '/world')).value, (await call('api.sock', tokens.qq, 'POST', '/v1/context', { streamId: stream(OWNER), query: '还行' })).value]), /MOCK 还行/);
 });

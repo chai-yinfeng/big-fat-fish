@@ -74,7 +74,7 @@ const trimmed = (later, earlier) => { for (let k = 1; k < earlier.length - 1; k+
 /** The logged model requests of this scenario whose typed text contains `userText`, with the fields the prefix steps need. */
 /** Why a wait for her wake-up or work time (`type`) ran out, from the last page seen (GET /initiative) and the model's
  * request log: codes, counts and times only, never what anybody or she wrote. `held back` is the day's count of
- * wake-ups that were due and not given, by reason, and when the last one was (`busy` puts one off by five minutes). */
+ * wake-ups that were due and not given, by reason, and when the last one was (`busy` puts a scheduled one off by five minutes). */
 function wakeState(run, ctx, value, type) {
   const code = item => typeof item === 'number' || typeof item === 'boolean' ? item : typeof item === 'string' && /^[a-z_:]{1,64}$/.test(item) ? item : item == null ? null : '?';
   const codes = fields => JSON.stringify(Object.fromEntries(Object.entries(fields ?? {}).map(([key, item]) => [key, code(item)])));
