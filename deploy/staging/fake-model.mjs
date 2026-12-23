@@ -72,12 +72,11 @@ export function consolidationRows(body, userText) {
   if (body?.stream === true) return null;
   try { const rows = JSON.parse(userText)?.messages; return Array.isArray(rows) && rows.every(row => Array.isArray(row) && row.length === 4 && row.every(cell => typeof cell === 'string')) ? rows : null; } catch { return null; }
 }
-/** The material rows of a reflection request of the memory worker (her diaries, moods, notes, what she read and her
- * own items, each with a `ref`), or null for any other request. */
+/** The material rows of a reflection request of the memory worker (what she read, or one person's digests, and her own
+ * items of the same origin, each with a `ref`), or null for any other request. */
 export function reflectionRows(body, userText) {
   if (body?.stream === true) return null;
-  const lists = ['diaries', 'moods', 'essays', 'seen', 'items'];
-  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && lists.every(key => Array.isArray(input[key])) ? lists.flatMap(key => input[key]).filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
+  try { const input = JSON.parse(userText), rows = input?.seen ?? input?.digests; return typeof input?.day === 'string' && Array.isArray(input.items) && Array.isArray(rows) ? [...rows, ...input.items].filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
 /** The lines of a night summary request of the memory worker (the person's messages), or null for any other request. */
 export function nightLines(body, userText) {
@@ -115,7 +114,7 @@ const ownRow = row => /^[me]\d+$/.test(row.ref);
 /** The digest rows of an open diary request (a day and one person's digests, no notes), or null for any other request. */
 export function openDiaryRows(body, userText) {
   if (body?.stream === true) return null;
-  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && Array.isArray(input.digests) && input.digests.length > 0 && input.notes === undefined && input.messages === undefined ? input.digests.filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
+  try { const input = JSON.parse(userText); return typeof input?.day === 'string' && Array.isArray(input.digests) && input.digests.length > 0 && input.notes === undefined && input.messages === undefined && input.items === undefined ? input.digests.filter(row => typeof row?.ref === 'string') : null; } catch { return null; }
 }
 const textOf = content => typeof content === 'string' ? content : Array.isArray(content) ? content.filter(part => part?.type === 'text').map(part => part.text).join('') : '';
 
@@ -154,13 +153,13 @@ export function planReply(body, rules = []) {
   }
   // A reflection request is answered by the first rule that has `reflection` and whose `match` occurs in one of its
   // rows: { match, reflection: { add?, refresh?, drop?, doc?, docFrom? } }, the answer as Authority takes it, where a
-  // ref written "@text" stands for the ref of the first row containing that text. Without such a rule the answer
-  // is `{}` (nothing kept). Logged with `reflection: true` and its user message as `maintenance`.
+  // ref written "@text" stands for the ref of the last row containing that text (the newest of several alike).
+  // Without such a rule the answer is `{}` (nothing kept). Logged with `reflection: true` and its user message as `maintenance`.
   const reflected = reflectionRows(body, userText);
   if (reflected) {
     const holds = (row, text) => Object.values(row).some(value => typeof value === 'string' && value.includes(text));
     const scripted = rules.find(item => typeof item?.match === 'string' && item.match && item.reflection && reflected.some(row => holds(row, item.match)))?.reflection ?? {};
-    const ref = value => typeof value === 'string' && value.startsWith('@') ? reflected.find(row => holds(row, value.slice(1)))?.ref ?? 'x999' : value, refs = list => Array.isArray(list) ? list.map(ref) : list;
+    const ref = value => typeof value === 'string' && value.startsWith('@') ? reflected.findLast(row => holds(row, value.slice(1)))?.ref ?? 'x999' : value, refs = list => Array.isArray(list) ? list.map(ref) : list;
     const answer = {
       ...(scripted.add ? { add: scripted.add.map(entry => ({ ...entry, from: refs(entry.from) })) } : {}), ...(scripted.refresh ? { refresh: scripted.refresh.map(entry => ({ ref: ref(entry.ref), from: refs(entry.from) })) } : {}),
       ...(scripted.drop ? { drop: refs(scripted.drop) } : {}), ...(scripted.doc ? { doc: scripted.doc, docFrom: refs(scripted.docFrom) } : {}),

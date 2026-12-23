@@ -1136,8 +1136,8 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 // part twice on its own state, segment by segment, as staging replays the whole file twice on one world. A shard keeps
 // the file order and every scenario a later one of it builds on, found by replaying smaller shards: whoever must
 // already be a person in Authority (B1 counts MOCK-A's lines, PK1 MOCK-E's, MOCK-2 attaches MOCK-B, the W group
-// reaches MOCK-T and MOCK-U), a group's earlier scenarios (G7, G12 and G13 read G6's digests, W5 last of W, SR3 and
-// SR4 after SR1), and in the second replay what the whole file did in between: G10 and Z1 fail there unless S1-M8 ran
+// reaches MOCK-T and MOCK-U), a group's earlier scenarios (G7, G12 and G13 read G6's digests, W5 last of W, SR3,
+// SR4 and SR5 after the SR ones before them), and in the second replay what the whole file did in between: G10 and Z1 fail there unless S1-M8 ran
 // before them (their absent checks then see the first replay's turn of that conversation, which the persona change of
 // M6 apparently takes out of the replayed history). A new scenario goes into the shard of the scenarios it builds on.
 // (106 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
@@ -1146,18 +1146,18 @@ const SHARDS = [
   ['M9', 'M10', 'M12', 'M13', 'D1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3'],
   ['H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'V1', 'V2', 'V3', 'V4', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2'],
   ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX6'],
-  ['D2', 'SR1', 'SR3', 'SR4', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
+  ['D2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
   // CT1 and CT2 have a segment each (and a shard of their own): the last shard must end with SR6, which sets the spend cap back.
   ['CT1', 'CT2'],
   // Timed tasks wait for their time (two minutes): a shard of their own, so no other shard waits with them.
   ['TT1', 'TT2'],
-  ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'SR7'],
+  ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'SR7'],
 ];
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const data = shipped();
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'TT1', 'TT2'];
-  const ids = [...first, 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7', 'CT1', 'CT2'];
-  assert.deepEqual(scenarioSegments(data), [first, ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7'], ['CT1'], ['CT2']]);
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'Z1', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'TT1', 'TT2'];
+  const ids = [...first, 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7', 'CT1', 'CT2'];
+  assert.deepEqual(scenarioSegments(data), [first, ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7'], ['CT1'], ['CT2']]);
   // Each shard: its segments (lists of IDs, each in file order), in order. Every scenario is in exactly one shard.
   const shards = SHARDS.map(shard => scenarioSegments(data, shard));
   assert.deepEqual(shards.flat(2).toSorted(), ids.toSorted(), 'every scenario is in exactly one shard');
@@ -1456,10 +1456,10 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
     const bad = structuredClone(data); bad.scenarios[1].segment = segment;
     assert.throws(() => validateScenarios(bad), /B1: segment is a whole number from 1 to 9/, String(segment));
   }
-  // The shipped file: her reflection's later scenarios need the day's maintenance batches a first segment uses up,
+  // The shipped file: her reflection's scenarios need a day on which nobody else has a new digest,
   // WX6 a day without the fuse W5 leaves hit, and CT1 and CT2 fresh daily batches each after the segment before.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [96, 8, 1, 1]);
-  assert.deepEqual(scenarioSegments(shipped())[1], ['SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7']);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [93, 11, 1, 1]);
+  assert.deepEqual(scenarioSegments(shipped())[1], ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7']);
   assert.deepEqual(scenarioSegments(shipped())[2], ['CT1']);
   assert.deepEqual(scenarioSegments(shipped())[3], ['CT2']);
 });

@@ -444,7 +444,7 @@ class ConsolidationResetTests(unittest.TestCase):
             # 04:00 Beijing on 2026-11-11: the diary and the reflection are marked written up to the day before.
             self.assertEqual(sa.reset_consolidation(database, now=1794340800), 2)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
-            self.assertEqual(after, {'e': {'since': 5, 'day': '2026-11-10', 'calls': 0, 'diary': {'lastDay': '2026-11-10'}, 'reflection': {'lastDay': '2026-11-10'},
+            self.assertEqual(after, {'e': {'since': 5, 'day': '2026-11-10', 'calls': 0, 'diary': {'lastDay': '2026-11-10'}, 'reflection': {'lastDay': '2026-11-10', 'lastAt': 1794340800000},
                 'streams': {
                 'qq\0MOCK-a': {'calls': 0, 'invalid': 0, 'skipped': 1, 'digests': 3, 'lastObservationId': 'o2'},
                 'qq\0MOCK-b': {'calls': 0, 'invalid': 0, 'lastObservationId': 'o3'}}}})
@@ -452,7 +452,7 @@ class ConsolidationResetTests(unittest.TestCase):
             # Noon of the same Beijing day marks the same: the replay's daily batches do not depend on the hour.
             sa.reset_consolidation(database, now=1794369600)
             again = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
-            self.assertEqual([again['e']['diary'], again['e']['reflection']], [{'lastDay': '2026-11-10'}, {'lastDay': '2026-11-10'}])
+            self.assertEqual([again['e']['diary'], again['e']['reflection']], [{'lastDay': '2026-11-10'}, {'lastDay': '2026-11-10', 'lastAt': 1794369600000}])
             db.close()
 
     def test_her_reflection_restarts_and_her_own_items_of_earlier_replays_are_removed(self):
@@ -478,7 +478,7 @@ class ConsolidationResetTests(unittest.TestCase):
             db.commit()
             sa.reset_consolidation(database, now=1795906800)
             after = json.loads(db.execute("SELECT value FROM metadata WHERE key='consolidation'").fetchone()[0])
-            self.assertEqual(after['e']['reflection'], {'lastDay': '2026-11-28'})
+            self.assertEqual(after['e']['reflection'], {'lastDay': '2026-11-28', 'lastAt': 1795906800000})
             self.assertEqual(db.execute("SELECT key FROM metadata WHERE key IN ('reflection','portrait')").fetchall(), [])
             self.assertEqual(db.execute('SELECT id FROM maintenance_tasks').fetchall(), [('t2',)])
             self.assertEqual(db.execute('SELECT id FROM memory_items ORDER BY id').fetchall(), [('f1',), ('l1',), ('n1',)])

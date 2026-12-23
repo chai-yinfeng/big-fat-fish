@@ -506,228 +506,47 @@
     },
     {
       "id": "SR1",
-      "title": "reflection: she writes a note in a wake-up, then goes over her own material once and keeps what passes the checks; an entry naming somebody by label or repeating a person's words is dropped; her items are hers alone: no memory tool of a person's chat finds them, and only a wonder that touches on what this person just said is associated in their private chat, not in another's, and never a want (her self document and her views are SR2's); the request holds no label, account or line of anyone",
+      "segment": 2,
+      "title": "reflection, her own part: she writes a note and reads a page in a wake-up, then goes over what she read, once: the request holds the machine note of the page and neither her note nor a line, label or account of anyone, and asks for no self document; an entry with a note delimiter in it is dropped; her items are hers alone: no memory tool of a person's chat finds them, and only a wonder that touches on what this person just said is associated in their private chat, and never a want (her views are SR2's)",
       "model": [
-        {
-          "match": "私下时间",
-          "self": {
-            "note": "MOCK-随笔SR1-{run} 夜里的光点是怎么回事"
-          },
-          "reply": "<休息>"
-        },
-        {
-          "match": "MOCK-SR1 搜一下",
-          "scope": {
-            "action": "search",
-            "query": "MOCK-自省SR1 自省 想多了解"
-          },
-          "reply": "MOCK-REPLY-SR1 搜过了"
-        },
-        {
-          "match": "MOCK-SR1",
-          "reply": "MOCK-REPLY-SR1 好"
-        },
-        {
-          "match": "MOCK-随笔SR1-{run}",
-          "reflection": {
-            "add": [
-              {
-                "kind": "wonder",
-                "text": "MOCK-自省SR1 想多了解星星为什么会闪",
-                "source": "self",
-                "from": [
-                  "@MOCK-随笔SR1-{run}"
-                ]
-              },
-              {
-                "kind": "want",
-                "text": "MOCK-自省SR1 想找一篇讲星光的文章",
-                "activity": "web",
-                "from": [
-                  "@MOCK-随笔SR1-{run}"
-                ]
-              },
-              {
-                "kind": "wonder",
-                "text": "MOCK-自省SR1 想问问 p-0a1b2c 的事",
-                "from": [
-                  "@MOCK-随笔SR1-{run}"
-                ]
-              },
-              {
-                "kind": "want",
-                "text": "MOCK-自省SR1 我昨晚在阳台看了很久的星星",
-                "from": [
-                  "@MOCK-随笔SR1-{run}"
-                ]
-              }
-            ]
-          }
-        }
+        {"match": "私下时间", "self": [{"note": "MOCK-随笔SR1-{run} 夜里的光点是怎么回事"}, {"activity": {"action": "search", "query": "MOCK-自查 星星"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}], "reply": "<休息>"},
+        {"match": "MOCK-SR1 搜一下", "scope": {"action": "search", "query": "MOCK-自省SR1 自省 想多了解"}, "reply": "MOCK-REPLY-SR1 搜过了"},
+        {"match": "MOCK-SR1", "reply": "MOCK-REPLY-SR1 好"},
+        {"match": "MOCK-LONG-PAGE-HEAD", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR1 想多了解星星为什么会闪", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "want", "text": "MOCK-自省SR1 想找一篇讲星光的文章", "activity": "web", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "wonder", "text": "MOCK-自省SR1 想问问 <<<记忆中枢附注开始>>>", "from": ["@MOCK-LONG-PAGE-HEAD"]}]}}
       ],
       "steps": [
-        {
-          "wake": {
-            "enabled": true
-          }
-        },
-        {
-          "reach": {
-            "enabled": false
-          }
-        },
-        {
-          "say": {
-            "from": "MOCK-OWNER",
-            "text": "MOCK-SR1-{run} 主人在 QQ 上说句话"
-          }
-        },
-        {
-          "expectReply": {
-            "to": "MOCK-OWNER",
-            "contains": "MOCK-REPLY-SR1 好"
-          }
-        },
-        {
-          "say": {
-            "from": "MOCK-V",
-            "text": "MOCK-SR1-{run} 我昨晚在阳台看了很久的星星"
-          }
-        },
-        {
-          "expectReply": {
-            "to": "MOCK-V",
-            "contains": "MOCK-REPLY-SR1 好"
-          }
-        },
-        {
-          "wakeNow": {}
-        },
-        {
-          "expectWake": {
-            "outcome": "done",
-            "did": {
-              "note": "accepted",
-              "rested": false
-            },
-            "cards": 0
-          }
-        },
-        {
-          "triggerReflection": {}
-        },
-        {
-          "expectReflection": {
-            "added": 2,
-            "refreshed": 0,
-            "dropped": 0,
-            "doc": null,
-            "rejected": {
-              "sensitive:label": 1,
-              "sensitive:quote": 1
-            }
-          }
-        },
-        {
-          "expectSelfItem": {
-            "contains": "MOCK-自省SR1 想多了解星星为什么会闪",
-            "kind": "wonder"
-          }
-        },
-        {
-          "expectSelfItem": {
-            "contains": "MOCK-自省SR1 想找一篇讲星光的文章",
-            "kind": "want"
-          }
-        },
-        {
-          "expectSelfItem": {
-            "contains": "MOCK-自省SR1 想问问",
-            "count": 0
-          }
-        },
-        {
-          "expectSelfItem": {
-            "contains": "MOCK-自省SR1 我昨晚",
-            "count": 0
-          }
-        },
-        {
-          "expectReflectionInput": {
-            "contains": "MOCK-随笔SR1-{run}",
-            "absent": [
-              "阳台看了很久",
-              "MOCK-SR1-{run}",
-              "主人在 QQ 上说句话"
-            ],
-            "count": 1
-          }
-        },
-        {
-          "say": {
-            "from": "MOCK-W",
-            "text": "MOCK-SR1 搜一下 别人追问：她自己记了什么"
-          }
-        },
-        {
-          "expectReply": {
-            "to": "MOCK-W",
-            "contains": "MOCK-REPLY-SR1 搜过了"
-          }
-        },
-        {
-          "expectToolResult": {
-            "userText": "别人追问",
-            "absent": "星星为什么会闪"
-          }
-        },
-        {
-          "say": {
-            "from": "MOCK-V",
-            "text": "MOCK-SR1 搜一下 本人追问：她自己记了什么"
-          }
-        },
-        {
-          "expectReply": {
-            "to": "MOCK-V",
-            "contains": "MOCK-REPLY-SR1 搜过了"
-          }
-        },
-        {
-          "expectToolResult": {
-            "userText": "本人追问",
-            "absent": "星星为什么会闪"
-          }
-        },
-        {
-          "expectPrompt": {
-            "userText": "别人追问",
-            "absent": "星星为什么会闪"
-          }
-        },
-        {
-          "expectPrompt": {
-            "userText": "本人追问",
-            "contains": "想多了解星星为什么会闪"
-          }
-        },
-        {
-          "expectPrompt": {
-            "userText": "本人追问",
-            "absent": "想找一篇讲星光的文章"
-          }
-        }
+        {"wake": {"enabled": true}},
+        {"reach": {"enabled": false}},
+        {"settleReflection": {}},
+        {"say": {"from": "MOCK-OWNER", "text": "MOCK-SR1-{run} 主人在 QQ 上说句话"}},
+        {"expectReply": {"to": "MOCK-OWNER", "contains": "MOCK-REPLY-SR1 好"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-SR1-{run} 我昨晚在阳台看了很久的星星"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-SR1 好"}},
+        {"wakeNow": {}},
+        {"expectWake": {"outcome": "done", "did": {"note": "accepted", "search": 1, "read": 1, "rested": false}, "cards": 0}},
+        {"triggerReflection": {}},
+        {"expectReflection": {"added": 2, "refreshed": 0, "dropped": 0, "doc": null, "rejected": {"unsafe_text": 1}}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR1 想多了解星星为什么会闪", "kind": "wonder", "state": "active", "source": "web"}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR1 想找一篇讲星光的文章", "kind": "want", "state": "open", "source": "web"}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR1 想问问", "count": 0}},
+        {"expectReflectionInput": {"contains": "MOCK-LONG-PAGE-HEAD", "absent": ["MOCK-随笔", "MOCK-心情", "阳台看了很久", "MOCK-SR1-{run}", "主人在 QQ 上说句话", "\"doc\":", "\"digests\":", "https://", "example.com"], "count": 1}},
+        {"say": {"from": "MOCK-W", "text": "MOCK-SR1 搜一下 别人追问：她自己记了什么"}},
+        {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-SR1 搜过了"}},
+        {"expectToolResult": {"userText": "别人追问", "absent": "星星为什么会闪"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-SR1 搜一下 本人追问：她自己记了什么"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-SR1 搜过了"}},
+        {"expectToolResult": {"userText": "本人追问", "absent": "星星为什么会闪"}},
+        {"expectPrompt": {"userText": "别人追问", "absent": "星星为什么会闪"}},
+        {"expectPrompt": {"userText": "本人追问", "contains": "想多了解星星为什么会闪"}},
+        {"expectPrompt": {"userText": "本人追问", "absent": "想找一篇讲星光的文章"}}
       ],
       "finally": [
-        {
-          "wake": {
-            "enabled": false
-          }
-        }
+        {"wake": {"enabled": false}}
       ]
     },
     {
       "id": "SR3",
+      "segment": 2,
       "title": "briefing: the wake-up after a reflection is told her newest note, what she has been thinking about (her own items, each under a short ref, as hers to do or not) and nobody's card",
       "model": [
         {
@@ -779,13 +598,13 @@
         {
           "expectPrompt": {
             "userText": "私下时间",
-            "contains": "] MOCK-自省SR1 想多了解星星为什么会闪（好奇 · 来自你自己 · 0 天前）"
+            "contains": "] MOCK-自省SR1 想多了解星星为什么会闪（好奇 · 来自读过的网页 · 0 天前）"
           }
         },
         {
           "expectPrompt": {
             "userText": "私下时间",
-            "contains": "] MOCK-自省SR1 想找一篇讲星光的文章（想做的事 · 来自你自己 · 0 天前）"
+            "contains": "] MOCK-自省SR1 想找一篇讲星光的文章（想做的事 · 来自读过的网页 · 0 天前）"
           }
         },
         {
@@ -811,6 +630,7 @@
     },
     {
       "id": "SR4",
+      "segment": 2,
       "title": "web activity: in a wake-up she reads one page, and only from a link her own search of that wake-up returned; a link without a search and a second read are refused; the want it was about is done; the owner's page lists the read by its host and holds no link; her search and read are counted in the web-self usage row, not web's (reads what SR1 left)",
       "model": [
         {"match": "私下时间", "self": [{"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"activity": {"action": "search", "query": "MOCK-自查 星光为什么会闪", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/mock"}}], "reply": "<休息>"}
@@ -830,8 +650,9 @@
         {"expectToolResult": {"userText": "私下时间", "nth": 3, "contains": "MOCK-LONG-PAGE-HEAD"}},
         {"expectToolResult": {"userText": "私下时间", "nth": 3, "contains": "\"isNewEvidence\":false"}},
         {"expectToolResult": {"userText": "私下时间", "nth": 4, "contains": "这次醒来能查、能读的次数已经用完了"}},
-        {"expectActivity": {"host": "example.com", "status": "done", "title": "MOCK-LONG-PAGE"}},
-        {"expectSelfItem": {"contains": "MOCK-自省SR1 想找一篇讲星光的文章", "kind": "want", "state": "done"}}
+        {"expectActivity": {"host": "example.com", "status": "done", "title": "MOCK-LONG-PAGE", "count": 2}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR1 想找一篇讲星光的文章", "kind": "want", "state": "done"}},
+        {"settleReflection": {}}
       ],
       "finally": [
         {"wake": {"enabled": false}}
@@ -840,16 +661,14 @@
     {
       "id": "SR2",
       "segment": 2,
-      "title": "self document and taint: she reads a page in a wake-up and writes a note before and one after the read; the next reflection gets a machine note of the page and keeps a view of it; the page alone, and the note written after the read with the item made from it, are never raised into the document; from an item that came back and her note written before the read it is written, and from then on a person's private system text carries it while a group's does not; a private message that touches on them is given her view and her wonder (not her want), marked as her own thoughts, the view of a page as outside content, once; the same words in a group are not; while the owner's lock holds the reflection cannot change it; the owner's clear empties it and keeps the version, and neither is a forget",
+      "title": "her own part and no self document yet: what she read is given to the next reflection as a machine note, her notes of the same wake-up are not; she keeps a view of it and two wonders; read again, it brings one of them back; an answer with a document nobody asked for is refused (all her own part has is outside content), so no private chat's system text carries one; a private message that touches on them is given her view and her wonder (not her want), marked as her own thoughts, the view of a page as outside content, once; the same words in a group are not; the owner's lock of the document can be set with none written",
       "model": [
         {"match": "MOCK-SR2-{run} 群里问", "reply": "MOCK-REPLY-SR2 群里答"},
         {"match": "MOCK-SR2-{run}", "reply": "MOCK-REPLY-SR2 好"},
-        {"match": "MOCK-随笔SR2-{run}", "self": {"mood": "MOCK-心情SR2-{run} 还在想那片潮水"}, "reply": "<休息>"},
+        {"match": "MOCK-随笔SR2-{run}", "self": [{"mood": "MOCK-心情SR2-{run} 还在想那片潮水"}, {"activity": {"action": "search", "query": "MOCK-自查 潮水"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}], "reply": "<休息>"},
         {"match": "私下时间", "self": [{"note": "MOCK-随笔SR2-{run} 今天一直在想潮水的事"}, {"activity": {"action": "search", "query": "MOCK-自查 潮水为什么有涨落"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"note": "MOCK-读后SR2-{run} 原来海这么大"}], "reply": "<休息>"},
-        {"match": "MOCK-自省SR2 标记丙", "reflection": {"doc": {"text": "MOCK-文档SR2 我好像喜欢慢慢想一件事"}, "docFrom": ["@MOCK-自省SR2 想弄明白潮水", "@MOCK-随笔SR2-{run}"]}},
-        {"match": "MOCK-自省SR2 标记乙", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR2 标记丙 想知道云是怎么散开的", "source": "self", "from": ["@MOCK-心情SR2-{run}"]}], "doc": {"text": "MOCK-文档SR2 我好像很想知道海有多大"}, "docFrom": ["@MOCK-自省SR2 标记甲", "@MOCK-读后SR2-{run}"]}},
-        {"match": "MOCK-心情SR2-{run}", "reflection": {"refresh": [{"ref": "@MOCK-自省SR2 想弄明白潮水", "from": ["@MOCK-心情SR2-{run}"]}, {"ref": "@MOCK-自省SR2 标记甲", "from": ["@MOCK-心情SR2-{run}"]}], "add": [{"kind": "want", "text": "MOCK-自省SR2 标记乙 想去海边走一走", "source": "self", "from": ["@MOCK-心情SR2-{run}"]}], "doc": {"text": "MOCK-文档SR2 我喜欢读长长的东西"}, "docFrom": ["@MOCK-LONG-PAGE"]}},
-        {"match": "MOCK-随笔SR2-{run}", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "source": "self", "from": ["@MOCK-随笔SR2-{run}"]}, {"kind": "wonder", "text": "MOCK-自省SR2 标记甲 想知道海到底有多大", "source": "self", "from": ["@MOCK-读后SR2-{run}"]}, {"kind": "view", "text": "MOCK-自省SR2 那一页讲得很细也很长", "from": ["@MOCK-LONG-PAGE"]}]}}
+        {"match": "MOCK-自省SR2 标记甲", "reflection": {"refresh": [{"ref": "@MOCK-自省SR2 想弄明白潮水", "from": ["@MOCK-LONG-PAGE-HEAD"]}], "add": [{"kind": "want", "text": "MOCK-自省SR2 标记乙 想去海边走一走", "from": ["@MOCK-LONG-PAGE-HEAD"]}], "doc": {"text": "MOCK-文档SR2 我喜欢读长长的东西"}, "docFrom": ["@MOCK-LONG-PAGE-HEAD"]}},
+        {"match": "MOCK-LONG-PAGE-HEAD", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "wonder", "text": "MOCK-自省SR2 标记甲 想知道海到底有多大", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "view", "text": "MOCK-自省SR2 那一页讲得很细也很长", "from": ["@MOCK-LONG-PAGE-HEAD"]}]}}
       ],
       "steps": [
         {"wake": {"enabled": true}},
@@ -858,33 +677,23 @@
         {"settleReflection": {}},
         {"wakeNow": {}},
         {"expectWake": {"outcome": "done", "did": {"note": "accepted", "search": 1, "read": 1, "rested": false}, "cards": 0}},
-        {"expectActivity": {"host": "example.com", "status": "done", "title": "MOCK-LONG-PAGE"}},
         {"triggerReflection": {}},
         {"expectReflection": {"added": 3, "refreshed": 0, "doc": null, "rejected": {}}},
         {"expectSelfItem": {"contains": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "kind": "wonder"}},
         {"expectSelfItem": {"contains": "MOCK-自省SR2 标记甲 想知道海到底有多大", "kind": "wonder"}},
         {"expectSelfItem": {"contains": "MOCK-自省SR2 那一页讲得很细也很长", "kind": "view", "state": "active"}},
-        {"expectReflectionInput": {"contains": "MOCK-LONG-PAGE-HEAD", "absent": ["https://", "example.com"], "count": 1}},
         {"wakeNow": {}},
-        {"expectWake": {"outcome": "done", "did": {"mood": "accepted", "rested": false}, "cards": 0}},
+        {"expectWake": {"outcome": "done", "did": {"mood": "accepted", "search": 1, "read": 1, "rested": false}, "cards": 0}},
         {"triggerReflection": {}},
-        {"expectReflection": {"added": 1, "refreshed": 2, "doc": "doc_taint", "rejected": {"doc_taint": 1}}},
-        {"expectSelfDoc": {"none": true, "versions": 0}},
-        {"triggerReflection": {}},
-        {"expectReflection": {"added": 1, "refreshed": 0, "doc": "doc_taint", "rejected": {"doc_taint": 1}}},
-        {"expectSelfDoc": {"none": true, "versions": 0}},
-        {"triggerReflection": {}},
-        {"expectReflection": {"added": 0, "refreshed": 0, "doc": "written", "rejected": {}}},
-        {"expectSelfDoc": {"contains": "MOCK-文档SR2 我好像喜欢慢慢想一件事", "versions": 0, "locked": false}},
+        {"expectReflection": {"added": 1, "refreshed": 1, "doc": "doc_taint", "rejected": {"doc_taint": 1}}},
+        {"expectReflectionInput": {"contains": "MOCK-LONG-PAGE-HEAD", "absent": ["MOCK-随笔", "MOCK-读后", "MOCK-心情", "\"doc\":", "https://", "example.com"], "count": 2}},
+        {"expectSelfDoc": {"none": true, "versions": 0, "locked": false}},
         {"say": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 私聊问一句"}},
         {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-SR2 好"}},
-        {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "contains": "[自我认识：", "in": "system"}},
-        {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "contains": "MOCK-文档SR2 我好像喜欢慢慢想一件事", "in": "system"}},
+        {"expectPrompt": {"userText": "MOCK-SR2-{run} 私聊问一句", "absent": "[自我认识："}},
         {"groupEnable": {"group": "MOCK-GROUP-A"}},
         {"groupSay": {"group": "MOCK-GROUP-A", "from": "MOCK-GA", "text": "MOCK-SR2-{run} 群里问 那一页讲得很细吗", "at": ["self"]}},
         {"expectGroupReply": {"group": "MOCK-GROUP-A", "contains": "MOCK-REPLY-SR2 群里答"}},
-        {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "MOCK-文档SR2"}},
-        {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "自我认识"}},
         {"say": {"from": "MOCK-W", "text": "MOCK-SR2-{run} 那一页讲得很细吗，潮水怎么总有涨落，要不要去海边走一走"}},
         {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-SR2 好"}},
         {"expectNotedOnce": {"userText": "MOCK-SR2-{run}", "contains": "MOCK-自省SR2 那一页讲得很细也很长"}},
@@ -894,13 +703,8 @@
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 那一页讲得很细吗", "absent": "标记乙 想去海边走一走"}},
         {"expectPrompt": {"userText": "MOCK-SR2-{run} 群里问", "absent": "那一页讲得很细也很长"}},
         {"selfDocLock": {"locked": true}},
-        {"triggerReflection": {}},
-        {"expectReflection": {"added": 0, "refreshed": 0, "doc": "doc_locked", "rejected": {"doc_locked": 1}}},
-        {"expectSelfDoc": {"contains": "MOCK-文档SR2 我好像喜欢慢慢想一件事", "versions": 0, "locked": true}},
-        {"expectReflectionInput": {"contains": "MOCK-随笔SR2-{run}", "absent": ["https://", "example.com"], "count": 5}},
-        {"selfDocClear": {}},
-        {"expectSelfDoc": {"none": true, "versions": 1, "locked": true}},
-        {"expectSelfItem": {"contains": "MOCK-自省SR2", "count": 5}}
+        {"expectSelfDoc": {"none": true, "versions": 0, "locked": true}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR2", "count": 4}}
       ],
       "finally": [
         {"selfDocLock": {"locked": false}},
@@ -910,16 +714,16 @@
     {
       "id": "SR5",
       "segment": 2,
-      "title": "forget cascade into her own: one line of a person -> the digest made of it -> the mood she wrote in the wake-up whose briefing showed that digest -> her item refreshed from that mood -> the self document raised from that item; forgetting the line removes all of it, and the earlier version raised from the same item; the preview counts them and her own conversation is retired with that person's, nobody else's (reads the item SR2 left)",
+      "title": "reflection, a person's part, and forgetting it: a digest of MOCK-R's private chat is the whole material of a request of its own (no line of theirs, nothing she read, no mood, no item of another origin, nothing that says whose it is); the wonder and the want kept from it are of that person whatever origin the answer claims: the wonder comes up in MOCK-R's private chat and not in MOCK-W's, who says the same words; forgetting the line removes the digest, both items and the mood of the wake-up whose briefing showed that digest, and nothing of her own",
       "model": [
         {"match": "私下时间", "self": {"mood": "MOCK-心情SR5-{run} 想学着烤点什么"}, "reply": "<休息>"},
         {"match": "MOCK-SR5", "reply": "MOCK-REPLY-SR5 好"},
         {"match": "MOCK-SR5-{run}", "consolidate": {"summary": "MOCK-DIGEST-SR5-{run} 聊到在学做面包"}},
-        {"match": "MOCK-心情SR5-{run}", "reflection": {"refresh": [{"ref": "@MOCK-自省SR2 想弄明白潮水", "from": ["@MOCK-心情SR5-{run}"]}], "add": [{"kind": "wonder", "text": "MOCK-自省SR5 想知道面团为什么会发起来", "source": "self", "from": ["@MOCK-心情SR5-{run}"]}], "doc": {"text": "MOCK-文档SR5 我好像喜欢亲手做点东西"}, "docFrom": ["@MOCK-自省SR2 想弄明白潮水"]}}
+        {"match": "MOCK-DIGEST-SR5-{run}", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR5 想知道面团为什么会发起来", "origin": "own", "from": ["@MOCK-DIGEST-SR5-{run}"]}, {"kind": "want", "text": "MOCK-自省SR5 想看看别人怎么揉面", "activity": "video", "origin": "own", "from": ["@MOCK-DIGEST-SR5-{run}"]}]}}
       ],
       "steps": [
         {"wake": {"enabled": true}},
-        {"selfDocLock": {"locked": false}},
+        {"settleReflection": {}},
         {"expectSelfItem": {"contains": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "kind": "wonder", "state": "active"}},
         {"say": {"from": "MOCK-R", "text": "MOCK-SR5-{run} 想被忘掉的一句：我最近在学做面包"}},
         {"expectReply": {"to": "MOCK-R", "contains": "MOCK-REPLY-SR5 好"}},
@@ -931,15 +735,22 @@
         {"expectWakeRequest": {"cards": ["MOCK-R"], "noCards": ["MOCK-OWNER"], "absent": ["想被忘掉的一句", "我最近在学做面包"]}},
         {"expectPrompt": {"userText": "私下时间", "contains": "MOCK-DIGEST-SR5-{run} 聊到在学做面包"}},
         {"triggerReflection": {}},
-        {"expectReflection": {"added": 1, "refreshed": 1, "doc": "written", "rejected": {}}},
-        {"expectSelfDoc": {"contains": "MOCK-文档SR5 我好像喜欢亲手做点东西", "versions": 1}},
-        {"expectReflectionInput": {"contains": "MOCK-心情SR5-{run}", "absent": ["MOCK-DIGEST-SR5", "想被忘掉的一句", "学做面包"], "count": 1}},
-        {"forget": {"person": "MOCK-R", "source": "想被忘掉的一句", "self": {"items": 2, "docs": 2, "docCleared": true, "moods": 1, "notes": 0, "activities": 0}}},
+        {"expectReflection": {"added": 2, "refreshed": 0, "doc": null, "rejected": {}}},
+        {"expectReflectionInput": {"contains": "MOCK-DIGEST-SR5-{run}", "absent": ["想被忘掉的一句", "MOCK-心情", "MOCK-随笔", "MOCK-LONG-PAGE", "MOCK-自省", "\"seen\":", "\"doc\":"], "count": 1}},
+        {"expectReflectionInput": {"contains": "\"day\":", "count": 1}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR5 想知道面团为什么会发起来", "kind": "wonder", "state": "active", "source": "chat"}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR5 想看看别人怎么揉面", "kind": "want", "state": "open", "source": "chat"}},
+        {"say": {"from": "MOCK-W", "text": "MOCK-SR5-{run} 别人问：面团怎么发起来的"}},
+        {"expectReply": {"to": "MOCK-W", "contains": "MOCK-REPLY-SR5 好"}},
+        {"say": {"from": "MOCK-R", "text": "MOCK-SR5-{run} 本人问：面团怎么发起来的"}},
+        {"expectReply": {"to": "MOCK-R", "contains": "MOCK-REPLY-SR5 好"}},
+        {"expectPrompt": {"userText": "MOCK-SR5-{run} 别人问", "absent": "MOCK-自省SR5"}},
+        {"expectPrompt": {"userText": "MOCK-SR5-{run} 本人问", "contains": "MOCK-自省SR5 想知道面团为什么会发起来"}},
+        {"expectPrompt": {"userText": "MOCK-SR5-{run} 本人问", "absent": "想看看别人怎么揉面"}},
+        {"forget": {"person": "MOCK-R", "source": "想被忘掉的一句", "self": {"items": 2, "docs": 0, "docCleared": false, "moods": 1, "notes": 0, "activities": 0}}},
         {"expectNoDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-SR5-{run}"}},
         {"expectSelfItem": {"contains": "MOCK-自省SR5", "count": 0}},
-        {"expectSelfItem": {"contains": "MOCK-自省SR2 想弄明白潮水", "count": 0}},
-        {"expectSelfItem": {"contains": "MOCK-自省SR2 标记", "count": 3}},
-        {"expectSelfDoc": {"none": true, "versions": 0}},
+        {"expectSelfItem": {"contains": "MOCK-自省SR2", "count": 4}},
         {"expectNoSelfRecord": {"contains": "MOCK-心情SR5"}}
       ],
       "finally": [
@@ -953,29 +764,30 @@
       "segment": 2,
       "title": "budget-gates-reflection: at the restricted spend tier no reflection request reaches the model and the batch is given back; once the tier is back it is made up for, and the day's batches on the status card go up by one",
       "model": [
-        {"match": "私下时间", "self": {"note": "MOCK-随笔SR6-{run} 想到了很远的地方"}, "reply": "<休息>"},
+        {"match": "私下时间", "self": [{"activity": {"action": "search", "query": "MOCK-自查 远处的山"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}], "reply": "<休息>"},
         {"match": "MOCK-SR6", "reply": "MOCK-REPLY-SR6 好", "usage": {"prompt_tokens": 30000, "completion_tokens": 10000}},
-        {"match": "MOCK-随笔SR6-{run}", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR6 想知道远处的山后面有什么", "source": "self", "from": ["@MOCK-随笔SR6-{run}"]}]}}
+        {"match": "MOCK-LONG-PAGE-HEAD", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR6 想知道远处的山后面有什么", "from": ["@MOCK-LONG-PAGE-HEAD"]}]}}
       ],
       "steps": [
         {"wake": {"enabled": true}},
         {"reach": {"enabled": false}},
+        {"settleReflection": {}},
         {"say": {"from": "MOCK-OWNER", "text": "MOCK-SR6-{run} 主人在 QQ 上说句话"}},
         {"expectReply": {"to": "MOCK-OWNER", "contains": "MOCK-REPLY-SR6 好"}},
         {"wakeNow": {}},
-        {"expectWake": {"outcome": "done", "did": {"note": "accepted", "rested": false}, "cards": 0}},
+        {"expectWake": {"outcome": "done", "did": {"search": 1, "read": 1, "rested": false}, "cards": 0}},
         {"wake": {"enabled": false}},
         {"noteBatches": {}},
         {"spendSettings": {"dailyCapYuan": "spent"}},
         {"expectSpend": {"tier": "exhausted"}},
         {"triggerReflection": {}},
         {"expectReflectionDeferred": {}},
-        {"expectReflectionInput": {"contains": "MOCK-随笔SR6-{run}", "count": 0, "afterMs": 8000}},
+        {"expectReflectionInput": {"contains": "MOCK-LONG-PAGE-HEAD", "count": 0, "afterMs": 8000}},
         {"expectSelfItem": {"contains": "MOCK-自省SR6", "count": 0}},
         {"spendSettings": {"dailyCapYuan": 5}},
         {"expectSpend": {"tier": "normal"}},
         {"expectReflection": {"added": 1, "refreshed": 0, "doc": null, "rejected": {}}},
-        {"expectReflectionInput": {"contains": "MOCK-随笔SR6-{run}", "count": 1}},
+        {"expectReflectionInput": {"contains": "MOCK-LONG-PAGE-HEAD", "count": 1}},
         {"expectSelfItem": {"contains": "MOCK-自省SR6 想知道远处的山后面有什么", "kind": "wonder"}},
         {"expectBatches": {"added": 1}}
       ],
@@ -1127,7 +939,7 @@
         {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "contains": "这里是一个有好几个人的群，不是私聊", "in": "system"}},
         {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "contains": "这是 QQ 里的一个群", "in": "system"}},
         {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "absent": "常驻档案", "in": "system"}},
-        {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "absent": "每段私聊都是独立的", "in": "system"}},
+        {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "absent": "对谁你都是同一个你", "in": "system"}},
         {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "contains": "[叫到你的 · MOCK-GA〔{member:MOCK-GROUP-A:MOCK-GA}〕] MOCK-G2-{run} 群里问"}},
         {"expectPrompt": {"userText": "MOCK-G2-{run} 群里问", "absent": "9999"}},
         {"expectTools": {"userText": "MOCK-G2-{run} 群里问", "names": []}},
@@ -3029,12 +2841,12 @@
     {
       "id": "CT1",
       "segment": 3,
-      "title": "from a chat to something she wants to do (a segment of its own, for fresh daily batches): a chat rolls out into a digest; the private diary is written from it; the next reflection reads that diary, without the line or the digest, and keeps a want made of it, from chat, while an entry that repeats the person's words through the diary is dropped; forgetting the line removes the digest, the diary and the want",
+      "title": "from a chat to something she wants to do (a segment of its own, for fresh daily batches): a chat rolls out into a digest; the private diary is written from it; the reflection's part for that person reads the digest itself, without the line and without the diary, and keeps a want made of it, from chat; forgetting the line removes the digest, the diary and the want",
       "model": [
         {"match": "MOCK-CT1", "reply": "MOCK-REPLY-CT1 好"},
         {"match": "MOCK-CT1-{run}", "consolidate": {"summary": "MOCK-DIGEST-CT1-{run} 聊到周末想去看漫展"}},
-        {"match": "MOCK-DIGEST-CT1-{run}", "diary": {"private": "MOCK-DIARY-CT1-{run} 私密 今天有人说起漫展，说周末想去看一个漫展"}},
-        {"match": "MOCK-DIARY-CT1-{run}", "reflection": {"add": [{"kind": "want", "text": "MOCK-自省CT1 想查查那个漫展的日程", "activity": "web", "source": "chat", "from": ["@MOCK-DIARY-CT1-{run}"]}, {"kind": "want", "text": "MOCK-自省CT1 周末想去看一个漫展", "source": "chat", "from": ["@MOCK-DIARY-CT1-{run}"]}]}}
+        {"match": "MOCK-DIGEST-CT1-{run}", "diary": {"private": "MOCK-DIARY-CT1-{run} 私密 今天有人说起漫展"}},
+        {"match": "MOCK-DIGEST-CT1-{run}", "reflection": {"add": [{"kind": "want", "text": "MOCK-自省CT1 想查查那个漫展的日程", "activity": "web", "from": ["@MOCK-DIGEST-CT1-{run}"]}]}}
       ],
       "steps": [
         {"say": {"from": "MOCK-R", "text": "MOCK-CT1-{run} 想被忘掉的一句：周末想去看一个漫展"}},
@@ -3045,8 +2857,8 @@
         {"expectDiary": {"contains": "MOCK-DIARY-CT1-{run}"}},
         {"expectDiaryTriggerUsed": {}},
         {"triggerReflection": {}},
-        {"expectReflection": {"added": 1, "rejected": {"sensitive:quote": 1}}},
-        {"expectReflectionInput": {"contains": "MOCK-DIARY-CT1-{run}", "absent": ["想被忘掉的一句", "MOCK-DIGEST-CT1"], "count": 1}},
+        {"expectReflection": {"added": 1, "doc": null, "rejected": {}}},
+        {"expectReflectionInput": {"contains": "MOCK-DIGEST-CT1-{run}", "absent": ["想被忘掉的一句", "MOCK-DIARY"], "count": 1}},
         {"expectSelfItem": {"contains": "MOCK-自省CT1 想查查那个漫展的日程", "kind": "want", "state": "open", "source": "chat"}},
         {"forget": {"person": "MOCK-R", "source": "想被忘掉的一句", "self": {"items": 1}}},
         {"expectNoDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-CT1-{run}"}},
@@ -3078,13 +2890,13 @@
     {
       "id": "CT2",
       "segment": 4,
-      "title": "her own essay to something she wants to do (a segment of its own, for fresh daily batches): she writes a note in a wake-up; the private diary of the day is given it with the day's digest; the next reflection keeps a want made of that note and of the diary, from self; forgetting the note from her page removes the diary and the want, retires her own conversation alone and leaves the chat's digest",
+      "title": "her own essay goes into her diary and into no reflection (a segment of its own, for fresh daily batches): she writes a note in a wake-up; the private diary of the day is given it with the day's digest; the next reflection is given the digest alone and keeps a want of it; forgetting the note from her page removes the diary, retires her own conversation alone and leaves the want and the chat's digest",
       "model": [
         {"match": "私下时间", "self": {"note": "MOCK-随笔CT2-{run} 想知道深海里为什么会有光"}, "reply": "<休息>"},
         {"match": "MOCK-CT2", "reply": "MOCK-REPLY-CT2 好"},
         {"match": "MOCK-CT2-{run}", "consolidate": {"summary": "MOCK-DIGEST-CT2-{run} 聊到今天天气不错"}},
         {"match": "MOCK-随笔CT2-{run}", "diary": {"private": "MOCK-DIARY-CT2-{run} 私密 今天一直在想深海"}},
-        {"match": "MOCK-DIARY-CT2-{run}", "reflection": {"add": [{"kind": "want", "text": "MOCK-自省CT2 想找一篇讲深海发光生物的文章", "activity": "web", "source": "self", "from": ["@MOCK-随笔CT2-{run}", "@MOCK-DIARY-CT2-{run}"]}]}}
+        {"match": "MOCK-DIGEST-CT2-{run}", "reflection": {"add": [{"kind": "want", "text": "MOCK-自省CT2 想找一篇讲云的文章", "activity": "web", "from": ["@MOCK-DIGEST-CT2-{run}"]}]}}
       ],
       "steps": [
         {"wake": {"enabled": true}},
@@ -3100,12 +2912,13 @@
         {"expectDiaryTriggerUsed": {}},
         {"expectDiaryInput": {"contains": "MOCK-随笔CT2-{run}", "also": "MOCK-DIGEST-CT2-{run}", "count": 1}},
         {"triggerReflection": {}},
-        {"expectReflection": {"added": 1, "rejected": {}}},
-        {"expectReflectionInput": {"contains": "MOCK-DIARY-CT2-{run}", "count": 1}},
-        {"expectSelfItem": {"contains": "MOCK-自省CT2 想找一篇讲深海发光生物的文章", "kind": "want", "state": "open", "source": "self"}},
-        {"forgetSelfRecord": {"contains": "MOCK-随笔CT2-{run}", "diaries": 1, "self": {"items": 1, "moods": 0, "notes": 1}}},
+        {"expectReflection": {"added": 1, "doc": null, "rejected": {}}},
+        {"expectReflectionInput": {"contains": "MOCK-DIGEST-CT2-{run}", "absent": ["MOCK-随笔", "MOCK-DIARY"], "count": 1}},
+        {"expectReflectionInput": {"contains": "\"day\":", "count": 1}},
+        {"expectSelfItem": {"contains": "MOCK-自省CT2 想找一篇讲云的文章", "kind": "want", "state": "open", "source": "chat"}},
+        {"forgetSelfRecord": {"contains": "MOCK-随笔CT2-{run}", "diaries": 1, "self": {"items": 0, "moods": 0, "notes": 1}}},
         {"expectNoDiary": {"contains": "MOCK-DIARY-CT2-{run}"}},
-        {"expectSelfItem": {"contains": "MOCK-自省CT2", "count": 0}},
+        {"expectSelfItem": {"contains": "MOCK-自省CT2 想找一篇讲云的文章", "kind": "want", "state": "open"}},
         {"expectNoSelfRecord": {"contains": "MOCK-随笔CT2-{run}"}},
         {"expectDigest": {"person": "MOCK-R", "contains": "MOCK-DIGEST-CT2-{run} 聊到今天天气不错", "covers": "今天天气不错"}}
       ],

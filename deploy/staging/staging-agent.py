@@ -584,9 +584,9 @@ def reset_consolidation(database, now=None):
             own['diary'] = {'lastDay': yesterday}
             own.pop('openDiary', None)
             # Her nightly reflection restarts too: its marker is set back to yesterday (the running day can be triggered
-            # again), and her own items of earlier replays go (below), which would otherwise fill the limits of a kind
-            # after a few replays.
-            own['reflection'] = {'lastDay': yesterday}
+            # again) and it has read everything up to now (`lastAt`; else each person with a digest of an earlier replay
+            # would take a batch of the day), and her own items of earlier replays go (below).
+            own['reflection'] = {'lastDay': yesterday, 'lastAt': int((time.time() if now is None else now) * 1000)}
             streams = own.setdefault('streams', {})
             for capability, stream in db.execute("SELECT capability_id,stream_id FROM streams WHERE entity_id=? AND (audience='private' OR (audience='shared' AND person_id='group:'||stream_id))", (entity,)).fetchall():
                 entry = streams.setdefault(capability + '\0' + stream, {})
