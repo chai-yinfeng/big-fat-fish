@@ -45,9 +45,10 @@ export function frameOf(row) {
   return data.length > 24 && data.readUInt32BE(16) === WIDTH && data.readUInt32BE(20) === HEIGHT ? data : null;
 }
 
-/** Runs the capture. `say`: one line to the owner. -> { directory (null: nothing kept), saved, refused, dropped (null: no report came), early }. */
+/** Runs the capture. `say`: one line to the owner. -> { directory (null: nothing kept), saved, refused, dropped (null: no
+ * report came), early, error (null, or the code of what ended it) }. A failure with nothing kept is thrown instead. */
 export async function capture(options, { host = PRODUCTION_HOST, root = OUTPUT_ROOT, say = line => process.stdout.write(line + '\r\n') } = {}) {   // \r: ssh -t holds the terminal in raw mode
-  let directory = null, saved = 0, refused = 0, done = false, dropped = null, minute = Math.ceil(options.seconds / 60), ready = false, failed = null;
+  let directory = null, saved = 0, refused = 0, done = false, dropped = null, minute = Math.ceil(options.seconds / 60), ready = false, failed = null, interrupted = false;
   const keep = row => {
     const data = frameOf(row);
     if (!data) { refused++; return; }
@@ -55,15 +56,22 @@ export async function capture(options, { host = PRODUCTION_HOST, root = OUTPUT_R
       fs.mkdirSync(root, { recursive: true, mode: 0o700 }); fs.chmodSync(root, 0o700);
       directory = fs.mkdtempSync(path.join(fs.realpathSync(root), new Date().toISOString().slice(0, 19).replace(/[-:]/g, '') + '-'));
     }
-    fs.writeFileSync(path.join(directory, `frame-${String(++saved).padStart(3, '0')}.png`), data, { flag: 'wx', mode: 0o600 });
+    const file = path.join(directory, `frame-${String(saved + 1).padStart(3, '0')}.png`);
+    try { fs.writeFileSync(file, data, { flag: 'wx', mode: 0o600 }); }
+    catch (error) {
+      try { fs.rmSync(file, { force: true }); if (!saved) fs.rmdirSync(directory); } catch { /* it stays in the directory */ }
+      throw error;
+    }
+    saved++;
     say(`${saved} kept at ${new Date().toTimeString().slice(0, 8)}`);
   };
   const take = line => {
+    if (failed) return;
     const at = line.indexOf(MARK);
     if (at < 0) return;               // sudo's, docker's or the engine's own lines: not shown, not kept
     let row; try { row = JSON.parse(line.slice(at + MARK.length)); } catch { refused++; return; }
     if (row.ready) { ready = true; say(`Send now (${options.seconds} s): voice, link, mini program, file, picture, sticker, a reply that quotes. Send one, wait for a new "kept" line, send the next. Ctrl-C when you are done.`); }
-    else if (row.png) keep(row);
+    else if (row.png) { try { keep(row); } catch { failed = 'WRITE_FAILED'; child.kill('SIGTERM'); } }
     else if (row.done) { done = true; dropped = row.dropped; }
     else if (row.error) failed = 'CAPTURE_FAILED_IN_CONTAINER';
     else if (Number.isInteger(row.left)) {
@@ -74,12 +82,14 @@ export async function capture(options, { host = PRODUCTION_HOST, root = OUTPUT_R
   const child = spawn('ssh', ['-t', host, remoteCommand(options)], { stdio: ['inherit', 'pipe', 'inherit'] });
   // Ctrl-C: once ssh holds the terminal it reaches the remote docker client as a key, before that it comes here. Either
   // way ssh ends, capture.py's standard input closes, what was kept stays, and the summary is still printed.
-  const interrupt = () => child.kill('SIGTERM');
+  const interrupt = () => { interrupted = true; child.kill('SIGTERM'); };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt);
   let pending = '';
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', chunk => {
     pending += chunk;
+    // The remote terminal's echo of the key: how a Ctrl-C there is told from a lost connection (ssh may end 255 for both).
+    if (pending.includes('^C')) interrupted = true;
     const lines = pending.split('\n'); pending = lines.pop();
     for (const line of lines) take(line);
     // sudo's question has no line end: shown once each time it is asked.
@@ -87,16 +97,17 @@ export async function capture(options, { host = PRODUCTION_HOST, root = OUTPUT_R
   });
   const status = await new Promise(resolve => { child.on('error', () => resolve(255)); child.on('close', code => resolve(code ?? 1)); });
   for (const signal of ['SIGINT', 'SIGTERM']) process.off(signal, interrupt);
-  if (failed || (!ready && status !== 0)) throw Error(failed ?? (status === 255 ? 'SSH_FAILED' : 'CAPTURE_NOT_STARTED'));
-  return { directory, saved, refused, dropped, early: !done };
+  if (!failed && !done && !(ready && interrupted) && (ready || status !== 0)) failed = status === 255 ? 'SSH_FAILED' : ready ? 'CAPTURE_CUT_SHORT' : 'CAPTURE_NOT_STARTED';
+  if (failed && !saved) throw Error(failed);
+  return { directory, saved, refused, dropped, early: !done, error: failed };
 }
 
 const REASONS = { other_chat: 'not the owner\'s chat, or the title was not sure', changing: 'the chat was just opened or left', screen: 'not logged in, or a popup or another window', layout: 'the chat area was not where it should be', unreadable: 'the frame could not be read' };
-export function summary({ directory, saved, refused, dropped, early }) {
+export function summary({ directory, saved, refused, dropped, early, error }) {
   const lost = Object.entries(dropped ?? {}), total = lost.reduce((n, [, count]) => n + count, 0);
   return [
     `Kept ${saved} screenshots${directory ? ` in ${directory}` : ''}.`,
-    ...(early ? ['Ended early; the capture in the container ends by itself.'] : []),
+    ...(early ? [`Ended early${error ? ` because of an error (${error})` : ''}; the capture in the container ends by itself.`] : []),
     dropped ? `Dropped ${total} looks inside the container (never sent)${early ? ', as last reported about a second before the end' : ''}${total ? ':' : '.'}` : 'How many looks were dropped is not known; none of them was sent.',
     ...lost.map(([reason, count]) => `  ${count}  ${REASONS[reason] ?? 'other'}`),
     ...(refused ? [`Refused ${refused} here: damaged, or not the size of the chat area.`] : []),
@@ -104,12 +115,17 @@ export function summary({ directory, saved, refused, dropped, early }) {
   ].join('\n');
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) {
+/** The command -> its exit code: 0, or 1 when it failed (what was kept before that is still summed up). */
+export async function main(argv, { tty = process.stdin.isTTY, out = text => process.stdout.write(text), err = text => process.stderr.write(text), ...options } = {}) {
   try {
-    if (!process.stdin.isTTY) throw Error('TERMINAL_REQUIRED');
-    process.stdout.write(summary(await capture(parseArguments(process.argv.slice(2)))) + '\n');
+    if (!tty) throw Error('TERMINAL_REQUIRED');
+    const result = await capture(parseArguments(argv), options);
+    out(summary(result) + '\n');
+    return result.error ? 1 : 0;
   } catch (error) {
-    process.stderr.write(`WeChat capture stopped (${errorCode(error)}). Usage: node deploy/wechat/capture.mjs <remark code, e.g. Z01> [seconds 20..900]. Check SSH, sudo and that ${CONTAINER} is running.\n`);
-    process.exitCode = 1;
+    err(`WeChat capture stopped (${errorCode(error)}). Usage: node deploy/wechat/capture.mjs <remark code, e.g. Z01> [seconds 20..900]. Check SSH, sudo and that ${CONTAINER} is running.\n`);
+    return 1;
   }
 }
+
+if (process.argv[1] && import.meta.url === pathToFileURL(fs.realpathSync(process.argv[1])).href) process.exitCode = await main(process.argv.slice(2));

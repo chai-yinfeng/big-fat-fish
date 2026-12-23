@@ -7,6 +7,7 @@ import random
 import struct
 import subprocess
 import sys
+import time
 import unittest
 import zlib
 
@@ -253,6 +254,15 @@ def container(args):
     import xbackend
     screen = Screen()
     screen.current = OWNER
+    look, started, fails = screen.capture, time.monotonic(), os.environ.get('CAPTURE_TEST_FAILS_AFTER')
+
+    def looked():
+        if fails and time.monotonic() - started > float(fails):
+            raise RuntimeError('合成故障')
+        if os.environ.get('CAPTURE_TEST_GROWS'):         # a new message every 2 s
+            screen.chats[OWNER] = [synth.left('合成新消息%d' % i) for i in range(1 + int((time.monotonic() - started) / 2))]
+        return look()
+    screen.capture = looked
     xbackend.XdotoolBackend = lambda display, fb_path: screen
     ocr.load_engine = lambda name: TitleOcr(screen)
     config.load = lambda path: dict(config.DEFAULTS)
