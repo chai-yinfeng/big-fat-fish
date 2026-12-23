@@ -12,9 +12,10 @@ import { DriverClient } from '../driver-client.js';
 import { forget, forgetRecords } from '../dispatch-forget.js';
 import { validate, load } from '../config.js';
 import { startFakeDriver } from './fake-driver.mjs';
+import { teardown } from './fixture.mjs';
 import { SCREEN_OCR_MIN_CONFIDENCE } from '../../../authority/src/policies.js';
 
-const temp = t => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-')); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
+const temp = after => { const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wx-')); after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; };
 
 test('a text marked "may be misread" is exactly one Authority will not take as the person\'s own words', () => {
   assert.equal(LOW_CONFIDENCE, SCREEN_OCR_MIN_CONFIDENCE);
@@ -40,8 +41,8 @@ test('driver events: only remark-coded accounts, the exact eventId, a known kind
 });
 
 test('the driver client speaks DRIVER-API.md to a driver and refuses answers of another shape', async t => {
-  const dir = temp(t), socketPath = path.join(dir, 'd.sock'), driver = await startFakeDriver({ socketPath, seq: 5 });
-  t.after(() => driver.close());
+  const after = teardown(t), dir = temp(after), socketPath = path.join(dir, 'd.sock'), driver = await startFakeDriver({ socketPath, seq: 5 });
+  after(() => driver.close());
   const client = new DriverClient({ socketPath });
   assert.deepEqual(await client.health(), { ok: true, version: 'fake-0' });
   assert.equal((await client.state()).lastEventSeq, 5);
@@ -66,7 +67,7 @@ test('the driver client speaks DRIVER-API.md to a driver and refuses answers of 
 });
 
 test('forgetting the bridge\'s records: in its process and offline, tombstones only, the same plan again changes nothing', t => {
-  const base = temp(t), file = path.join(base, 'wechat-data/dispatch.json');
+  const base = temp(teardown(t)), file = path.join(base, 'wechat-data/dispatch.json');
   const source = { streamId: 'wechat:private:Z01', eventId: 'wechat:Z01:4' }, id = wechatRequestId(source);
   const records = { [id]: { status: 'sent', receipts: ['x'] }, keep: { status: 'sent' } };
   assert.equal(forgetRecords(records, [source]), 1); assert.deepEqual(records[id], { status: 'forgotten' });
@@ -89,7 +90,7 @@ test('wechat-bridge.json: required keys and ranges; unknown keys left out (refus
   for (const key of ['controlSocket', 'driverSocket', 'settingsFile', 'stateFile']) { const { [key]: _, ...rest } = GOOD; assert.throws(() => validate(rest), { code: 'CONFIG_INVALID' }, key); }
   const example = JSON.parse(fs.readFileSync(fileURLToPath(new URL('../wechat-bridge.example.json', import.meta.url)), 'utf8'));
   assert.deepEqual(validate(example).unknown, []);
-  const dir = temp(t), file = path.join(dir, 'wechat-bridge.json');
+  const dir = temp(teardown(t)), file = path.join(dir, 'wechat-bridge.json');
   fs.writeFileSync(file, JSON.stringify({ ...GOOD, extra: 1 }), { mode: 0o600 });
   const warned = []; assert.deepEqual(load(file, { warn: line => warned.push(line) }), GOOD); assert.deepEqual(warned, ['wechat-bridge.json: ignoring unknown keys extra']);
   assert.throws(() => load(file, { strict: true }), { code: 'CONFIG_UNKNOWN_KEY' });
@@ -97,9 +98,9 @@ test('wechat-bridge.json: required keys and ranges; unknown keys left out (refus
 });
 
 test('main.mjs without its configuration file (not prepared yet) stays up idle and stops cleanly', async t => {
-  const dir = temp(t);
+  const after = teardown(t), dir = temp(after);
   const child = spawn(process.execPath, [fileURLToPath(new URL('../main.mjs', import.meta.url)), '--config', path.join(dir, 'wechat-bridge.json')], { stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => child.kill('SIGKILL'));
+  const exited = new Promise(resolve => child.once('exit', resolve)); after(() => { child.kill('SIGKILL'); return exited; });
   let stderr = ''; child.stderr.on('data', chunk => { stderr += chunk; });
   for (let i = 0; i < 200 && !stderr.includes('idle'); i++) await new Promise(resolve => setTimeout(resolve, 25));
   assert.equal(stderr, 'WeChat transport not configured yet (no wechat-bridge.json); idle until restarted.\n');
@@ -111,14 +112,14 @@ test('main.mjs without its configuration file (not prepared yet) stays up idle a
 });
 
 test('main.mjs starts on its configuration and answers only the operator on its control socket', async t => {
-  const dir = temp(t), token = randomBytes(32).toString('base64url'), driverSocket = path.join(dir, 'driver.sock'), controlSocket = path.join(dir, 'control.sock');
-  const driver = await startFakeDriver({ socketPath: driverSocket }); t.after(() => driver.close());
+  const after = teardown(t), dir = temp(after), token = randomBytes(32).toString('base64url'), driverSocket = path.join(dir, 'driver.sock'), controlSocket = path.join(dir, 'control.sock');
+  const driver = await startFakeDriver({ socketPath: driverSocket }); after(() => driver.close());
   for (const name of ['authority.token', 'caller.token']) fs.writeFileSync(path.join(dir, name), randomBytes(32).toString('base64url') + '\n', { mode: 0o600 });
   const config = path.join(dir, 'wechat-bridge.json');
   fs.writeFileSync(config, JSON.stringify({ ...GOOD, authority: { socketPath: path.join(dir, 'none.sock'), tokenFile: path.join(dir, 'authority.token') }, conversation: { socketPath: path.join(dir, 'none2.sock'), tokenFile: path.join(dir, 'caller.token') },
     controlSocket, driverSocket, operatorTokenHash: createHash('sha256').update(token).digest('hex'), settingsFile: path.join(dir, 'settings.json'), stateFile: path.join(dir, 'dispatch.json') }), { mode: 0o600 });
   const child = spawn(process.execPath, [fileURLToPath(new URL('../main.mjs', import.meta.url)), '--config', config], { stdio: ['ignore', 'pipe', 'pipe'] });
-  t.after(() => child.kill('SIGKILL'));
+  const exited = new Promise(resolve => child.once('exit', resolve)); after(() => { child.kill('SIGKILL'); return exited; });
   await new Promise((resolve, reject) => { child.stdout.on('data', chunk => { if (String(chunk).includes('ready')) resolve(); }); child.once('exit', code => reject(new Error('exited ' + code))); });
   const call = (route, auth, body) => new Promise((resolve, reject) => {
     const req = http.request({ socketPath: controlSocket, path: route, method: body ? 'POST' : 'GET', headers: { authorization: auth } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, body: JSON.parse(raw) })); });

@@ -6,7 +6,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startFakeDriver } from './fake-driver.mjs';
-import { fixture, OWNER } from './fixture.mjs';
+import { fixture, OWNER, teardown } from './fixture.mjs';
 
 const MAIN = fileURLToPath(new URL('../main.mjs', import.meta.url));
 const until = async (check, what) => { for (let i = 0; i < 500; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail('waited too long: ' + what); };
@@ -17,10 +17,10 @@ const until = async (check, what) => { for (let i = 0; i < 500; i++) { if (check
  * `stop()`: SIGTERM -> { code, signal, ms }. */
 async function processes(t, { driver: withDriver = true, reply = '好', gapMs = 0, firstMs = 0, reports } = {}) {
   // AF_UNIX paths are short (104 bytes on macOS).
-  const dir = fs.realpathSync(fs.mkdtempSync('/tmp/wxs-')), file = name => path.join(dir, name);
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const after = teardown(t), dir = fs.realpathSync(fs.mkdtempSync('/tmp/wxs-')), file = name => path.join(dir, name);
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const driver = withDriver ? await startFakeDriver({ socketPath: file('d.sock') }) : null;
-  if (driver) t.after(() => driver.close());
+  if (driver) after(() => driver.close());
   const asked = { '/execute': [], '/delivered': [], '/v1/observations': [] };
   const answers = {
     '/v1/health': { world: { paused: false, revision: 1 } }, '/v1/context': { entityId: 'entity:test', memoryEpoch: 0 },
@@ -35,7 +35,7 @@ async function processes(t, { driver: withDriver = true, reply = '好', gapMs = 
       res.writeHead(value ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(value ? { ok: true, value } : { ok: false }));
     });
     await new Promise(resolve => server.listen(file(name), resolve));
-    t.after(() => { server.closeAllConnections(); server.close(); });
+    after(() => { server.closeAllConnections(); server.close(); });
   }
   const write = (name, value) => fs.writeFileSync(file(name), value, { mode: 0o600 });
   write('token', 'x'.repeat(43)); write('settings.json', JSON.stringify({ ownerAccount: OWNER }));
@@ -48,7 +48,7 @@ async function processes(t, { driver: withDriver = true, reply = '好', gapMs = 
     const child = spawn(process.execPath, [MAIN, '--config', file('bridge.json')], { stdio: ['ignore', 'pipe', 'pipe'] });
     let output = ''; for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
     const exited = new Promise(resolve => child.once('exit', (code, signal) => resolve({ code, signal })));
-    t.after(() => { child.kill('SIGKILL'); return exited; });
+    after(() => { child.kill('SIGKILL'); return exited; });
     return { output: () => output, async stop() { const at = Date.now(); child.kill('SIGTERM'); return { ...await exited, ms: Date.now() - at }; } };
   };
   return { driver, asked, start, state: () => JSON.parse(fs.readFileSync(file('dispatch.json'), 'utf8')) };

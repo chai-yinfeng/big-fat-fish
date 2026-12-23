@@ -86,7 +86,7 @@ test('the status says which driver is running beside the one this release was ma
   await f.bridge.refreshState(); assert.equal((await driver()).version, 'fake-0');
   await f.driver.close();
   await f.bridge.refreshState(); assert.deepEqual(await driver(), { version: null, expected: DRIVER_VERSION });
-  const older = await startFakeDriver({ socketPath: path.join(f.dir, 'driver.sock') }); t.after(() => older.close());
+  const older = await startFakeDriver({ socketPath: path.join(f.dir, 'driver.sock') }); f.after(() => older.close());
   older.version = '0.1.0';
   await f.bridge.refreshState(); assert.equal((await driver()).version, '0.1.0');
 });

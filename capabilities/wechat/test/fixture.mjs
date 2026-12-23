@@ -8,17 +8,28 @@ import { startFakeDriver } from './fake-driver.mjs';
 import { opaqueMember } from '../../../authority/src/context.js';
 
 export const OWNER = 'Z00';
+/** What a test undoes at its end, last thing first (`t.after` runs them first to last): what uses a directory is stopped
+ * before the directory goes. A step that fails does not keep the others from running. -> after(step) */
+export function teardown(t) {
+  const steps = [];
+  t.after(async () => {
+    const failed = [];
+    for (const step of steps.reverse()) { try { await step(); } catch (error) { failed.push(error); } }
+    if (failed.length) throw failed[0];
+  });
+  return step => { steps.push(step); };
+}
 /** A bridge on a fake driver (the real socket client against fake-driver.mjs), with a fake Authority, executor and
  * port, a fake clock and burst timer (nothing waits for real time); `content`: a fake content client (ContentClient's
  * `call`), none by default. `say(account, text, extra)` injects a driver event,
  * `poll()` takes the driver's events, `advance(ms)` moves the clock and fires due burst timers. */
 export async function fixture(t, { configure = true, holdMs, dir: given, pacing = PACING, startSeq = 0, group, content } = {}) {
-  const dir = given ?? fs.mkdtempSync(path.join(os.tmpdir(), 'wx-'));
-  if (!given) t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const after = teardown(t), dir = given ?? fs.mkdtempSync(path.join(os.tmpdir(), 'wx-'));
+  if (!given) after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const socketPath = path.join(dir, 'driver.sock');
   let now = Date.parse('2026-12-02T08:00:00Z');
   const driver = await startFakeDriver({ socketPath, seq: startSeq, clock: () => now });
-  t.after(() => driver.close());
+  after(() => driver.close());
   const world = { paused: true, revision: 1 }, observations = [], requests = [], delivered = [], admitted = [], acks = [], logs = [], timers = new Map(), sleeps = [];
   let timerId = 0, epoch = 0;
   const members = [];
@@ -77,6 +88,6 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   /** Takes the driver's events and lets every burst they started run to its end. */
   const exchange = async () => { const turns = await poll(); await advance(PACING.burstMaxWaitMs); await Promise.all(turns); await settle(); return turns; };
   const records = (on = bridge) => Object.values(on.state.records);
-  return { dir, bridge, make, driver, authority, executor, world, observations, requests, delivered, admitted, acks, logs, timers, sleeps, hooks, say, send, poll, advance, exchange, settle, records, members, groupSay, beat,
+  return { dir, after, bridge, make, driver, authority, executor, world, observations, requests, delivered, admitted, acks, logs, timers, sleeps, hooks, say, send, poll, advance, exchange, settle, records, members, groupSay, beat,
     setEpoch: value => { epoch = value; }, tick: ms => { now += ms; }, get now() { return now; } };
 }

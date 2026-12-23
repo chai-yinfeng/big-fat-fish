@@ -25,7 +25,6 @@ async function startDriver(t, extra = {}) {
   // AF_UNIX paths are short (104 bytes on macOS).
   let dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wxe-'));
   if (dir.length > 80) { fs.rmSync(dir, { recursive: true, force: true }); dir = fs.mkdtempSync('/tmp/wxe-'); }
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const key = path.join(dir, 'hmac.key');
   fs.writeFileSync(key, 'k'.repeat(32), { mode: 0o600 });
   const socketPath = path.join(dir, 's.sock');
@@ -35,7 +34,8 @@ async function startDriver(t, extra = {}) {
   let stderr = '';
   child.stderr.on('data', d => { stderr += d; });
   const exited = new Promise(r => child.on('exit', r));
-  t.after(async () => { child.stdin.end(); child.kill('SIGTERM'); await exited; });
+  // The directory goes only once the driver has stopped: it writes there until then.
+  t.after(async () => { child.stdin.end(); child.kill('SIGTERM'); await exited; fs.rmSync(dir, { recursive: true, force: true }); });
   const dumps = [];
   readline.createInterface({ input: child.stdout }).on('line', line => dumps.push(JSON.parse(line)));
   const command = cmd => child.stdin.write(JSON.stringify(cmd) + '\n');
