@@ -129,6 +129,9 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   回合没有它（`consistency.test.js` 把它单独登记）。它的 `activity` 除了 `search`/`read`，还有
   `videos`（关注的账号新发的视频：编号、标题、UP 主、分钟数，没有链接）和 `watch {pick}`（只认本次醒来里 `videos` 给过的编号）：都先问
   Authority，`watch` 再报有没有真的开始；工作区时间里没有这两个。
+  `companion_self` 和 `companion_workspace` 对只有一种理解的写法放宽：空字段当没写，几件事可以写在同一次调用里（先整体检查，再一起
+  记下，最后做 `activity`，它失败时照样告诉她前面的已经记下），编号可带方括号，`timer.at` 可省时区或带 `:00` 秒；有歧义的整次拒绝并说明
+  怎么改。失败的日志行是 `INVALID_REQUEST field=<字段名> why=<原因代码>`，不含她写的任何内容。
 - `companion_workspace` 只属于她的工作区时间（Authority 的 `context` 对她自己的会话回 `work: true` 时）：那个回合只有它和 `recall`，
   用另一份会话历史（`sessions.js` `workSessionId`，和醒来那份同一代，一起退役）、自己的 system（`WORK_PROMPT`）、开头
   `[工作区时间 · 这不是任何人发来的话]`，重放窗口放大到 48000 字。动作：`list`/`read`/`write`/`edit`/`delete` 在她的工作区里，`search`/`web_read`

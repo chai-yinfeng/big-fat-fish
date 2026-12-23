@@ -27,6 +27,9 @@ async function setup(t) {
 const lastUser = body => body.messages.findLast(m => m.role === 'user');
 const blocks = message => message.content.map(part => part.text);
 
+/** The log line of a failed companion_self call: fixed words only. */
+const OWN_LINE = /^conversation tool failed: companion_self - (?:INVALID_REQUEST field=[a-z.?]+ why=[a-z_]+|(?!INVALID_REQUEST)[A-Z_]+)$/;
+
 test('wake-up: her own system text and session, the briefing where a message would be, companion_self and recall as the only tools, thinking on, counted as proactive work', async t => {
   const f = await setup(t);
   f.authority.state.text = '[人格]\n大肥鱼，说话简短';
@@ -172,8 +175,52 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   await assert.rejects(tool.execute('call', { reach: [one] }), { code: 'SELF_RESPONSE_INVALID' });
   answer = () => ({ mood: 'rejected:unsafe_text' });
   assert.match((await call({ mood: 'MOCK 1234567' })).mood, /^没有记下：里面有一长串数字/);
-  // One stderr line per failed call: the tool and the code, never what she wrote.
-  assert.deepEqual(lines, [...bad.map(() => 'conversation tool failed: companion_self - INVALID_REQUEST'), 'conversation tool failed: companion_self - SELF_RESPONSE_INVALID']);
+  // One stderr line per failed call: the tool, the code, and for a call out of shape which field and why; never what she wrote.
+  assert.equal(lines.length, bad.length + 1);
+  assert.deepEqual(lines.slice(0, 5).concat(lines.slice(6, 7), lines.slice(13, 14), lines.slice(-2)).map(line => line.replace('conversation tool failed: companion_self - ', '')), [
+    'INVALID_REQUEST field=call why=empty', 'INVALID_REQUEST field=call why=empty', 'INVALID_REQUEST field=call why=empty', 'INVALID_REQUEST field=mood why=too_long', 'INVALID_REQUEST field=note why=too_long',
+    'INVALID_REQUEST field=? why=not_here', 'INVALID_REQUEST field=reach.reason why=missing', 'INVALID_REQUEST field=reach.reason why=missing', 'SELF_RESPONSE_INVALID']);
+  assert.ok(lines.slice(0, -1).every(line => OWN_LINE.test(line)), lines.join('\n'));
+});
+
+test('companion_self: what can mean one thing only is taken: fields that say nothing, several things in one call, brackets around a number, a time without its offset; what cannot is refused before anything is done', async () => {
+  const sent = [], lines = [];
+  let search = async () => ({ results: [] });
+  const authority = { selfRecord: async body => { sent.push(body); return { ...Object.fromEntries(['mood', 'note', 'work', 'timer', 'activity'].filter(key => body[key] !== undefined).map(key => [key, 'accepted'])), ...(body.reach ? { reach: body.reach.map(() => 'accepted') } : {}) }; } };
+  const [tool] = createSelfTools({ authority, content: { call: () => search() }, scope: OWN, guard: async () => {}, log: line => lines.push(line) });
+  const call = async args => { sent.length = 0; return JSON.parse((await tool.execute('call', args)).content[0].text); };
+  const became = async args => { await call(args); return sent.map(({ streamId, ...body }) => body); };
+  const reach = [{ label: 'p-0a1b2c', reason: 'MOCK 想聊聊' }], at = '2027-01-15T20:00+08:00', timer = { text: 'MOCK 看书', at };
+  for (const [args, body] of [
+    [{ mood: 'MOCK', note: '', reach: [], work: false, activity: null, timer: {} }, { mood: 'MOCK', reach: [] }],
+    [{ reach: [{ label: '[p-0a1b2c]', reason: 'MOCK 想聊聊', about: '' }] }, { reach }],
+    [{ mood: 'MOCK', reach, work: true, timer }, { mood: 'MOCK', reach, work: true, timer }],
+    ...['2027-01-15 20:00', '2027-01-15T20:00', '2027-01-15T20:00:00+08:00', ' 2027-01-15T20:00+0800'].map(value => [{ timer: { ref: '', text: 'MOCK 看书', at: value, cancel: false } }, { timer }]),
+    [{ timer: { ref: '[t1]', cancel: true, text: '' } }, { timer: { ref: 't1', cancel: true } }],
+    [{ activity: { action: 'search', query: 'MOCK', url: '', pick: null, about: '[i1]' } }, { activity: { action: 'search', query: 'MOCK', about: 'i1' } }],
+    [{ activity: { action: 'videos', query: '', about: 'i1' } }, { activity: { action: 'videos' } }],
+  ]) assert.deepEqual(await became(args), [body], JSON.stringify(args));
+  // Written down first, then the activity; a search that fails afterwards does not hide that the rest is kept.
+  assert.deepEqual([Object.keys(await call({ mood: 'MOCK', activity: { action: 'search', query: 'MOCK' } })).slice(0, 2), sent.map(body => Object.keys(body)[1])], [['mood', 'results'], ['mood', 'activity']]);
+  assert.deepEqual(lines, []);
+  search = async () => { throw Object.assign(new Error('MOCK 内情'), { code: 'CONTENT_OPERATION_UNAVAILABLE' }); };
+  assert.deepEqual(await call({ mood: 'MOCK', activity: { action: 'search', query: 'MOCK' } }), { mood: '记下了。', activity: '上面的已经记下，不用再写；查或看的这一步没有做成（CONTENT_OPERATION_UNAVAILABLE）。' });
+  await assert.rejects(call({ activity: { action: 'search', query: 'MOCK' } }), { code: 'CONTENT_OPERATION_UNAVAILABLE' });
+  assert.deepEqual(lines.splice(0), Array(2).fill('conversation tool failed: companion_self - CONTENT_OPERATION_UNAVAILABLE'));
+  // Refused as a whole, with nothing written down and a line that names the field and never what stood in it.
+  for (const [args, field, why, words] of [
+    [{ mood: 'MOCK', activity: { action: 'read', url: 'https://example.com/MOCK-SECRET' } }, 'activity.url', 'not_shown', /先 search，再 read/],
+    [{ mood: 'MOCK', activity: { action: 'search', query: 'MOCK', url: 'https://example.com/' } }, 'activity.url', 'not_here', /多余字段 url/],
+    [{ activity: { action: 'search', query: 'MOCK', about: 'MOCK-SECRET' } }, 'activity.about', 'format', /只写编号/],
+    [{ activity: { action: 'watch', pick: 'v1' } }, 'activity.pick', 'not_shown', /先 videos/],
+    [{ mood: 'MOCK', timer: { text: 'MOCK', at: '2027-02-30T20:00+08:00' } }, 'timer.at', 'format', /真实存在的北京时间/],
+    [{ timer: { text: 'MOCK', at: '2027-01-15T20:00Z' } }, 'timer.at', 'format', /北京时间/], [{ timer: { text: 'MOCK', at: '明晚八点' } }, 'timer.at', 'format', /YYYY-MM-DDTHH:MM/],
+    [{ timer: { text: 'MOCK' } }, 'timer.at', 'missing', /要有 text 和 at/], [{ timer: { ref: 't1', cancel: true, at } }, 'timer.cancel', 'combination', /只写 \{ref, cancel: true\}/],
+    [{ mood: 'MOCK', 'MOCK-SECRET': 1 }, '?', 'not_here', /多余字段/],
+  ]) {
+    await assert.rejects(call(args), { code: 'INVALID_REQUEST', message: words });
+    assert.deepEqual([sent.length, lines.splice(0)], [0, [`conversation tool failed: companion_self - INVALID_REQUEST field=${field} why=${why}`]]);
+  }
 });
 
 test('companion_self activity: a search and a read are checked here, asked of Authority, done under her own conversation and nothing else; a read opens only a link a search of this run showed her', async () => {
@@ -192,7 +239,6 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   const bad = [null, 'search', {}, { action: 'watch', url: URL_A }, { action: 'search' }, { action: 'search', query: ' ' }, { action: 'search', query: '长'.repeat(65) }, { action: 'search', query: 'MOCK', url: URL_A }, { action: 'search', query: 'MOCK', streamId: PERSON.streamId },
     { action: 'search', query: 'MOCK', about: 'p-0a1b2c' }, { action: 'search', query: 'MOCK', about: 'i100' }, { action: 'read' }, { action: 'read', url: URL_A, query: 'MOCK' }, { action: 'read', url: URL_A, page: 2 }];
   for (const activity of bad) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
-  await assert.rejects(tool.execute('call', { activity: { action: 'search', query: 'MOCK 冬眠' }, mood: 'MOCK 心情' }), { code: 'INVALID_REQUEST' }, 'an activity is a call of its own');
   // A read before any search of this run: there is no link she could have been shown.
   for (const url of [URL_A, 'https://example.com/', 'http://127.0.0.1/', '-x']) await assert.rejects(tool.execute('call', { activity: { action: 'read', url } }), { code: 'INVALID_REQUEST' }, url);
   assert.deepEqual([sent.length, asked.length, guarded], [0, 0, 0]);
@@ -243,8 +289,8 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   await assert.rejects(next.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'SELF_RESPONSE_INVALID' });
   const bare = createSelfTools({ authority: { selfRecord: async () => { throw new Error('not asked'); } }, scope: OWN, guard: async () => {}, log: () => {} })[0];
   await assert.rejects(bare.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'CONTENT_UNAVAILABLE' });
-  // One stderr line per failed call: the tool and the code, never a query or a link.
-  assert.ok(lines.length > bad.length && lines.every(line => /^conversation tool failed: companion_self - [A-Z_]+$/.test(line)));
+  // One stderr line per failed call: the tool, the code, the field and why; never a query or a link.
+  assert.ok(lines.length > bad.length && lines.every(line => OWN_LINE.test(line)));
 });
 
 test('companion_self activity: what videos there are, without a link, and one of their numbers; both asked of Authority first, and whether it was started is reported back', async () => {
@@ -257,7 +303,7 @@ test('companion_self activity: what videos there are, without a link, and one of
   const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => {}, neutralize, log: line => lines.push(line) })[0];
   const call = async (tool, activity) => JSON.parse((await tool.execute('call', { activity })).content[0].text), tool = tools();
   // A number before she was shown any, or anything but a number, asks nobody.
-  for (const activity of [{ action: 'watch', pick: 'v1' }, { action: 'watch' }, { action: 'videos', pick: 'v1' }, { action: 'videos', about: 'i1' }, { action: 'watch', url: 'https://video.invalid/MOCK' }, { action: 'search', query: 'MOCK', pick: 'v1' }]) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
+  for (const activity of [{ action: 'watch', pick: 'v1' }, { action: 'watch' }, { action: 'videos', pick: 'v1' }, { action: 'watch', url: 'https://video.invalid/MOCK' }, { action: 'search', query: 'MOCK', pick: 'v1' }]) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
   assert.deepEqual([sent, asked], [[], []]);
   verdict = 'rejected:watched';
   assert.match((await call(tool, { action: 'videos' })).activity, /刚看完一个视频/);
@@ -288,7 +334,7 @@ test('companion_self activity: what videos there are, without a link, and one of
   assert.match((await call(tool, { action: 'videos' })).activity, /没有可以看的/);
   // Another run starts with nothing.
   await assert.rejects(tools().execute('call', { activity: { action: 'watch', pick: 'v1' } }), { code: 'INVALID_REQUEST' });
-  assert.ok(lines.every(line => /^conversation tool failed: companion_self - [A-Z_]+$/.test(line)));
+  assert.ok(lines.every(line => OWN_LINE.test(line)));
   // Her work time has the web and not this.
   const work = createWorkTools({ authority, content, scope: OWN, guard: async () => {}, workspace: null, log: () => {} })[0];
   assert.doesNotMatch(JSON.stringify(work.parameters), /videos|watch|pick/);
@@ -337,12 +383,12 @@ test('association at a wake-up and at work time: retrieval asks by her briefing 
   assert.deepEqual([asked.query, asked.recent], ['', briefingRecall(briefing)]);
 });
 
-test('companion_self timer: one of her own, in a call of its own; checked before Authority; the answer says when it next comes, or what to do', async () => {
+test('companion_self timer: one of her own; checked before Authority; the answer says when it next comes, or what to do', async () => {
   const sent = [];
   const [tool] = createSelfTools({ authority: { selfRecord: async body => { sent.push(body); return body.timer.at === '2027-01-16T03:00+08:00' && !body.timer.night ? { timer: 'rejected:night' } : { timer: 'accepted', ...(body.timer.cancel ? {} : { timerNextAt: Date.parse('2027-01-15T12:00:00Z') }) }; } }, scope: OWN, guard: async () => {}, log: () => {} });
   const call = async args => JSON.parse((await tool.execute('call', args)).content[0].text);
-  for (const args of [{ timer: { text: 'MOCK' } }, { timer: { at: '2027-01-15T20:00+08:00' } }, { timer: { text: 'MOCK', at: '2027-01-15 20:00' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+08:00', repeat: 'hourly' } },
-    { timer: { ref: 'x1', cancel: true } }, { timer: { ref: 't1', cancel: true, text: 'MOCK' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+08:00' }, mood: 'x' }, { timer: { text: '长'.repeat(201), at: '2027-01-15T20:00+08:00' } }])
+  for (const args of [{ timer: { text: 'MOCK' } }, { timer: { at: '2027-01-15T20:00+08:00' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+09:00' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+08:00', repeat: 'hourly' } },
+    { timer: { ref: 'x1', cancel: true } }, { timer: { ref: 't1', cancel: true, text: 'MOCK' } }, { timer: { text: 'MOCK', at: '2027-01-15T20:00+08:00', every: 'day' } }, { timer: { text: '长'.repeat(201), at: '2027-01-15T20:00+08:00' } }])
     await assert.rejects(tool.execute('call', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
   assert.equal(sent.length, 0);
   assert.deepEqual(await call({ timer: { text: 'MOCK 看书', at: '2027-01-15T20:00+08:00', repeat: 'daily' } }), { timer: '定好了：下一次在北京时间 2027-01-15 20:00，之后每天这个时间。到时候你会醒一次，这件事会在你面前。' });

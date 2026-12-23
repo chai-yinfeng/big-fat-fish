@@ -13,13 +13,22 @@ const bounded = value => { const text = JSON.stringify(value); return text.lengt
 const isoTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
 const string = (value, max = 256) => typeof value === 'string' && value.length > 0 && value.length <= max;
 // A refused call tells the model which field is wrong and what is expected, so it can correct the call in the same run.
-const invalid = message => Object.assign(new Error('INVALID_REQUEST: ' + message), { code: 'INVALID_REQUEST' });
-function closed(value, keys, required = keys, what = '参数') {
-  if (!isObject(value)) throw invalid(`${what} 必须是对象，字段：${keys.join('、')}`);
+// `field` and `why` (a field name of the tool and a word of ours, never what was given) are for the log line of her own
+// tools (`failureLine`).
+const invalid = (message, field, why) => Object.assign(new Error('INVALID_REQUEST: ' + message), { code: 'INVALID_REQUEST', ...(field ? { field, why } : {}) });
+/** `at`: where in the call this object stands, for the log line only ('activity.', 'timer.'; '' for the call itself). */
+function closed(value, keys, required = keys, what = '参数', at = '') {
+  if (!isObject(value)) throw invalid(`${what} 必须是对象，字段：${keys.join('、')}`, at.slice(0, -1) || 'call', 'not_object');
   const missing = required.filter(key => !Object.hasOwn(value, key)), extra = Object.keys(value).filter(key => !keys.includes(key));
-  if (missing.length) throw invalid(`${what} 缺少字段 ${missing.join('、')}；需要 ${required.join('、')}`);
-  if (extra.length) throw invalid(`${what} 有多余字段 ${extra.join('、')}；只接受 ${keys.join('、')}`);
+  if (missing.length) throw invalid(`${what} 缺少字段 ${missing.join('、')}；需要 ${required.join('、')}`, at + missing[0], 'missing');
+  if (extra.length) throw invalid(`${what} 有多余字段 ${extra.join('、')}；只接受 ${keys.join('、')}`, at + (OWN_FIELDS.has(extra[0]) ? extra[0] : '?'), 'not_here');
 }
+/** The field names of her own two tools: one that is none of these is the model's word and stays out of the log. */
+const OWN_FIELDS = new Set(['mood', 'note', 'reach', 'activity', 'work', 'timer', 'label', 'reason', 'about', 'action', 'query', 'url', 'pick', 'ref', 'text', 'at', 'repeat', 'night', 'cancel', 'path', 'from', 'mode', 'old', 'new']);
+/** What is left of an object once the fields that say nothing are gone: null, or a blank text. */
+const filled = value => isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== null && item !== undefined && !(typeof item === 'string' && !item.trim()))) : value;
+/** The stderr line of a failed call of one of her own tools: the code and, for a call out of shape, which field and why. */
+const failureLine = (name, error) => `conversation tool failed: ${name} - ${typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'ERROR'}${error?.code === 'INVALID_REQUEST' && error.field ? ` field=${error.field} why=${error.why}` : ''}`;
 const payloadKeys = {
   'fact.report': ['key', 'value', 'quote'],
   'experience.remember': ['summary', 'quote'],
@@ -32,6 +41,12 @@ const payloadKeys = {
 const TIMED_KEYS = ['at', 'repeat', 'night'], TIMED_REPEATS = ['once', 'daily', 'weekly'], TIMED_NIGHTS = ['stay', 'rise'];
 const TIMED_AT = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d\+08:00$/;
 const rememberKeys = type => type === 'intent.note' ? [...payloadKeys[type], ...TIMED_KEYS] : payloadKeys[type];
+/** A time she wrote for herself, as Authority takes it (`TIMED_AT`): a blank for the T, seconds of zero and a missing offset
+ * still say one Beijing minute. Anything else, another offset or a day there is not, is null. */
+function beijingAt(value) {
+  const found = typeof value === 'string' && /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(?::00)? ?(?:\+08:?00)?$/.exec(value.trim()), at = found && `${found[1]}T${found[2]}+08:00`;
+  return at && TIMED_AT.test(at) && Number.isFinite(Date.parse(at)) && beijingMinute(Date.parse(at)) === `${found[1]} ${found[2]}` ? at : null;
+}
 /** A time (ms) as she reads it: Beijing, to the minute. */
 const beijingMinute = at => new Date(at + 8 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 const REPEAT_TOLD = { once: '', daily: '，之后每天这个时间', weekly: '，之后每周这个时间' };
@@ -245,7 +260,7 @@ function activityTold(check, video = false) {
 /** The rule of a read in her private wake-up: `url` must be, exactly as given, a link that a search of this very run
  * returned to her (`found`). Not from her briefing, a memory, an earlier wake-up or her own making. */
 export function linkFromThisRun(found, url) {
-  if (typeof url !== 'string' || !url.length || url.length > SELF_URL_CHARS || !found.has(url)) throw invalid('activity.url 必须是这次醒来里你自己 search 返回的结果中的一个链接，原样复制；先 search，再 read');
+  if (typeof url !== 'string' || !url.length || url.length > SELF_URL_CHARS || !found.has(url)) throw invalid('activity.url 必须是这次醒来里你自己 search 返回的结果中的一个链接，原样复制；先 search，再 read', 'activity.url', 'not_shown');
 }
 /** Authority's reasons for not keeping a mood or a note (authority/src/wake.js refusedText) as what she can do about them. */
 const SELF_REFUSALS = {
@@ -509,11 +524,6 @@ function webActivity({ authority, content, scope, guard, neutralize = text => te
   /** What the accounts she follows posted, then one of its numbers. Both are asked of Authority first; whether the video was
    * started is reported back, and what comes of it is taken in by Authority when it has been watched. */
   async function video(args, about, signal) {
-    if (args.action === 'videos') closed(args, ['action'], ['action'], 'activity（videos）');
-    else {
-      closed(args, ['action', 'pick', 'about'], ['action', 'pick'], 'activity（watch）');
-      if (!shown?.picks.has(args.pick)) throw invalid('activity.pick 必须是这次醒来里 videos 列出来的一个编号（如 v1）；先 videos，再 watch');
-    }
     if (!content) throw fail('CONTENT_UNAVAILABLE');
     await guard();
     const reserved = await reserve({ action: args.action, ...about });
@@ -538,19 +548,32 @@ function webActivity({ authority, content, scope, guard, neutralize = text => te
     await report('watching');
     return { activity: '开始看了。要看一阵子，这次不用等；看完以后你会有一次很短的醒来，到时候能看到记下的笔记。', ...outside({ title: String(started.title ?? '') }), isNewEvidence: false, isVerbatimUserText: false };
   }
-  async function activity(args, signal) {
-    closed(args, ['action', 'query', 'url', 'about', ...(videos ? ['pick'] : [])], ['action'], 'activity');
-    if (!['search', 'read', ...(videos ? ['videos', 'watch'] : [])].includes(args.action)) throw invalid(`activity.action 必须是 ${videos ? 'search、read、videos 或 watch' : 'search 或 read'}`);
-    if (args.about !== undefined && (typeof args.about !== 'string' || !/^i\d{1,2}$/.test(args.about))) throw invalid('activity.about 是简报里方括号中的编号（如 i1），可以不填');
-    const about = args.about === undefined ? {} : { about: args.about };
-    if (args.action === 'videos' || args.action === 'watch') return video(args, about, signal);
-    if (args.action === 'search') {
-      closed(args, ['action', 'query', 'about'], ['action', 'query'], 'activity（search）');
-      if (typeof args.query !== 'string' || !args.query.trim() || [...args.query].length > SELF_QUERY_CHARS) throw invalid(`activity.query 必须是 1–${SELF_QUERY_CHARS} 个字符的文字`);
+  /** One activity as it will be done: fields that say nothing left out, a number without its brackets; one that does not
+   * say what to do is refused. Asks nobody and does nothing. */
+  function checked(given) {
+    const args = filled(given), at = 'activity.', takes = (...keys) => closed(args, ['action', ...keys], ['action', ...keys.filter(key => key !== 'about')], `activity（${args.action}）`, at);
+    closed(args, ['action', 'query', 'url', 'about', ...(videos ? ['pick'] : [])], ['action'], 'activity', at);
+    if (!['search', 'read', ...(videos ? ['videos', 'watch'] : [])].includes(args.action)) throw invalid(`activity.action 必须是 ${videos ? 'search、read、videos 或 watch' : 'search 或 read'}`, 'activity.action', 'value');
+    for (const key of ['about', 'pick']) if (typeof args[key] === 'string') args[key] = refOf(args[key]);
+    // Looking at the list is about nothing in particular.
+    if (args.action === 'videos') delete args.about;
+    if (args.about !== undefined && (typeof args.about !== 'string' || !/^i\d{1,2}$/.test(args.about))) throw invalid('activity.about 是简报“最近在想的事”里方括号中的编号（如 i1），只写编号；不确定就不填', 'activity.about', 'format');
+    if (args.action === 'videos') takes();
+    else if (args.action === 'watch') {
+      takes('pick', 'about');
+      if (!shown?.picks.has(args.pick)) throw invalid('activity.pick 必须是这次醒来里 videos 列出来的一个编号（如 v1）；先 videos，再 watch', 'activity.pick', 'not_shown');
+    } else if (args.action === 'search') {
+      takes('query', 'about');
+      if (typeof args.query !== 'string' || [...args.query].length > SELF_QUERY_CHARS) throw invalid(`activity.query 必须是 1–${SELF_QUERY_CHARS} 个字符的文字`, 'activity.query', 'too_long');
     } else {
-      closed(args, ['action', 'url', 'about'], ['action', 'url'], 'activity（read）');
+      takes('url', 'about');
       linkFromThisRun(found, args.url);
     }
+    return args;
+  }
+  async function activity(given, signal) {
+    const args = checked(given), about = args.about === undefined ? {} : { about: args.about };
+    if (args.action === 'videos' || args.action === 'watch') return video(args, about, signal);
     if (!content) throw fail('CONTENT_UNAVAILABLE');
     await guard();
     const asked = args.action === 'search' ? { action: 'search', query: args.query.trim(), ...about } : { action: 'read', url: args.url, ...about };
@@ -571,7 +594,7 @@ function webActivity({ authority, content, scope, guard, neutralize = text => te
     await authority.selfRecord({ streamId: scope.streamId, activityResult: { id: reserved.activityId, title: String(page.title ?? '').slice(0, 512), excerpt: String(page.content ?? '').slice(0, 2000) } });
     return boundedContent(outside(page));
   }
-  return { activity };
+  return { activity, checked };
 }
 /** Authority's answer to her asking for time in her workspace (authority/src/initiations.js selfRecord `work`). */
 function workTold(check) {
@@ -590,68 +613,68 @@ function workTold(check) {
  * `recall` comes after it, in her own conversation's scope (her own records and diaries, never a person's; Authority
  * decides). */
 export function createSelfTools({ authority, content, scope, guard, neutralize = text => text, log = line => process.stderr.write(line + '\n') }) {
-  const { activity } = webActivity({ authority, content, scope, guard, neutralize, videos: true });
-  async function run(args, signal) {
-    const keys = ['mood', 'note', 'reach'];
-    closed(args, [...keys, 'activity', 'work', 'timer'], []);
-    if (args.timer !== undefined) {
-      if (keys.some(key => args[key] !== undefined) || args.activity !== undefined || args.work !== undefined) throw invalid('timer 要单独调用，不和别的写在同一次里');
-      const timer = args.timer;
-      if (!isObject(timer)) throw invalid('timer 是 {text, at, repeat?, night?}，或 {ref, …要改的}，或 {ref, cancel: true}');
-      closed(timer, ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], [], 'timer');
-      if (timer.ref !== undefined && (typeof timer.ref !== 'string' || !/^t\d{1,2}$/.test(timer.ref))) throw invalid('timer.ref 是简报“你给自己定的事”里方括号中的编号（如 t1）');
-      if (timer.cancel !== undefined && (timer.cancel !== true || timer.ref === undefined || Object.keys(timer).length !== 2)) throw invalid('取消就只写 {ref, cancel: true}');
-      if (timer.ref === undefined && (timer.text === undefined || timer.at === undefined)) throw invalid('新定一件要有 text 和 at');
-      if (timer.text !== undefined && (typeof timer.text !== 'string' || !timer.text.trim() || [...timer.text].length > SELF_TIMER_CHARS)) throw invalid(`timer.text 必须是 1–${SELF_TIMER_CHARS} 个字符的文字`);
-      if (timer.at !== undefined && (typeof timer.at !== 'string' || !TIMED_AT.test(timer.at))) throw invalid('timer.at 必须是北京时间 YYYY-MM-DDTHH:MM+08:00');
-      if (timer.repeat !== undefined && !TIMED_REPEATS.includes(timer.repeat)) throw invalid('timer.repeat 只能是 once、daily、weekly');
-      if (timer.night !== undefined && !TIMED_NIGHTS.includes(timer.night)) throw invalid('timer.night 只能是 stay 或 rise');
-      await guard();
-      const stored = await authority.selfRecord({ streamId: scope.streamId, timer });
-      if (!isObject(stored) || typeof stored.timer !== 'string') throw fail('SELF_RESPONSE_INVALID');
-      return { timer: timerTold(stored.timer, stored.timerNextAt, timer) };
-    }
-    if (args.activity !== undefined) {
-      if (keys.some(key => args[key] !== undefined) || args.work !== undefined) throw invalid('activity 要单独调用，不和 mood、note、reach、work 写在同一次里');
-      return activity(args.activity, signal);
-    }
-    if (args.work !== undefined) {
-      if (keys.some(key => args[key] !== undefined)) throw invalid('work 要单独调用，不和 mood、note、reach 写在同一次里');
-      if (args.work !== true) throw invalid('work 只能是 true；不想去工作区就不用写');
-      await guard();
-      const stored = await authority.selfRecord({ streamId: scope.streamId, work: true });
-      if (!isObject(stored) || typeof stored.work !== 'string') throw fail('SELF_RESPONSE_INVALID');
-      return { work: workTold(stored.work) };
-    }
-    if (!keys.some(key => args[key] !== undefined)) throw invalid('mood、note、reach 至少给一个；什么都不想做就不用调用这个工具，直接回复 <休息>');
-    for (const [key, max] of [['mood', SELF_MOOD_CHARS], ['note', SELF_NOTE_CHARS]]) if (args[key] !== undefined && (typeof args[key] !== 'string' || !args[key].trim() || [...args[key]].length > max)) throw invalid(`${key} 必须是 1–${max} 个字符的文字`);
-    if (args.reach !== undefined) {
-      if (!Array.isArray(args.reach) || args.reach.length > SELF_REACH_PEOPLE) throw invalid(`reach 是一个列表，最多 ${SELF_REACH_PEOPLE} 个人`);
-      for (const item of args.reach) {
-        if (!isObject(item)) throw invalid('reach 的每一项是 {label, reason, about?}');
-        closed(item, ['label', 'reason', 'about'], ['label', 'reason']);
-        if (typeof item.label !== 'string' || !item.label.trim() || item.label.length > 64) throw invalid('label 是小卡上的代号');
-        if (typeof item.reason !== 'string' || !item.reason.trim() || [...item.reason].length > SELF_REASON_CHARS) throw invalid(`reason 必须是 1–${SELF_REASON_CHARS} 个字符的文字`);
-      }
-    }
+  const { activity, checked } = webActivity({ authority, content, scope, guard, neutralize, videos: true });
+  const failed = error => { try { log(failureLine(SELF_TOOL_SCHEMA.name, error)); } catch {} };
+  const words = (value, max, name, field) => { if (typeof value !== 'string' || !value.trim() || [...value].length > max) throw invalid(`${name} 必须是 1–${max} 个字符的文字`, field, typeof value === 'string' && value.trim() ? 'too_long' : 'format'); };
+  function timerChecked(given) {
+    const timer = filled(given);
+    closed(timer, ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], [], 'timer', 'timer.');
+    if (timer.cancel === false) delete timer.cancel;
+    if (timer.ref !== undefined && !/^t\d{1,2}$/.test(timer.ref = refOf(timer.ref))) throw invalid('timer.ref 是简报“你给自己定的事”里方括号中的编号（如 t1）；新定一件不写 ref', 'timer.ref', 'format');
+    if (timer.cancel !== undefined && (timer.cancel !== true || timer.ref === undefined || Object.keys(timer).length !== 2)) throw invalid('取消就只写 {ref, cancel: true}', 'timer.cancel', 'combination');
+    for (const key of ['text', 'at']) if (timer.ref === undefined && timer[key] === undefined) throw invalid('新定一件要有 text 和 at', `timer.${key}`, 'missing');
+    if (timer.text !== undefined) words(timer.text, SELF_TIMER_CHARS, 'timer.text', 'timer.text');
+    if (timer.at !== undefined && !(timer.at = beijingAt(timer.at))) throw invalid('timer.at 必须是真实存在的北京时间，写成 YYYY-MM-DDTHH:MM+08:00', 'timer.at', 'format');
+    if (timer.repeat !== undefined && !TIMED_REPEATS.includes(timer.repeat)) throw invalid('timer.repeat 只能是 once、daily、weekly', 'timer.repeat', 'value');
+    if (timer.night !== undefined && !TIMED_NIGHTS.includes(timer.night)) throw invalid('timer.night 只能是 stay 或 rise', 'timer.night', 'value');
+    return timer;
+  }
+  function reachChecked(given) {
+    if (!Array.isArray(given) || given.length > SELF_REACH_PEOPLE) throw invalid(`reach 是一个列表，最多 ${SELF_REACH_PEOPLE} 个人`, 'reach', 'format');
+    return given.map(value => {
+      const item = filled(value);
+      closed(item, ['label', 'reason', 'about'], ['label', 'reason'], 'reach 的每一项', 'reach.');
+      if (typeof item.label !== 'string' || item.label.length > 64) throw invalid('label 是小卡上的代号', 'reach.label', 'format');
+      words(item.reason, SELF_REASON_CHARS, 'reason', 'reach.reason');
+      const label = refOf(item.label), about = refOf(item.about);
+      return { label, reason: item.reason, ...(about ? { about } : {}) };
+    });
+  }
+  /** What the model meant is taken where it can mean one thing only: a field that says nothing is no field, several things
+   * may stand in one call. The whole call is checked before any of it is done; what is written down goes to Authority in
+   * one request, then the activity. */
+  async function run(params, signal) {
+    const args = filled(params);
+    closed(args, ['mood', 'note', 'reach', 'activity', 'work', 'timer'], [], '参数');
+    if (args.work === false) delete args.work;
+    if (isObject(args.timer) && !Object.keys(filled(args.timer)).length) delete args.timer;
+    if (!Object.keys(args).length) throw invalid('mood、note、reach、activity、work、timer 至少给一个，空的不算；什么都不想做就不用调用这个工具，直接回复 <休息>', 'call', 'empty');
+    const { activity: asked, ...own } = args;
+    for (const [key, max] of [['mood', SELF_MOOD_CHARS], ['note', SELF_NOTE_CHARS]]) if (own[key] !== undefined) words(own[key], max, key, key);
+    if (own.reach !== undefined) own.reach = reachChecked(own.reach);
+    if (own.work !== undefined && own.work !== true) throw invalid('work 只能是 true；不想去工作区就不用写', 'work', 'value');
+    if (own.timer !== undefined) own.timer = timerChecked(own.timer);
+    if (asked !== undefined) checked(asked);
+    if (!Object.keys(own).length) return activity(asked, signal);
     await guard();
-    const stored = await authority.selfRecord({ streamId: scope.streamId, ...Object.fromEntries(keys.filter(key => args[key] !== undefined).map(key => [key, key === 'reach' ? args.reach.map(({ label, reason, about }) => ({ label: label.trim(), reason, ...(refOf(about) ? { about: refOf(about) } : {}) })) : args[key]])) });
-    if (!isObject(stored)) throw fail('SELF_RESPONSE_INVALID');
+    const stored = await authority.selfRecord({ streamId: scope.streamId, ...own });
+    if (!isObject(stored) || ['work', 'timer'].some(key => own[key] !== undefined && typeof stored[key] !== 'string')) throw fail('SELF_RESPONSE_INVALID');
     const told = {};
     for (const key of ['mood', 'note']) if (typeof stored[key] === 'string') told[key] = stored[key] === 'accepted' ? '记下了。' : `没有记下：${SELF_REFUSALS[stored[key].replace(/^rejected:/, '')] ?? '被拒收。'}`;
-    if (args.reach !== undefined) {
-      if (!Array.isArray(stored.reach) || stored.reach.length !== args.reach.length || stored.reach.some(check => typeof check !== 'string')) throw fail('SELF_RESPONSE_INVALID');
-      told.reach = args.reach.length ? stored.reach.map((check, index) => `${args.reach[index].label.trim()}：${reachTold(check, stored.reachAboutIgnored > 0)}`) : '这次不找人。';
+    if (own.reach !== undefined) {
+      if (!Array.isArray(stored.reach) || stored.reach.length !== own.reach.length || stored.reach.some(check => typeof check !== 'string')) throw fail('SELF_RESPONSE_INVALID');
+      told.reach = own.reach.length ? stored.reach.map((check, index) => `${own.reach[index].label}：${reachTold(check, stored.reachAboutIgnored > 0)}`) : '这次不找人。';
     }
-    return told;
+    if (own.work !== undefined) told.work = workTold(stored.work);
+    if (own.timer !== undefined) told.timer = timerTold(stored.timer, stored.timerNextAt, own.timer);
+    if (asked === undefined) return told;
+    // What is written down stays written down: a failure of the activity is told beside it, or she would write it again.
+    try { return { ...told, ...await activity(asked, signal) }; }
+    catch (error) { failed(error); return { ...told, activity: `上面的已经记下，不用再写；查或看的这一步没有做成（${typeof error?.code === 'string' ? error.code : 'ERROR'}）。` }; }
   }
   return [{ ...SELF_TOOL_SCHEMA, label: 'Companion self', executionMode: 'sequential', execute: async (_id, params, signal) => {
     try { return result(await run(params, signal)); }
-    catch (error) {
-      const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'ERROR';
-      try { log(`conversation tool failed: ${SELF_TOOL_SCHEMA.name} - ${code}`); } catch {}
-      throw error;
-    }
+    catch (error) { failed(error); throw error; }
   } }, createRecallTool({ authority, scope, guard, log })];
 }
 
@@ -714,8 +737,12 @@ export function createWorkTools({ authority, content, scope, guard, workspace, t
     try { await authority.selfRecord({ streamId: scope.streamId, workspace: summaryOf(workspace) }); }
     catch (error) { try { log(`conversation workspace summary not reported - ${typeof error?.code === 'string' ? error.code : 'ERROR'}`); } catch {} }
   }
-  async function run(args, signal) {
-    if (!isObject(args) || !Object.hasOwn(keysOf, args.action)) throw invalid('action 必须是 list、read、write、edit、delete、search、web_read 之一');
+  async function run(given, signal) {
+    if (!isObject(given) || !Object.hasOwn(keysOf, given.action)) throw invalid('action 必须是 list、read、write、edit、delete、search、web_read 之一', 'action', 'value');
+    // A field of another action that says nothing (blank, or its own default) is left out; the text of a file or of an
+    // edit may well be empty.
+    const said = filled(given), texts = { write: ['text'], edit: ['old', 'new'] }[given.action] ?? [], usual = { from: 0, mode: 'create' };
+    const args = Object.fromEntries(Object.entries(given).filter(([key, value]) => Object.hasOwn(said, key) ? keysOf[given.action].includes(key) || usual[key] !== value : texts.includes(key) && typeof value === 'string'));
     closed(args, ['action', ...keysOf[args.action]], ['action', ...requiredOf[args.action]], `参数（${args.action}）`);
     if (args.action === 'search' || args.action === 'web_read') {
       const { action, ...rest } = args;
@@ -752,8 +779,7 @@ export function createWorkTools({ authority, content, scope, guard, workspace, t
       const marked = params.action === 'search' || params.action === 'web_read' ? value?.activity === undefined : params.action === 'read' && value?.outside === true;
       return { content: [{ type: 'text', text: JSON.stringify(value) }], details: marked ? { outside: true } : {} };
     } catch (error) {
-      const code = typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'ERROR';
-      try { log(`conversation tool failed: ${WORK_TOOL_SCHEMA.name} - ${code}`); } catch {}
+      try { log(failureLine(WORK_TOOL_SCHEMA.name, error)); } catch {}
       throw error;
     }
   } }, createRecallTool({ authority, scope, guard, log, onOutside: () => { outside = true; } })];

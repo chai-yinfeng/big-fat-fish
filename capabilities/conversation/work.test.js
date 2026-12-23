@@ -116,10 +116,22 @@ test('outside content: a file written after a search is marked for good and read
   assert.equal(ws.isOutside('mine.md'), false);
 });
 
+test('companion_workspace: a field of another action that says nothing is no field; an empty text of a file or of an edit is one', async t => {
+  const ws = new Workspace({ root: path.join(tempRoot(t), 'w') });
+  const [tool] = createWorkTools({ authority: { selfRecord: async () => ({}) }, scope: OWN, guard: async () => {}, workspace: ws, log: () => {} });
+  const run = async args => JSON.parse((await tool.execute('c', args)).content[0].text);
+  await run({ action: 'write', path: 'a.md', text: 'x' });
+  assert.deepEqual((await run({ action: 'read', path: 'a.md', from: 0, mode: 'create', text: '', old: '', query: null })).text, 'x');
+  assert.equal((await run({ action: 'list', path: '', from: 0 })).entries.length, 1);
+  assert.equal((await run({ action: 'edit', path: 'a.md', old: 'x', new: '', mode: 'create' })).written, true);
+  assert.equal((await run({ action: 'write', path: 'b.md', text: '', about: '' })).written, true);
+  for (const args of [{ action: 'read', path: 'a.md', from: 3, mode: 'append' }, { action: 'read', path: '' }, { action: 'write', path: 'c.md', text: null }]) await assert.rejects(tool.execute('c', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
+});
+
 test('companion_workspace: arguments out of shape are refused as a call; a refused path or a limit comes back as an answer she can act on; without a workspace every file action is refused', async t => {
   const root = tempRoot(t), ws = new Workspace({ root: path.join(root, 'w') });
   let guarded = 0;
-  const [tool] = createWorkTools({ authority: { selfRecord: async () => ({}) }, scope: OWN, guard: async () => { guarded++; }, workspace: ws, log: () => {} });
+  const [tool] = createWorkTools({ authority: { selfRecord: async () => ({}) }, scope: OWN, guard: async () => { guarded++; }, workspace: ws, log: line => lines.push(line) }), lines = [];
   const run = async args => JSON.parse((await tool.execute('c', args)).content[0].text);
   for (const args of [null, {}, { action: 'remove', path: 'a' }, { action: 'delete' }, { action: 'delete', path: 'a', text: 'x' }, { action: 'read' }, { action: 'write', path: 'a.md' }, { action: 'list', streamId: 'x' }, { action: 'edit', path: 'a', old: 'x' }, { action: 'web_read' }])
     await assert.rejects(tool.execute('c', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
@@ -128,6 +140,7 @@ test('companion_workspace: arguments out of shape are refused as a call; a refus
   assert.deepEqual(await run({ action: 'list', path: '没有' }), { refused: WORKSPACE_REFUSALS.not_found });
   assert.equal((await run({ action: 'write', path: 'a.md', text: 'x' })).written, true);
   assert.deepEqual(await run({ action: 'write', path: 'a.md', text: 'x' }), { refused: WORKSPACE_REFUSALS.exists });
+  assert.ok(lines.length === 10 && lines.every(line => /^conversation tool failed: companion_workspace - INVALID_REQUEST field=[a-z?]+ why=[a-z_]+$/.test(line)), lines.join('\n'));
   assert.equal(guarded, 3);
   // delete: one file; a second time it is not there; never a folder or a link.
   const deleted = await run({ action: 'delete', path: 'a.md' });
