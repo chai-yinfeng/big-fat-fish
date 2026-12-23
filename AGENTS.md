@@ -76,4 +76,6 @@ docs/DEV_WORKFLOW.md.
 - Report what really ran and what remains unverified; claim nothing without evidence.
 - Each version gets short entries in CHANGELOG.md. No long per-round acceptance notes.
 - Abandoning a route: delete its code, tests and docs in the same change.
+- At the end of each stage check the docs against the code and update or remove what is out of date. A capability that
+  needs a separately released part (e.g. the WeChat driver image) is written as live only once that part is live too.
 - A switch or old path kept for rollback names its removal version; act before the next release.

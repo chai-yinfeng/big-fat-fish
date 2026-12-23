@@ -2,7 +2,7 @@
 
 WeChat is read off the screen of the official Linux client. Two processes:
 
-- the **screen driver** `wxscreen` (`screen/`, separate work): reads, OCRs and types; it exposes only the small
+- the **screen driver** `wxscreen` (`screen/`, runs from an image of its own): reads, OCRs and types; it exposes only the small
   socket interface in [DRIVER-API.md](DRIVER-API.md) and knows nothing of Authority, the persona or memory;
 - the **bridge** (this directory): holds the `wechat` capability credential and calls only Authority's observe,
   context, admit, initiations, groups and group members, its content route (a finished background job's result,
@@ -17,8 +17,8 @@ WeChat is read off the screen of the official Linux client. Two processes:
 | `driver-client.js` | the bridge's client of DRIVER-API.md |
 | `dispatch-forget.js` | forgetting the bridge's records (in process and offline) |
 | `config.js`, `wechat-bridge.example.json` | `operator/wechat-bridge.json`: keys, checks, an example with placeholder values |
-| `main.mjs` | the process: event long poll, state and initiation timers, the operator control socket |
-| `test/fake-driver.mjs` | a fake driver on the same socket interface (tests now, staging later) |
+| `main.mjs` | the process: event long poll, state and initiation timers, the operator control socket; SIGTERM ends the long poll at once (an event not begun is read again by the next start) and gives a turn that is sending at most 10 s to end |
+| `test/fake-driver.mjs` | a fake driver on the same socket interface (tests and staging) |
 
 Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `deploy/authority/prepare-wechat.mjs`.
 
@@ -62,6 +62,10 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   went out; anything else is `unknown`; a restart turns `sending` into `unknown`; a sendId is never handed over twice
   as a new attempt (an `unknown` with reason `in_progress` is asked again with the same sendId, at most 3 times: that
   only reads the result).
+- A stop (SIGTERM) hands nothing more to the driver. A turn that has sent something ends at once, or as soon as the
+  driver answers for the message in flight: the rest is unsent (`partial`), reported and observed as usual. A turn that
+  has sent nothing yet is taken up again by the next start. Known limit: when the driver does not answer within those
+  10 s, or the process crashes, no delivery report is made, so her replayed history shows the whole reply as sent.
 - While the driver is not `LOGGED_IN` nothing is sent: a ready reply waits up to `sendHoldMs` (15 min), then the turn
   ends `held` and its messages stay unsent for good.
 - Pacing is QQ's (`capabilities/qq/pacing.js`) except the wait for a burst: quiet 5 s, at most 15 s after its first
@@ -138,7 +142,7 @@ screen shows no ids, only the title and nicknames, so:
 - Forgetting: the manifest's `forget.owner` is `companion-wechat`. Online, the bridge confirms its part (the forgotten
   message's dedupe record becomes a tombstone); offline, `deploy/authority/purge-execution.mjs` stops both units, calls
   `dispatch-forget.js` `forget` and clears the WeChat executor's retired sessions.
-- The console's channels page has a card for the owner's remark code (`GET/POST /wechat`).
+- The console's channels page has a card for the owner's remark code and the driver's version (`GET/POST /wechat`).
 - Staging replays WX1–WX9 with `test/fake-driver.mjs` as the driver.
 
 - The Authority sandbox mounts `ipc/wechat-control` read-only at `/authority/wechat-control` once that directory exists
@@ -153,7 +157,12 @@ a socket the container (running as companion's uid) creates 0600. The image is b
 loaded by the owner; the login window (noVNC) is closed unless the owner opens it with `deploy/wechat/open-login.mjs`.
 The owner's first go-live commands: docs/WECHAT_DRIVER.md, "微信驱动：构建、首次登录、日常、回退".
 
-## Not done yet (before it can go live)
+The image is released apart from the bridge, so the running driver may be older than the release: `GET /wechat` and the
+console's channels page show its version beside the one this release expects (`driver-client.js` `DRIVER_VERSION`).
 
-- Calibration on the real client (deploy/wechat/calibration/README.md), then the owner's first go-live; neither the image
-  nor the container has run yet.
+## What runs now
+
+The bridge and the container run in production, on the image of 2026-12-12: driver 0.1.0, without thumbnails and quotes.
+So pictures and stickers reach her as the fixed "未读取" lines and a quote is not passed on, although the bridge here
+and the driver source (0.2.0) do both. They work once the image is replaced (docs/WECHAT_DRIVER.md "换镜像"), which needs the phone of her
+account at hand. Voice transcripts, cards, files, original pictures and group pictures are not read at all.

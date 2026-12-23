@@ -1193,6 +1193,15 @@ export function WorldConsole({ t, standalone = false }) {
         text('qqCallerHint'), text('qqCallerPrivacy'),
         h('button', { type: 'submit', disabled: gated }, t('qqSave')))));
   }
+  // Which screen driver is running, beside the one this release was made with (its image is released apart).
+  function wechatDriver() {
+    const { version, expected } = wechat.driver ?? {};
+    if (!expected) return null;
+    if (!version) return text('wechatOwner.driverUnknown');
+    if (version === expected) return h('p', { className: 'bff-muted' }, t('wechatOwner.driverCurrent').replace('{version}', version));
+    // 0.1.0 is the driver without thumbnails and quotes (capabilities/wechat/DRIVER-API.md, GET /health).
+    return alert('warn', t('wechatOwner.driverOther').replace('{version}', version).replace('{expected}', expected) + (version === '0.1.0' ? t('wechatOwner.driverNoPictures') : ''));
+  }
   // WeChat's one setting here: the owner's remark code (only while paused, as on QQ). Not shown where WeChat is not
   // prepared; its online state is on the channel's row above.
   function wechatSettings() {
@@ -1200,7 +1209,7 @@ export function WorldConsole({ t, standalone = false }) {
     const gated = busy || !wechat.paused || !data.world.paused;
     return h('section', { className: 'bff-card' }, cardHead(h('div', null, h('h2', null, t('wechatOwner.title')), text('wechatOwner.hint')),
       button('wechatOwner.refresh', () => run(async () => { await loadWeChat(); await load(); }), { className: 'bff-ghost bff-sm', icon: 'refresh' })),
-      h('div', { className: 'bff-stack-sm' }, text(wechat.configured ? 'wechatOwner.configured' : 'wechatOwner.notConfigured')),
+      h('div', { className: 'bff-stack-sm' }, text(wechat.configured ? 'wechatOwner.configured' : 'wechatOwner.notConfigured'), wechatDriver()),
       (!data.world.paused || !wechat.paused) && alert('warn', t('wechatOwner.pauseRequired')),
       h('form', { onSubmit: event => { event.preventDefault(); if (gated) return; void run(async () => {
         await request('/wechat', wechatPayload(wechatOwnerInput.current?.value || ''));

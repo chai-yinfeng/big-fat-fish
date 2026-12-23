@@ -3,7 +3,8 @@
 和 QQ 的 NapCat 容器同一套做法（[deploy/qq/README.md](../qq/README.md)）：`prepare.mjs` 以 companion 身份生成运行目录，主人用 sudo 起容器，
 `open-login.mjs` 在 Mac 上开登录窗口。不同的是镜像：微信驱动镜像由 agent 在开发账号下构建、`docker save` 成文件，主人核对后 `sudo docker load`，
 主机上**从不 pull、从不 build**（compose 里 `pull_policy: never`）。主人首次上线的完整命令按顺序在
-[docs/WECHAT_DRIVER.md](../../docs/WECHAT_DRIVER.md)“微信驱动：构建、首次登录、日常、回退”。2026-12-12 起在生产主机上运行。
+[docs/WECHAT_DRIVER.md](../../docs/WECHAT_DRIVER.md)“微信驱动：构建、首次登录、日常、回退”。
+生产上跑的是 2026-12-12 的镜像 `companion-wechat-driver:1-wechat4.1.13.29`（驱动 0.1.0：没有图片、表情缩略图和引用）；仓库里的 `IMAGE` 是下一个镜像，还没有构建。
 
 | 文件 | 作用 |
 |---|---|
@@ -11,8 +12,9 @@
 | `Dockerfile`、`entrypoint.sh`、`wx-vnc`、`wx-netcheck`、`wxscreen.json` | 驱动镜像：官方 Linux 微信（固定 sha256 的 deb）+ Xvfb/openbox + wxscreen 与本地 OCR（`requirements.lock` 逐个校验）+ 只在需要时启动的 x11vnc/noVNC |
 | `build-image.sh` | agent 在 home-agent-dev 的 rootless daemon 下构建并 `docker save`，打印 tar 的 sha256 和镜像 id |
 | `open-login.mjs` | 主人在 Mac 上开、关登录窗口（`--print` 只打印命令） |
+| `capture.mjs`、`capture.py` | 主人在 Mac 上从正在跑的容器只读地取自己那段聊天的截图，供离线校准（见“真机截图”）；不随发行包 |
 | `vendor/SHA256SUMS` | 微信 deb 的固定 sha256；deb 本身（232 MB）不进 Git |
-| `calibration/` | 只用于 PoC 容器上的真机校准，见其 README |
+| `calibration/` | 只用于单独的 PoC 容器上的真机校准，见其 README |
 
 ## 运行目录（prepare.mjs）
 
@@ -34,7 +36,7 @@
 | 谁 | 身份 | 能读写 | 读不到 |
 |---|---|---|---|
 | 驱动容器（微信客户端 + wxscreen） | companion 的 uid/gid，无 capability，非 privileged | 只有四个挂载：`data/home`、`data/state`、`socket/`（读写），`private/wxscreen.hmac`（只读）；容器里的 tmpfs | `compose.yaml`、`prepared.json`、世界数据、各种令牌、Authority 和其他服务的 socket；主机回环上的端口（`wx-netcheck` 实测） |
-| 桥 `companion-wechat.service` | companion | 经 `socket/driver.sock` 调驱动的四个接口 | 微信数据卷（不挂、不读） |
+| 桥 `companion-wechat.service` | companion | 经 `socket/driver.sock` 调驱动的接口（DRIVER-API.md） | 微信数据卷（不挂、不读） |
 | agent 账号 | agent | 自己在 home-agent-dev 上构建的镜像和 tar | companion 的 0700 家目录（socket、密钥、compose、数据都在里面）；rootful daemon（不在 docker 组） |
 | 主人 | blackmagic + sudo | 载入镜像、起停容器、开关登录窗口 | — |
 | 模型 | — | 只有本回合输入里的 OCR 文字（带“可能识别错”标注） | socket、HMAC、VNC 密码、微信数据 |
@@ -50,7 +52,29 @@
 （URL 不带密码，在 noVNC 里输入）→ Ctrl-C 时关隧道并 `wx-vnc stop`（杀掉 x11vnc 和 websockify，密码作废）。微信不重启。
 `--print` 只打印这四条命令。开着的这段时间，主机上任何本地账号都能连到 127.0.0.1:6080，挡住它们的只有这个一次性密码；所以扫完立刻关。
 
+## 真机截图（主人，只读）
+
+校准语音、链接、小程序、文件、图片、引用这些气泡要用真机画面。主人在 Mac 的项目根运行：
+
+```sh
+node deploy/wechat/capture.mjs Z01        # 主人在她微信里的备注码；后面可加秒数 20–120，默认 90
+```
+
+问完 sudo 密码、出现 `Send now` 后，用自己的微信给小号一条一条地发（驱动打开会话读消息时才有画面，所以两条之间等几秒）。它只有一个远程动作：
+`ssh -t` 里的 `sudo docker exec companion-wechat-driver`，把 `capture.py` 作为参数交给容器里的 Python。密码只经终端给 sudo，脚本碰不到。
+
+- **只读**：读帧缓冲、问 X 有哪些窗口，此外什么都不做：不点击、不按键、不写文件、不碰驱动和微信进程。多占一份 OCR 的内存和 CPU，优先级调低，最多 3 分钟自己退出；
+  中途 Ctrl-C 后容器里的那个进程可能多留一会儿，也受这个时限约束。
+- **只有主人那段聊天离开容器**：标题按原尺寸和放大一倍各读一次，两次都以 0.9 以上的置信度读出这个备注码、不是群；标题在这一帧前后各 0.8 秒没变；整屏只有一个微信窗口、已登录、没有弹窗；
+  聊天区左边缘是干净的底色。任何一条不满足，这一帧就在容器里丢掉，宁可漏采。离开的只有聊天区：会话列表、标题、输入框都裁掉，Mac 这边再核对一次尺寸。
+- **存在哪**：`.data/wechat-capture/<时间>/frame-NNN.png`（Git 忽略；目录 0700、文件 0600）。画面里会带上测试之前的几条聊天。结束时打印存了几张、丢了几张和原因、删除命令；校准完就删，
+  不进 `notes/`、提交或任何外部服务；agent 只在主人说可以看时看。
+- 用的是容器里已有的 wxscreen 模块，2026-12-12 的镜像就够。
+
 ## 镜像：构建、核对、载入
+
+`IMAGE` 的标签是驱动版本加微信版本。进镜像的内容（`Dockerfile` 和它复制的文件、`capabilities/wechat/screen`，不算测试和说明）变了，`prepare.test.mjs` 就会失败，直到三处版本
+（`screen/config.py` `VERSION`、`driver-client.js` `DRIVER_VERSION`、`IMAGE`）和 `IMAGE_CONTENT_SHA256` 一起更新。标签变了只影响下一次 `--upgrade`：部署这样的发行包不动运行中的容器和它的 `compose.yaml`。
 
 agent 在 home-agent-dev 的 rootless daemon 下，从要发布的那个提交的 `git archive` 构建（`build-image.sh <companion uid> <companion gid>`），
 得到 `~/wechat-image/<镜像名>.tar`（agent 家目录，0600）、tar 的 sha256 和镜像 id。主人 `echo "<sha256>  <tar>" | sudo sha256sum -c - && sudo docker load -i <tar>`。

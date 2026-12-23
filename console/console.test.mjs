@@ -124,6 +124,14 @@ test('WeChat: GET and POST /wechat only; the owner\'s remark code is saved only 
   assert.deepEqual(calls, [{ url: 'http://127.0.0.1:3082/wechat', method: 'POST', payload: { ownerAccount: 'Z00' } }, { url: 'http://127.0.0.1:3082/wechat', method: 'GET', payload: undefined }, { url: 'http://127.0.0.1:3082/world', method: 'GET', payload: undefined }]);
   assert.equal(refs.wechatOwnerInput.current.value, ''); assert.ok(!JSON.stringify(render()).includes('Z00'));
   assert.ok(JSON.stringify(card(render())).includes('wechatOwner.configured'));
+  // The running screen driver beside the one this release expects; a bridge that does not say (an older one): no line.
+  const said = driver => { states.wechat = { ...wechat, driver }; return ['driverCurrent', 'driverOther', 'driverNoPictures', 'driverUnknown'].filter(key => JSON.stringify(card(render())).includes('wechatOwner.' + key)); };
+  assert.deepEqual(said(undefined), []);
+  assert.deepEqual(said({ version: '0.2.0', expected: '0.2.0' }), ['driverCurrent']);
+  assert.deepEqual(said({ version: '0.1.0', expected: '0.2.0' }), ['driverOther', 'driverNoPictures']);
+  assert.deepEqual(said({ version: '0.3.0', expected: '0.2.0' }), ['driverOther']);
+  assert.deepEqual(said({ version: null, expected: '0.2.0' }), ['driverUnknown']);
+  assert.equal(validWeChat({ ...wechat, driver: { version: '0.1.0', expected: '0.2.0' } }), true); assert.equal(validWeChat({ ...wechat, driver: { version: 1, expected: '0.2.0' } }), false);
   states.data = { ...world, world: { ...world.world, paused: false } }; tree = render(); part = card(tree);
   assert.equal(nodes(part).find(node => node.type === 'button' && node.children.includes('wechatOwner.save')).props.disabled, true);
   assert.ok(JSON.stringify(part).includes('wechatOwner.pauseRequired'));

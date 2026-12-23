@@ -10,8 +10,8 @@ emoji, so the result keeps their places.
 
 Templates are (H, W, 3) uint8 RGB arrays saved with numpy (np.save), cropped
 from real screens with the same detector (find_emoji) so crop and template
-line up; the directory is empty until phase 1 captures them. Thresholds:
-calibration 'emoji' (待第 1 阶段实测标定).
+line up; the directory holds none yet. Thresholds: calibration 'emoji'
+(estimates).
 """
 
 import os

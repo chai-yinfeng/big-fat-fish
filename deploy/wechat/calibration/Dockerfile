@@ -1,4 +1,4 @@
-# Calibration only (go-live plan step 2): the PoC image plus wxscreen and its OCR, for the PoC container on
+# Calibration only: the PoC image plus wxscreen and its OCR, for the PoC container on
 # home-agent-dev (agent account, rootless daemon). Not the production driver image.
 #
 # Built from a `git archive` of one commit (see README.md here), with deploy/wechat as the context and the driver

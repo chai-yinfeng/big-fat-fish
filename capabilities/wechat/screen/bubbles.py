@@ -17,7 +17,7 @@ A block cut by the top edge of the chat area is partial and dropped.
 A short light-gray box right under a peer's text bubble, left-aligned with
 it, with gray text is that message's quote (4.1's reply preview), not a
 message of its own: it becomes the block's quote_box.
-Thresholds: calibration 'bubbles' and 'quote' (待第 1 阶段实测标定).
+Thresholds: calibration 'bubbles' and 'quote'.
 """
 
 import re
@@ -129,7 +129,7 @@ def segment(img, cal, group=False):
     """Blocks of the chat area, oldest first. In a group chat (group=True) a
     nickname line above a left message is not a block of its own: it becomes
     that block's speaker_box, whether it is joined to the message's band or
-    stands apart by a gap (calibration 'group', 待第 1 阶段实测标定)."""
+    stands apart by a gap (calibration 'group')."""
     bc = cal['bubbles']
     cx0, cy0, cx1, cy1 = cal['regions']['chat']
     region = fr.crop(img, (cx0, cy0, cx1, cy1))

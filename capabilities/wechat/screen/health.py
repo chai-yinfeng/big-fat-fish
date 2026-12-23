@@ -1,6 +1,5 @@
 """Health state (plan §2.2 step 2, §2.6). Window information plus pixel
-features only, no OCR. Every threshold lives in calibration.CALIBRATION
-and is 待第 1 阶段实测标定.
+features only, no OCR. Every threshold lives in calibration.CALIBRATION.
 
 States: LOGGED_IN, QR_SHOWN, CONFIRM_ON_PHONE, BANNER, POPUP, NO_WINDOW, UNKNOWN.
 Only LOGGED_IN allows receiving and sending.

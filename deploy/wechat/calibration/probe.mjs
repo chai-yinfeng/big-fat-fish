@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Calibration only (go-live plan step 2), on home-agent-dev as the agent account, against the PoC container's
+// Calibration only, on home-agent-dev as the agent account, against the PoC container's
 // wxscreen socket. Prints numbers and codes only: never a message text, a nickname or a group title.
 //   node probe.mjs state  --socket <path>
 //   node probe.mjs events --socket <path> --after <seq> [--wait <s>]   one JSON line per event; acknowledges up to

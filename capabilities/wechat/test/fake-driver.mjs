@@ -3,6 +3,7 @@
 // Never part of a release. In-process use (tests):
 //   const driver = await startFakeDriver({ socketPath });
 //   driver.setState('QR_SHOWN')                     what GET /state answers
+//   driver.version    what GET /health answers
 //   driver.groups     the list GET /state answers as `groups` (push { account, title, lastSeen, memberCount? })
 //   driver.inject({ account, kind, text?, ... })   -> the event (seq, eventId and at are filled in); a group message:
 //                    account 'group:<title>' and group: { title, speaker, mentionsSelf, system, memberCount? }; a send whose
@@ -10,11 +11,12 @@
 //   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
 //                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
 //                    gets the result chosen anew (nothing is typed again)
+//   driver.sendDelayMs  how long a new send takes before it is answered (0)
 //   driver.newerOnce(event)  the next send that asks `checkNewer` finds `event` (injected then) and answers failed /
 //                    newer_messages, nothing typed (as the driver does when the person said more before it pasted)
 //   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
 //   driver.calls      every POST /send it was asked (a repeated sendId too)
-//   driver.wake()     answers every waiting GET /events now, with what there is
+//   driver.polls      how many GET /events are waiting now
 //   driver.media      mediaId -> PNG Buffer that GET /media/<mediaId> answers once (then 404). inject() of an `image` or
 //                    `sticker` with a `mediaId` stores MOCK_PNG under it unless driver.putMedia(mediaId, png) did already;
 //                    a text event may carry quote: { text, ocrConfidence } (passed through like any other field)
@@ -25,8 +27,7 @@
 //   POST /newer-once { event } (driver.newerOnce); POST /media { mediaId, png } (driver.putMedia: `png` base64 of a PNG,
 //   at most 64 KiB; a scenario's own made-up picture, so the same mediaId is not looked at from a cache);
 //   POST /reset -> forgets what was typed and asked (not the results of sendIds already asked), sends `sent` again,
-//   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario); POST /wake -> answers every waiting
-//   GET /events now with what there is (a bridge being stopped need not wait out its long poll).
+//   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario).
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -48,7 +49,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
   const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set(), media = new Map();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events, groups, media,
+    sent, calls, events, groups, media, version: 'fake-0', sendDelayMs: 0,
     putMedia(mediaId, png = MOCK_PNG) { media.set(mediaId, png); },
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
@@ -63,12 +64,13 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
     },
     sendResult(value) { result = value; },
     newerOnce(event) { newer = event; },
-    wake,
+    /** How many GET /events are waiting now. */
+    get polls() { return waiters.size; },
   };
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://driver');
-      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: 'fake-0' });
+      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: driver.version });
       const mediaRoute = req.method === 'GET' && /^\/media\/([A-Za-z0-9_-]{8,64})$/.exec(url.pathname);
       if (mediaRoute) {
         const png = media.get(mediaRoute[1]);
@@ -81,7 +83,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         const after = Number(url.searchParams.get('after') ?? 0), wait = Number(url.searchParams.get('wait') ?? 0);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > 30) return answer(res, 400, { error: 'INVALID_REQUEST' });
         const pending = () => events.filter(event => event.seq > after).slice(0, 100);
-        if (!pending().length && wait) await new Promise(resolve => { const timer = setTimeout(done, wait * 1000); function done() { clearTimeout(timer); waiters.delete(done); resolve(); } waiters.add(done); });
+        if (!pending().length && wait) await new Promise(resolve => { const timer = setTimeout(done, wait * 1000); function done() { clearTimeout(timer); waiters.delete(done); resolve(); } waiters.add(done); res.once('close', done); });
         return answer(res, 200, { events: pending(), lastEventSeq: seq });
       }
       if (req.method === 'POST' && url.pathname === '/send') {
@@ -108,6 +110,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         const value = { sendId: request.sendId, ...(typeof chosen === 'string' ? { status: chosen } : chosen) };
         results.set(request.sendId, value);
         if (value.status !== 'failed') sent.push({ account: request.account, text: request.text, sendId: request.sendId, status: value.status });
+        if (driver.sendDelayMs) await new Promise(resolve => setTimeout(resolve, driver.sendDelayMs));
         return answer(res, 200, value);
       }
       answer(res, 404, { error: 'NOT_FOUND' });
@@ -140,7 +143,6 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
           if (png.length > 65536 || !png.subarray(0, 8).equals(MOCK_PNG.subarray(0, 8))) throw new Error('FAKE_DRIVER_MEDIA');
           driver.putMedia(value.mediaId, png); return answer(res, 200, { ok: true, value: {} });
         }
-        if (req.method === 'POST' && req.url === '/wake') { driver.wake(); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/send-result' && ['sent', 'failed', 'unknown'].includes(value.status)) { driver.sendResult(value.reason ? { status: value.status, reason: value.reason } : value.status); return answer(res, 200, { ok: true, value: {} }); }
         answer(res, 404, { ok: false });
       } catch { answer(res, 400, { ok: false }); }

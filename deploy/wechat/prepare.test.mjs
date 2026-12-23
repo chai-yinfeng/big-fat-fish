@@ -6,9 +6,10 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { IMAGE, PROJECT, CONTAINER, LOGIN_PORT, renderCompose, renderFiles, composeSha256, prepare } from './prepare.mjs';
+import { IMAGE, IMAGE_CONTENT_SHA256, PROJECT, CONTAINER, LOGIN_PORT, renderCompose, renderFiles, composeSha256, prepare } from './prepare.mjs';
 import { renderFiles as renderQQ } from '../qq/prepare.mjs';
 import { prepareWeChat } from '../authority/prepare-wechat.mjs';
+import { DRIVER_VERSION } from '../../capabilities/wechat/driver-client.js';
 import { remoteCommand, tunnelArgs, loginUrl, printedCommands } from './open-login.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -91,6 +92,29 @@ test('the image carries no secret and runs as wx = companion, never root; VNC st
   const ignore = fs.readFileSync(path.join(here, '../../.gitignore'), 'utf8');
   assert.match(ignore, /^\/deploy\/wechat\/vendor\/\*\.deb$/m);
   assert.match(read('vendor/SHA256SUMS'), /^[a-f0-9]{64} {2}WeChatLinux_x86_64\.deb$/m);
+});
+
+/** One sha256 over what the Dockerfile puts into the image from this repository: the Dockerfile, every file it copies
+ * (the WeChat deb by its line in vendor/SHA256SUMS) and the driver source. Not the driver's tests and notes: they are
+ * copied along but never run there. */
+function imageContent() {
+  const screen = path.join(here, '../../capabilities/wechat/screen');
+  const copies = [...read('Dockerfile').matchAll(/^COPY (?!--from)(.+) \S+$/gm)].flatMap(([, sources]) => sources.split(' ')).filter(source => source !== 'vendor/${WECHAT_DEB}');
+  const source = fs.readdirSync(screen, { recursive: true, withFileTypes: true }).filter(entry => entry.isFile()).map(entry => path.relative(screen, path.join(entry.parentPath, entry.name)))
+    .filter(name => !/(^|\/)(tests|__pycache__|\.[^/]*)(\/|$)|(^|\/)README\.md$|^run_tests\.sh$/.test(name));
+  const files = [...['Dockerfile', ...copies].map(name => [name, path.join(here, name)]), ...source.map(name => ['screen/' + name, path.join(screen, name)])];
+  files.sort(([a], [b]) => a < b ? -1 : 1);
+  return { names: files.map(([name]) => name), sha256: createHash('sha256').update(files.map(([name, file]) => `${createHash('sha256').update(fs.readFileSync(file)).digest('hex')}  ${name}\n`).join('')).digest('hex') };
+}
+
+test('what goes into the image does not change under the same tag', () => {
+  const { names, sha256 } = imageContent();
+  for (const name of ['Dockerfile', 'entrypoint.sh', 'wx-vnc', 'wx-netcheck', 'wxscreen.json', 'requirements.lock', 'vendor/SHA256SUMS', 'screen/main.py', 'screen/loop.py', 'screen/calibration.py']) assert.ok(names.includes(name), name);
+  assert.equal(sha256, IMAGE_CONTENT_SHA256, 'the image content changed: raise VERSION (capabilities/wechat/screen/config.py), DRIVER_VERSION (capabilities/wechat/driver-client.js) and the tag IMAGE (deploy/wechat/prepare.mjs), then set IMAGE_CONTENT_SHA256 to the actual value here');
+  // The tag carries the driver's version, and the bridge expects that one.
+  const version = /^VERSION = '([^']+)'$/m.exec(fs.readFileSync(path.join(here, '../../capabilities/wechat/screen/config.py'), 'utf8'))[1];
+  assert.equal(DRIVER_VERSION, version);
+  assert.ok(IMAGE.startsWith(`companion-wechat-driver:${version}-wechat`), IMAGE);
 });
 
 test('prepare writes 0700/0600, confirms on a rerun without rewriting, refuses a changed compose file, upgrades only on request', t => {
