@@ -1042,7 +1042,7 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   assert.deepEqual(entry.did, { activityRefused: 9, search: 3, read: 1, rested: false });
   // What the operator's page and the nightly reflection get of it; a read that kept nothing is no material.
   assert.deepEqual(a.selfActivities().items, [{ id: read.activityId, at: kept.at, kind: 'web', host: 'example.com', title: kept.title, excerpt: kept.excerpt, status: 'done', cardId: 'card:default' }]);
-  assert.deepEqual(a.selfMaterial('card:default').activities, [{ id: read.activityId, kind: 'web', title: kept.title, text: kept.excerpt, at: kept.at }]);
+  assert.deepEqual(a.selfRecordList('activity', { cardId: 'card:default', done: true }), [kept]);
   assert.deepEqual(a.reflectionView().activities.map(row => [row.host, row.status]), [['example.com', 'done']]);
   // The next briefing states the fact; her done want is no longer among what she has been thinking about.
   clock.now += HOUR;
@@ -1054,7 +1054,7 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   a.selfRecord('qq', { streamId: OWN, activityResult: { id: sensitive.activityId, title: 'MOCK 我的密码是多少', excerpt: 'MOCK 编号 12345678 的页面' } });
   done(second.id);
   assert.deepEqual(records(a, 'activities').at(-1), { id: sensitive.activityId, at: clock.now, day: '2027-01-15', wakeId: second.id, cardId: 'card:default', kind: 'web', host: 'health.example.org', title: '', excerpt: '', status: 'done', doneAt: clock.now });
-  assert.equal(a.selfMaterial('card:default').activities.length, 1);
+  assert.equal(a.selfRecordList('activity', { cardId: 'card:default', done: true }).length, 1);
   // A fault guard on the reads of a Beijing day, whatever the number of wake-ups; the next day starts again.
   const stored = metadata(a, 'initiative');
   a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify({ ...stored, activityDay: { day: '2027-01-15', count: ACTIVITY.perDay - 3 } }));
@@ -1143,10 +1143,6 @@ test('what she writes in a wake-up after a page she read in it is marked as such
   const entry = view().log.find(item => item.id === first.id);
   assert.deepEqual(entry.reach.map(item => item.check), ['rejected:after_read']);
   assert.equal((a.store.db.prepare("SELECT value FROM metadata WHERE key='initiations'").get() ? metadata(a, 'initiations').items : []).filter(item => item.source === 'reach').length, 0, 'nobody is reached out to');
-  // What the nightly reflection reads: the marked ones are outside content; a mood of a release before the mark is not.
-  const material = a.selfMaterial('card:default');
-  assert.deepEqual(material.moods.map(item => [item.text, item.taint]), [['MOCK 心情 读之前', undefined], ['MOCK 心情 读的时候', undefined], ['MOCK 心情 读之后', true]]);
-  assert.deepEqual(material.notes.map(item => [item.text, item.taint]), [['MOCK 随笔 读之前', undefined], ['MOCK 随笔 读之后', true]]);
   // The next wake-up starts unmarked.
   clock.now += HOUR;
   const second = wakeNow();
@@ -1277,7 +1273,7 @@ test('association at a wake-up keeps the empty query\'s answer as its floor: wha
   enable(A);
   assert.equal(propose(say(A, '我在学游泳MOCK'), 'fact.report', { key: '计划', value: '在学游泳MOCK', quote: '我在学游泳MOCK' }).status, 'accepted');
   const views = Array.from({ length: 8 }, (_, index) => `view-${index}`);
-  for (const [index, id] of views.entries()) a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: index === 0 ? '我觉得游泳的人都很自律' : `MOCK 第${index}条看法`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, expiresAt: a.now() + 10 * DAY, revision: a.store.nextRevision() }, a.worldStatus().worldNow, { importance: 0.5 }));
+  for (const [index, id] of views.entries()) a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: index === 0 ? '我觉得游泳的人都很自律' : `MOCK 第${index}条看法`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', origin: 'own', sourceType: 'self', taint: false, expiresAt: a.now() + 10 * DAY, revision: a.store.nextRevision() }, a.worldStatus().worldNow, { importance: 0.5 }));
   assert.ok(wakeNow());
   const empty = a.context('qq', { streamId: OWN, query: '', budgetChars: 4000 }).memoryIds;
   assert.equal(empty.length, 6);

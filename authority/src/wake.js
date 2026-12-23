@@ -195,12 +195,12 @@ export function repeatsWords(reason, texts, length = 8) {
 }
 /** A reason as it may be kept: the label of the person it is for becomes "对方", any other label "另一个人". */
 export const withoutLabels = (reason, label) => reason.replace(LABEL, found => found === label ? '对方' : '另一个人').trim();
-/** Why a text she keeps for herself as one of her own items (self-items.js) is refused, or null. Such an item is
- * about a topic and her own thoughts, never about a person: beyond the checks of a mood (`refusedText`) it may not
+/** Why a search query she sends out on her own is refused, or null. It leaves this system, so it is about a topic and
+ * never about a person: beyond the checks of a mood (`refusedText`) it may not
  * match a category above (`sensitive:<category>`), hold a person or group-member label (`sensitive:label`), repeat a
  * run of 8 characters of `words` (what people wrote lately: `sensitive:quote`) or contain one of `names` (group cards
  * and name-like fact values of 2 characters or more: `sensitive:name`). A refused text is dropped whole.
- * These are lexicons and patterns: another wording gets through, so nothing here replaces the forget cascade. */
+ * These are lexicons and patterns: another wording gets through. */
 export function refusedSelfText(value, max, { words = [], names = [] } = {}) {
   const plain = refusedText(value, max);
   if (plain) return plain;

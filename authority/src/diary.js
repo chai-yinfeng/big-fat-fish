@@ -15,14 +15,13 @@
 // Her own material of the day (`own`, private diary only): the moods and essays she wrote that day under this card
 // (self-records.js), a mood or an essay written after reading or watching something marked as such (`after: 'read'`: her own
 // thought on it). What she read or watched itself (titles, excerpts: outside content) is never in it. They are
-// sources like the chats: a forget of any of them removes the diary (and what her nightly reflection, which reads it,
-// made of it). A diary written from nothing but what she wrote after reading carries `taint: true`, which the
-// reflection passes on. A day without chat material is still not written.
+// sources like the chats: a forget of any of them removes the diary. A day without chat material is still not written.
+// Her nightly reflection reads no diary.
 // Her private diary's tokens (no text) are in `diary_tokens` (self-records.js), so her memory tools in her own
 // conversation find it; it goes with the diary.
 //
 // Storage: `diaries` rows of kind 'private' / 'open' with body
-// `{v:2, day, text, cardId, readDiaryIds, taint?, taskId, at}` (private) or
+// `{v:2, day, text, cardId, readDiaryIds, taskId, at}` (private) or
 // `{v:2, day, text, cardId, personId, taskId, at}` (open, status 'open'); `diary_sources` links a diary to the digests
 // and notes it used; the marker "last Beijing day that is done" lives under the metadata key 'consolidation'
 // (`<entity>.diary` for the private diary, `<entity>.openDiary.people.<person>` for each open one), written in the
@@ -99,16 +98,15 @@ export class DiaryDomain extends ConsolidationDomain {
     const ownRow = record => ({ time: beijingClock(record.at), text: String(record.text ?? ''), ...(record.afterRead === true ? { after: 'read' } : {}) });
     const records = ['mood', 'essay'].flatMap(kind => this.selfRecordList(kind, { entityId: e.id, cardId, since: from, before: to }).map(record => ({ kind, record })))
       .filter(({ record }) => !SENSITIVE.test(String(record.text ?? ''))).sort((a, b) => b.record.at - a.record.at);
-    const keptOwn = within(records, DIARY.ownChars, ({ record }) => ownRow(record)).sort((a, b) => a.record.at - b.record.at), ownTaint = [];
+    const keptOwn = within(records, DIARY.ownChars, ({ record }) => ownRow(record)).sort((a, b) => a.record.at - b.record.at);
     const ownRows = kind => keptOwn.filter(row => row.kind === kind).map(({ record }, index) => {
       const ref = (kind === 'mood' ? 'm' : 'e') + (index + 1); refs[ref] = record.id;
-      if (record.afterRead === true) ownTaint.push(ref);
       return { ref, ...ownRow(record) };
     });
     const own = { moods: ownRows('mood'), essays: ownRows('essay') };
     // What the budgets left out, for the ceiling record only (ceilings.js).
     const left = { digests: found.length - digests.length, notes: written.length - notes.length, previous: earlier.length - previous.length, own: records.length - keptOwn.length };
-    return { refs, digests, notes, own, ownTaint, previous: previous.map(diary => ({ day: diary.day, text: diary.text })), readDiaryIds: previous.map(diary => diary.id), left };
+    return { refs, digests, notes, own, previous: previous.map(diary => ({ day: diary.day, text: diary.text })), readDiaryIds: previous.map(diary => diary.id), left };
   }
   /** What she has to write one person's open diary of one Beijing day from: the digests of that person's own
    * dialogue that ended that day (her feeling only when it was written under this card), and nothing else: no
@@ -188,7 +186,7 @@ export class DiaryDomain extends ConsolidationDomain {
         if (own.calls >= CONSOLIDATION.perDay) { reason = 'budget'; break; }
         const taskId = sha256(canonical({ entityId: e.id, day, cardId, ids, readDiaryIds: material.readDiaryIds, epoch: e.memory_epoch, worldRevision: world.revision }));
         this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)')
-          .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'diary', JSON.stringify({ day, cardId, refs: material.refs, readDiaryIds: material.readDiaryIds, ...(material.ownTaint.length ? { ownTaint: material.ownTaint } : {}) }));
+          .run(taskId, e.id, e.memory_epoch, 0, world.revision, 'diary', JSON.stringify({ day, cardId, refs: material.refs, readDiaryIds: material.readDiaryIds }));
         // Counted when handed out, like a consolidation batch.
         own.calls++; diary.issued = taskId;
         if (Object.values(material.left).some(Boolean)) this.ceilingHit('diary.input', material.left);
@@ -253,13 +251,11 @@ export class DiaryDomain extends ConsolidationDomain {
       }
       // The only check on what she wrote: a diary matching the sensitive lexicon is refused (the day is done all the same).
       const rejected = SENSITIVE.test(answer.text) ? 'sensitive' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
-      // Nothing but what she wrote after reading or watching something: outside content to her reflection.
-      const taint = answer.usedIds.every(ref => (task.ownTaint ?? []).includes(ref));
       let privateId = null;
       if (!rejected) {
         privateId = randomUUID();
         this.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run(privateId, e.id, 'private', 'private', this.store.nextRevision(), world.worldNow, JSON.stringify({
-          v: 2, day: task.day, text: answer.text, cardId: task.cardId, readDiaryIds: task.readDiaryIds, ...(taint ? { taint } : {}), taskId: input.taskId, at: now,
+          v: 2, day: task.day, text: answer.text, cardId: task.cardId, readDiaryIds: task.readDiaryIds, taskId: input.taskId, at: now,
         }));
         for (const sourceId of sourceIds) this.store.db.prepare('INSERT INTO diary_sources(diary_id,memory_id) VALUES(?,?)').run(privateId, sourceId);
         if (this.store.diaryTokens) indexDiary(this.store.db, e.id, privateId, answer.text);

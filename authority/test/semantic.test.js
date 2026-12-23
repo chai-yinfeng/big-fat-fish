@@ -124,7 +124,7 @@ test('visibility: the semantic channel ranks only what the conversation may read
   const theirs = tell(B, 'fact.report', { key: '猫的名字', value: 'MOCK-乙猫', quote: '我家猫咪叫MOCK-乙猫' });
   // One of her own items (a view), as close to the question as can be.
   const now = a.now(), revision = a.store.nextRevision();
-  a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: 'view-cat', kind: 'view', text: '喵星人 猫咪 主子 猫', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, expiresAt: now + 86400000 * 30, revision }, now, { importance: 0.5 }));
+  a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: 'view-cat', kind: 'view', text: '喵星人 猫咪 主子 猫', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', origin: 'own', sourceType: 'self', taint: false, expiresAt: now + 86400000 * 30, revision }, now, { importance: 0.5 }));
   embedAll();
   const owned = new Map(a.store.db.prepare('SELECT id,person_id FROM memory_items').all().map(row => [row.id, row.person_id]));
   for (const query of [CAT_QUERY, '主子', '猫咪 喵星人 主子']) {
@@ -177,7 +177,7 @@ test('her thoughts and old items by meaning: an item of two years ago is still f
   const { a, clock, tell, embedAll, semantic, vectors } = fixture(t);
   a.setMemorySettings({ semanticRecall: true });
   const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
-  const thought = (id, fields) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: '喵星人 猫咪 主子 猫', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, at: clock.now, refreshedAt: clock.now, state: 'active', revision: a.store.nextRevision(), ...fields }, a.worldStatus().worldNow, { importance: 0.5 }));
+  const thought = (id, fields) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: '喵星人 猫咪 主子 猫', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', origin: 'own', sourceType: 'self', taint: false, at: clock.now, refreshedAt: clock.now, state: 'active', revision: a.store.nextRevision(), ...fields }, a.worldStatus().worldNow, { importance: 0.5 }));
   thought('a-faded', { faded: true }); thought('b-made', { derivedFrom: { diaries: [], memories: [cat], initiative: [] } });
   clock.now += 730 * 86400000;
   const read = options => a.context('qq', { streamId: stream(A), query: CAT_QUERY }, options).memoryIds;

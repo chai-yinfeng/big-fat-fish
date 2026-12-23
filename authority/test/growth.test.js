@@ -37,7 +37,7 @@ function fixture(t) {
   const item = (kind, text, { status = 'active', ...extra } = {}) => {
     const id = `self-${++seq}`;
     a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', {
-      id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: DEFAULT_CARD_ID, sourceType: 'diary', taint: false,
+      id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: DEFAULT_CARD_ID, origin: 'own', sourceType: 'self', taint: false,
       derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0,
       ...(kind === 'selfdoc' ? {} : { state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
     }, a.worldStatus().worldNow, { importance: SELF_ITEMS.importance, status }));
@@ -48,7 +48,7 @@ function fixture(t) {
   return { a, clock, say, item, ask };
 }
 
-test('her self document reaches every person\'s private conversation, in the system text only: nothing in a group, her own conversation or a learning capability', t => {
+test('her self document, of nobody\'s material, reaches every person\'s private conversation, in the system text only: nothing in a group, her own conversation or a learning capability', t => {
   const { a, item, ask } = fixture(t);
   item('wonder', 'MOCK-ZIYOU 好奇深海的鱼'); item('want', 'MOCK-ZIYOU 打算看深海片子'); item('view', 'MOCK-ZIYOU 那篇深海的文章写得慢');
   item('selfdoc', 'MOCK-ZIYOU 旧的自我认识', { status: 'superseded' });
@@ -62,6 +62,12 @@ test('her self document reaches every person\'s private conversation, in the sys
     assert.doesNotMatch(context.text, /更有耐心/);
   }
   for (const [capabilityId, streamId] of [['qq', G1], ['qq', OWN], ['reader', 'reader:mock']]) assert.equal(ask(capabilityId, streamId).selfText, '', streamId);
+  // One without an origin (an earlier release's) or of somebody's chats is read in no conversation; her briefing has it.
+  for (const origin of [undefined, `person:qq:${A}`]) {
+    a.store.db.prepare("UPDATE memory_items SET body=? WHERE id=?").run(JSON.stringify({ ...JSON.parse(a.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(doc).body), origin }), doc);
+    for (const uid of [A, B, OWNER]) assert.equal(ask('qq', stream(uid)).selfText, '');
+    assert.equal(a.currentSelfDoc(DEFAULT_ENTITY_ID, DEFAULT_CARD_ID).id, doc);
+  }
   // Not asked for: none (the executor's pause probe, an older executor).
   assert.equal(ask('qq', stream(A), { selfDoc: undefined }).selfText, '');
   assert.throws(() => ask('qq', stream(A), { selfDoc: 'yes' }), { code: 'VALIDATION_ERROR' });

@@ -94,6 +94,11 @@ export class RelationsDomain extends ReflectionDomain {
   relationRows(entityId, personId) {
     return this.#rows(entityId, " AND person_id=? AND status='active'", personId).filter(item => this.#valid(item));
   }
+  /** The people someone has a relation with now, each directly (never someone those people know). For whom a thought
+   * that came from another's chats may come up (memory.js visibility()). */
+  relatedPeople(entityId, personId) {
+    return [...new Set(this.relationRows(entityId, personId).map(item => item.otherId))];
+  }
   /** What a person's own private conversation shows (engine.js `context()`), and nothing else: `[{id, text}]`. */
   relationsShown(entityId, personId) {
     return this.relationRows(entityId, personId).slice(0, RELATIONS.shown).map(item => ({ id: item.id, text: relationLine(item) }));

@@ -53,7 +53,7 @@ function fixture(t) {
   const item = (kind, text, { derivedFrom = {}, status = 'active', ...extra } = {}) => {
     const id = `self-${++seq}`;
     a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', {
-      id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'diary', taint: false,
+      id, kind, text, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', origin: 'own', sourceType: 'diary', taint: false,
       derivedFrom: { diaries: [], memories: [], initiative: [], ...derivedFrom }, at: clock.now, refreshedAt: clock.now, refreshCount: 0,
       ...(kind === 'selfdoc' ? {} : { state: kind === 'want' ? 'open' : 'active' }), via: 'reflection', revision: a.store.nextRevision(), ...extra,
     }, a.worldStatus().worldNow, { importance: SELF_ITEMS.importance, status }));

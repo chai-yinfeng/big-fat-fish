@@ -7,11 +7,13 @@
 //   - relations between two people (relations.js): B's rows move like any row, and a row of someone else whose other
 //     end is B names A instead; a relation whose two ends are then both A is void (status 'superseded') while the
 //     merge can be undone, and the nightly sweep deletes it once it cannot;
+//   - the origin of her own items (self-items.js `origin`): what came from B's chats came from A's, and is seen as such;
 //   - relationships (entity + person; rows written before reviews stopped writing scores): the two rows become A's
 //     one row, the scores added and held to 100;
 //   - the open diaries (diaries kind 'open', body `personId`);
 //   - metadata: `initiative.reach.people` (her switch to reach out and the record of her reach-outs), `openDiary`
-//     (the open diary's list and passcodes) and `consolidation.<entity>.openDiary.people` (open diary days done).
+//     (the open diary's list and passcodes) and `consolidation.<entity>` `.openDiary.people` and
+//     `.reflection.people` (open diary days, and parts of the nightly reflection, done).
 // Not moved, because they are kept by conversation or by account: observations, executor sessions, consolidation
 // cursors, memory epochs, group members. Nothing is deleted; no observation or quote is changed.
 //
@@ -30,6 +32,8 @@
 //     former conversations (its evidence or the dialogue a digest covers); everything else stays A's;
 //   - a fact superseded across the two (one of A's by one that goes back to B, or the other way) is active again if
 //     its person has no other active fact of that key;
+//   - an item of hers that came from A's chats takes the origin of the one of the two whose digests it was made from; made
+//     from both, or when that can no longer be told, it has no origin (mixed: only she sees it);
 //   - restores the two relationship rows as they were;
 //   - a relation's other end is B again where it was B, and a relation the merge made void is active again;
 //   - restores the metadata entries as they were before the merge (her reach-outs to A since then are not kept apart);
@@ -195,7 +199,7 @@ export function mergePeople(authority, input) {
   return store.transaction(() => {
     const db = store.db, id = `merge:${randomUUID()}`, at = authority.now(), revision = store.nextRevision();
     const pairs = conflicts(db, from, into), counts = { into: side(authority, into).counts, from: side(authority, from).counts };
-    const undo = { actors: [], streams: [], memory: [], marks: [], diaries: [], relationships: {}, initiative: null, openDiary: {}, consolidation: {}, relationsOther: [], relationsVoided: [] };
+    const undo = { actors: [], streams: [], memory: [], marks: [], diaries: [], relationships: {}, initiative: null, openDiary: {}, consolidation: {}, relationsOther: [], relationsVoided: [], origins: [], reflection: {} };
     // Accounts and their conversations (attachAccount for each, all at once; same rows, same order).
     undo.actors = db.prepare('SELECT capability_id AS c,actor_id AS a FROM actors WHERE person_id=? ORDER BY rowid').all(from).map(row => [row.c, row.a]);
     undo.streams = db.prepare('SELECT capability_id AS c,stream_id AS s FROM streams WHERE person_id=? ORDER BY rowid').all(from).map(row => [row.c, row.s]);
@@ -218,6 +222,11 @@ export function mergePeople(authority, input) {
     for (const row of db.prepare("SELECT id FROM memory_items WHERE collection='relations' AND status='active' AND person_id=? AND json_extract(body,'$.otherId')=? ORDER BY rowid").all(into, into)) {
       db.prepare("UPDATE memory_items SET status='superseded' WHERE id=?").run(row.id);
       undo.relationsVoided.push(row.id);
+    }
+    // Her own items made from B's chats: made from A's now (self-items.js `origin`).
+    for (const row of db.prepare("SELECT id,body FROM memory_items WHERE person_id=? AND json_extract(body,'$.origin')=? ORDER BY rowid").all(SELF_PERSON, from)) {
+      db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(row.body), origin: into }), row.id);
+      undo.origins.push(row.id);
     }
     // Conflicting facts: both marked (a mark from an earlier merge is kept in the record and put back by undo).
     for (const factId of [...new Set(pairs.flatMap(pair => [pair.intoId, pair.fromId]))]) {
@@ -258,16 +267,15 @@ export function mergePeople(authority, input) {
       delete entry.people[from];
     }
     if (Object.keys(undo.openDiary).length) write(store, OPEN_DIARY_KEY, listing);
-    // Open diary days done, per entity: A's stand; B's when A has none.
+    // Open diary days and parts of the reflection done, per entity: A's stand; B's when A has none.
     const consolidation = read(store, 'consolidation', null);
-    for (const [entityId, entry] of Object.entries(consolidation ?? {})) {
-      const people = entry?.openDiary?.people;
+    for (const [entityId, entry] of Object.entries(consolidation ?? {})) for (const [people, saved] of [[entry?.openDiary?.people, undo.consolidation], [entry?.reflection?.people, undo.reflection]]) {
       if (!people || !Object.hasOwn(people, from)) continue;
-      undo.consolidation[entityId] = { into: people[into] ?? null, from: people[from] };
+      saved[entityId] = { into: people[into] ?? null, from: people[from] };
       people[into] ??= people[from];
       delete people[from];
     }
-    if (Object.keys(undo.consolidation).length) write(store, 'consolidation', consolidation);
+    if (Object.keys(undo.consolidation).length || Object.keys(undo.reflection).length) write(store, 'consolidation', consolidation);
     // The record: only the newest one keeps what an undo needs.
     const all = read(store, MERGES_KEY, { records: [] });
     for (const record of all.records) delete record.undo;
@@ -332,6 +340,15 @@ export function undoMerge(authority, input) {
       const insert = db.prepare('INSERT OR IGNORE INTO memory_tokens(entity_id,token,memory_id) VALUES(?,?,?)');
       for (const token of new Set(tokenize([body.key, body.value, body.summary, body.text].filter(value => typeof value === 'string').join(' ')))) insert.run(row.entityId, token, row.id);
     }
+    // Her own items that came from A's chats (B's among them since the merge): whose they were, by the digests they were
+    // made from, each now with its person again. One written before the merge keeps whose it was then as well.
+    const wereFrom = new Set(undo.origins ?? []), digestOf = db.prepare("SELECT person_id AS personId FROM memory_items WHERE id=? AND kind='digest'");
+    for (const row of db.prepare("SELECT id,body FROM memory_items WHERE person_id=? AND json_extract(body,'$.origin')=? ORDER BY rowid").all(SELF_PERSON, into)) {
+      const body = JSON.parse(row.body), of = new Set((body.derivedFrom?.memories ?? []).map(id => digestOf.get(id)?.personId).filter(Boolean));
+      if (wereFrom.has(row.id)) of.add(from); else if (body.at <= record.at) of.add(into);
+      const origin = of.size === 1 ? [...of][0] : undefined;
+      if (origin !== into) db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...body, origin }), row.id);
+    }
     // Relations: the other end that was B is B again; one the merge made void is active again (relations.js).
     for (const memoryId of undo.relationsOther ?? []) {
       const row = db.prepare("SELECT body FROM memory_items WHERE id=? AND collection='relations'").get(memoryId);
@@ -366,9 +383,10 @@ export function undoMerge(authority, input) {
       for (const [entityId, saved] of Object.entries(undo.openDiary)) restore((listing[entityId] ||= { people: {} }).people ||= {}, saved);
       write(store, OPEN_DIARY_KEY, listing);
     }
-    if (Object.keys(undo.consolidation).length) {
+    if (Object.keys(undo.consolidation).length || Object.keys(undo.reflection ?? {}).length) {
       const consolidation = read(store, 'consolidation', {});
       for (const [entityId, saved] of Object.entries(undo.consolidation)) restore(((consolidation[entityId] ||= {}).openDiary ||= {}).people ||= {}, saved);
+      for (const [entityId, saved] of Object.entries(undo.reflection ?? {})) restore(((consolidation[entityId] ||= {}).reflection ||= {}).people ||= {}, saved);
       write(store, 'consolidation', consolidation);
     }
     // B's portrait, if a portrait of A written since the merge replaced it (portrait.js; `portraitOf` is whose it was).

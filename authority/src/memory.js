@@ -3,11 +3,11 @@ import { SELF_PERSON, GROUP_PREFIX, capability, closed, contextScope, enumeratio
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens } from './util.js';
-import { memoryContent, outsideMark, opaquePerson, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
+import { memoryContent, outsideMark, opaquePerson, originView, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
-import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, freshAt, selfItemState } from './self-items.js';
+import { OWN_ORIGIN, SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, freshAt, selfItemState } from './self-items.js';
 import { indexDiary, recordContent } from './self-records.js';
 import { SEMANTIC, EMBEDDED_COLLECTIONS_SQL, decodeVector, dot, embedText, encodeVector, fuse, queryVector } from './semantic.js';
 import { channel } from '../../capabilities/channels/index.js';
@@ -171,7 +171,11 @@ export class MemoryDomain {
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
    * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
    * One exception, `thoughts: true`, given by engine.js `context()` for the association of a person's own private
-   * conversation only: her `view`s and `wonder`s (never a `want`). The memory tools of that conversation do not give it.
+   * conversation only: her `view`s and `wonder`s (never a `want`) by the origin Authority recorded on them (reflection.js):
+   * 'own', this very person, or, marked `share`, another person this one has a valid relation with (relations.js:
+   * directly, never through a third). One without an origin is mixed or unknown and is read in no person's
+   * conversation. Token match and vectors go through this same filter. The memory tools of that conversation do not
+   * give it.
    * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
    * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
@@ -182,7 +186,11 @@ export class MemoryDomain {
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
-    if(options.thoughts===true&&scope.audience==='private'&&policy==='conversation.v1'&&scope.personId!==SELF_PERSON)v.sql=`(${v.sql} OR (m.person_id='${SELF_PERSON}' AND m.collection='notes' AND m.kind IN ('view','wonder')))`;
+    if(options.thoughts===true&&scope.audience==='private'&&policy==='conversation.v1'&&scope.personId!==SELF_PERSON){
+      const related=this.relatedPeople(scope.entityId,scope.personId),origin="json_extract(m.body,'$.origin')";
+      v.sql=`(${v.sql} OR (m.person_id='${SELF_PERSON}' AND m.collection='notes' AND m.kind IN ('view','wonder') AND (${origin} IN ('${OWN_ORIGIN}',?) OR (json_extract(m.body,'$.share')=1 AND ${origin} IN (${placeholders(related)})))))`;
+      v.args=[...v.args,scope.personId,...related];
+    }
     return{sql:`${CARD_BOUND_SQL} AND ${v.sql}`,args:[this.currentCardId(scope.entityId),...v.args]};
   }
   #visibility(scope,policy,{digestsBefore,records=false}={}){
@@ -507,7 +515,7 @@ export class MemoryDomain {
         // An intent as it is now: an open one past its time shows as expired.
         ...(r.kind==='intent'?{state:intentState(entry,this.now())}:{}),
         // One of her own items as it is now (self-items.js).
-        ...(r.person_id===SELF_PERSON&&SELF_ITEM_KINDS.includes(r.kind)?{state:selfItemState(entry)}:{}),
+        ...(r.person_id===SELF_PERSON&&SELF_ITEM_KINDS.includes(r.kind)?{state:selfItemState(entry),origin:undefined,...originView(entry)}:{}),
         // For display: the same opaque label the people listing uses, never an account number.
         personLabel:r.person_id?opaquePerson(r.person_id):null,personIsOwner:r.person_id==='person:owner',
         // Owned by the reserved person, who is nobody: it is her own.

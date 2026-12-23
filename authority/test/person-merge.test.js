@@ -10,6 +10,7 @@ import { createOperatorServer } from '../src/operator.js';
 import { opaquePerson } from '../src/context.js';
 import { MERGES_KEY, MERGE, MERGE_BACKUP_DIR } from '../src/person-merge.js';
 import { OPEN_DIARY_KEY } from '../src/diary.js';
+import { SELF_PERSON } from '../src/identity.js';
 
 // The owner and person A on QQ; person B on the test-only MOCK channel (capabilities/channels): the same human as A.
 const SELF = '999900000001', OWNER_UID = '999900000002', A_UID = '999900000011', C_UID = '999900000013';
@@ -188,6 +189,40 @@ test('after a merge she keeps talking; undo gives back what came from B\'s forme
   assert.deepEqual([relationships[A].score, relationships[B].score], [1, 1]);
   // Each conversation is its own person's again.
   assert.equal(a.context('mock', { streamId: mock.stream('MOCK-B') }).scope.personId, B);
+});
+
+test('the origin of her own thoughts goes with the person: after a merge B\'s are A\'s and seen as such; undo gives each back to whom its digests are of, and one made of both, or of nothing that can be told, is hers alone', t => {
+  const f = fixture(t), { a, clock, sayA, sayB, digest, rows, item } = f;
+  let seq = 0;
+  const thought = (origin, memories, extra = {}) => {
+    const id = `self-${++seq}`;
+    a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'wonder', text: `MOCK 念头${seq} 潮水`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', ...(origin ? { origin } : {}), sourceType: 'chat', taint: false, derivedFrom: { diaries: [], memories, initiative: [] }, at: clock.now, refreshedAt: clock.now, refreshCount: 0, state: 'active', via: 'reflection', revision: a.store.nextRevision(), ...extra }, a.worldStatus().worldNow, { importance: 0.5 }));
+    return id;
+  };
+  const streams = { [A]: ['qq', qq.stream(A_UID)], [B]: ['mock', mock.stream('MOCK-B')], [C]: ['qq', qq.stream(C_UID)] };
+  const seen = personId => { const [capabilityId, streamId] = streams[personId]; return a.context(capabilityId, { streamId, query: '潮水', budgetChars: 16000 }).memoryIds.filter(id => id.startsWith('self-')).sort(); };
+  const origin = id => JSON.parse(item(id).body).origin;
+  const digestA = digest(A, ...streams[A], [sayA('MOCK-A 一')], '甲的'), digestB = digest(B, ...streams[B], [sayB('MOCK-B 一')], '乙的');
+  const ofA = thought(A, [digestA]), ofB = thought(B, [digestB]), grown = thought(A, [digestA]), own = thought('own', []), mixed = thought(null, []);
+  a.store.transaction(() => { const all = a.consolidationState(); a.consolidationOwn(all, DEFAULT_ENTITY_ID, clock.now).reflection = { own: { day: '2027-01-14', at: 1 }, people: { [A]: { day: '2027-01-14', at: 5 }, [B]: { day: '2027-01-14', at: 3 }, [C]: { day: '2027-01-14', at: 4 } } }; a.saveConsolidationState(all); });
+  const parts = () => a.consolidationState()[DEFAULT_ENTITY_ID].reflection.people;
+  const before = rows();
+  // Merged and undone with nothing in between: every row and every marker as it was.
+  a.undoPersonMerge({ id: a.mergePeople({ from: B, into: A }).id });
+  assert.deepEqual(rows(), before);
+  assert.deepEqual([seen(A), seen(B), seen(C)], [[ofA, grown, own], [ofB, own], [own]]);
+  const { id } = a.mergePeople({ from: B, into: A });
+  assert.deepEqual([origin(ofB), parts()], [A, { [A]: { day: '2027-01-14', at: 5 }, [C]: { day: '2027-01-14', at: 4 } }]);
+  assert.deepEqual([seen(A), seen(B), seen(C)], [[ofA, ofB, grown, own], [ofA, ofB, grown, own], [own]]);
+  // One person now: what is kept since comes from the digests of either conversation.
+  clock.now += 1000;
+  const laterB = digest(A, ...streams[B], [sayB('MOCK-B 二')], '乙的二');
+  const fromB = thought(A, [laterB], { share: true }), fromBoth = thought(A, [digestA, laterB], { share: true }), untold = thought(A, ['gone']);
+  a.store.db.prepare("UPDATE memory_items SET body=json_set(body,'$.derivedFrom.memories',json(?)) WHERE id=?").run(JSON.stringify([digestA, laterB]), grown);
+  a.undoPersonMerge({ id });
+  assert.deepEqual([ofA, ofB, own, mixed, fromB, fromBoth, untold, grown].map(origin), [A, B, 'own', undefined, B, undefined, undefined, undefined]);
+  assert.deepEqual([seen(A), seen(B)], [[ofA, own], [ofB, own, fromB].sort()]);
+  assert.deepEqual(parts(), { [A]: { day: '2027-01-14', at: 5 }, [B]: { day: '2027-01-14', at: 3 }, [C]: { day: '2027-01-14', at: 4 } });
 });
 
 test('a merge or an undo while either of them is in a turn is refused with 409', t => {

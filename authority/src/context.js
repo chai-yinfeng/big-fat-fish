@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
+import { OWN_ORIGIN } from './self-items.js';
 
 const CUT = '…[截断]';
 export const DEFAULT_CONTEXT_CHARS = 4000;
@@ -39,6 +40,13 @@ export function memoryContent(entry) {
 export function opaquePerson(personId) {
   return `p-${createHash('sha256').update(String(personId)).digest('hex').slice(0, 6)}`;
 }
+/** Where one of her own items (self-items.js) came from, for the operator, never the person ID: `origin` 'own', 'person'
+ * (with the opaque label the people page uses) or 'mixed' (mixed or unknown), and whether it may come up with people
+ * that person has a relation with. */
+export const originView = item => ({
+  ...(item.origin === OWN_ORIGIN ? { origin: 'own' } : typeof item.origin === 'string' ? { origin: 'person', person: opaquePerson(item.origin), personIsOwner: item.origin === 'person:owner' } : { origin: 'mixed' }),
+  ...(item.share === true ? { share: true } : {}),
+});
 /** Stable opaque label for a conversation (stream IDs carry platform account numbers). */
 export function opaqueStream(capabilityId, streamId) {
   return `s-${createHash('sha256').update(`${capabilityId}\0${streamId}`).digest('hex').slice(0, 6)}`;

@@ -1703,8 +1703,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       return { id: input.id, deleted: true, revision };
     });
   }
-  /** What people wrote lately (their own lines, not forgotten) and the names known: nothing she keeps for herself may
-   * repeat them, and neither may a query she sends out on her own (wake.js `refusedSelfText`). Not a route. */
+  /** What people wrote lately (their own lines, not forgotten) and the names known: no query she sends out on her own may
+   * repeat them (wake.js `refusedSelfText`). Not a route. */
   selfTextGuard(entityId, now) {
     const words = this.store.db.prepare(`SELECT json_extract(o.body,'$.text') AS text FROM observations o JOIN streams s ON s.capability_id=o.capability_id AND s.stream_id=o.stream_id
       WHERE s.entity_id=? AND o.forgotten=0 AND json_extract(o.body,'$.role')='user' AND json_extract(o.body,'$.at')>=? ORDER BY o.rowid DESC LIMIT ?`).all(entityId, now - REFLECTION.wordsDays * DAY, REFLECTION.wordsRows).map(row => row.text).filter(text => typeof text === 'string');
@@ -1785,15 +1785,6 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (typeof item.reason === 'string' && (affected.has(item.wakeId) || item.status === 'closed' && !known.has(item.wakeId))) { delete item.reason; item.reasonErased = true; }
     }
     return result;
-  }
-  /** Read-only, for the nightly reflection (reflection.js; not a route): what she wrote down for herself under one
-   * persona card, `{moods,notes,activities}`, each `[{id,text,at}]`, oldest first; a mood or a note written in a wake-up after a
-   * page she read in it has `taint: true` (one of a release before that mark has none); an activity is a page she read to the end of the
-   * read (`{id,kind,title,text,at}`, `text` the kept excerpt: machine-cut outside content) of which anything was kept.
-   * `since`: moods and notes written at or after that time; `seenSince`: the same for activities (default `since`). */
-  selfMaterial(cardId, { since, seenSince = since } = {}) {
-    const of = kind => this.selfRecordList(kind, { cardId, since }).reverse().map(item => ({ id: recordId(item), text: String(item.text ?? ''), at: item.at, ...(item.afterRead === true ? { taint: true } : {}) }));
-    return { moods: of('mood'), notes: of('essay'), activities: this.selfRecordList('activity', { cardId, since: seenSince, done: true }).reverse().map(item => ({ id: item.id, kind: item.kind, title: String(item.title ?? ''), text: String(item.excerpt ?? ''), at: item.at })) };
   }
   /** Read-only, for the operator's page (reflection.js `reflectionView`; not a route): what she did on her own,
    * newest first, a page at a time (`limit`, default SELF_PAGE.activities; `before`, a time: older than that): when,

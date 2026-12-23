@@ -866,7 +866,8 @@ export class Authority extends PortraitDomain {
     const continuation=renderContinuation(this.continuationEntries(scope,registered.policy,windowFromAt,exclude),CONTINUATION_CHARS,this.currentCardId(e.id));
     // A person's own private conversation on a conversation channel (not a group, not her own, not a learning
     // capability): the only place anything of hers (`person:self`) is shown outside her own conversation: her self
-    // document, and what the message calls up of her views and wonders (`thoughts`, memory.js visibility()).
+    // document (of nobody's material: reflection.js `ownSelfDoc`), and what the message calls up of her views and
+    // wonders (`thoughts`, memory.js visibility(): by origin).
     const personal=scope.audience==='private'&&!group&&scope.personId!==SELF_PERSON&&registered.policy==='conversation.v1';
     // `profile`: also return this person's standing profile (outside `budgetChars`); what it shows is not retrieved.
     // In a person's own private conversation it is their portrait (portrait.js) with their pinned facts after it, when
@@ -881,9 +882,9 @@ export class Authority extends PortraitDomain {
     if(profile.cut)this.ceilingHit('context.portrait',{sentences:portrait.sentences.length});
     if(profile.relationsSkipped)this.ceilingHit('context.relations',{skipped:profile.relationsSkipped,relations:relations.length});
     if(profile.skipped)this.ceilingHit(portrait?'context.profile_pinned':'context.profile',{skipped:profile.skipped,entries:entries.length});
-    // `selfDoc`: also return her self document (the current persona card's current version) for the system text.
+    // `selfDoc`: also return her self document (the current persona card's current version, when its origin is 'own') for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
-    const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.currentSelfDoc(e.id,this.currentCardId(e.id)):null);
+    const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.ownSelfDoc(e.id,this.currentCardId(e.id)):null);
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
     matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,thoughts:personal,...(semantic?.vector?{semantic}:{})}),

@@ -134,7 +134,7 @@ test('watched to its end: taken in once, told to nobody, and shown to her in one
   assert.deepEqual([entry.reason, entry.outcome, view.wokeToday, f.records('mood').at(-1).afterRead], ['watched', 'done', woke, true]);
   assert.deepEqual(f.a.selfActivities().items.map(row => [row.id, row.kind, row.status, row.title, row.excerpt]), [[id, 'video', 'done', 'MOCK 视频标题', 'MOCK-摘要正文']]);
   // Material of the next reflection, and what she wanted to do is done. Nobody's inbox ever held it.
-  assert.deepEqual(f.a.selfMaterial('card:default').activities, [{ id, kind: 'video', title: 'MOCK 视频标题', text: 'MOCK-摘要正文', at: START + HOUR }]);
+  assert.deepEqual(f.a.selfRecordList('activity', { done: true }).map(row => row.id), [id]);
   assert.equal(JSON.parse(f.a.store.db.prepare("SELECT body FROM memory_items WHERE id='own-want'").get().body).state, 'done');
   assert.deepEqual([f.a.initiativeView([f.job(id)]).inbox, f.a.initiationLog().items], [[], []]);
   assert.equal(f.a.initiationCarry('qq', { streamId: stream(A) }, [f.job(id)]).initiation, null);
@@ -172,7 +172,7 @@ test('a video that could not be watched is recorded with its fixed code and wake
   const f = fixture(t), failed = f.start();
   assert.equal(f.next([f.job(failed, { status: 'failed', failureCode: 'unavailable', own: { activityId: failed, title: 'MOCK 视频标题', note: null, excerpt: null } })]).initiation, null);
   assert.deepEqual(f.a.selfActivities().items.map(row => [row.status, row.code, row.title]), [['failed', 'unavailable', 'MOCK 视频标题']]);
-  assert.deepEqual(f.a.selfMaterial('card:default').activities, []);
+  assert.deepEqual(f.a.selfRecordList('activity', { done: true }), []);
   const id = f.start();
   f.next([f.job(id, { own: { activityId: id, title: 'MOCK 我的密码', note: NOTE, excerpt: 'MOCK 编号 12345678' } })]);
   assert.deepEqual(f.a.selfActivities().items.filter(row => row.id === id).map(row => [row.status, row.title, row.excerpt]), [['done', '', '']]);
