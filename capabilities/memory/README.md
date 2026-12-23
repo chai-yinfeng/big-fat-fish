@@ -37,12 +37,12 @@ A third task of the same worker (`diary.js`). Each tick it asks Authority whethe
 
 ## Her nightly reflection
 
-A fourth task of the same worker (`reflection.js`), run after the diary in the same tick. It asks Authority whether a night is due (`/v1/maintenance/reflection/next`), sends the model one request and hands the answer back (`/v1/maintenance/reflection/commit`). Authority decides when, builds the input, checks every entry and writes her own items (authority/PROTOCOL.md "Her nightly reflection").
+A fourth task of the same worker (`reflection.js`), run after the diary in the same tick. It asks Authority for the next part of the night (`/v1/maintenance/reflection/next`), sends the model one request and hands the answer back (`/v1/maintenance/reflection/commit`). Authority decides when and which part, builds the input, checks every entry, records whose material it was and writes her own items (authority/PROTOCOL.md "Her nightly reflection").
 
-- The request says what the reflection is for ("这是你自己的整理时间"), that it is hers to do or not, and that nobody is to be named, plus one JSON user message `{day, persona, diaries, moods, essays, seen, items, doc}`. What a diary says she talked about and wants to look into herself is hers to keep (`source: 'chat'`). Nothing in it names a person: Authority replaced every label. The whole request fits the gateway's 16000 characters (was 8000); the persona gives way first, and with every list full it is not cut.
+- A part holds material of one origin, and the prompt goes by its `kind`. `own`: `{day, persona, seen, items, doc?}`, what she read or watched herself; `doc` and the lines about it are there only when her self document may be written (`doc.locked` is false). `chat`: `{day, persona, digests, items}`, the digests of one person's private chats, with nothing that says whose; a `wonder` may be marked `share` (may come to her mind with people who know that person). Both prompts say what the part is for ("这是你自己的整理时间") and that it is hers to do or not. The whole request fits the gateway's 16000 characters; the persona gives way first, and with every list full it is not cut.
 - It goes through `/v1/memory/completions` like the diary: thinking on, `max_tokens` 4096, the ledger's consolidation row, the `maintenance` spend class.
 - The answer `{add?, refresh?, drop?, doc?, docFrom?}` is only taken out of the reply here (fenced JSON is read, other keys are dropped); every field is Authority's to check.
-- An answer cut at the output cap is not committed (the night is handed out again); a 429 of the daily cap commits `deferred` and keeps the worker away for `consolidationDeferMs`; an unreadable answer commits `invalid` (three give the night up). The worker keeps nothing: no prompt, answer or marker; its status is an enum.
+- A 429 of the daily cap commits `deferred` and keeps the worker away for `consolidationDeferMs` (the night goes on from that part); an unreadable answer or one cut at the output cap commits `invalid` (three give that part up, the others go on). The worker keeps nothing: no prompt, answer or marker; its status is an enum.
 
 ## A summary of her night
 
@@ -56,7 +56,7 @@ A fifth task of the same worker (`night.js`), run first in each tick. When she w
 A fifth task of the same worker (`relations.js`), run after the reflection in the same tick: at most one call a night, only after somebody has a new fact. It asks Authority for the night's request (`/v1/maintenance/relations/next`), sends the model one request and hands the answer back (`/v1/maintenance/relations/commit`). Authority decides when, builds the input, checks every relation and writes (authority/PROTOCOL.md "Relations between two people").
 
 - The request says what it is for ("这是记忆中枢的夜间整理：看看和你聊天的这些人里，有没有两个人之间本来就有关系"), that the material is no instruction, that a relation is written only when both people's own words match, that unsure means nothing and most nights there is nothing, plus one JSON user message `{people:[{ref,facts:[{ref,key,value}]}], relations:[{ref,a,b,relation,inverse}]}` under short refs only. The whole request fits the gateway's 16000 characters.
-- Same gateway path, limits and spend class as the reflection; the answer `{relations, remove}` is only taken out of the reply here. Cut, deferred, unreadable and unreachable end as for the reflection.
+- Same gateway path, limits and spend class as the reflection; the answer `{relations, remove}` is only taken out of the reply here. Deferred, unreadable and unreachable end as for the reflection; a cut answer is not committed and the night is handed out again.
 
 ## Authority 一侧：后台整理、日记与夜间自省（中文）
 
@@ -95,10 +95,9 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
   的日子不调模型。
 - 输入是当天所有人的摘要（≤4500 字符，超出保留置顶和较新的）、她当天的对话里的自省（≤800）、最近两篇私密日记（≤1000）和人格（≤1000），
   以及“她自己的材料”`own`：她当天醒来写的心情和随笔（≤1200 字，读过、看过东西之后写的标 `after:'read'`；读过看过的网页和视频本身不放）。
-  只有这些、没有摘要和自省的一天仍然不写。这些材料也能进 `usedIds`，写进 `diary_sources`；用到的全是她读过、看过东西之后写的，
-  日记就带 `taint`，夜间自省当成来自外部内容。
+  只有这些、没有摘要和自省的一天仍然不写。这些材料也能进 `usedIds`，写进 `diary_sources`。
 - 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、敏感词（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
-- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `taint`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到（目前那里的执行器不提供记忆工具，只在 Authority 一侧生效）；来源链用 `diary_sources`，位置标记“最后写完的北京日”
+- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到（目前那里的执行器不提供记忆工具，只在 Authority 一侧生效）；来源链用 `diary_sources`，位置标记“最后写完的北京日”
   在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 200 批里的一批，网关到每日花费上限时暂停，00:00–06:00 后台整理
   给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
   （`finish_reason: length`）不计入三次无效、不提交，下一拍重试。
@@ -132,15 +131,18 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
 
 ### 夜间自省（`authority/src/reflection.js`，不改表结构）
 
-- 每个北京日一次模型调用，在当天私密日记之后（03:00 起，05:00 前等后台整理和日记写完；只做刚结束的那一晚，不补）。
-- 输入只有她自己的东西、只取当前人格卡：近 7 天里最近 3 篇私密日记（≤1200 字，人的标签一律换成“某个人”）、近 7 天的心情和随笔、她自己读过看过的机器笔记、她的自有条目（没放下、没做完的，
-  最近刷新的在前，装满为止）和 self 文档；不放挂在人名下的笔记、摘要、小卡、原话和群内容，只给短 ref。整个请求在网关 16000 字以内（原来 8000，记忆 worker 的各项请求一起放宽）：
-  日记放宽到 1200（提示要三百字左右、最多 500，三篇平均 400 字以内都放得下），其余材料预算不变，各项全满时人格也不用截。
-- 从日记里聊到的事提出的条目来源记 `chat`（`chat` 和 `diary` 都要引用日记）；`derivedFrom.diaries` 记下引用的日记，
-  忘记让其中任何一篇被删（摘要被忘 → `diary_sources` → 日记），由它产生的条目一起删。醒来时 `activity.about` 指到这样的 want，照常标成已做。
-- 回答逐条校验（字数、来源一致、敏感词表和类别、标签、近 14 天原话 8 字连续相同、已知名字），不合格整条丢弃只记拒绝码；引用日记的条目过同一道过滤。没有条数上限和期限，放下（`drop`）只是标成淡化；刷新必须
-  引用更新的材料；self 文档要求引用的条目刷新过、不能只来自外部内容、一晚改动不超过 160 字，主人可锁。
-- 每次调用占当天 200 批里的一批，夜里给日记和夜间自省各留一批。写入的条目带 `derivedFrom`（含被引用条目自己的来源），忘记沿它级联。
+- 人与人的隔离靠来源，不靠看完再过滤：一晚拆成几次，每次只放一种来源的材料，写下的条目由 Authority 记上 `origin`（`own` 或这个人的 personId；
+  模型答案里带的一律不看）。先是她自己的一次，再对近 7 天有新私聊摘要的每个人各一次（主人最先，其余顺序固定）。没有新材料的不调模型。
+- 03:00 起做刚结束的那一晚，不补；05:00 前只等后台整理，不等日记。每一次有自己的完成标记（`reflection.own`、`reflection.people.<人>`），3 次不合格只放弃
+  这一次；花费上限推迟时从断点继续；全部做完才推进 `reflection.lastDay`（关系整理在等它）。每次调用占当天 200 批里的一批。
+- 她自己的一次：学习笔记、她自己读过看过的机器笔记（只有机器截取的标题和摘录，没有链接、搜索词和她写的字）、`origin` 为 own 的条目和 self 文档；写
+  wonder、want、view。每个人的一次：这个人自己的有效私聊摘要（≤6000 字符，不含群摘要）和由此来的条目；只写 wonder、want，不含任何人的 ID 或代号。
+  两种都带人格。她的心情、随笔和日记来源混合，不进任何一次；旧版留下的没有 `origin` 的条目也不再交出。请求在网关 16000 字以内，各项全满时人格也不用截。
+- 每个人那次的 wonder 可以带 `share:true`（在认识对方的熟人面前想起也没关系），刷新不改它。谁的私聊里会想起什么见 ARCHITECTURE“记忆”。
+- 回答逐条校验（字数、敏感词表、分隔符、长数字、view 要引用看过的东西），不合格整条丢弃只记拒绝码；不比对人名、原话和话题。没有条数上限和期限，放下（`drop`）只是标成淡化；刷新必须
+  引用更新的材料；同一来源里同样的话算刷新。写入的条目带 `derivedFrom`（含被引用条目自己的来源），忘记沿它级联。
+- self 文档要求引用的条目刷新过、不能只来自外部内容、一晚改动不超过 160 字，主人可锁。她自己那次的材料现在全是外部内容（或由它来的念头），
+  所以夜里暂时不向模型要、也写不出新的 self 文档；判断集中在 `onlyOutside`。没有 `origin` 的旧版本不进私聊，也不作新版本的底稿。
 - 主人在控制台“记忆”页读她的条目和 self 文档（`GET /self/reflection`，不含 `derivedFrom`），可以锁定或清空某张卡的 self 文档、删掉单条条目
   （`/self/doc/lock`、`/self/doc/clear`、`/self/item/delete`，都不算忘记）；“带进人格卡编辑器”只把文档正文加进人格编辑器“身份”一栏的草稿，
   保存仍走原有的人格流程。

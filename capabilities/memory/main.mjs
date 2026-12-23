@@ -24,8 +24,9 @@ async function main() {
   // owner's list who has material that day. Authority decides when and for whom and keeps the markers; a call is
   // one of the entity's daily consolidation batches.
   const diary = new MemoryDiary({ authority, complete: completeDiary(cfg.gateway), ...(cfg.consolidationDeferMs === undefined ? {} : { deferMs: cfg.consolidationDeferMs }) });
-  // Her nightly reflection, one call a night after the diary (reflection.js): what she keeps for herself. Authority
-  // decides when, checks every entry and writes; the call is one of the same daily batches.
+  // Her nightly reflection (reflection.js): what she keeps for herself, one call for what she read and watched herself and
+  // one for each person she talked with lately, never two people's in one. Authority decides which is next, checks every
+  // entry, records whose material it was and writes; a call is one of the same daily batches.
   const reflection = new MemoryReflection({ authority, complete: completeDiary(cfg.gateway), ...(cfg.consolidationDeferMs === undefined ? {} : { deferMs: cfg.consolidationDeferMs }) });
   // A summary of the earlier messages of her night (night.js), when a morning turn would show only the newest: first
   // in each tick, since that turn waits for it a few minutes at most. Authority decides which; one call each.
