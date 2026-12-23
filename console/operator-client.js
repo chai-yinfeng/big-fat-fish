@@ -300,10 +300,12 @@ function validWorkspace(value) {
 /** GET /self/reflection: what she keeps for herself, persona card by persona card: her items, her self document and
  * the versions it replaced, the owner's lock; how the last nightly reflection went; and what she read on her own. */
 export function validReflection(value) {
-  const version = item => typeof item?.id === 'string' && typeof item.text === 'string';
+  // Where it came from: her own, one person (an opaque label), or mixed (an Authority before it sends none).
+  const origin = item => (item.origin === undefined || ['own', 'mixed'].includes(item.origin) || item.origin === 'person' && LABEL.test(item.person)) && (item.share === undefined || item.share === true);
+  const version = item => typeof item?.id === 'string' && typeof item.text === 'string' && origin(item);
   return Array.isArray(value?.cards) && value.cards.every(card => typeof card?.cardId === 'string' && typeof card.locked === 'boolean' && typeof card.current === 'boolean'
     && (card.doc === null || version(card.doc)) && Array.isArray(card.versions) && card.versions.every(version)
-    && Array.isArray(card.items) && card.items.every(item => typeof item?.id === 'string' && ['wonder', 'want', 'view'].includes(item.kind) && typeof item.text === 'string' && typeof item.state === 'string'))
+    && Array.isArray(card.items) && card.items.every(item => typeof item?.id === 'string' && ['wonder', 'want', 'view'].includes(item.kind) && typeof item.text === 'string' && typeof item.state === 'string' && origin(item)))
     && Boolean(value.reflection) && typeof value.reflection === 'object' && Number.isFinite(value.reflection.skipped)
     // What she read on her own (an Authority before it sends none).
     && (value.activities === undefined || Array.isArray(value.activities) && value.activities.every(row => typeof row?.id === 'string' && Number.isFinite(row.at) && typeof row.status === 'string'))

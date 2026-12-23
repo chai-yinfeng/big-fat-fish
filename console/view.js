@@ -1808,6 +1808,8 @@ export function WorldConsole({ t, standalone = false }) {
     const reflected = last => !last ? '' : ` · ${t('selfPanel.last')} ${last.day ?? ''}: ${t('selfPanel.added')} ${last.added ?? 0} · ${t('selfPanel.refreshed')} ${last.refreshed ?? 0} · ${t('selfPanel.dropped')} ${last.dropped ?? 0}`
       + (last.doc ? ` · ${t('selfPanel.doc')}: ${named(`selfPanel.rejected.${last.doc}`, last.doc)}` : '')
       + (Object.keys(last.rejected ?? {}).length ? ` · ${t('consolidation.refused')}: ${Object.entries(last.rejected).map(([code, count]) => `${named(`selfPanel.rejected.${code}`, code)} ×${count}`).join('、')}` : '');
+    // Where an item or a version came from: her own, the chats with one person (the opaque label the people page uses), mixed.
+    const originOf = item => item.origin === undefined ? '' : ` · ${t('selfPanel.columns.origin')} ${t(`selfPanel.origin.${item.origin}`)}${item.origin === 'person' ? ` ${item.personIsOwner === true ? t('peoplePanel.owner') : item.person}` : ''}`;
     // What she keeps for herself, persona card by persona card: her items (a curiosity, something she wants to do, a
     // view), her self document with the versions it replaced, the owner's lock. Read on request, like the status above.
     // Her self document goes into the persona editor as a draft (added to "identity"); nothing is saved until the owner saves there.
@@ -1830,9 +1832,11 @@ export function WorldConsole({ t, standalone = false }) {
         ...selfView.cards.map(card => h('article', { key: card.cardId, className: 'bff-stack-sm bff-selfdoc' },
           h('div', { className: 'bff-actions' }, badge(`${t('diaryPanel.card')}: ${card.title || card.cardId}`), card.current ? badge(t('selfPanel.current'), 'primary') : null, card.locked ? badge(t('selfPanel.locked'), 'warn') : null),
           card.doc ? h('p', { style: { whiteSpace: 'pre-wrap' } }, card.doc.text) : h('p', { className: 'bff-muted' }, t(Number.isFinite(card.clearedAt) ? 'selfPanel.docCleared' : 'selfPanel.docEmpty')),
+          card.doc?.origin ? h('p', { className: 'bff-small bff-muted' }, `${t('selfPanel.doc')}${originOf(card.doc)}`) : null,
           ...card.items.map(item => h('div', { key: item.id, className: 'bff-list-row' },
             h('div', { className: 'bff-grow' }, h('p', { style: { whiteSpace: 'pre-wrap' } }, item.text),
-              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.freshened')} ${time(item.refreshedAt ?? item.at)}`,
+              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.freshened')} ${time(item.refreshedAt ?? item.at)}${originOf(item)}`,
+                item.share ? h(React.Fragment, null, ' ', badge(t('selfPanel.share'))) : null,
                 item.taint ? h(React.Fragment, null, ' ', badge(t('selfPanel.taint'), 'warn')) : null)),
             button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))),
           !card.doc && !card.items.length ? text('selfPanel.noItems') : null,
