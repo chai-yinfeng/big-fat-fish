@@ -173,6 +173,32 @@ test('forget takes the vector with the item; a newer revision or another model i
   assert.equal(a.store.db.prepare('SELECT COUNT(*) AS n FROM memory_vectors WHERE memory_id=?').get(sick).n, 0);
 });
 
+test('her thoughts and old items by meaning: an item of two years ago is still found, a faded thought comes after one that is not; with the switch off the vectors change nothing; forgetting what a thought was made of takes the thought and its vector', t => {
+  const { a, clock, tell, embedAll, semantic, vectors } = fixture(t);
+  a.setMemorySettings({ semanticRecall: true });
+  const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
+  const thought = (id, fields) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: '喵星人 猫咪 主子 猫', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', sourceType: 'self', taint: false, at: clock.now, refreshedAt: clock.now, state: 'active', revision: a.store.nextRevision(), ...fields }, a.worldStatus().worldNow, { importance: 0.5 }));
+  thought('a-faded', { faded: true }); thought('b-made', { derivedFrom: { diaries: [], memories: [cat], initiative: [] } });
+  clock.now += 730 * 86400000;
+  const read = options => a.context('qq', { streamId: stream(A), query: CAT_QUERY }, options).memoryIds;
+  const before = read();
+  embedAll();
+  const found = read({ semantic: semantic(CAT_QUERY) });
+  assert.deepEqual(new Set(found), new Set([cat, 'a-faded', 'b-made']));
+  assert.ok(found.indexOf('b-made') < found.indexOf('a-faded'), 'the same words, one of them faded');
+  // Off, the server asks for no vector: what was read before any existed, though every one is still stored.
+  a.setMemorySettings({ semanticRecall: false });
+  assert.deepEqual([a.semanticWanted(), read(), vectors().length], [false, before, 3]);
+  a.setMemorySettings({ semanticRecall: true });
+  a.setWorldPaused({ paused: true });
+  const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [cat] });
+  assert.deepEqual(preview.selfItemIds, ['b-made']);
+  a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: [cat], expectedMemoryEpoch: preview.memoryEpoch });
+  for (const job of a.cleanupPending()) a.cleanupComplete({ id: job.id, memoryEpoch: job.memoryEpoch, report: { sdkPurged: true, localSourcesPurged: true, platform: 'outside-control' } });
+  a.setWorldPaused({ paused: false });
+  assert.deepEqual([vectors(), read({ semantic: semantic(CAT_QUERY) })], [['a-faded'], ['a-faded']]);
+});
+
 /** A server with a capability credential and the given content embedder. */
 async function serve(t, a, root, contentEmbed) {
   const token = randomBytes(32).toString('base64url'), tokenFile = path.join(root, 'token'), socketPath = path.join(root, 'a.sock');

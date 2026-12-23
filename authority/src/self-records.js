@@ -19,7 +19,7 @@ const DEFAULT_ENTITY = 'entity:big-fat-fish';
 export const SELF_RECORDS = Object.freeze({
   /** The metadata list of 'initiative' -> the kind of the row. */
   lists: Object.freeze({ moods: 'mood', notes: 'essay', activities: 'activity' }),
-  /** Stored importance (they are not ranked by the retention half-life: nothing removes them by age). */
+  /** Stored importance (nothing removes them by age). */
   importance: 0.5,
 });
 /** The ID of a record. One written by a release before they had IDs is named by its wake-up and its time. */

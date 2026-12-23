@@ -152,7 +152,7 @@ test('"how to read this page": one folded guide that names every mark once; the 
   // Each term once, each with its sentence in both locales.
   assert.equal(new Set(terms).size, terms.length);
   assert.ok(terms.length >= 40 && said.every(line => line && !line.startsWith('memoryGuide.')));
-  for (const shown of ['事实与档案', '摘要', '随笔', '日记', '自我认识', '对话里的自省', '事实', '打算', '已被取代', '已归档', '已锚定', '主人', 'p-xxxxxx', '无主', '她自己', '群聊', '已公开', '机器整理', '后台抽取', '引文非逐字', '她的感受', '对方说的', '私密日记', '明面日记 / 写给', '旧版自动日记', '夜间自省', 'self 文档', '只来自外部内容'])
+  for (const shown of ['事实与档案', '摘要', '随笔', '日记', '自我认识', '对话里的自省', '事实', '打算', '已被取代', '已锚定', '主人', 'p-xxxxxx', '无主', '她自己', '群聊', '已公开', '机器整理', '后台抽取', '引文非逐字', '她的感受', '对方说的', '私密日记', '明面日记 / 写给', '旧版自动日记', '夜间自省', 'self 文档', '只来自外部内容'])
     assert.ok(terms.includes(shown) || terms.some(term => term.split(' / ').includes(shown)), shown);
   const keys = Object.keys(zh).filter(key => key.startsWith('memoryGuide.'));
   for (const key of keys) assert.equal(typeof en[key], 'string', `en ${key}`);

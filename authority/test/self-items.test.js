@@ -108,6 +108,7 @@ test('in her own conversation a view is associated; a wonder and a want are foun
   const from = clock.now - 1, to = clock.now + 1;
   patch(wonder, { faded: true }); patch(want, { state: 'done' }); patch(view, { expiresAt: clock.now + DAY });
   clock.now += 730 * DAY;
+  assert.match(associated(), /看法丁/);
   assert.deepEqual(new Map(found().map(row => [row.id, row.done === true])), new Map([[wonder, false], [want, true], [view, false]]));
   assert.deepEqual(new Set(a.memoryRecall('qq', { streamId: OWN, fromAt: from, toAt: to }).items.map(row => row.id)), new Set([wonder, want, view]));
   assert.doesNotMatch(JSON.stringify([found(), a.memoryRead('qq', { streamId: OWN, id: view }), a.reflectionView()]), /expiresAt/);

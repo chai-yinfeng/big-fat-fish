@@ -7,7 +7,7 @@ import { memoryContent, outsideMark, opaquePerson, opaqueMember, CONTINUATION_IT
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
-import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, selfItemState } from './self-items.js';
+import { SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, freshAt, selfItemState } from './self-items.js';
 import { indexDiary, recordContent } from './self-records.js';
 import { SEMANTIC, EMBEDDED_COLLECTIONS_SQL, decodeVector, dot, embedText, encodeVector, fuse, queryVector } from './semantic.js';
 import { channel } from '../../capabilities/channels/index.js';
@@ -90,7 +90,7 @@ const publicEntry=entry=>({
 /** A memory item as the memory tool's `read` returns it: what it says, whose (an opaque label), how it ranks, and when.
  * Of its evidence only the quoted words and who said them, and only when the item is private. Nothing internal (stream,
  * observation, actor, proposal, task or source IDs; `derivedFrom`; revisions). */
-const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','archived','eventAt','recordedAt','dueDate','state','expiresAt','timedAt','repeat','night'];
+const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','eventAt','recordedAt','dueDate','state','expiresAt','timedAt','repeat','night'];
 const readItem=(entry,visibility)=>({
   ...Object.fromEntries(READ_FIELDS.filter(field=>entry[field]!==undefined).map(field=>[field,entry[field]])),
   ...(visibility!=='public'&&entry.evidence?{evidence:{quote:entry.evidence.quote,role:entry.evidence.role}}:{})
@@ -224,26 +224,31 @@ export class MemoryDomain {
       args:[scope.personId,this.now()]
     };
   }
+  /** How long ago an entry was last made sure of, for its decay: since it was written (an update writes a new entry), said
+   * again (its newest source message), or for one of her own thoughts refreshed or used (self-items.js freshAt). Written
+   * is world time, the others real time, which runs on while the world is paused: the shorter of the two. */
+  #age(row,body,now){
+    const said=this.store.db.prepare("SELECT MAX(json_extract(o.body,'$.at')) AS at FROM memory_sources s JOIN observations o ON o.id=s.observation_id WHERE s.memory_id=?").get(row.id).at??0;
+    return Math.max(0,Math.min(now-row.created_world_at,this.now()-Math.max(said,freshAt(body))));
+  }
   /** `exclude`: memory IDs that are never candidates (already in front of the model).
    * `digestsBefore`: see visibility(). Each entry carries `hits`, the number of query tokens it matched.
    * `semantic`: the query's vector (semantic.js `queryVector`), given only while the operator's switch is on and the
    * vector came in time: the token match's ranking and the items nearest in meaning (SEMANTIC.semanticLimit at most, at
-   * least SEMANTIC.minSimilarity, under the same filter: visibility, status, collections, retention, `exclude`) are
+   * least SEMANTIC.minSimilarity, under the same filter: visibility, status, collections, `exclude`) are
    * merged by reciprocal rank fusion. Without it, the token match alone, as before. */
-  candidates(scope,policy,query,limit,{ includeArchived = false, exclude = [], digestsBefore, records = false, recent = [], semantic, thoughts = false } = {}){
+  candidates(scope,policy,query,limit,{ exclude = [], digestsBefore, records = false, recent = [], semantic, thoughts = false } = {}){
     const e=this.entity(scope.entityId),
     // Her thoughts only when something calls them up: asked by nothing, the newest items fill the room instead.
     v=this.visibility(scope,policy,{digestsBefore,records,thoughts:thoughts&&Boolean(query.trim()||recent.some(line=>line.trim()))}),
     {weights,own,norm}=queryWeights(query,recent),
     tokens=[...weights.keys()],
-    now=this.worldStatus().worldNow,
-    cutoff=now-e.retention_days*DAY*4;
+    now=this.worldStatus().worldNow;
     const vector=this.store.vectors?queryVector(semantic):undefined;
     if(!vector&&(query.trim()||recent.some(line=>line.trim()))&&!tokens.length)return[];
-    const args = [scope.entityId, ...v.args, ...(includeArchived ? [] : [cutoff]), ...exclude];
+    const args = [scope.entityId, ...v.args, ...exclude];
     const filter = `m.entity_id=? AND ${v.sql} AND m.status='active'
       AND m.collection IN ('facts','notes','experiences')
-      ${includeArchived ? '' : 'AND (m.pinned=1 OR m.created_world_at>=?)'}
       ${exclude.length ? `AND m.id NOT IN (${placeholders(exclude)})` : ''}`;
     let rows;
     // `hits`: how many of the asked tokens an entry holds; `weight`: what they weigh together (queryWeights); `direct`:
@@ -254,20 +259,20 @@ export class MemoryDomain {
     // An entry that only the earlier lines match, while the query has words of its own, keeps a share of its standing
     // (importance and freshness): otherwise a fresh item that shares one word of an earlier line would rank above one
     // the current message names.
-    const ranked=rows.map(row=>({
-      row,score:((tokens.length?row.weight/norm:1)+(row.pinned?2:0)+(own&&!row.direct?RECENT_ONLY_STANDING:1)*row.importance*Math.pow(0.5,Math.max(0,now-row.created_world_at)/(e.retention_days*DAY)))*(JSON.parse(row.body).faded?FADED_WEIGHT:1)
+    const ranked=rows.map(row=>({row,body:JSON.parse(row.body)})).map(({row,body})=>({
+      row,score:((tokens.length?row.weight/norm:1)+(row.pinned?2:0)+(own&&!row.direct?RECENT_ONLY_STANDING:1)*row.importance*Math.pow(0.5,this.#age(row,body,now)/(e.retention_days*DAY)))*(body.faded?FADED_WEIGHT:1)
     })).sort((a,b)=>b.score-a.score||b.row.revision-a.row.revision).slice(0,limit);
     const toEntry=row=>{
-      const entry = { ...this.store.memory(row), archived: !row.pinned && row.created_world_at < cutoff, hits: row.hits };
+      const entry = { ...this.store.memory(row), hits: row.hits };
       return row.visibility==='public'?publicEntry(entry):entry;
     };
     if(!vector)return ranked.map(({row})=>toEntry(row));
     // The semantic channel: every row the filter lets through that has a vector of this model made from its current
-    // revision, by similarity to the query; then both channels fused (semantic.js `fuse`).
-    const near=this.store.db.prepare(`SELECT m.id,v.vector FROM memory_items m JOIN memory_vectors v ON v.memory_id=m.id AND v.model=? AND v.item_revision=m.revision WHERE ${filter}`).all(vector.model,...args)
-      .map(row=>({id:row.id,similarity:dot(vector.vector,decodeVector(row.vector))}))
+    // revision, by similarity to the query (a faded one at the same share as above); then both channels fused (semantic.js `fuse`).
+    const near=this.store.db.prepare(`SELECT m.id,v.vector,json_extract(m.body,'$.faded') AS faded FROM memory_items m JOIN memory_vectors v ON v.memory_id=m.id AND v.model=? AND v.item_revision=m.revision WHERE ${filter}`).all(vector.model,...args)
+      .map(row=>({id:row.id,similarity:dot(vector.vector,decodeVector(row.vector)),share:row.faded?FADED_WEIGHT:1}))
       .filter(row=>row.similarity>=SEMANTIC.minSimilarity)
-      .sort((a,b)=>b.similarity-a.similarity||(a.id<b.id?-1:1)).slice(0,SEMANTIC.semanticLimit);
+      .sort((a,b)=>b.similarity*b.share-a.similarity*a.share||(a.id<b.id?-1:1)).slice(0,SEMANTIC.semanticLimit);
     const byId=new Map(ranked.map(({row})=>[row.id,row])),missing=near.map(row=>row.id).filter(id=>!byId.has(id));
     if(missing.length)for(const row of this.store.db.prepare(`SELECT m.*,0 AS hits FROM memory_items m WHERE m.id IN (${placeholders(missing)})`).all(...missing))byId.set(row.id,row);
     return fuse([ranked.map(({row})=>row.id),near.map(row=>row.id)]).slice(0,limit).map(id=>toEntry(byId.get(id)));
@@ -321,24 +326,21 @@ export class MemoryDomain {
   continuationEntries(scope,policy,before,exclude=[]){
     const group=scope.audience==='shared'&&scope.personId.startsWith(GROUP_PREFIX);
     if(before===undefined||(scope.audience!=='private'&&!group)||policy!=='conversation.v1')return[];
-    const e=this.entity(scope.entityId),
-    cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
+    const e=this.entity(scope.entityId);
     return this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.entity_id=? AND m.kind='digest' AND m.collection='experiences'
       AND COALESCE(json_extract(m.body,'$.scope.kind'),'person')=?
-      AND m.status='active' AND m.visibility='private' AND m.person_id=? AND ${NOT_REPLAYED} AND (m.pinned=1 OR m.created_world_at>=?)
-      ORDER BY json_extract(m.body,'$.toAt') DESC,m.revision DESC LIMIT ?`).all(e.id,group?'group':'person',scope.personId,before,scope.streamId,cutoff,CONTINUATION_ITEMS)
+      AND m.status='active' AND m.visibility='private' AND m.person_id=? AND ${NOT_REPLAYED}
+      ORDER BY json_extract(m.body,'$.toAt') DESC,m.revision DESC LIMIT ?`).all(e.id,group?'group':'person',scope.personId,before,scope.streamId,CONTINUATION_ITEMS)
       .filter(row=>!exclude.includes(row.id)).map(row=>this.store.memory(row));
   }
   /** The facts of the person this private conversation is with, for their standing profile: pinned
    * first, then by importance, newest first. The order never depends on a query or on the time. */
   profileEntries(scope,policy){
     if(scope.audience!=='private'||policy!=='conversation.v1')return[];
-    const e=this.entity(scope.entityId),
-    v=this.visibility(scope,policy),
-    cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
+    const v=this.visibility(scope,policy);
     return this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.entity_id=? AND ${v.sql} AND m.status='active'
-      AND m.collection='facts' AND m.person_id=? AND (m.pinned=1 OR m.created_world_at>=?)
-      ORDER BY m.pinned DESC,m.importance DESC,m.revision DESC,m.id LIMIT 64`).all(scope.entityId,...v.args,scope.personId,cutoff).map(row=>{
+      AND m.collection='facts' AND m.person_id=?
+      ORDER BY m.pinned DESC,m.importance DESC,m.revision DESC,m.id LIMIT 64`).all(scope.entityId,...v.args,scope.personId).map(row=>{
       const entry=this.store.memory(row);
       return row.visibility==='public'?publicEntry(entry):entry;
     });
@@ -410,7 +412,7 @@ export class MemoryDomain {
     const limit=integer(input.limit??8,1,32),
     budget=integer(input.budgetChars??2400,0,16000),
     {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
-    found=this.candidates(scope,policy,input.query,limit,{ includeArchived: true, records, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId), ...(semantic?{semantic}:{}) }),
+    found=this.candidates(scope,policy,input.query,limit,{ records, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId), ...(semantic?{semantic}:{}) }),
     // In her own conversation her private diaries of the current card are found too, by their tokens; merged by how
     // many query tokens each matched (the rest of the order kept).
     rows=diaries?[...found,...this.#diaryHits(scope.entityId,input.query,limit)].map((row,index)=>({row,index})).sort((a,b)=>b.row.hits-a.row.hits||a.index-b.index).slice(0,limit).map(({row})=>row):found;
@@ -435,7 +437,7 @@ export class MemoryDomain {
       excerpt=content.slice(0,Math.min(remaining,1000));
       if(!excerpt)continue;
       items.push({
-        id:row.id,type:row.type,excerpt,importance:row.importance,pinned:row.pinned,archived:row.archived,revision:row.revision
+        id:row.id,type:row.type,excerpt,importance:row.importance,pinned:row.pinned,revision:row.revision
       });
       remaining-=excerpt.length;
     }
@@ -464,8 +466,7 @@ export class MemoryDomain {
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId),
     {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
-    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records}),
-    cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
+    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records});
     const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('facts','notes','experiences')`).get(input.id,e.id,...v.args);
     const memory = row ? this.store.memory(row) : null;
     // Her own records, and (her own conversation only) one of her private diaries of the current card.
@@ -475,7 +476,7 @@ export class MemoryDomain {
     // A digest is read as its safe fields only.
     if(memory?.kind==='digest')return{entityId:e.id,memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),item:digestItem(memory,1000,this.currentCardId(e.id),this.memberLabel(scope,memory))};
     // Model-facing read: the person is an opaque label, never a raw person ID.
-    const item = memory ? { ...memory, ...(memory.personId ? { personId: opaquePerson(memory.personId) } : {}), archived: !row.pinned && row.created_world_at < cutoff } : null;
+    const item = memory ? { ...memory, ...(memory.personId ? { personId: opaquePerson(memory.personId) } : {}) } : null;
     return{
       entityId:e.id,
       memoryEpoch:this.streamEpoch(e,capabilityId,scope.streamId),
@@ -486,11 +487,10 @@ export class MemoryDomain {
    * items remain); `person` keeps one owner: an opaque person label, or 'none' for items nobody owns.
    * Diaries belong to no person and are only listed without that filter. */
   listMemory(input={}){
-    closed(input,['entityId','limit','beforeRevision','includeArchived','person'],[]);
+    closed(input,['entityId','limit','beforeRevision','person'],[]);
     const e=this.entity(input.entityId??DEFAULT_ENTITY_ID),
     limit=integer(input.limit??50,1,100),
-    before=integer(input.beforeRevision??Number.MAX_SAFE_INTEGER),
-    now=this.worldStatus().worldNow;
+    before=integer(input.beforeRevision??Number.MAX_SAFE_INTEGER);
     if(input.person!==undefined&&(typeof input.person!=='string'||!/^(p-[0-9a-f]{6}|none)$/.test(input.person)))fail('VALIDATION_ERROR','person must be an opaque person label or none');
     // A person's portrait (portrait.js) and relations (relations.js) are shown on the people page, not here; nor are her own records
     // (self-records.js), which are on the pages of her private time.
@@ -503,7 +503,7 @@ export class MemoryDomain {
     const entries=rows.map(r=>{
       const entry=this.store.memory(r);
       return{
-        ...entry,archived:r.status==='active'&&!r.pinned&&now-r.created_world_at>e.retention_days*DAY*4,
+        ...entry,
         // An intent as it is now: an open one past its time shows as expired.
         ...(r.kind==='intent'?{state:intentState(entry,this.now())}:{}),
         // One of her own items as it is now (self-items.js).
@@ -513,7 +513,7 @@ export class MemoryDomain {
         // Owned by the reserved person, who is nobody: it is her own.
         ...(r.person_id===SELF_PERSON?{personIsSelf:true}:{}),source:sourceOf(entry)
       };
-    }).filter(r=>input.includeArchived!==false||(!r.archived&&r.status==='active'));
+    });
     // A diary of the two-diary format (body.v 2) is shown with the persona card it was written under; an open one
     // with whose it is (the opaque label the people listing uses, never the person ID, which may hold an account).
     const cardTitles=Object.fromEntries(this.listPersonaCards({entityId:e.id}).cards.map(card=>[card.id,card.title]));
@@ -1144,11 +1144,11 @@ export class MemoryDomain {
       ORDER BY dueDate IS NULL,dueDate,m.revision`).all(entityId,personId,this.now()).map(row=>({id:row.id,text:String(row.text??''),dueDate:row.dueDate??null,...(typeof row.at==='string'?{at:row.at,repeat:row.repeat??'once',nextAt:row.nextAt??null}:{})}));
   }
   /** Internal, for a person's card in the private wake-up: that person's newest machine digests (the rule of the
-   * continuation block: active, private, pinned or inside retention), newest first. Not exposed on any route. */
+   * continuation block: active, private), newest first. Not exposed on any route. */
   recentDigests(entityId,personId,limit){
-    const e=this.entity(entityId),cutoff=this.worldStatus().worldNow-e.retention_days*DAY*4;
-    return this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.entity_id=? AND m.kind='digest' AND m.collection='experiences' AND m.status='active' AND m.visibility='private' AND m.person_id=? AND (m.pinned=1 OR m.created_world_at>=?)
-      ORDER BY json_extract(m.body,'$.toAt') DESC,m.revision DESC LIMIT ?`).all(e.id,personId,cutoff,limit).map(row=>this.store.memory(row));
+    const e=this.entity(entityId);
+    return this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.entity_id=? AND m.kind='digest' AND m.collection='experiences' AND m.status='active' AND m.visibility='private' AND m.person_id=?
+      ORDER BY json_extract(m.body,'$.toAt') DESC,m.revision DESC LIMIT ?`).all(e.id,personId,limit).map(row=>this.store.memory(row));
   }
   /** Settles an open intent (state 'done'): a turn she started that used it was delivered. An intent that is not open
    * (settled, lapsed, gone) is left as it is: `{settled:false}`. */
@@ -1188,7 +1188,7 @@ export class MemoryDomain {
     };
   }
   /** Operator only, read-only: how many entries each category of the console's memory page lists in full (every state,
-   * superseded and archived included), counted the way that page sorts them: `digests` the machine digests; `selfNotes`
+   * superseded included), counted the way that page sorts them: `digests` the machine digests; `selfNotes`
    * her own entries made in conversation (or by the operator); `facts` everything else of memory_items; `diary` every
    * diary; `essays` her moods and notes (all of them, self-records.js); `selfDoc` the persona cards with a current self document.
    * Numbers only. */

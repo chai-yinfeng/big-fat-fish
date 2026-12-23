@@ -33,7 +33,7 @@ const MEMORY_GUIDE = [
   ['marks', [
     [['memoryPanel.kind.facts'], 'facts'], [['memoryPanel.kind.experiences'], 'experiences'],
     [['memoryPanel.kind.notes'], 'notes'], [['memoryPanel.kind.intent'], 'intent'], [['memoryPanel.kind.appraisals'], 'appraisals'],
-    [['memoryPage.status.active'], 'active'], [['memoryPage.status.superseded'], 'superseded'], [['memoryPage.status.archived'], 'archived'],
+    [['memoryPage.status.active'], 'active'], [['memoryPage.status.superseded'], 'superseded'],
     [['memoryPinned'], 'pinned'], [['memoryPanel.intentStates.open', 'memoryPanel.intentStates.done', 'memoryPanel.intentStates.expired'], 'intentStates'],
     [['peoplePanel.owner'], 'owner'], [['=p-xxxxxx'], 'label'], [['memoryPanel.unowned'], 'unowned'], [['selfPanel.hers'], 'hers'], [['groups.conversation'], 'group'],
     [['memoryPanel.public'], 'public'],
@@ -1868,9 +1868,8 @@ export function WorldConsole({ t, standalone = false }) {
     const snippet = value => { const line = String(value ?? '').replace(/\s+/g, ' ').trim(); return line.length > 40 ? `${line.slice(0, 40)}…` : line; };
     const dayOf = value => { const date = new Date(value); return Number.isFinite(value) && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : ''; };
     const itemText = item => item.summary || item.text || `${item.key || ''}: ${item.value || ''}`;
-    // A state other than in force: superseded (or what Authority says), or archived by natural forgetting.
-    const itemState = item => item.status && item.status !== 'active' ? badge(named(`memoryPage.status.${item.status}`, String(item.status)))
-      : item.archived === true ? badge(t('memoryPage.status.archived')) : null;
+    // A state other than in force: superseded (or what Authority says).
+    const itemState = item => item.status && item.status !== 'active' ? badge(named(`memoryPage.status.${item.status}`, String(item.status))) : null;
     const pickRow = (props, picked, ...children) => h('button', { type: 'button', className: 'bff-pick', 'aria-current': picked ? 'true' : undefined, ...props }, ...children);
     const pane = (picked, empty, body) => h('article', { className: 'bff-card bff-memory bff-pane', id: 'bff-memory-detail', key: 'detail', 'aria-live': 'polite' }, picked ? body : h('p', { className: 'bff-muted' }, t(empty)));
     const guide = guideCard('memoryGuide', MEMORY_GUIDE);
