@@ -18,8 +18,8 @@
 // Who reads them (memory.js `visibility()`): in a person's private conversation the current card's `view`s and `wonder`s
 // may be associated like any memory when their origin is 'own', that person, or (`share`) somebody that person has a
 // relation with; never one without an origin, never a `want`, and not by the memory tools there; no group, no learning
-// capability. In her own conversation a `view` is retrieved like her other notes; `wonder` and `want` only by her memory tools (her briefing
-// shows the freshest), `selfdoc` by nothing. None can be made public. Apart from retrieval,
+// capability. In her own conversation a `view` is retrieved like her other notes; `wonder` and `want` only by her
+// memory tools (her briefing shows the freshest), `selfdoc` by nothing. None can be made public. Apart from retrieval,
 // engine.js `context()` gives a person's private conversation the current card's `selfdoc` for the system text
 // (`selfDoc`, context.js `renderSelfDoc`), when its origin is 'own'.
 // This file is constants and plain functions; it imports nothing, so memory.js may read it.

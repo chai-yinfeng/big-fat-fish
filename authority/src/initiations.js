@@ -1484,8 +1484,8 @@ export class InitiationDomain extends OpenDiaryDomain {
    * `activityResult`: `{id,title?,excerpt?}`, the executor's report that the read `id` of this wake-up was done. The
    * title (<=80) and an excerpt (<=300) are kept as machine-cut outside content, each dropped when the sensitive lexicon
    * matches it; a `want` the read was about is done. `recorded`, or `rejected:unknown`. From then on the wake-up is
-   * after a read: a mood or a note written in it is marked (`afterRead`), so the reflection treats it as outside
-   * content, and a `reach` is refused. */
+   * after a read: a mood or a note written in it is marked (`afterRead`; her diary is told so),
+   * and a `reach` is refused. */
   selfRecord(capabilityId, input) {
     closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared', 'timer'], ['streamId']); identifier(input.streamId);
     if (input.timer !== undefined) {

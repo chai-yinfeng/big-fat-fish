@@ -15,7 +15,8 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 
 - 搬什么：B 的每个账号连同私聊会话改挂到 A（等于对每个账号做一次 `attachAccount`）；`memory_items` 的 `person_id` 和 body 的
   `personId`（所有状态的行都搬）；`relationships` 两行（审核不再写关系分，只剩之前写下的行）合成 A 一行，分数相加、截到 100；明面日记 body 的 `personId`；metadata 里她主动找人
-  的记录 `initiative.reach.people`、明面日记名单 `openDiary`、`consolidation.<实体>.openDiary.people`。原话、出处、会话窗口、整合游标、
+  的记录 `initiative.reach.people`、明面日记名单 `openDiary`、`consolidation.<实体>.openDiary.people`；由 B 的聊天来的自有条目的
+  `origin` 和夜间自省里 B 那次的进度 `consolidation.<实体>.reflection.people`。原话、出处、会话窗口、整合游标、
   会话代次、群成员都不动（按会话或账号存的，自动跟过去）。
 - 两边设置不一致：主动找人的开关任一边关就关（A 是主人时留主人自己的）；明面日记任一边在名单上 A 就在，口令留 A 的，A 没有才用 B 的；
   明面日记写到哪天留 A 的，A 没有才用 B 的。找人记录取较晚的那份，时间点合在一起。
@@ -24,7 +25,8 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 - 记录与撤销：metadata 键 `person.merges`（最近 10 条，只有最新一条带撤销数据 `undo`：搬过的账号、会话、记忆和日记的 id，打过的标记，
   合并前的两行关系，metadata 各项合并前的原值）。只能撤销最新一次、只能一次。撤销时搬过的都还给 B；合并之后写给 A 的，出处原话
   （`memory_sources`、证据所在会话、摘要所在会话）在 B 原来会话里的回到 B，其余留在 A；跨两人互相取代的事实，若本人这个 key 已没有在用的，
-  恢复为在用；关系两行恢复原样（审核不再写关系分，合并后的评价不加分）；metadata 各项恢复合并前的值（合并之后她找 A 的记录不再分开）。
+  恢复为在用；关系两行恢复原样（审核不再写关系分，合并后的评价不加分）；搬过的条目来源还给 B，合并后由两人材料一起来的条目按出处分，
+  分不清的去掉来源（最严）；metadata 各项恢复合并前的值（合并之后她找 A 的记录不再分开）。
   任一被搬的账号或会话合并后又改挂过，409 `changed`。
 - 忘记：搬过去的行就是 A 的普通行，忘记照常顺着出处找到它们，会话代次按 A 的所有会话（含 B 原来的）退。整库备份含被忘记的内容，所以任何
   一次忘记（`forgetApply`，在删除前调 `forgetInMerges`）都删掉 `merge-backups/` 下全部备份，并去掉所有合并记录的撤销数据（记 `forgottenAt`），
@@ -85,16 +87,18 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 `src/self-items.js`（dreaming 方案 B；不改表结构）：`memory_items` 里挂在保留的“人” `person:self` 名下的四种私有条目：好奇 `wonder`、
 想做的事 `want`、对看过内容的看法 `view`、她对自己的认识 `selfdoc`（每张人格卡一篇当前版本）。
 
-- 没有期限、没有条数上限。自省放下的一条标 `faded`：离开简报和自省的输入，仍留着、检索时排后；再写到同样的话就回来。
-- 谁读得到（`visibility()`）：群和 learning 能力什么都读不到。某个人的私聊里，当前人格卡的 `view` 和 `wonder` 可以被联想到（`context()`
+- 没有期限、没有条数上限。`origin` 是来源：`own`（谁的材料都不是）、某个人的 personId，或没有（混合、不明，以及有这个字段之前的旧条目）。
+  由 Authority 按交出去的材料写，不看模型说什么，也不给模型看。自省放下的一条标 `faded`：离开简报和自省的输入，仍留着、检索时排后；再写到同样的话就回来。
+- 谁读得到（`visibility()`）：群和 learning 能力什么都读不到。某个人的私聊里，当前人格卡的 `view` 和 `wonder` 中来源是 `own`、是这个人、或带 `share` 且来源的那个人
+  和这个人此刻直接有关系（`relatedPeople()`）的可以被联想到，没有来源的一条都不行（`context()`
   的 `memoryText`，和别的记忆同一个 `candidates()`、同样的 6 条 900 字，自成一组并标明是她自己的想法；这一句和前几句都空时不给），那里的
   search/read/recall 读不到。她的私下会话联想得到 `view`，记忆工具三种都找得到。`selfdoc` 不进任何检索。都不能公开。
 - 自我认识走 `context()` 里单独的一条路（`personal`：`conversation.v1` 渠道上某个人的私聊，不是群、不是她自己的会话）：调用方带
-  `selfDoc:true` 时返回当前人格卡的 self 文档 `selfText`（`context.js` `renderSelfDoc`，连标题 ≤600 字符 `SELF_DOC_CHARS`，在
+  `selfDoc:true` 时返回当前人格卡的 self 文档 `selfText`（只在它的来源是 `own` 时，`ownSelfDoc()`；`context.js` `renderSelfDoc`，连标题 ≤600 字符 `SELF_DOC_CHARS`，在
   `budgetChars` 之外），执行器放进 system 人格之后。注入追踪记它的 id（`self`）和字符数。
 - 条目的 `derivedFrom` 只记内部 id（日记、记忆、心情随笔），不交给模型；忘记沿它级联：日记或记忆被删，由它产生的条目、由那些条目产生
-  的条目、以及 self 文档此后的所有版本一起删，预览列出 `selfItemIds`/`selfDocIds`/`selfDocCleared`。从日记里聊到的事提出的条目
-  来源记 `chat`，`derivedFrom.diaries` 记下那篇日记。
+  的条目、以及 self 文档此后的所有版本一起删，预览列出 `selfItemIds`/`selfDocIds`/`selfDocCleared`。由某个人的聊天来的条目
+  `sourceType` 记 `chat`，`derivedFrom.memories` 记下那几段摘要。旧版由日记写出的条目仍按 `derivedFrom.diaries` 删。
 - 简报里她自己的部分（小卡之后，有内容才出现，只取当前人格卡）：最近 2 篇随笔（共 ≤600 字）、“最近在想的事”（好奇和未了结的
   想做的事，最近刷新的在前，装满 600 字为止，每行一个本次醒来的短编号 `[i1]`，开头写明是她自己整理的、不是任何人的要求、不做也行）、“你对自己的认识”
   （self 文档，≤400 字）。编号到条目 id 的对应留在 Authority（`out.itemRefs`），展示过的条目和文档 id 记进 `shownIds`。`view` 不进
@@ -138,8 +142,7 @@ Authority 生成，桥原样交给执行器（`input.wake`，以“[私下时间
 
 自己的时间那次的简报不同：写明这是她自己的时间、这次不找人；没有小卡、没有“今天主动找过几个人”、没有私密日记（里面多是别人的事）；保留时间、
 心情、随笔、最近在想的事、自我认识、今天自己做过几件事，另加最近自己读过的网页（最多 5 页，只有站点和带引号的标题，标明是外部内容，不放摘录）。
-只看到标题不给那次写的心情随笔标 `afterRead`，本次真的读了网页才标：标题已过滤且很短，若连它也标，她自己时间里写的随笔就几乎都不能单独进自我认识；
-代价是标题可能间接影响一条没有标记的随笔。`reach` 一律拒收（`rejected:own_time`），日志条目带 `ownTime: true`。
+只看到标题不给那次写的心情随笔标 `afterRead`，本次真的读了网页才标：标题已过滤且很短；代价是标题可能间接影响一条没有标记的随笔。`reach` 一律拒收（`rejected:own_time`），日志条目带 `ownTime: true`。
 
 她关注的账号新发的视频（由内容服务去取，Authority 只知道“有没有可看的”）：有而且今天没到顶时，两种醒来的简报各多一句，不说有几个、也不说是
 什么；主人没配置关注动态就没有这句。她看有什么（`activity` 的 `videos`）不留标记也不影响找人；真的开始看一个（`watch`）才算接触外部内容。视频在后台看完后，任务由
@@ -175,8 +178,8 @@ dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用
 - **她只能读本次醒来里自己 search 返回过的链接**（执行器 `tools.js` 的 `linkFromThisRun`：简报里的、记忆里的、上次醒来搜到的、自己拼的
   都不行；被截掉没给她看的结果也不行）。
 - read 之后执行器回报，Authority 只留站点名、标题（≤80）和摘录（≤300，机器截取的外部内容，命中敏感词表整段不留），进下一晚夜间自省的
-  `seen`，由它产生的条目带污点、不能单独进 self 文档；read 回报之后，同一次醒来里再写的心情和随笔带 `afterRead` 标记，在夜间自省里和
-  `seen` 一样算外部内容（由它们产生的条目带污点、不能单独进 self 文档），再写的找人理由一律拒收（`rejected:after_read`），外部内容不会
+  `seen`，由它产生的条目带污点、不能单独进 self 文档；read 回报之后，同一次醒来里再写的心情和随笔带 `afterRead` 标记
+  （写日记时告诉她是读过之后写的），再写的找人理由一律拒收（`rejected:after_read`），外部内容不会
   经理由进别人的会话；read 之前写的不受影响；`about` 指到的条目续期，`want` 标成已做。忘记时，受影响的醒来里的 read 和关于被删条目的
   read 一起删。
 
@@ -249,7 +252,7 @@ dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用
 ### 记录与忘记
 
 - 心情、随笔和她自己读过看过的记录是 `memory_items` 的行（迁移 2，`person:self`，kind `mood`/`essay`/`activity`，带写它时的人格卡 id），
-  全部保留，不按条数删；读回来的范围由 SQL 按时间取（简报最新的心情和随笔、当天日记、近 7 天的夜间自省），别的会话一律看不到，她自己的会话里
+  全部保留，不按条数删；读回来的范围由 SQL 按时间取（简报最新的心情和随笔、当天日记；夜间自省只读近 14 天读过看过的，不读心情和随笔），别的会话一律看不到，她自己的会话里
   只有记忆工具查得到（自动检索不取）。控制台分页看（`?before=`）。`initiative` 键里不留它们的副本（忘记管不到那里）：
   旧版留下的副本启动时清掉，只要有一条在表里没有对应的行就拒绝启动、什么都不删（`SELF_RECORD_WITHOUT_ROW`）。契约见 PROTOCOL.md“Her own records”。日志（`initiative.log`，
   最近 90 天）每次醒来一条：时间、起因、小卡张数和没出卡的原因计数、她做了什么、她点名的每个人（匿名标签、校验结果、通过的理由原文、
