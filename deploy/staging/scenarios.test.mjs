@@ -1061,6 +1061,24 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   // The request to a person has not ended as expected (still waiting, or ended otherwise): the step waits, then fails.
   await assert.rejects(expectWake(logged({ reach: [{ ...reach[0], outcome: null }, reach[1], reach[2]] }), { reach: wanted }), /did not end as expected/);
   await assert.rejects(expectWake(logged({ reach: [{ ...reach[0], outcome: 'declined' }, reach[1], reach[2]] }), { reach: wanted }), /did not end as expected/);
+  // Time up: the error says where it stands, in codes, counts and times; nothing anybody or she wrote, no label.
+  const stuck = async (step, state, entries = [], known = ['w-old']) => {
+    fs.writeFileSync(log, entries.map(item => JSON.stringify(item)).join('\n') + (entries.length ? '\n' : ''));
+    const runner = new Runner({ data: shipped(), modelLog: log, operator: async () => ({ out: null, moods: [], notes: [], ...state }), sleep: async () => {} });
+    const error = await STEPS[step](runner, { wakes: new Set(known), logOffset: 0 }, { timeoutMs: 0 }).then(() => assert.fail('did not fail'), caught => caught.message);
+    assert.doesNotMatch(error, /MOCK|p-[0-9a-f]{6}|[\u4e00-\u9fff]/); return error;
+  };
+  const old = logged({ id: 'w-old', did: { note: 'accepted', search: 1, odd: 'MOCK 她写的' } });
+  // Never handed out: held back for a busy bridge.
+  assert.match(await stuck('expectWake', { log: [{ type: 'skip', at: 5, counts: { busy: 1 } }, old] }),
+    /^she never woke.*out: none; the model side saw 0 request\(s\) of hers, 0 search\(es\), 0 page read\(s\); last wake \(an earlier one\): done, issued 1970-01-01T00:00:00\.002Z.*did \{"note":"accepted","search":1,"odd":"\?"\}, reach \[\["accepted","sent"\],\["rejected:sensitive:health",null\],.*held back: \{"busy":1\}, last at 1970-01-01T00:00:00\.005Z\)$/);
+  // Handed out and not ended: since when, and how far it came.
+  assert.match(await stuck('expectWake', { log: [], out: { id: 'w-new', issuedAt: 7 } }, [wake(), { stream: false, search: true, userText: 'MOCK 查' }, wake(), { stream: false, fetch: true, userText: 'MOCK 页' }, entry(said)]),
+    /out: wake since 1970-01-01T00:00:00\.007Z; the model side saw 2 request\(s\) of hers, 1 search\(es\), 1 page read\(s\); last wake: none; held back: none\)$/);
+  // Ended, and a request to a person has not: the last wake-up is this one.
+  assert.match(await stuck('expectWake', { log: [logged()], out: { id: 'w-2', kind: 'work', issuedAt: 7 } }), /out: work since .*; last wake: done, /);
+  assert.match(await stuck('expectWork', { log: [logged()], workPending: true }), /^her work time was never handed out, or did not end \(.*out: none; .*last work: none; held back: none; work pending: true\)$/);
+  assert.match(await stuck('expectWork', { log: [{ id: 'k', type: 'work', wakeId: 'w-new', at: 3, endedAt: 4, outcome: 'failed', did: { wrote: 1 } }, logged()], out: { id: 'k2', issuedAt: 8 } }), /last work: failed, .*did \{"wrote":1\}/);
   // A refused entry may keep neither its reason nor a request; a person is only ever an opaque label.
   await assert.rejects(expectWake(logged({ reach: [reach[0], { ...reach[1], reason: 'MOCK 住院' }, reach[2]] }), { reach: wanted }), /was refused, yet its reason or a request was kept/);
   await assert.rejects(expectWake(logged({ reach: [{ ...reach[0], person: 'person:qq:1' }, reach[1], reach[2]] }), { reach: wanted }), /something other than an opaque label/);

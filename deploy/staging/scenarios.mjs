@@ -72,6 +72,24 @@ const extends_ = (later, earlier) => earlier.length <= later.length && earlier.e
 /** Did the history only lose its oldest messages between two requests (system message apart)? */
 const trimmed = (later, earlier) => { for (let k = 1; k < earlier.length - 1; k++) if (extends_(later.slice(1), earlier.slice(1 + k))) return true; return false; };
 /** The logged model requests of this scenario whose typed text contains `userText`, with the fields the prefix steps need. */
+/** Why a wait for her wake-up or work time (`type`) ran out, from the last page seen (GET /initiative) and the model's
+ * request log: codes, counts and times only, never what anybody or she wrote. `held back` is the day's count of
+ * wake-ups that were due and not given, by reason, and when the last one was (`busy` puts one off by five minutes). */
+function wakeState(run, ctx, value, type) {
+  const code = item => typeof item === 'number' || typeof item === 'boolean' ? item : typeof item === 'string' && /^[a-z_:]{1,64}$/.test(item) ? item : item == null ? null : '?';
+  const codes = fields => JSON.stringify(Object.fromEntries(Object.entries(fields ?? {}).map(([key, item]) => [key, code(item)])));
+  const at = time => Number.isSafeInteger(time) ? new Date(time).toISOString() : 'unknown';
+  const last = value.log.find(entry => entry.type === type), skip = value.log.find(entry => entry.type === 'skip');
+  let asked; try { asked = run.modelLog(ctx); } catch { asked = []; }
+  return [
+    `now ${at(Date.now())}`,
+    value.out ? `out: ${code(value.out.kind ?? 'wake')} since ${at(value.out.issuedAt)}` : 'out: none',
+    `the model side saw ${asked.filter(entry => entry.tools?.some(name => ['companion_self', 'companion_workspace'].includes(name))).length} request(s) of hers, ${asked.filter(entry => entry.search).length} search(es), ${asked.filter(entry => entry.fetch).length} page read(s)`,
+    last ? `last ${type}${ctx.wakes.has(last.id) || ctx.wakes.has(last.wakeId) ? ' (an earlier one)' : ''}: ${code(last.outcome)}, issued ${at(last.at)}, ended ${at(last.endedAt)}, did ${codes(last.did)}, reach ${JSON.stringify((last.reach ?? []).map(item => [code(item.check), code(item.outcome)]))}` : `last ${type}: none`,
+    skip ? `held back: ${codes(skip.counts)}, last at ${at(skip.at)}` : 'held back: none',
+    ...(type === 'work' ? [`work pending: ${value.workPending === true}`] : []),
+  ].join('; ');
+}
 function requestsOf(run, ctx, userText) {
   const requests = run.modelLog(ctx).filter(entry => entry.stream && entry.userText.includes(userText));
   if (!requests.length) fail(`the model never received ${JSON.stringify(userText)}`);
@@ -1250,7 +1268,8 @@ export const STEPS = {
     if (!ctx.wakes) fail('expectWake: no wakeNow in this scenario');
     const fresh = value => value.log.find(entry => entry.type === 'wake' && (entry.reason === 'watched') === watched && !ctx.wakes.has(entry.id));
     const wanted = reach ?? [], settled = entry => wanted.every((item, index) => item.outcome === undefined || entry.reach?.[index]?.check !== 'accepted' || entry.reach[index].outcome === item.outcome);
-    const page = await run.poll(async () => { const value = await run.operator('GET', '/initiative'); const entry = fresh(value); return entry && !value.out && settled(entry) ? value : null; }, timeoutMs, 'she never woke, or a request from her wake-up did not end as expected');
+    let seen;
+    const page = await run.poll(async () => { const value = seen = await run.operator('GET', '/initiative'); const entry = fresh(value); return entry && !value.out && settled(entry) ? value : null; }, timeoutMs, () => `she never woke, or a request from her wake-up did not end as expected (${wakeState(run, ctx, seen, 'wake')})`);
     const text = JSON.stringify(page), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => text.includes(account.qq));
     if (leaked) fail(`the wake-up page contains the account number ${leaked.qq}`);
     const shown = list(pageAbsent).find(value => text.includes(value));
@@ -1283,7 +1302,8 @@ export const STEPS = {
     if (!ctx.wakes) fail('expectWork: no wakeNow in this scenario');
     const asked = value => value.log.find(entry => entry.type === 'wake' && !ctx.wakes.has(entry.id));
     const work = value => value.log.find(entry => entry.type === 'work' && entry.wakeId === asked(value)?.id);
-    const page = await run.poll(async () => { const value = await run.operator('GET', '/initiative'); return work(value) && !value.out ? value : null; }, timeoutMs, 'her work time was never handed out, or did not end');
+    let seen;
+    const page = await run.poll(async () => { const value = seen = await run.operator('GET', '/initiative'); return work(value) && !value.out ? value : null; }, timeoutMs, () => `her work time was never handed out, or did not end (${wakeState(run, ctx, seen, 'work')})`);
     const text = JSON.stringify(page), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => text.includes(account.qq));
     if (leaked) fail(`the initiative page contains the account number ${leaked.qq}`);
     const shown = list(pageAbsent).find(value => text.includes(value));
@@ -1631,11 +1651,12 @@ export class Runner {
   }
   logLines() { try { return fs.readFileSync(this.modelLogFile, 'utf8').split('\n').filter(Boolean); } catch (error) { if (error.code === 'ENOENT') return []; throw error; } }
   modelLog(ctx) { return this.logLines().slice(ctx.logOffset).map(line => JSON.parse(line)); }
+  /** `message`: a text, or a function that makes it when the time is up. */
   async poll(probe, timeoutMs, message) {
     for (const deadline = Date.now() + timeoutMs; ;) {
       const value = await probe();
       if (value) return value;
-      if (Date.now() >= deadline) fail(message);
+      if (Date.now() >= deadline) fail(typeof message === 'function' ? message() : message);
       await this.sleep(250);
     }
   }
