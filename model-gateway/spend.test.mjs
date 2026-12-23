@@ -280,12 +280,11 @@ test('statutory holidays are off-peak all day; make-up weekends and years withou
 
   // An existing price file from before the holiday data (offPeakDates: []) keeps its prices and gains the holidays.
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-spend-'));
-  t.after(async () => { assert.equal(path.dirname(dir), os.tmpdir()); await fs.rm(dir, { recursive: true }); });
   const old = { ...DEFAULT_PRICING, verifiedAt: '2026-11-08', peak: { ...DEFAULT_PRICING.peak, offPeakDates: ['2026-11-12'] } };
   await fs.writeFile(path.join(dir, 'model-pricing.json'), JSON.stringify(old), { mode: 0o600 });
   let now = BJ('10:00', '2026-10-01');
   const meter = createSpendMeter({ stateFile: path.join(dir, 'spend.json'), settingsFile: path.join(dir, 'spend-settings.json'), pricingFile: path.join(dir, 'model-pricing.json'), clock: () => now });
-  await meter.start(); t.after(() => meter.close());
+  await meter.start(); t.after(async () => { await meter.close(); assert.equal(path.dirname(dir), os.tmpdir()); await fs.rm(dir, { recursive: true }); });
   assert.deepEqual([meter.status().pricing, meter.status().window], ['file', 'offPeak']);
   now = BJ('10:00', '2026-11-12'); assert.equal(meter.status().window, 'offPeak', 'a date listed in the file still counts');
   now = BJ('10:00', '2026-11-13'); assert.equal(meter.status().window, 'peak');
@@ -321,11 +320,12 @@ test('spend by person: a tag is counted, never stopped, however much of the cap 
 });
 
 test('gateway: the person header only counts; it stops nothing and never goes to the provider', async t => {
-  const dir = await directory(t), infer = 'inference-token-for-test-000000000000', operator = 'operator-token-for-test-0000000000000', hash = value => createHash('sha256').update(value).digest('hex'), sent = [];
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-spend-')), infer = 'inference-token-for-test-000000000000', operator = 'operator-token-for-test-0000000000000', hash = value => createHash('sha256').update(value).digest('hex'), sent = [];
   const gateway = createModelGateway({ settingsFile: path.join(dir, 'settings.json'), inferenceSocket: path.join(dir, 'infer.sock'), controlSocket: path.join(dir, 'control.sock'),
     inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), worldStatus: async () => ({ paused: false }), clock: () => BJ('10:00'),
     fetchImpl: async (url, options) => { sent.push(options.headers); return new Response(JSON.stringify(String(url).includes('tools') ? { results: [] } : { choices: [{ message: { content: 'MOCK' } }], usage: { prompt_tokens: 1000, completion_tokens: 1000 } })); } });
   await fs.writeFile(path.join(dir, 'settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-key-not-a-real-secret' }), { mode: 0o600 });
+  // The directory goes only after the gateway has closed: a call is written down after its response.
   await gateway.start(); t.after(async () => { await gateway.close(); await fs.rm(dir, { recursive: true, force: true }); });
   const call = (route, body, headers = {}, token = infer, socket = 'infer.sock') => new Promise((resolve, reject) => {
     const req = http.request({ socketPath: path.join(dir, socket), path: route, method: body === undefined ? 'GET' : 'POST', agent: false, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', ...headers } }, res => {
@@ -349,11 +349,12 @@ test('gateway: the person header only counts; it stops nothing and never goes to
 });
 
 test('gateway control: the day by tag, on the operator socket only; there is no extra share to give', async t => {
-  const dir = await directory(t), infer = 'inference-token-for-test-000000000000', operator = 'operator-token-for-test-0000000000000', hash = value => createHash('sha256').update(value).digest('hex');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'fish-spend-')), infer = 'inference-token-for-test-000000000000', operator = 'operator-token-for-test-0000000000000', hash = value => createHash('sha256').update(value).digest('hex');
   const gateway = createModelGateway({ settingsFile: path.join(dir, 'settings.json'), inferenceSocket: path.join(dir, 'infer.sock'), controlSocket: path.join(dir, 'control.sock'),
     inferenceTokenHash: hash(infer), operatorTokenHash: hash(operator), worldStatus: async () => ({ paused: false }), clock: () => BJ('10:00'),
     fetchImpl: async () => new Response(JSON.stringify({ choices: [{ message: { content: 'MOCK' } }], usage: { prompt_tokens: 1000, completion_tokens: 1000 } })) });
   await fs.writeFile(path.join(dir, 'settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'synthetic-key-not-a-real-secret' }), { mode: 0o600 });
+  // The directory goes only after the gateway has closed: a call is written down after its response.
   await gateway.start(); t.after(async () => { await gateway.close(); await fs.rm(dir, { recursive: true, force: true }); });
   const call = (route, body, headers = {}, token = infer, socket = 'infer.sock') => new Promise((resolve, reject) => {
     const req = http.request({ socketPath: path.join(dir, socket), path: route, method: body === undefined ? 'GET' : 'POST', agent: false, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json', ...headers } }, res => {
