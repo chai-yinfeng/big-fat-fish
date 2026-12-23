@@ -33,7 +33,7 @@ const MEMORY_GUIDE = [
   ['marks', [
     [['memoryPanel.kind.facts'], 'facts'], [['memoryPanel.kind.experiences'], 'experiences'],
     [['memoryPanel.kind.notes'], 'notes'], [['memoryPanel.kind.intent'], 'intent'], [['memoryPanel.kind.appraisals'], 'appraisals'],
-    [['memoryPage.status.active'], 'active'], [['memoryPage.status.superseded'], 'superseded'], [['memoryPage.status.archived'], 'archived'],
+    [['memoryPage.status.active'], 'active'], [['memoryPage.status.superseded'], 'superseded'],
     [['memoryPinned'], 'pinned'], [['memoryPanel.intentStates.open', 'memoryPanel.intentStates.done', 'memoryPanel.intentStates.expired'], 'intentStates'],
     [['peoplePanel.owner'], 'owner'], [['=p-xxxxxx'], 'label'], [['memoryPanel.unowned'], 'unowned'], [['selfPanel.hers'], 'hers'], [['groups.conversation'], 'group'],
     [['memoryPanel.public'], 'public'],
@@ -591,9 +591,6 @@ export function WorldConsole({ t, standalone = false }) {
         save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
       ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
-      // How many lines of the person within the recent-chat gap make a private conversation lively (Authority zest.js).
-      { id: 'zestMessages', value: Number.isInteger(data.conversation?.zestMessages) ? String(data.conversation.zestMessages) : null, input: { type: 'number', min: 1, max: 200, step: 1 },
-        save: value => write('/conversation/settings', () => ({ zestMessages: number(value, 1, 200) }), load) },
       // Her own next line while a private chat is lively (an Authority before it sends none: unknown).
       { id: 'followup', toggle: typeof wake?.followup?.enabled === 'boolean' ? wake.followup.enabled : null, save: next => write('/initiative/settings', { followup: { enabled: next } }, loadWake) },
       // Her night (an Authority before it sends none): the two centres, the first may be the evening before.
@@ -1813,7 +1810,6 @@ export function WorldConsole({ t, standalone = false }) {
       + (Object.keys(last.rejected ?? {}).length ? ` · ${t('consolidation.refused')}: ${Object.entries(last.rejected).map(([code, count]) => `${named(`selfPanel.rejected.${code}`, code)} ×${count}`).join('、')}` : '');
     // What she keeps for herself, persona card by persona card: her items (a curiosity, something she wants to do, a
     // view), her self document with the versions it replaced, the owner's lock. Read on request, like the status above.
-    const lapse = item => item.state === 'done' || !Number.isFinite(item.expiresAt) ? '—' : time(item.expiresAt);
     // Her self document goes into the persona editor as a draft (added to "identity"); nothing is saved until the owner saves there.
     const raise = card => run(async () => {
       const library = card.current ? null : cards ?? await loadCards(), base = card.current ? data.persona.value : library.cards.find(entry => entry.id === card.cardId)?.persona;
@@ -1836,7 +1832,7 @@ export function WorldConsole({ t, standalone = false }) {
           card.doc ? h('p', { style: { whiteSpace: 'pre-wrap' } }, card.doc.text) : h('p', { className: 'bff-muted' }, t(Number.isFinite(card.clearedAt) ? 'selfPanel.docCleared' : 'selfPanel.docEmpty')),
           ...card.items.map(item => h('div', { key: item.id, className: 'bff-list-row' },
             h('div', { className: 'bff-grow' }, h('p', { style: { whiteSpace: 'pre-wrap' } }, item.text),
-              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.lapses')} ${lapse(item)}`,
+              h('p', { className: 'bff-small bff-muted' }, `${named(`selfPanel.kind.${item.kind}`, item.kind)} · ${named(`selfPanel.state.${item.state}`, item.state)} · ${t('selfPanel.columns.source')} ${named(`selfPanel.source.${item.sourceType}`, String(item.sourceType ?? '—'))} · ${t('selfPanel.columns.refreshed')} ${item.refreshCount ?? 0} · ${t('selfPanel.columns.freshened')} ${time(item.refreshedAt ?? item.at)}`,
                 item.taint ? h(React.Fragment, null, ' ', badge(t('selfPanel.taint'), 'warn')) : null)),
             button('selfPanel.delete', () => setSelfConfirm({ type: 'item', id: item.id, text: item.text }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))),
           !card.doc && !card.items.length ? text('selfPanel.noItems') : null,
@@ -1863,7 +1859,7 @@ export function WorldConsole({ t, standalone = false }) {
           (olderActivities?.more ?? selfView.activitiesMore) === true ? button('selfPanel.olderActivities', () => run(loadOlderActivities), { className: 'bff-ghost bff-sm' }) : null) : null));
     // Her essays: the moods and notes she wrote when she woke, one list newest first (stored apart, shown together),
     // each with the persona card it was written under. Read from GET /initiative a page at a time; each is removed by
-    // a forget (its preview shows the diary, topics and items that go with it).
+    // a forget (its preview shows the diary and items that go with it).
     // (One listed without an ID, by an older Authority, cannot be removed here.)
     const essays = wake ? [...wake.moods, ...(olderEssays?.moods ?? [])].map(entry => ({ ...entry, recordKind: 'mood' })).concat([...wake.notes, ...(olderEssays?.notes ?? [])].map(entry => ({ ...entry, recordKind: 'note' })))
       .sort((a, b) => (Number.isFinite(b.at) ? b.at : 0) - (Number.isFinite(a.at) ? a.at : 0)) : [];
@@ -1881,9 +1877,8 @@ export function WorldConsole({ t, standalone = false }) {
     const snippet = value => { const line = String(value ?? '').replace(/\s+/g, ' ').trim(); return line.length > 40 ? `${line.slice(0, 40)}…` : line; };
     const dayOf = value => { const date = new Date(value); return Number.isFinite(value) && !Number.isNaN(date.getTime()) ? date.toLocaleDateString() : ''; };
     const itemText = item => item.summary || item.text || `${item.key || ''}: ${item.value || ''}`;
-    // A state other than in force: superseded (or what Authority says), or archived by natural forgetting.
-    const itemState = item => item.status && item.status !== 'active' ? badge(named(`memoryPage.status.${item.status}`, String(item.status)))
-      : item.archived === true ? badge(t('memoryPage.status.archived')) : null;
+    // A state other than in force: superseded (or what Authority says).
+    const itemState = item => item.status && item.status !== 'active' ? badge(named(`memoryPage.status.${item.status}`, String(item.status))) : null;
     const pickRow = (props, picked, ...children) => h('button', { type: 'button', className: 'bff-pick', 'aria-current': picked ? 'true' : undefined, ...props }, ...children);
     const pane = (picked, empty, body) => h('article', { className: 'bff-card bff-memory bff-pane', id: 'bff-memory-detail', key: 'detail', 'aria-live': 'polite' }, picked ? body : h('p', { className: 'bff-muted' }, t(empty)));
     const guide = guideCard('memoryGuide', MEMORY_GUIDE);

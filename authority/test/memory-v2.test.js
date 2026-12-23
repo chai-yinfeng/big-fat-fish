@@ -156,14 +156,12 @@ test('natural aging follows frozen world time; pinning and bounded date recall r
   assert.equal(a.memorySearch('chat', { streamId: 'one', query: '星空' }).items.length, 1);
   a.setWorldPaused({ paused: false, expectedRevision: 2 });
   advance(400 * 86400000);
-  assert.doesNotMatch(a.context('chat', { streamId: 'one', query: '星空' }).text, /星空下的散步/);
-  assert.equal(a.memoryRead('chat', { streamId: 'one', id: item.id }).item.archived, true);
-  const cold = a.memorySearch('chat', { streamId: 'one', query: '星空' }).items;
-  assert.equal(cold[0].id, item.id);
-  assert.equal(cold[0].archived, true);
+  // Long past, it is still there, only behind a fresh one that says as much.
+  const fresh = remember('星空下的野餐', { type: 'experience.remember' });
+  assert.deepEqual(a.context('chat', { streamId: 'one', query: '星空下' }).memoryIds, [fresh.id, item.id]);
+  assert.deepEqual(a.memorySearch('chat', { streamId: 'one', query: '星空下' }).items.map(row => row.id), [fresh.id, item.id]);
   a.setMemoryRetention({ entityId: DEFAULT_ENTITY_ID, id: item.id, pinned: true, importance: 0.9 });
-  assert.match(a.context('chat', { streamId: 'one', query: '星空' }).text, /星空下的散步/);
-  assert.equal(a.memorySearch('chat', { streamId: 'one', query: '星空' }).items.length, 1);
+  assert.deepEqual(a.context('chat', { streamId: 'one', query: '星空下' }).memoryIds, [item.id, fresh.id]);
   const recall = a.memoryRecall('chat', { streamId: 'one', fromAt: sourceAt, toAt: sourceAt, limit: 1, budgetChars: 40 });
   assert.equal(recall.items[0].id, item.id);
   assert.equal(recall.isNewEvidence, false);

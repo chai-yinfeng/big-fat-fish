@@ -45,7 +45,7 @@ export function proxyEnv(proxy) {
   const value = url.origin, noProxy = 'modelscope.cn,.modelscope.cn,hf-mirror.com,localhost,127.0.0.1';
   return { HTTPS_PROXY: value, HTTP_PROXY: value, https_proxy: value, http_proxy: value, NO_PROXY: noProxy, no_proxy: noProxy };
 }
-const LLAMA_COMMIT = '8642541b255bfb5dc39cd351a178be09013a55d6';
+export const LLAMA_COMMIT = '8642541b255bfb5dc39cd351a178be09013a55d6';
 // llama-tts is built with Vulkan (iGPU) unless --cpu-only. These Ubuntu packages are
 // build-time only (all files must exist); at runtime it needs libvulkan1 + Mesa.
 export function vulkanBuildMissing({ exists = fs.existsSync, arch = process.arch } = {}) {

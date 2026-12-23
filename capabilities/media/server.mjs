@@ -3,6 +3,7 @@ import path from 'node:path';
 import http from 'node:http';
 import net from 'node:net';
 import { createHash, timingSafeEqual } from 'node:crypto';
+import { embedTexts } from './embed.js';
 
 const failure = code => Object.assign(new Error(code), { code });
 async function recover(socketPath) {
@@ -25,7 +26,7 @@ async function bodyOf(req, limit = 13 * 1024 * 1024) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw failure('CONTENT_REQUEST_INVALID');
   return value;
 }
-export function createContentServer({ socketPath, tokenFile, service, worldStatus, operatorCall, jobsCall, stickersCall, forgetCall }) {
+export function createContentServer({ socketPath, tokenFile, service, worldStatus, operatorCall, jobsCall, stickersCall, forgetCall, embedCall }) {
   if (!path.isAbsolute(socketPath) || !path.isAbsolute(tokenFile)) throw failure('CONTENT_CONFIG');
   const digest = value => createHash('sha256').update(value).digest();
   const credential = digest(fs.readFileSync(tokenFile, 'utf8').trim()), active = new Set();
@@ -38,7 +39,7 @@ export function createContentServer({ socketPath, tokenFile, service, worldStatu
     try {
       const match = /^Bearer ([A-Za-z0-9_-]{32,256})$/.exec(req.headers.authorization || '');
       if (!match || !timingSafeEqual(credential, digest(match[1]))) { send(401, { ok: false, error: { code: 'CONTENT_AUTH_REQUIRED' } }); return; }
-      if (req.method !== 'POST' || !['/content', '/operator', '/jobs', '/stickers', '/forget'].includes(req.url) || req.headers['content-type']?.split(';')[0] !== 'application/json') throw failure('CONTENT_REQUEST_INVALID');
+      if (req.method !== 'POST' || !['/content', '/operator', '/jobs', '/stickers', '/forget', '/embed'].includes(req.url) || req.headers['content-type']?.split(';')[0] !== 'application/json') throw failure('CONTENT_REQUEST_INVALID');
       // Forgetting (forget.js `forgetLive`): Authority hands over one cleanup job; again this socket's one credential.
       // Only while the world is paused and only when nothing else is in flight here: no request of any kind (`busy`)
       // and no background job (`forgetCall` refuses while one runs). The forgetting itself is one synchronous step,
@@ -49,6 +50,16 @@ export function createContentServer({ socketPath, tokenFile, service, worldStatu
         if ((await worldStatus()).paused !== true) throw failure('CONTENT_FORGET_WORLD');
         if (busy) throw failure('CONTENT_BUSY');
         send(200, { ok: true, value: forgetCall(plan) }); return;
+      }
+      // Embeddings for Authority's semantic recall (embed.js): again this socket's one credential. Stateless (no store of
+      // this process is read or written), so it is not counted as busy and needs no world check; absent or not ready:
+      // unavailable, and Authority keeps to lexical retrieval.
+      if (req.url === '/embed') {
+        if (typeof embedCall !== 'function') throw failure('MEDIA_EMBED_UNAVAILABLE');
+        let texts;
+        try { texts = embedTexts(await bodyOf(req, 256 * 1024)); }
+        catch (error) { if (error instanceof SyntaxError || ['CONTENT_REQUEST_INVALID', 'CONTENT_REQUEST_LIMIT'].includes(error?.code)) { send(400, { ok: false, error: { code: 'CONTENT_REQUEST_INVALID' } }); return; } throw error; }
+        send(200, { ok: true, value: await embedCall(texts) }); return;
       }
       busy++; counted = true;
       // Background jobs as Authority manages them (jobs.js `control`): this socket's one credential is Authority's.

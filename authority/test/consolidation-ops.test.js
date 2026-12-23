@@ -207,6 +207,18 @@ test('fade: a faded fact is still recalled, searched and read, and association r
   assert.equal(a.memoryRead('qq', { streamId: stream(A), id: faded.id }).item.value, faded.value);
 });
 
+test('decay counts from when a fact was last said, not from when it was first written: one said again ranks above one of the same day that was not, and neither is ever left out', t => {
+  const { a, clock, batch, active } = fixture(t);
+  batch(A, ['我喜欢MOCK-海边', '我也喜欢MOCK-山里'], () => ({ facts: [{ key: '喜欢的地方甲', value: 'MOCK-海边 风景', quote: '我喜欢MOCK-海边', ref: 'o1' }, { key: '喜欢的地方乙', value: 'MOCK-山里 风景', quote: '我也喜欢MOCK-山里', ref: 'o2' }] }));
+  const rank = () => a.context('qq', { streamId: stream(A), query: '风景', budgetChars: 16000 }).memoryIds.filter(id => active(A).some(item => item.id === id));
+  const [first, second] = rank(), key = active(A).find(item => item.id === second).key;
+  clock.now += 500 * DAY;
+  assert.deepEqual(rank(), [first, second], 'over a year on, both are still associated');
+  const { result } = batch(A, ['我还是喜欢那里'], task => ({ ops: [{ op: 'confirm', id: task.items.facts.find(item => item.key === key).id, ref: 'o1' }] }));
+  assert.equal(result.ops.confirm, 1);
+  assert.deepEqual(rank(), [second, first]);
+});
+
 test('settle: an open intent is closed by consolidation; one already settled is refused; with it on an undated one lapses after ninety days', t => {
   const { a, clock, batch, items } = fixture(t);
   batch(A, ['帮我记着推荐那本书', '我下个月搬家'], () => ({ intents: [{ text: 'MOCK-给对方推荐那本书', quote: '帮我记着推荐那本书', ref: 'o1' }, { text: 'MOCK-问问搬家', quote: '我下个月搬家', ref: 'o2' }] }));

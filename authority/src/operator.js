@@ -115,6 +115,8 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
       channels, bindings, model: modelControl ? await modelControl('/model', undefined, authorization) : { provider: 'deepseek', model: 'deepseek-flash', configured: false, status: 'unconfigured' },
       // The world's conversation settings (whether everyday chat thinks).
       conversation: authority.conversationSettings(),
+      // Whether retrieval also ranks by meaning (semantic.js).
+      memory: authority.memorySettings(),
       // Today's spend (Beijing day) from the model gateway; null when unavailable.
       spend: modelControl ? untagged(await modelControl('/spend', undefined, authorization).catch(() => null)) : null,
     };
@@ -417,10 +419,12 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Staging and tests only, under the same switch: the relations of the running day are looked for now.
         value = authority.relationsTrigger(object(body, []));
       } else if (req.url === '/conversation/settings') {
-        // Whether everyday chat thinks (runs she starts herself think regardless) and how many lines of the person make
-        // a private conversation lively (zestMessages).
+        // Whether everyday chat thinks (runs she starts herself think regardless).
         // Applies from the next run on.
-        value = authority.setConversationSettings(object(body, ['chatThinking', 'zestMessages']));
+        value = authority.setConversationSettings(object(body, ['chatThinking']));
+      } else if (req.url === '/memory/settings') {
+        // Whether retrieval also ranks by meaning (semanticRecall, off unless turned on). Applies from the next call on.
+        value = authority.setMemorySettings(object(body, ['semanticRecall']));
       } else if (req.url === '/initiative/settings') {
         value = authority.initiationSettings(object(body, ['wake', 'reach', 'followup']));
       } else if (req.url === '/initiative/wake') {

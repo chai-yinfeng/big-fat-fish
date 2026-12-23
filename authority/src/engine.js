@@ -9,7 +9,6 @@ import { BACKGROUND_PROPOSAL, keptAliases, validAliases } from './consolidation.
 import { parseAt } from './intents.js';
 import { CARDS_KEY, CARD_SUMMARY_CHARS, CARD_TAGS, CARD_TAG_CHARS, CARD_TITLE_CHARS, DEFAULT_CARD_ID, MAX_PERSONA_CARDS, SELF_NOTE_KINDS, initialLibrary } from './cards.js';
 import { INBOX_KEY } from './persona-inbox.js';
-import { ZEST, ZEST_KEY, ZEST_KINDS, renderZest } from './zest.js';
 import { PortraitDomain } from './portrait.js';
 import { beijingDay } from './wake.js';
 import { channel } from '../../capabilities/channels/index.js';
@@ -22,7 +21,6 @@ export {
 }
 from './store.js';
 export const MAX_ADMITTED_PEOPLE = 40;
-const validZestMessages=value=>Number.isInteger(value)&&value>=ZEST.minMessages&&value<=ZEST.maxMessages;
 /** Size of the in-memory injection trace (newest context() calls; gone on restart). */
 export const TRACE_LIMIT = 400;
 /** Most memory IDs one context() call may exclude. */
@@ -822,15 +820,16 @@ export class Authority extends PortraitDomain {
       this.processing=false;
     }
   }
-  context(capabilityId,input){
-    closed(input,['streamId','query','recent','budgetChars','exclude','profile','selfDoc','zest','windowFromAt'],['streamId']);
+  /** `options.semantic`: the query's vector and how getting it went (`state`: 'ok', 'timeout' or 'unavailable'), from
+   * the server while semantic recall is on (memory.js candidates). Absent: the token match alone, as before. */
+  context(capabilityId,input,{semantic}={}){
+    closed(input,['streamId','query','recent','budgetChars','exclude','profile','selfDoc','windowFromAt'],['streamId']);
     // `recent`: the conversation's earlier lines before the query, oldest first (both sides, as the executor has them).
     // Their words are asked by too, below the query's own (memory.js queryWeights).
     if(input.recent!==undefined&&(!Array.isArray(input.recent)||input.recent.length>RECENT_LINES))fail('VALIDATION_ERROR','recent must be a list of at most '+RECENT_LINES+' lines');
     for(const line of input.recent??[])text(line,RECENT_CHARS);
     if(input.profile!==undefined&&typeof input.profile!=='boolean')fail('VALIDATION_ERROR','profile must be boolean');
     if(input.selfDoc!==undefined&&typeof input.selfDoc!=='boolean')fail('VALIDATION_ERROR','selfDoc must be boolean');
-    if(input.zest!==undefined&&typeof input.zest!=='boolean')fail('VALIDATION_ERROR','zest must be boolean');
     if(input.windowFromAt!==undefined)integer(input.windowFromAt);
     const registered=capability(this.store,capabilityId),
     scope=contextScope(this.store,capabilityId,input.streamId),
@@ -866,8 +865,8 @@ export class Authority extends PortraitDomain {
     // Her feeling in a digest is shown only to the card it was written under (cards.js).
     const continuation=renderContinuation(this.continuationEntries(scope,registered.policy,windowFromAt,exclude),CONTINUATION_CHARS,this.currentCardId(e.id));
     // A person's own private conversation on a conversation channel (not a group, not her own, not a learning
-    // capability): the only place anything of hers (`person:self`) is shown outside her own conversation, and only by
-    // this path, never by retrieval (NOT_SELF still holds there).
+    // capability): the only place anything of hers (`person:self`) is shown outside her own conversation: her self
+    // document, and what the message calls up of her views and wonders (`thoughts`, memory.js visibility()).
     const personal=scope.audience==='private'&&!group&&scope.personId!==SELF_PERSON&&registered.policy==='conversation.v1';
     // `profile`: also return this person's standing profile (outside `budgetChars`); what it shows is not retrieved.
     // In a person's own private conversation it is their portrait (portrait.js) with their pinned facts after it, when
@@ -885,12 +884,9 @@ export class Authority extends PortraitDomain {
     // `selfDoc`: also return her self document (the current persona card's current version) for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
     const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.currentSelfDoc(e.id,this.currentCardId(e.id)):null);
-    // `zest`: when this conversation is lively now (zest.js), her own views and wonders for this run's note, on the
-    // run it begins and when a new one appears; '' otherwise. Never while the world is paused.
-    const zest=input.zest===true&&personal&&!this.worldStatus().paused?this.#zest(e,capabilityId,input.streamId,scope.personId):{text:'',ids:[]};
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
-    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent}),
+    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,thoughts:personal,...(semantic?.vector?{semantic}:{})}),
     // Asked by earlier lines alone (her wake-up or work time, her own next line in a lively chat): what they match first,
     // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
     rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt})]:matched,
@@ -921,9 +917,6 @@ export class Authority extends PortraitDomain {
       profileText:profile.text,
       // Her self document; '' unless `selfDoc` was asked for in a person's private conversation and there is one.
       selfText:selfDoc.text,
-      // Her own material while the conversation is lively (zest.js), for this run's note, and the IDs it shows.
-      zestText:zest.text,
-      zestIds:zest.ids,
       // '' unless this is the person's own private conversation and `windowFromAt` was given. The caller keeps
       // `continuationIds` with the note it shows them in and passes them back as `exclude`, like `memoryIds`.
       continuationText:continuation.text,
@@ -943,10 +936,12 @@ export class Authority extends PortraitDomain {
         seq:++this.traceSeq,at:this.now(),capabilityId,stream:opaqueStream(capabilityId,input.streamId),person:opaquePerson(scope.personId),owner:scope.personId==='person:owner',audience:scope.audience,
         entityId:e.id,memoryEpoch:result.memoryEpoch,revision:result.revision,personaRevision:result.personaRevision,
         queryChars:query.length,recentLines:recent.length,budgetChars:budget,candidates:rows.length,
-        chars:{total:rendered.text.length,persona:rendered.personaText.length,memory:rendered.memoryText.length,profile:profile.text.length,continuation:continuation.text.length,self:selfDoc.text.length,zest:zest.text.length},
-        sections,profile:profile.ids,continuation:continuation.ids,self:selfDoc.id?[selfDoc.id]:[],zest:zest.ids,
+        chars:{total:rendered.text.length,persona:rendered.personaText.length,memory:rendered.memoryText.length,profile:profile.text.length,continuation:continuation.text.length,self:selfDoc.text.length},
+        sections,profile:profile.ids,continuation:continuation.ids,self:selfDoc.id?[selfDoc.id]:[],
         // How well each injected entry matched: the distinct query tokens, and how many of them each entry holds.
-        queryTokens:Math.min(64,new Set(tokenize(query)).size),hits:Object.fromEntries(shown.filter(row=>injected.has(row.id)).map(row=>[row.id,row.hits]))
+        queryTokens:Math.min(64,new Set(tokenize(query)).size),hits:Object.fromEntries(shown.filter(row=>injected.has(row.id)).map(row=>[row.id,row.hits])),
+        // While semantic recall is on: how getting the query's vector went, and how long it took (no vector, no text).
+        ...(semantic?.state?{semantic:{state:semantic.state,ms:semantic.ms??null}}:{})
       });
       if(this.traces.length>TRACE_LIMIT)this.traces.shift();
     }
@@ -1032,41 +1027,18 @@ export class Authority extends PortraitDomain {
   }
   conversationSettings(){
     const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-    return{chatThinking:stored.chatThinking===true,zestMessages:validZestMessages(stored.zestMessages)?stored.zestMessages:ZEST.messages};
+    return{chatThinking:stored.chatThinking===true};
   }
-  /** Operator only: `{chatThinking?:boolean,zestMessages?:integer}`, at least one. `zestMessages`: how many lines of the
-   * person within `recentMinutes` make a private conversation lively (zest.js). Applies from the next run on; no pause
-   * needed (it changes no stored text). */
+  /** Operator only: `{chatThinking:boolean}`. Applies from the next run on; no pause needed (it changes no stored text). */
   setConversationSettings(input){
-    closed(input,['chatThinking','zestMessages'],[]);
-    if(input.chatThinking===undefined&&input.zestMessages===undefined)fail('VALIDATION_ERROR','chatThinking or zestMessages is required');
-    if(input.chatThinking!==undefined&&typeof input.chatThinking!=='boolean')fail('VALIDATION_ERROR','chatThinking must be boolean');
-    if(input.zestMessages!==undefined&&!validZestMessages(input.zestMessages))fail('VALIDATION_ERROR','zestMessages is out of range');
+    closed(input,['chatThinking'],['chatThinking']);
+    if(typeof input.chatThinking!=='boolean')fail('VALIDATION_ERROR','chatThinking must be boolean');
     return this.store.transaction(()=>{
       const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CONVERSATION_SETTINGS_KEY),stored=row?JSON.parse(row.value):{};
-      for(const key of ['chatThinking','zestMessages'])if(input[key]!==undefined)stored[key]=input[key];
+      stored.chatThinking=input.chatThinking;
       this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(CONVERSATION_SETTINGS_KEY,JSON.stringify(stored));
       return this.conversationSettings();
     });
-  }
-  /** Whether this private conversation is lively now and what of hers its run's note carries (zest.js). Keeps the
-   * conversation's record in metadata `zest` (internal IDs of her items only). */
-  #zest(e,capabilityId,streamId,personId){
-    const now=this.now(),recentMs=this.recentChatMs(),{zestMessages}=this.conversationSettings();
-    const counts=recentMs>0?this.store.db.prepare(`SELECT COALESCE(SUM(json_extract(body,'$.role')='user'),0) AS user,COALESCE(SUM(json_extract(body,'$.role')='assistant'),0) AS her
-      FROM observations WHERE capability_id=? AND stream_id=? AND forgotten=0 AND json_extract(body,'$.at')>=?`).get(capabilityId,streamId,now-recentMs):{user:0,her:0};
-    const lively=counts.her>=1&&counts.user>=zestMessages;
-    const row=this.store.db.prepare('SELECT value FROM metadata WHERE key=?').get(ZEST_KEY),all=row?JSON.parse(row.value):{},own=all[e.id]||={},key=`${capabilityId}\u0000${streamId}`,epoch=this.streamEpoch(e,capabilityId,streamId);
-    const before=own[key]&&own[key].epoch===epoch&&own[key].personId===personId?own[key]:null,stored=JSON.stringify(before);
-    const save=record=>{ if(JSON.stringify(record)===stored)return; own[key]=record; this.store.transaction(()=>this.store.db.prepare('INSERT INTO metadata(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(ZEST_KEY,JSON.stringify(all))); };
-    const none={text:'',ids:[]};
-    if(!lively){ if(before?.active)save({...before,active:false}); return none; }
-    const live=this.liveSelfItems(e.id,this.currentCardId(e.id),now).filter(item=>ZEST_KINDS.includes(item.kind)),pool=live.map(item=>item.id);
-    const shown=(before?.shown??[]).filter(id=>pool.includes(id));
-    if(before?.active&&pool.every(id=>before.pool.includes(id))){ save({...before,pool,shown}); return none; }
-    const block=renderZest(live,shown);
-    save({epoch,personId,active:true,pool,shown:[...shown.filter(id=>!block.ids.includes(id)),...block.ids].slice(-ZEST.kept)});
-    return block;
   }
   /** Operator-only, read-only: the newest injection traces first, optionally for one person's opaque label. */
   contextTrace(input={}){

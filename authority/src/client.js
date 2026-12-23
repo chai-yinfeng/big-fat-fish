@@ -51,13 +51,12 @@ export class AuthorityClient {
     return this.#request('GET', `/v1/receipts/${encodeURIComponent(id)}`);
   }
   async context(value) {
-    closed(value, ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'zest', 'windowFromAt'], ['streamId']);
+    closed(value, ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'windowFromAt'], ['streamId']);
     if (value.recent !== undefined && (!Array.isArray(value.recent) || value.recent.length > 4 || !value.recent.every(line => typeof line === 'string' && line.trim() && line.length <= 512))) throw fail('INVALID_REQUEST');
     if (value.windowFromAt !== undefined && (!Number.isSafeInteger(value.windowFromAt) || value.windowFromAt < 0)) throw fail('INVALID_REQUEST');
     if (!text(value.streamId) || (value.query !== undefined && (typeof value.query !== 'string' || value.query.length > 512)) || (value.budgetChars !== undefined && (!Number.isInteger(value.budgetChars) || value.budgetChars < 1 || value.budgetChars > 4000))) throw fail('INVALID_REQUEST');
     if (value.profile !== undefined && typeof value.profile !== 'boolean') throw fail('INVALID_REQUEST');
     if (value.selfDoc !== undefined && typeof value.selfDoc !== 'boolean') throw fail('INVALID_REQUEST');
-    if (value.zest !== undefined && typeof value.zest !== 'boolean') throw fail('INVALID_REQUEST');
     if (value.exclude !== undefined && (!Array.isArray(value.exclude) || value.exclude.length > 256 || !value.exclude.every(id => text(id)))) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/context', value);
   }
@@ -210,7 +209,7 @@ export class AuthorityClient {
   /** Maintenance credential: the day Authority wants her diary written for, or `task: null` with a reason. */
   diaryNext() { return this.#request('POST', '/v1/maintenance/diary/next', {}); }
   async diaryCommit(value) {
-    closed(value, ['taskId', 'outcome', 'private', 'open', 'usedIds', 'topics'], ['taskId', 'outcome']);
+    closed(value, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/diary/commit', value);
   }

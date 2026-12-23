@@ -30,6 +30,8 @@ function allocate(demands, budget) {
   }
   return shares;
 }
+/** The mark of a thought of hers (self-items.js) all of whose material was outside content. */
+export const outsideMark = entry => entry.taint === true ? { outside: '由外部内容整理而来，不是你亲历的' } : {};
 export function memoryContent(entry) {
   return [entry.key, entry.value, entry.summary, entry.text].filter(value => typeof value === 'string').join(' ');
 }
@@ -52,7 +54,7 @@ export function opaqueMember(capabilityId, streamId, actorId) {
 export const DIGEST_LABEL = '经历摘要（机器整理，不是原话）';
 /** A machine digest of a group conversation: the names in it are group cards, each written with its member label. */
 export const GROUP_DIGEST_LABEL = '群里的经历摘要（机器整理，不是原话；人名是群名片，可被本人修改）';
-const KINDS = { reported: '归属陈述（非独立核验）', digest: DIGEST_LABEL, groupDigest: GROUP_DIGEST_LABEL, experience: '会话经验', learning: '私有学习', self: '私有自省', view: '你自己看过、读过之后的看法（你自己记的）', intent: '你给眼前这位留的打算（你自己记的，不是对方的话）' };
+const KINDS = { reported: '归属陈述（非独立核验）', digest: DIGEST_LABEL, groupDigest: GROUP_DIGEST_LABEL, experience: '会话经验', learning: '私有学习', self: '私有自省', thought: '你自己的想法（你的看法，或你在好奇的事；你自己记的，不是对方说的）', intent: '你给眼前这位留的打算（你自己记的，不是对方的话）' };
 function memoryLine(entry) {
   const content = entry.attribution === 'reported'
     ? `Reported by ${opaquePerson(entry.personId)} (unverified): ${entry.key}: ${entry.value}`
@@ -66,7 +68,7 @@ function memoryLine(entry) {
   // An intent also gives the Beijing day it is due, when it has one.
   // A group digest read in a member's private conversation says which member label is theirs (`you`, set by context()).
   // A timed one (intents.js TIMED) also its time and how it repeats.
-  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once' } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}) });
+  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once' } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry) });
 }
 const validAt = at => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15;
 const dated = at => validAt(at) ? { date: new Date(at).toISOString().slice(0, 10) } : {};
@@ -83,7 +85,7 @@ export const RECENT_WEIGHTS = Object.freeze([0.5, 0.35, 0.25, 0.15]);
 /** The share of its standing (importance and freshness) an entry keeps in the ranking when only earlier lines match it
  * and the query has words of its own (memory.js candidates). */
 export const RECENT_ONLY_STANDING = 0.5;
-/** A fact consolidation marked faded (`body.faded`, maintenance by id) is still recalled, searched and read; association
+/** A fact consolidation marked faded (`body.faded`, maintenance by id), or a thought of hers the reflection dropped, is still recalled, searched and read; association
  * (context() retrieval) ranks it at this share of its score. */
 export const FADED_WEIGHT = 0.5;
 /** Size of a person's standing profile: present on every run, whatever is asked. */
@@ -211,7 +213,7 @@ export function renderContextParts(persona, entries, budget) {
   const personaText = personaContextText(persona);
   const groups = new Map(), ids = new Map();
   for (const entry of entries) {
-    const kind = entry.attribution === 'reported' ? 'reported' : entry.kind === 'digest' ? entry.scope?.kind === 'group' ? 'groupDigest' : 'digest' : entry.summary !== undefined ? 'experience' : entry.kind === 'learning' ? 'learning' : entry.kind === 'intent' ? 'intent' : entry.kind === 'view' ? 'view' : 'self';
+    const kind = entry.attribution === 'reported' ? 'reported' : entry.kind === 'digest' ? entry.scope?.kind === 'group' ? 'groupDigest' : 'digest' : entry.summary !== undefined ? 'experience' : entry.kind === 'learning' ? 'learning' : entry.kind === 'intent' ? 'intent' : ['view', 'wonder'].includes(entry.kind) ? 'thought' : 'self';
     if (!groups.has(kind)) { groups.set(kind, []); ids.set(kind, []); }
     groups.get(kind).push(memoryLine(entry)); ids.get(kind).push(entry.id);
   }

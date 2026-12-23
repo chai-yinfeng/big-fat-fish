@@ -8,11 +8,11 @@ const location = { protocol: 'http:', hostname: '127.0.0.1', hash: '' };
 const persona = { name: 'MOCK', identity: 'MOCK 身份', traits: [], boundaries: [], principles: [], examples: [] };
 const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: persona }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 const AT = 1794000000000;
-const item = (id, kind, text, extra = {}) => ({ id, kind, text, sourceType: 'diary', taint: false, refreshCount: 0, at: AT, refreshedAt: AT, expiresAt: AT + 864000000, state: kind === 'want' ? 'open' : 'active', ...extra });
-const reflection = (extra = {}) => ({ entityId: 'entity:test', reflection: { lastDay: '2026-11-27', lastAt: AT, skipped: 1, last: { day: '2026-11-27', added: 2, refreshed: 1, dropped: 0, doc: 'doc_taint', rejected: { 'sensitive:health': 1, limit: 2 } } },
+const item = (id, kind, text, extra = {}) => ({ id, kind, text, sourceType: 'diary', taint: false, refreshCount: 0, at: AT, refreshedAt: AT, state: kind === 'want' ? 'open' : 'active', ...extra });
+const reflection = (extra = {}) => ({ entityId: 'entity:test', reflection: { lastDay: '2026-11-27', lastAt: AT, skipped: 1, last: { day: '2026-11-27', added: 2, refreshed: 1, dropped: 0, doc: 'doc_taint', rejected: { 'sensitive:health': 1, source: 2 } } },
   cards: [{ cardId: 'card:default', title: 'MOCK 卡', current: true, locked: false, clearedAt: null,
     doc: { id: 'd2', text: 'MOCK 我好像更愿意等', at: AT, by: 'reflection' }, versions: [{ id: 'd1', text: 'MOCK 我好像更有耐心', at: AT - 86400000, by: 'reflection' }],
-    items: [item('w1', 'wonder', 'MOCK 想多了解耐心', { refreshCount: 2 }), item('n1', 'want', 'MOCK 想找一篇文章', { state: 'done' }), item('v1', 'view', 'MOCK 那篇说得有点满', { sourceType: 'web', taint: true, state: 'expired' })] }], ...extra });
+    items: [item('w1', 'wonder', 'MOCK 想多了解耐心', { refreshCount: 2 }), item('n1', 'want', 'MOCK 想找一篇文章', { state: 'done' }), item('v1', 'view', 'MOCK 那篇说得有点满', { sourceType: 'web', taint: true, state: 'faded' })] }], ...extra });
 
 function harness(states, respond) {
   const calls = [];
@@ -72,15 +72,14 @@ test('her self-knowledge on the memory page is read on request: the last reflect
   await h.press(h.section(h.render(), 'selfPanel.title'), 'selfPanel.read');
   assert.deepEqual(h.calls, [['GET', '/self/reflection', undefined]]);
   const shown = squeezed(h.textOf(h.section(h.render(t), zh['selfPanel.title'])));
-  for (const part of ['夜间自省: 上次整理的一天 2026-11-27 · 放弃的夜数 1 · 上次结果 2026-11-27: 新增 2 · 刷新 1 · 丢弃 0 · self 文档: 只来自外部内容', '涉及健康 ×1、条数已满 ×2', '人格卡: MOCK 卡', '当前人格卡', 'MOCK 我好像更愿意等', '之前的版本 (1)', 'MOCK 我好像更有耐心', '下一版改了: − 有耐心 · + 愿意等'])
+  for (const part of ['夜间自省: 上次整理的一天 2026-11-27 · 放弃的夜数 1 · 上次结果 2026-11-27: 新增 2 · 刷新 1 · 淡化 0 · self 文档: 只来自外部内容', '涉及健康 ×1、来源对不上 ×2', '人格卡: MOCK 卡', '当前人格卡', 'MOCK 我好像更愿意等', '之前的版本 (1)', 'MOCK 我好像更有耐心', '下一版改了: − 有耐心 · + 愿意等'])
     assert.ok(shown.includes(part), part);
   // One document: the self document first, then each item in the order Authority lists them, each with what it is.
   const doc = h.nodes(h.section(h.render(t), zh['selfPanel.title'])).find(node => node.type === 'article');
   assert.ok(squeezed(h.textOf(doc)).indexOf('MOCK 我好像更愿意等') < squeezed(h.textOf(doc)).indexOf('MOCK 想多了解耐心'));
   const lines = h.nodes(doc).filter(node => node.props.className === 'bff-list-row').map(row => squeezed(h.textOf(row)));
-  assert.deepEqual(lines.map(line => line.split(' · 到期 ')[0]), ['MOCK 想多了解耐心 好奇 · 有效 · 来源 日记 · 刷新次数 2', 'MOCK 想找一篇文章 想做的事 · 已做 · 来源 日记 · 刷新次数 0', 'MOCK 那篇说得有点满 看法 · 已过期 · 来源 读过的网页 · 刷新次数 0']);
+  assert.deepEqual(lines.map(line => line.split(' · 最近一次 ')[0]), ['MOCK 想多了解耐心 好奇 · 有效 · 来源 日记 · 刷新次数 2', 'MOCK 想找一篇文章 想做的事 · 已做 · 来源 日记 · 刷新次数 0', 'MOCK 那篇说得有点满 看法 · 已淡化 · 来源 读过的网页 · 刷新次数 0']);
   assert.ok(lines[2].includes('只来自外部内容') && !lines[0].includes('只来自外部内容'));
-  assert.ok(lines[1].includes('到期 — 删除'), 'a want that is done does not lapse');
   // Nothing of what an item was made from, no label, no account.
   assert.doesNotMatch(JSON.stringify(h.render()), /derivedFrom|p-[0-9a-f]{6}|9999/);
   // The lock.
@@ -199,9 +198,9 @@ test('her moods and notes (essays on the memory page) are removed by a forget, o
 test('strings of her page exist in both locales, for every kind, source, state and reason code Authority can produce', async () => {
   const view = await readFile(new URL('./view.js', import.meta.url), 'utf8');
   const keys = [...new Set([...view.matchAll(/'(selfPanel\.[A-Za-z.]+)'/g)].map(match => match[1]).filter(key => !key.endsWith('.')))];
-  const codes = ['written', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote', 'sensitive:label', 'sensitive:name', 'source', 'limit', 'no_new_material', 'not_live', 'doc_locked', 'doc_taint', 'doc_not_recurring', 'doc_same', 'doc_too_much'];
-  const wanted = [...keys, 'memoryPanel.machine.reflection', ...['wonder', 'want', 'view'].map(kind => `selfPanel.kind.${kind}`), ...['chat', 'diary', 'video', 'web', 'self'].map(source => `selfPanel.source.${source}`), ...['active', 'open', 'done', 'expired'].map(state => `selfPanel.state.${state}`),
-    ...['record', 'item', 'doc'].flatMap(type => [`selfPanel.confirm.${type}`, `selfPanel.confirmWarning.${type}`]), ...['source', 'refreshed', 'lapses'].map(key => `selfPanel.columns.${key}`), ...codes.map(code => `selfPanel.rejected.${code}`)];
+  const codes = ['written', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote', 'sensitive:label', 'sensitive:name', 'source', 'no_new_material', 'not_live', 'doc_locked', 'doc_taint', 'doc_not_recurring', 'doc_same', 'doc_too_much'];
+  const wanted = [...keys, 'memoryPanel.machine.reflection', ...['wonder', 'want', 'view'].map(kind => `selfPanel.kind.${kind}`), ...['chat', 'diary', 'video', 'web', 'self'].map(source => `selfPanel.source.${source}`), ...['active', 'open', 'done', 'faded'].map(state => `selfPanel.state.${state}`),
+    ...['record', 'item', 'doc'].flatMap(type => [`selfPanel.confirm.${type}`, `selfPanel.confirmWarning.${type}`]), ...['source', 'refreshed', 'freshened'].map(key => `selfPanel.columns.${key}`), ...codes.map(code => `selfPanel.rejected.${code}`)];
   assert.ok(keys.length > 20);
   for (const locale of ['zh', 'en']) {
     const dictionary = JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8')), flat = {};

@@ -1317,13 +1317,6 @@ test('her own steps: what she read is listed by host and state with no link; an 
   await STEPS.expectSelfItem(run, {}, { contains: '想找一篇文章', count: 0 });
 });
 
-test('zestMessages posts the lively-chat threshold alone and holds the answer to it', async () => {
-  const posted = [], run = { operator: async (method, route, body) => { posted.push([method, route, body]); return { chatThinking: false, zestMessages: body.zestMessages === 7 ? 6 : body.zestMessages }; } };
-  await STEPS.zestMessages(run, {}, { value: 3 });
-  assert.deepEqual(posted, [['POST', '/conversation/settings', { zestMessages: 3 }]]);
-  await assert.rejects(STEPS.zestMessages(run, {}, { value: 7 }), /threshold is 6, expected 7/);
-});
-
 test('her self document steps: the document of the card now current, its lock and clear; a mood that should be gone; batches counted from a noted point; a reflection held back by the spend tier; a reflection settled on the running day', async () => {
   const data = shipped(), posted = [];
   const card = { cardId: 'card:default', title: 'MOCK', current: true, locked: false, clearedAt: null, doc: { id: 'd1', text: 'MOCK-文档 我好像喜欢慢慢想' }, versions: [], items: [] };

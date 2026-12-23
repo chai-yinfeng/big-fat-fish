@@ -4,9 +4,7 @@
 // of something she read or watched (`view`), and, rarely, how she sees herself (`selfdoc`).
 // The worker only carries text (capabilities/memory/reflection.js): Authority decides when, builds the input,
 // checks every item of the answer and writes. What she is given, of the persona card now current only: her newest
-// private diaries (every person or member label in them replaced by "某个人"), the topics of chats those diaries of the
-// last week named (diary.js, each through the filter again; nobody's, so whatever comes of one is from `chat` and
-// derived from every diary that named it), her moods and notes, machine notes of
+// private diaries (every person or member label in them replaced by "某个人"), her moods and notes, machine notes of
 // what she read or watched herself, her live items and her self document. Never a note bound to a person, a digest,
 // a card, anybody's words or anything of a group; no memory, person or conversation ID, only short refs.
 // What she may keep is about topics and her own thoughts, never about a person: every text passes
@@ -26,7 +24,7 @@ import { SENSITIVE } from './policies.js';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { refusedSelfText } from './wake.js';
-import { REFLECTION, SELF_ITEMS, SELF_SOURCE_TYPES, selfItemState } from './self-items.js';
+import { REFLECTION, SELF_ITEMS, SELF_SOURCE_TYPES, THOUGHT_KINDS, THOUGHT_KINDS_SQL, freshAt, selfItemState } from './self-items.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 
 const DAY = 86400000;
@@ -36,12 +34,11 @@ const chars = value => [...String(value)].length;
 /** Nobody is named in what she is given: a person label or a group-member label becomes "某个人". */
 const anonymous = value => String(value).replace(/[pm]-[0-9a-f]{6}/g, '某个人');
 const fold = value => String(value).normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '').toLowerCase();
-const ITEM_KINDS = ['wonder', 'want', 'view'];
-/** The newest rows that fit a count and a total of characters, oldest first. */
+/** The newest rows that fit a count (none: any number) and a total of characters, oldest first. */
 function newest(rows, count, budget) {
   const kept = []; let used = 0;
   for (const row of [...rows].sort((a, b) => b.at - a.at)) {
-    if (kept.length >= count) break;
+    if (kept.length >= (count ?? Infinity)) break;
     const size = chars(row.text) + chars(row.title ?? '');
     if (used + size > budget) continue;
     used += size; kept.push(row);
@@ -65,15 +62,18 @@ function validAnswer(input, refs) {
   const add = input.add ?? [], refresh = input.refresh ?? [], drop = input.drop ?? [], doc = input.doc ?? null, items = Object.fromEntries(Object.entries(refs).filter(([, ref]) => ref.t === 'item'));
   if (!Array.isArray(add) || add.length > REFLECTION.add || !Array.isArray(refresh) || refresh.length > REFLECTION.refresh || !Array.isArray(drop) || drop.length > REFLECTION.drop) return null;
   for (const item of add) {
-    if (!plain(item) || !ITEM_KINDS.includes(item.kind) || typeof item.text !== 'string' || item.text.includes('\0') || !refList(item.from, refs, 16)) return null;
+    if (!plain(item) || !THOUGHT_KINDS.includes(item.kind) || typeof item.text !== 'string' || item.text.includes('\0') || !refList(item.from, refs, 16)) return null;
     if (item.source !== undefined && typeof item.source !== 'string' || item.activity !== undefined && typeof item.activity !== 'string') return null;
   }
-  if (ITEM_KINDS.some(kind => add.filter(item => item.kind === kind).length > REFLECTION.addPerKind)) return null;
+  if (THOUGHT_KINDS.some(kind => add.filter(item => item.kind === kind).length > REFLECTION.addPerKind)) return null;
   if (refresh.some(item => !plain(item) || typeof item.ref !== 'string' || !Object.hasOwn(items, item.ref) || !refList(item.from, refs, 16))) return null;
   if (drop.some(ref => typeof ref !== 'string' || !Object.hasOwn(items, ref))) return null;
   if (doc !== null && (!plain(doc) || typeof doc.text !== 'string' || doc.text.includes('\0') || !refList(input.docFrom, refs, 16))) return null;
   return { add, refresh, drop: [...new Set(drop)], doc: doc && { text: doc.text.trim(), from: [...new Set(input.docFrom)] } };
 }
+
+/** Whether an item (a memory entry) is on her mind: neither faded nor done, and still there. */
+const onHerMind = item => Boolean(item) && item.status === 'active' && item.kind !== 'selfdoc' && ['active', 'open'].includes(selfItemState(item));
 
 export class ReflectionDomain extends InitiationDomain {
   /** The owner's settings of the reflection (metadata key 'reflection'): per entity and persona card, whether the
@@ -83,14 +83,14 @@ export class ReflectionDomain extends InitiationDomain {
     return row ? JSON.parse(row.value) : {};
   }
   /** Operator only, read-only: what she keeps for herself (self-items.js), persona card by persona card (the current
-   * one first; a card is listed when it is current or holds anything). Per card: her items (live and lapsed: kind,
-   * text, where the material came from, whether it is outside content alone, how often it came back, when it lapses,
-   * its state now), the current version of her self document and the versions it replaced (newest first), and the
+   * one first; a card is listed when it is current or holds anything). Per card: her items (faded and done ones too:
+   * kind, text, where the material came from, whether it is outside content alone, how often it came back and when it
+   * last did, its state), the current version of her self document and the versions it replaced (newest first), and the
    * owner's lock. `reflection`: when the nightly reflection last ran and how it went (counts and reason codes).
    * Never what an item was made from (`derivedFrom`), and nobody's label: nothing here is about a person. */
   reflectionView(input = {}) {
     closed(input, ['entityId', 'activitiesBefore'], []);
-    const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), now = this.now(), current = this.currentCardId(e.id), settings = this.reflectionSettings()[e.id]?.cards ?? {};
+    const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), current = this.currentCardId(e.id), settings = this.reflectionSettings()[e.id]?.cards ?? {};
     const rows = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view','selfdoc') ORDER BY revision").all(e.id, SELF_PERSON).map(row => this.store.memory(row));
     const titles = Object.fromEntries(this.listPersonaCards({ entityId: e.id }).cards.map(card => [card.id, card.title])), cardOf = item => item.cardId ?? DEFAULT_CARD_ID;
     const version = item => ({ id: item.id, text: item.text, at: item.at ?? null, by: item.by ?? 'reflection' });
@@ -101,7 +101,7 @@ export class ReflectionDomain extends InitiationDomain {
         doc: doc && version(doc), versions: docs.filter(item => item !== doc).reverse().slice(0, SELF_ITEMS.selfdoc.versions).map(version),
         items: mine.filter(item => item.kind !== 'selfdoc').reverse().map(item => ({
           id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType ?? null, taint: item.taint === true, refreshCount: item.refreshCount ?? 0,
-          at: item.at ?? null, refreshedAt: item.refreshedAt ?? null, expiresAt: item.expiresAt ?? null, state: selfItemState(item, now), ...(item.activity ? { activity: item.activity } : {}),
+          at: item.at ?? null, refreshedAt: item.refreshedAt ?? null, state: selfItemState(item), ...(item.activity ? { activity: item.activity } : {}),
         })),
       };
     });
@@ -161,7 +161,7 @@ export class ReflectionDomain extends InitiationDomain {
     closed(input, ['entityId', 'id'], ['id']);
     identifier(input.id);
     return this.store.transaction(() => {
-      const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), row = this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view')").get(e.id, input.id, SELF_PERSON);
+      const e = this.entity(input.entityId ?? DEFAULT_ENTITY_ID), row = this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND id=? AND person_id=? AND collection='notes' AND kind IN (" + THOUGHT_KINDS_SQL + ')').get(e.id, input.id, SELF_PERSON);
       if (!row) fail('CONFLICT', 'Item not found', 409);
       this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(row.id);
       const revision = this.store.nextRevision();
@@ -174,9 +174,9 @@ export class ReflectionDomain extends InitiationDomain {
     return this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view','selfdoc') ORDER BY revision").all(entityId, SELF_PERSON)
       .map(row => this.store.memory(row)).filter(item => (item.cardId ?? DEFAULT_CARD_ID) === cardId);
   }
-  /** Those of them that are live now: a `wonder` or `view` that has not lapsed, a `want` still open. */
-  liveSelfItems(entityId, cardId, now = this.now()) {
-    return this.selfItems(entityId, cardId).filter(item => item.kind !== 'selfdoc' && item.status === 'active' && ['active', 'open'].includes(selfItemState(item, now)));
+  /** Those of them she has on her mind, freshest first: every `wonder` and `view` she did not drop, every open `want`. */
+  liveSelfItems(entityId, cardId) {
+    return this.selfItems(entityId, cardId).filter(onHerMind).sort((a, b) => freshAt(b) - freshAt(a));
   }
   /** The current version of a persona card's self document, or null. */
   currentSelfDoc(entityId, cardId) {
@@ -189,25 +189,11 @@ export class ReflectionDomain extends InitiationDomain {
     const refs = {}, own = this.selfMaterial(cardId, { since: now - REFLECTION.recentDays * DAY, seenSince: now - REFLECTION.seenDays * DAY });
     const number = (prefix, rows, t, shape) => rows.map((row, index) => { const ref = prefix + (index + 1); refs[ref] = { t, id: row.id, at: row.at, ...(row.extra ?? {}) }; return { ref, ...shape(row) }; });
     const safe = row => !SENSITIVE.test(row.text);
-    const written = this.store.db.prepare("SELECT id,body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? ORDER BY json_extract(body,'$.day') DESC,revision DESC LIMIT ?")
-      .all(e.id, DEFAULT_CARD_ID, cardId, REFLECTION.diaries).map(row => { const body = JSON.parse(row.body); return { id: row.id, at: body.at ?? 0, day: body.day, text: anonymous(body.text ?? '') }; });
+    // Diaries of the last `recentDays` only: what they were written from is then within the days whose words the filter of
+    // an answer knows (`wordsDays`), so nobody's words pass from an old diary into an item.
+    const written = this.store.db.prepare("SELECT id,body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? AND json_extract(body,'$.at')>=? ORDER BY json_extract(body,'$.day') DESC,revision DESC LIMIT ?")
+      .all(e.id, DEFAULT_CARD_ID, cardId, now - REFLECTION.recentDays * DAY, REFLECTION.diaries).map(row => { const body = JSON.parse(row.body); return { id: row.id, at: body.at ?? 0, day: body.day, text: anonymous(body.text ?? ''), ...(body.taint === true ? { extra: { taint: true } } : {}) }; });
     const diaries = number('r', newest(written, REFLECTION.diaries, REFLECTION.diaryChars), 'diary', row => ({ day: row.day, text: row.text }));
-    // The topics of chats her private diaries of the last `topicDays` named, newest first, each once (folded): passed
-    // through the filter of her own items again (a name may have become known since). A topic stands for every diary
-    // that named it, so a forget of any of them takes along what was made of it.
-    const guard = this.selfTextGuard(e.id, now), byTopic = new Map();
-    const named = this.store.db.prepare("SELECT id,body FROM diaries WHERE entity_id=? AND kind='private' AND json_extract(body,'$.v')=2 AND COALESCE(json_extract(body,'$.cardId'),?)=? AND json_type(body,'$.topics')='array' AND json_extract(body,'$.at')>=? ORDER BY json_extract(body,'$.at') DESC,revision DESC")
-      .all(e.id, DEFAULT_CARD_ID, cardId, now - REFLECTION.topicDays * DAY).map(row => ({ id: row.id, ...JSON.parse(row.body) }));
-    // A topic all of whose material was her own moods and essays (diary.js `topicMeta`) is hers (`self`), tainted when
-    // all of that was written after reading; one any diary had from a chat (or that carries no mark) is a chat's.
-    for (const diary of named) diary.topics.forEach((text, index) => {
-      if (typeof text !== 'string' || refusedSelfText(text, DIARY.topicChars, guard)) return;
-      const meta = Array.isArray(diary.topicMeta) ? diary.topicMeta[index] : null, self = meta?.from === 'self', taint = self && meta.taint === true;
-      const key = fold(text), seen = byTopic.get(key);
-      if (seen) { if (!seen.ids.includes(diary.id)) seen.ids.push(diary.id); seen.self &&= self; seen.taint &&= taint; } else byTopic.set(key, { id: diary.id, ids: [diary.id], at: diary.at ?? 0, text, self, taint });
-    });
-    const topicRows = [...byTopic.values()].map(row => ({ ...row, extra: { ids: row.ids, ...(row.self ? { self: true } : {}), ...(row.taint ? { taint: true } : {}) } }));
-    const topics = number('t', newest(topicRows, REFLECTION.topics, REFLECTION.topicChars), 'topic', row => ({ text: row.text, from: row.self ? 'self' : 'chat' }));
     const recent = (rows, days) => rows.filter(row => row.at >= now - days * DAY && safe(row)).map(row => ({ ...row, text: anonymous(row.text) }));
     // A mood or an essay she wrote after reading a page in that wake-up may carry outside content: tainted like it.
     const marked = rows => rows.map(row => row.taint === true ? { ...row, extra: { taint: true } } : row);
@@ -220,21 +206,20 @@ export class ReflectionDomain extends InitiationDomain {
     const activities = recent(own.activities, REFLECTION.seenDays).map(row => ({ ...row, extra: { kind: row.kind, taint: true } }));
     const seenRows = newest([...activities, ...learned], REFLECTION.seen, REFLECTION.seenChars);
     const seen = seenRows.map((row, index) => { const ref = 's' + (index + 1); refs[ref] = { t: row.kind === 'learning' ? 'learning' : 'activity', id: row.id, at: row.at, ...row.extra }; return { ref, kind: row.kind, time: stamp(row.at), title: row.title, note: row.text }; });
-    const live = this.liveSelfItems(e.id, cardId, now).map(item => ({ ...item, at: item.refreshedAt ?? item.at ?? 0 }));
-    const items = newest(live, REFLECTION.items, REFLECTION.itemChars).map((item, index) => {
+    const items = newest(this.liveSelfItems(e.id, cardId).map(item => ({ ...item, at: freshAt(item) })), null, REFLECTION.itemChars).map((item, index) => {
       const ref = 'i' + (index + 1); refs[ref] = { t: 'item', id: item.id, kind: item.kind };
-      return { ref, kind: item.kind, text: item.text, source: item.sourceType, ageDays: Math.max(0, Math.floor((now - (item.at ?? now)) / DAY)), refreshed: item.refreshCount ?? 0 };
+      return { ref, kind: item.kind, text: item.text, source: item.sourceType, ageDays: Math.max(0, Math.floor((now - item.at) / DAY)), refreshed: item.refreshCount ?? 0 };
     });
     const doc = this.currentSelfDoc(e.id, cardId);
     const fresh = Object.values(refs).some(ref => ref.t !== 'item' && ref.at > since);
     // What the counts and budgets left out, for the ceiling record only (ceilings.js).
-    const left = { diaries: written.length - diaries.length, topics: topicRows.length - topics.length, moods: moodRows.length - moods.length, essays: essayRows.length - essays.length, seen: activities.length + learned.length - seen.length, items: live.length - items.length };
-    return { refs, diaries, topics, moods, essays, seen, items, doc, fresh, left };
+    const left = { diaries: written.length - diaries.length, moods: moodRows.length - moods.length, essays: essayRows.length - essays.length, seen: activities.length + learned.length - seen.length };
+    return { refs, diaries, moods, essays, seen, items, doc, fresh, left };
   }
   /** Maintenance credential only. The reflection to make next, or `task: null` with a reason. Only the night that
    * just ended is reflected on: an earlier one that was missed is not made up for. Before `DIARY.regardlessHour` it
    * waits for nightly consolidation and for that day's private diary; from then on it does not. A night with
-   * nothing new and no live item is marked done without a model call. */
+   * nothing new and nothing on her mind is marked done without a model call. */
   reflectionNext(entityId, input = {}) {
     closed(input, [], []);
     return this.store.transaction(() => {
@@ -250,10 +235,6 @@ export class ReflectionDomain extends InitiationDomain {
       if (!(day > (reflection.lastDay ?? ''))) { delete reflection.liveDay; return idle('idle'); }
       if (!live && hour < DIARY.fromHour) return idle('idle');
       if (live ? this.consolidationWaiting(e.id, now) || own.diary?.liveDay === today : hour < DIARY.regardlessHour && (this.consolidationWaiting(e.id, now) || !((own.diary?.lastDay ?? '') >= day))) return idle('waiting');
-      // Housekeeping that asks no model: an item that lapsed long enough ago is removed (IDs in the audit only).
-      const lapsed = this.store.db.prepare("SELECT id FROM memory_items WHERE entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want','view') AND json_extract(body,'$.expiresAt')<=?").all(e.id, SELF_PERSON, now - SELF_ITEMS.keptMs).map(row => row.id);
-      for (const id of lapsed) this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(id);
-      if (lapsed.length) this.store.audit({ type: 'reflection.lapsed', entityId: e.id, ids: lapsed, revision: this.store.nextRevision(), at: now });
       const cardId = this.currentCardId(e.id), material = this.#material(e, cardId, now, reflection.lastAt ?? 0);
       if (!material.fresh && !material.items.length) {
         reflection.lastDay = day; reflection.lastAt = now; delete reflection.issued; delete reflection.invalid; delete reflection.liveDay;
@@ -271,7 +252,7 @@ export class ReflectionDomain extends InitiationDomain {
       return done({ entityId: e.id, task: {
         taskId, day, persona: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, REFLECTION.personaChars),
         // Short refs and Beijing times only: no memory, person or conversation ID, no label, no account.
-        diaries: material.diaries, topics: material.topics, moods: material.moods, essays: material.essays, seen: material.seen, items: material.items,
+        diaries: material.diaries, moods: material.moods, essays: material.essays, seen: material.seen, items: material.items,
         doc: { text: material.doc?.text ?? '', locked },
       } });
     });
@@ -331,11 +312,8 @@ export class ReflectionDomain extends InitiationDomain {
         const derived = { diaries: new Set(), memories: new Set(), initiative: new Set() }, kinds = new Set(); let taint = true, newestAt = 0;
         for (const name of new Set(from)) {
           const ref = task.refs[name];
-          // A topic of her own material (a diary's topic from her moods and essays) is `selftopic`: it is not a chat.
-          kinds.add(ref.t === 'activity' || ref.t === 'learning' ? `seen:${ref.kind === 'video' ? 'video' : 'web'}` : ref.t === 'topic' && ref.self === true ? 'selftopic' : ref.t);
+          kinds.add(ref.t === 'activity' || ref.t === 'learning' ? `seen:${ref.kind === 'video' ? 'video' : 'web'}` : ref.t);
           if (ref.t === 'diary') derived.diaries.add(ref.id);
-          // A topic of a chat: every diary that named it.
-          else if (ref.t === 'topic') for (const id of ref.ids) derived.diaries.add(id);
           else if (ref.t === 'mood' || ref.t === 'essay' || ref.t === 'activity') derived.initiative.add(ref.id);
           else derived.memories.add(ref.id);
           if (ref.t === 'item') { const item = held[name]; for (const key of Object.keys(derived)) for (const id of item?.derivedFrom?.[key] ?? []) derived[key].add(id); if (item && item.taint !== true) taint = false; }
@@ -344,43 +322,41 @@ export class ReflectionDomain extends InitiationDomain {
         return { derivedFrom: Object.fromEntries(Object.entries(derived).map(([key, ids]) => [key, [...ids]])), taint, kinds, newestAt };
       };
       const merged = (a, b) => Object.fromEntries(['diaries', 'memories', 'initiative'].map(key => [key, [...new Set([...(a?.[key] ?? []), ...(b?.[key] ?? [])])]]));
-      /** Refreshes a live item from material newer than its last refresh; false when there is none. */
+      /** Refreshes an item from material newer than its last refresh (a faded one is on her mind again); false when
+       * there is none. */
       const refresh = (item, from) => {
         const source = origin(from);
         if (!(source.newestAt > (item.refreshedAt ?? item.at ?? 0))) return false;
-        update(item.id, { refreshCount: (item.refreshCount ?? 0) + 1, refreshedAt: now, expiresAt: now + SELF_ITEMS[item.kind].ttlMs, derivedFrom: merged(item.derivedFrom, source.derivedFrom) });
+        update(item.id, { refreshCount: (item.refreshCount ?? 0) + 1, refreshedAt: now, faded: undefined, derivedFrom: merged(item.derivedFrom, source.derivedFrom) });
         return true;
       };
-      const liveNow = item => item && item.status === 'active' && item.kind !== 'selfdoc' && ['active', 'open'].includes(selfItemState(item, now));
       for (const name of answer.drop) {
         const item = held[name];
-        if (!item) continue;
-        this.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(item.id); held[name] = null; counts.dropped++;
+        if (!onHerMind(item)) continue;
+        update(item.id, { faded: true }); held[name] = null; counts.dropped++;
       }
       for (const entry of answer.refresh) {
         const item = held[entry.ref];
-        if (!liveNow(item)) { refuse('not_live'); continue; }
+        if (!onHerMind(item)) { refuse('not_live'); continue; }
         if (!refresh(item, entry.from)) { refuse('no_new_material'); continue; }
         held[entry.ref] = stored(item.id); counts.refreshed++;
       }
       for (const entry of answer.add) {
         const text = entry.text.trim(), source = origin(entry.from), seen = [...source.kinds].filter(kind => kind.startsWith('seen:')).map(kind => kind.slice(5));
-        const sourceType = entry.source ?? (entry.kind === 'view' && seen.length ? seen[0] : source.kinds.has('topic') ? 'chat' : source.kinds.has('diary') ? 'diary' : seen.length && source.kinds.size === seen.length ? seen[0] : 'self');
-        // Where she says it came from must be among what she cites: a chat topic reaches her through a diary only
-        // (one of its topics, or its text).
+        const sourceType = entry.source ?? (entry.kind === 'view' && seen.length ? seen[0] : source.kinds.has('diary') ? 'diary' : seen.length && source.kinds.size === seen.length ? seen[0] : 'self');
+        // Where she says it came from must be among what she cites: a chat reaches her through a diary only.
         const consistent = SELF_SOURCE_TYPES.includes(sourceType) && (entry.kind !== 'view' || seen.length > 0)
-          && (sourceType === 'chat' ? source.kinds.has('topic') || source.kinds.has('diary') : sourceType === 'diary' ? source.kinds.has('diary') : sourceType === 'self' ? ['mood', 'essay', 'item', 'selftopic'].some(kind => source.kinds.has(kind)) : seen.includes(sourceType));
+          && (sourceType === 'chat' || sourceType === 'diary' ? source.kinds.has('diary') : sourceType === 'self' ? ['mood', 'essay', 'item'].some(kind => source.kinds.has(kind)) : seen.includes(sourceType));
         const refused = refusedSelfText(text, SELF_ITEMS[entry.kind].chars, guard) ?? (consistent ? null : 'source');
         if (refused) { refuse(refused); continue; }
-        const live = this.liveSelfItems(e.id, task.cardId, now), same = live.find(item => fold(item.text) === fold(text));
-        // The same words as a live item: that item is refreshed instead.
+        // The same words as an item she has, or had and let fade: that item is refreshed instead.
+        const same = this.selfItems(e.id, task.cardId).find(item => THOUGHT_KINDS.includes(item.kind) && item.status === 'active' && selfItemState(item) !== 'done' && fold(item.text) === fold(text));
         if (same) { if (refresh(same, entry.from)) counts.refreshed++; else refuse('no_new_material'); continue; }
-        if (live.filter(item => item.kind === entry.kind).length >= SELF_ITEMS[entry.kind].max) { refuse('limit'); continue; }
         const id = randomUUID();
         this.store.insertMemory(e.id, 'notes', {
           id, kind: entry.kind, text, personId: SELF_PERSON, visibility: 'private', cardId: task.cardId, sourceType, taint: source.taint, derivedFrom: source.derivedFrom,
           ...(entry.kind === 'want' && ['web', 'video'].includes(entry.activity) ? { activity: entry.activity } : {}),
-          at: now, refreshedAt: now, refreshCount: 0, expiresAt: now + SELF_ITEMS[entry.kind].ttlMs, state: entry.kind === 'want' ? 'open' : 'active', taskId: input.taskId, via: 'reflection', revision: this.store.nextRevision(),
+          at: now, refreshedAt: now, refreshCount: 0, state: entry.kind === 'want' ? 'open' : 'active', taskId: input.taskId, via: 'reflection', revision: this.store.nextRevision(),
         }, world.worldNow, { importance: SELF_ITEMS.importance });
         counts.added++;
       }

@@ -57,7 +57,7 @@ function collect(domain, entityId, types) {
     const body = JSON.parse(row.body), from = body.derivedFrom ?? {};
     out.push(entry({ type: 'self', id: row.id, at: body.at ?? row.created_world_at, parts: [{ text: String(body.text ?? ''), limit: SELF_ITEMS[row.kind]?.chars }],
       sources: [...ids(from.diaries), ...ids(from.memories), ...ids(from.initiative), ...(typeof body.previousId === 'string' ? [body.previousId] : [])],
-      meta: { kind: row.kind, state: row.kind === 'selfdoc' ? row.status : selfItemState(body, domain.now()), ...(body.sourceType ? { sourceType: body.sourceType } : {}), ...(body.taint ? { taint: true } : {}) } }));
+      meta: { kind: row.kind, state: row.kind === 'selfdoc' ? row.status : selfItemState(body), ...(body.sourceType ? { sourceType: body.sourceType } : {}), ...(body.taint ? { taint: true } : {}) } }));
   }
   if (want('portrait')) for (const row of db.prepare("SELECT id,person_id,status,created_world_at,body FROM memory_items WHERE entity_id=? AND collection='portrait'").all(entityId)) {
     const body = JSON.parse(row.body), sentences = Array.isArray(body.sentences) ? body.sentences : [];

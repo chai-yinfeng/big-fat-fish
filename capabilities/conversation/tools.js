@@ -318,7 +318,7 @@ const codeOf = error => typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63
  * conversation is the run's (`scope`); whose memory that reaches, and what of it, is Authority's alone. Results are
  * bounded as every tool's (4 items and 1600 characters a search or a span, TOOL_OUTPUT_CHARS in all).
  * `windowed`: `{windowFromAt}` in a chat (see createCompanionTools), nothing in her own time. `onOutside`: told when a
- * result holds what she read or watched (an activity record: machine excerpts of outside content); such a result is
+ * result holds what she read or watched, or a thought made of outside content alone (Authority marks it); such a result is
  * marked (`details.outside`) like a web result of her work time, so a file written after it is marked too. */
 export function createRecallTool({ authority, scope, guard, windowed = {}, onOutside = null, log = line => process.stderr.write(line + '\n') }) {
   async function run(args) {
@@ -339,7 +339,7 @@ export function createRecallTool({ authority, scope, guard, windowed = {}, onOut
     return authority.memoryRecall({ streamId: scope.streamId, fromAt, toAt, limit: 4, budgetChars: 1600, ...windowed });
   }
   const mode = params => isObject(params) && (params.query !== undefined ? 'query' : params.id !== undefined ? 'id' : params.from !== undefined || params.to !== undefined ? 'time' : null);
-  const outside = value => [...(Array.isArray(value?.items) ? value.items : []), value?.item].some(item => item?.kind === 'activity');
+  const outside = value => [...(Array.isArray(value?.items) ? value.items : []), value?.item].some(item => item?.kind === 'activity' || item?.outside !== undefined);
   return { ...RECALL_TOOL_SCHEMA, label: 'Companion recall', executionMode: 'sequential', execute: async (_id, params) => {
     try {
       const value = await run(params);

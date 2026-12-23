@@ -19,7 +19,7 @@ export const CEILINGS = Object.freeze({
     // A person's relations that did not fit their standing profile; people or facts left out of the relations input.
     'context.relations', 'relations.input',
     'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents', 'consolidation.items',
-    'diary.input', 'reflection.input', 'wake.thoughts', 'wake.essays', 'wake.card_digests',
+    'diary.input', 'reflection.input', 'wake.essays', 'wake.card_digests',
     // Videos she starts on her own: a wake-up's one, the day's fault guard.
     'wake.videos', 'wake.videos_day',
     'morning.line', 'morning.summary_input', 'morning.summary',

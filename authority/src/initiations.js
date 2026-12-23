@@ -28,7 +28,7 @@
 // that person and the finished jobs of the same conversation (at most INITIATION.mergeJobs), or several finished jobs of
 // one conversation. Authority still never carries a job's result: it hands out the job references, and the bridge reads
 // each result in that conversation's own scope. A bridge that does not say so is handed exactly what it was before.
-// - `followup` (`source: 'zest'`): her own next line while a private conversation is lively (zest.js), when the operator
+// - `followup` (`source: 'followup'`): her own next line while a private conversation is lively, when the operator
 //   turned it on (`own.followup.enabled`, off by default). After a line of hers was delivered in a person's lively private
 //   conversation (engine.js `observe` calls `followupAfterReply`), one request is registered for that conversation; it
 //   may go out after a random FOLLOWUP.minDelayMs..maxDelayMs and is void after FOLLOWUP.ttlMs. Once per lively stretch:
@@ -84,7 +84,7 @@ import { DEFAULT_CARD_ID } from './cards.js';
 import { SENSITIVE } from './policies.js';
 import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentState, nextOccurrence, parseAt } from './intents.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
-import { BRIEFING, REFLECTION, SELF_ITEMS, selfItemState } from './self-items.js';
+import { BRIEFING, REFLECTION, freshAt, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
 import { recordBody, recordOf, writeRecord } from './self-records.js';
 import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedReason, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderReachEvent, renderTimedEvent, repeatsWords, selfStream, webHost, withOwnTimes, withoutLabels } from './wake.js';
@@ -107,7 +107,7 @@ export const INITIATION = Object.freeze({
 /** Her own next line while a chat is lively (`kind: 'followup'`): how long after her line it may go out (a random time
  * in between), how long it is good for, and how many of the conversation's newest lines are looked at for the quiet
  * gap that renews the chance. */
-export const FOLLOWUP = Object.freeze({ minDelayMs: 20000, maxDelayMs: 60000, ttlMs: 5 * MINUTE, scanRows: 2000 });
+export const FOLLOWUP = Object.freeze({ minDelayMs: 20000, maxDelayMs: 60000, ttlMs: 5 * MINUTE, scanRows: 2000, messages: 10 });
 /** The scheduler's rules, by name: why something in a person's inbox has not been handed out (the operator's inbox
  * view), and, for a waiting request it closes, its outcome `dropped:<name>`. Hard rules first (each closes the
  * request), then the ones that only hold it until the bridge's next ask. */
@@ -188,7 +188,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       else if (item.status === 'waiting') { const refusal = item.kind === 'morning' ? this.#morningRefusal(item, now) : this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
       else continue;
       if (item.status === 'closed' && item.source === 'reach') this.#reachEnded(state, item, now, world);
-      if (item.status === 'closed' && item.source === 'zest') this.#followupEnded(item, now);
+      if (item.status === 'closed' && item.kind === 'followup') this.#followupEnded(item, now);
       if (item.status === 'closed' && item.kind === 'timed') this.#timedEnded(item);
     }
   }
@@ -471,7 +471,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       // The gateway's spend cap refused the run (it stops this kind of work first): recorded, nothing is retried.
       if (input.outcome === 'deferred:budget') state.deferredAt = now;
       if (item.source === 'reach') this.#reachEnded(state, item, now, this.worldStatus());
-      if (item.source === 'zest') this.#followupEnded(item, now);
+      if (item.kind === 'followup') this.#followupEnded(item, now);
       if (item.kind === 'timed') this.#timedEnded(item);
       this.#save(state);
       return { status: 'recorded' };
@@ -896,7 +896,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     };
   }
   /** How recent a chat keeps a person out of her wake-up (`recentMinutes`), in ms; also the window in which a private
-   * conversation counts as lively (zest.js). */
+   * conversation counts as lively (FOLLOWUP). */
   recentChatMs() { return this.#reachSettings(this.#initiative()).recentMs; }
   /** One person's switch: on until the operator turns it off (a switch stored off stays off). It holds back her reaching
    * out only: a timed turn the person asked for is not hers to start, and no switch holds it. */
@@ -976,7 +976,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   #fuse(own, items, now) {
     const day = beijingMidnight(now);
     const sent = [...Object.values(own.reach?.people ?? {}).flatMap(record => record.ats ?? []), ...Object.values(own.followup?.people ?? {}).flat(),
-      ...items.filter(item => (item.source === 'reach' || item.source === 'zest') && item.status !== 'closed').map(item => item.createdAt)];
+      ...items.filter(item => (item.source === 'reach' || item.kind === 'followup') && item.status !== 'closed').map(item => item.createdAt)];
     return sent.filter(at => at >= day).length >= this.#reachSettings(own).fuses.per_day ? 'per_day' : null;
   }
   /** A high fuse was hit: a fault, not a limit. It is counted in the day's log, and the first one of a Beijing day
@@ -1011,7 +1011,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     this.#save(state);
     return true;
   }
-  // ---- Her next line while a chat is lively (`kind: 'followup'`, `source: 'zest'`). ----
+  // ---- Her next line while a chat is lively (`kind: 'followup'`, `source: 'followup'`). ----
   /** Inside observe's transaction (engine.js), after a line of hers was kept that was not there before: when the switch
    * is on and this is a person's private conversation that is lively now with its chance not used, one request for her
    * next line, to go out after a random wait. Nothing while she is asleep, the world is paused, the fuse was hit today
@@ -1026,7 +1026,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     const state = this.#state();
     // One still waiting that can no longer go out (the person spoke first, ...) is closed now, so this line of hers
     // may register the next; one still waiting otherwise, or handed out, keeps its place.
-    const open = state.items.find(item => item.source === 'zest' && item.status !== 'closed' && item.capabilityId === capabilityId && item.streamId === streamId);
+    const open = state.items.find(item => item.kind === 'followup' && item.status !== 'closed' && item.capabilityId === capabilityId && item.streamId === streamId);
     if (open) {
       const refusal = open.status === 'waiting' ? this.#refusal(open, world, now) : null;
       if (!refusal) return;
@@ -1041,17 +1041,17 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     const wait = FOLLOWUP.minDelayMs + Math.floor((this.random ?? Math.random)() * (FOLLOWUP.maxDelayMs - FOLLOWUP.minDelayMs + 1));
     state.items.push({
-      id: randomUUID(), kind: 'followup', source: 'zest', capabilityId, streamId, personId: stream.personId, entityId: stream.entityId,
+      id: randomUUID(), kind: 'followup', source: 'followup', capabilityId, streamId, personId: stream.personId, entityId: stream.entityId,
       memoryEpoch: this.streamEpoch(this.entity(stream.entityId), capabilityId, streamId), worldRevision: world.revision, afterRow: this.#lastRow(),
       createdAt: now, notBefore: now + wait, expiresAt: now + FOLLOWUP.ttlMs, status: 'waiting',
     });
     this.#save(state);
   }
-  /** Lively now (zest.js: within `recentMinutes` she wrote and the person wrote at least `zestMessages` lines), with the
+  /** Lively now (within `recentMinutes` she wrote and the person wrote at least FOLLOWUP.messages lines), with the
    * chance of this stretch not used: never used here, or, since it was, both sides were quiet for `recentMinutes` and
    * the threshold was reached again after that quiet (so neither her next line nor the answer to it starts the next). */
   #followupChance(own, capabilityId, streamId, now) {
-    const recentMs = this.recentChatMs(), { zestMessages } = this.conversationSettings();
+    const recentMs = this.recentChatMs();
     if (!(recentMs > 0)) return false;
     let since = now - recentMs;
     const usedAt = own.followup?.streams?.[`${capabilityId}\u0000${streamId}`]?.usedAt;
@@ -1069,7 +1069,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     const counts = this.store.db.prepare(`SELECT COALESCE(SUM(json_extract(body,'$.role')='user'),0) AS user,COALESCE(SUM(json_extract(body,'$.role')='assistant'),0) AS her
       FROM observations WHERE capability_id=? AND stream_id=? AND forgotten=0 AND json_extract(body,'$.at')>=?`).get(capabilityId, streamId, since);
-    return counts.her >= 1 && counts.user >= zestMessages;
+    return counts.her >= 1 && counts.user >= FOLLOWUP.messages;
   }
   /** Why her next line may not go out now (`dropped:<reason>`), or null (pause and expiry are checked before). */
   #followupRefusal(item, now) {
@@ -1292,9 +1292,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     const { cards, excluded, digestsCut } = ownTime ? { cards: [], excluded: {}, digestsCut: 0 } : this.#cards(own, entityId, now);
     if (digestsCut) this.ceilingHit('wake.card_digests', { digests: digestsCut, max: REACH.digestChars });
     const reachedToday = Object.values(own.reach?.people ?? {}).filter(record => (record.ats ?? []).some(at => at >= midnight)).length;
-    // Her own, of the same card: her newest notes; what she has been thinking about (live `wonder` and open `want`,
-    // the most recently refreshed first, each under a short ref of this wake-up); her self document. These are in
-    // no retrieval of her conversation (memory.js), so nothing is shown twice.
+    // Her own, of the same card: her newest notes; what she has been thinking about; her self document. These are in
+    // no association of her conversation (memory.js), so nothing is shown twice.
     const essays = [], newestNotes = this.selfRecordList('essay', { cardId, limit: BRIEFING.essays }); let essayChars = 0, essaysCut = 0;
     for (const note of newestNotes) {
       const text = clip(note.text, BRIEFING.essayChars - essayChars);
@@ -1303,13 +1302,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     }
     essaysCut += newestNotes.length - essays.length;
     if (essaysCut) this.ceilingHit('wake.essays', { essays: essaysCut, max: BRIEFING.essayChars });
-    const thoughts = [], thinking = this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view'); let thoughtChars = 0;
-    for (const item of thinking.sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
-      if (thoughts.length >= BRIEFING.items || thoughtChars + [...item.text].length > BRIEFING.itemChars) break;
-      thoughtChars += [...item.text].length; thoughts.push({ ref: 'i' + (thoughts.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
-    }
-    if (thinking.length > thoughts.length) this.ceilingHit('wake.thoughts', { left: thinking.length - thoughts.length, kept: thoughts.length });
-    const selfDoc = this.currentSelfDoc(entityId, cardId);
+    const thoughts = this.#onHerMind(entityId, cardId), selfDoc = this.currentSelfDoc(entityId, cardId);
     const reads = ownTime ? this.#recentReads(own, cardId).filter(read => read.title).map(({ kind, host, title, at }) => ({ kind, host, title, at })) : [];
     // Her own timers, each under a short ref of this wake-up (by which she may change or cancel one).
     const timers = this.#listedTimers(own);
@@ -1393,6 +1386,17 @@ export class InitiationDomain extends OpenDiaryDomain {
       afterRead: true, watched, counts: { cards: 0, excluded: {}, diary: false, mood: false }, candidates: {}, did: {}, shownIds: watched.shownIds, itemRefs: {} };
     return { id: own.out.id, kind: 'wake', streamId, memoryEpoch: own.out.memoryEpoch, expiresAt: now + INITIATION.ttlMs, briefing: renderWatchedBriefing({ now, title: watched.title, note: watched.note, chosenAt: watched.chosenAt }) };
   }
+  /** What she has been thinking about, for a briefing: her `wonder`s and open `want`s of this card, freshest first
+   * while they fit BRIEFING.itemChars, each under a short ref. The rest is not lost: her `recall` finds it. */
+  #onHerMind(entityId, cardId) {
+    const shown = []; let used = 0;
+    for (const item of this.liveSelfItems(entityId, cardId).filter(entry => entry.kind !== 'view')) {
+      const size = [...item.text].length;
+      if (used + size > BRIEFING.itemChars) break;
+      used += size; shown.push({ ref: 'i' + (shown.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
+    }
+    return shown;
+  }
   /** Her work time (work.js) asked for in the wake-up that just ended, handed out now on this channel, or null (held
    * while the bridge is busy; dropped, and counted, once something stops it or an hour after she asked). */
   #workNext(own, log, capabilityId, { busy, world, now, asleep = false }) {
@@ -1405,13 +1409,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     const entityId = bound.entityId, entity = this.entity(entityId), cardId = this.currentCardId(entityId);
     // Her own, of the card now current: what she has been thinking about (as in a wake-up, each under a short ref), her
     // self document, the pages she read on her own lately. Nothing of any person.
-    const items = [], thinking = this.liveSelfItems(entityId, cardId, now).filter(entry => entry.kind !== 'view'); let itemChars = 0;
-    for (const item of thinking.sort((a, b) => (b.refreshedAt ?? 0) - (a.refreshedAt ?? 0))) {
-      if (items.length >= BRIEFING.items || itemChars + [...item.text].length > BRIEFING.itemChars) break;
-      itemChars += [...item.text].length; items.push({ ref: 'i' + (items.length + 1), id: item.id, kind: item.kind, text: item.text, sourceType: item.sourceType, at: item.at });
-    }
-    if (thinking.length > items.length) this.ceilingHit('wake.thoughts', { left: thinking.length - items.length, kept: items.length });
-    const selfDoc = this.currentSelfDoc(entityId, cardId);
+    const items = this.#onHerMind(entityId, cardId), selfDoc = this.currentSelfDoc(entityId, cardId);
     const reads = this.#recentReads(own, cardId);
     own.out = { id: randomUUID(), kind: 'work', capabilityId, streamId, entityId, memoryEpoch: this.streamEpoch(entity, capabilityId, streamId), issuedAt: now, reason: 'work', wakeId: asked.wakeId,
       counts: { items: items.length, reads: reads.length }, candidates: {}, did: {},
@@ -1715,13 +1713,13 @@ export class InitiationDomain extends OpenDiaryDomain {
       .filter(row => typeof row.key === 'string' && /名|称呼|昵称|name/i.test(row.key)).map(row => row.value);
     return { words, names: [...cards, ...facts].filter(name => typeof name === 'string' && name !== '（群友）') };
   }
-  /** One of her own items (self-items.js) was what an activity of a wake-up was about: a live `wonder` or an open
-   * `want` is marked used and lives on from now; with `done`, a `want` is settled (what she wanted to do, she did). */
+  /** One of her own items (self-items.js) was what an activity of a wake-up was about: a `wonder` or an open
+   * `want` is marked used, which keeps it fresh (self-items.js freshAt); with `done`, a `want` is settled (what she wanted to do, she did). */
   #useSelfItem(entityId, id, now, done) {
     const row = this.store.db.prepare("SELECT body FROM memory_items WHERE id=? AND entity_id=? AND person_id=? AND collection='notes' AND kind IN ('wonder','want') AND status='active'").get(id, entityId, SELF_PERSON);
     const body = row ? JSON.parse(row.body) : null;
-    if (!body || !['active', 'open'].includes(selfItemState(body, now))) return;
-    const next = done && body.kind === 'want' ? { ...body, lastUsedAt: now, state: 'done', settledAt: now } : { ...body, lastUsedAt: now, expiresAt: now + SELF_ITEMS[body.kind].ttlMs };
+    if (!body || !['active', 'open'].includes(selfItemState(body))) return;
+    const next = done && body.kind === 'want' ? { ...body, lastUsedAt: now, state: 'done', settledAt: now } : { ...body, lastUsedAt: now };
     this.store.db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify(next), this.store.nextRevision(), id);
   }
   /** For a forget (memory.js `forgetPreview`; not a route). `ids`: the memory items and diaries that are being
@@ -1813,7 +1811,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   /** Operator only: removes one page she read or video she watched on her own (`{kind:'activity',id}`, the ID as
    * `/self/reflection` lists it). Not a forget: no pause, no conversation is retired, and whatever it was written after
    * stays. Her own items made from it (self-items.js `derivedFrom.initiative`) are removed with it, and what was made
-   * from those. A mood or a note (`{kind:'mood'|'note'}`) is not removed here: it may be what a diary and its topics
+   * from those. A mood or a note (`{kind:'mood'|'note'}`) is not removed here: it may be what a diary
    * were written from, so it goes by a forget (`forgetPreview` with its ID), which takes all of that along; refused
    * with 409 (`reason: 'use_forget'`). */
   deleteSelfRecord(input) {

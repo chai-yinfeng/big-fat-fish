@@ -50,11 +50,11 @@ function fixture(t) {
     return line;
   };
   /** The private diary now due (of the day that ended, or of the running day after a trigger); returns its ID. */
-  const diary = (text, { live = false, topics } = {}) => {
+  const diary = (text, { live = false } = {}) => {
     if (live) a.diaryTrigger({ entityId: DEFAULT_ENTITY_ID });
     const { task } = a.diaryNext(DEFAULT_ENTITY_ID);
     assert.ok(task, 'a diary is due');
-    const id = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text }, ...(topics ? { topics: topics.map(text => ({ text, from: task.digests.map(row => row.ref) })) } : {}), usedIds: [...task.digests, ...task.notes].map(row => row.ref) }).privateId;
+    const id = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text }, usedIds: [...task.digests, ...task.notes].map(row => row.ref) }).privateId;
     // A triggered day is used up by a tick that finds nothing left.
     if (live) a.diaryNext(DEFAULT_ENTITY_ID);
     return id;
@@ -142,7 +142,7 @@ test('her input is hers alone: diaries with every label replaced, moods, notes, 
   assert.match(a.store.db.prepare("SELECT source_ids FROM maintenance_tasks WHERE mode='reflection'").get().source_ids, /"t":"diary"/);
 });
 
-test('every entry of an answer is checked on its own: length, where it came from, the filter, the limits; the same words refresh; a refresh needs newer material; a drop removes', t => {
+test('every entry of an answer is checked on its own: length, where it came from, the filter, the limits; the same words refresh; a refresh needs newer material; a drop fades', t => {
   const { a, clock, say, propose, chat, diary, wake, learn, night, items, ref, audit } = fixture(t);
   const line = say(A, '我上周末一个人去看了MOCK海边的日出');
   assert.equal(propose(line, 'fact.report', { key: 'MOCK 昵称', value: 'MOCK阿树', quote: '一个人去看了' }).status, 'accepted');
@@ -155,8 +155,8 @@ test('every entry of an answer is checked on its own: length, where it came from
   const one = night(() => ({ add: [good, { kind: 'want', text: 'MOCK 想找一篇讲曙暮光的文章', activity: 'web', from: ['m1'] }, { kind: 'view', text: 'MOCK 那条笔记讲得太短了', from: ['s1'] }, { kind: 'view', text: 'MOCK 没看过什么也有看法', from: ['r1'] }] }));
   assert.deepEqual([one.result.status, one.result.added, one.result.rejected], ['committed', 3, { source: 1 }]);
   const byKind = () => Object.fromEntries(items().map(item => [item.kind, item])), { wonder, want, view } = byKind();
-  assert.deepEqual([wonder, want, view].map(item => [item.kind, item.sourceType, item.taint, item.state, item.cardId, item.refreshCount, item.expiresAt - item.at, item.activity, item.via]),
-    [['wonder', 'chat', false, 'active', 'card:default', 0, SELF_ITEMS.wonder.ttlMs, undefined, 'reflection'], ['want', 'self', false, 'open', 'card:default', 0, SELF_ITEMS.want.ttlMs, 'web', 'reflection'], ['view', 'web', true, 'active', 'card:default', 0, SELF_ITEMS.view.ttlMs, undefined, 'reflection']]);
+  assert.deepEqual([wonder, want, view].map(item => [item.kind, item.sourceType, item.taint, item.state, item.cardId, item.refreshCount, item.expiresAt, item.activity, item.via]),
+    [['wonder', 'chat', false, 'active', 'card:default', 0, undefined, undefined, 'reflection'], ['want', 'self', false, 'open', 'card:default', 0, undefined, 'web', 'reflection'], ['view', 'web', true, 'active', 'card:default', 0, undefined, undefined, 'reflection']]);
   assert.deepEqual([wonder.derivedFrom.diaries.length, wonder.derivedFrom.memories, want.derivedFrom.initiative.length, view.derivedFrom.memories.length, wonder.importance, wonder.visibility], [1, [], 1, 1, 0.5, 'private']);
   // Each refusal is a code and a count; the text of a refused entry is kept nowhere.
   const refused = night(() => ({ add: [{ kind: 'wonder', text: 'MOCK ' + '长'.repeat(SELF_ITEMS.wonder.chars), from: ['r1'] }, { kind: 'wonder', text: 'MOCK-JUJUE 想知道失眠怎么办', from: ['r1'] }, { kind: 'want', text: 'MOCK-JUJUE 想问问 p-0a1b2c', from: ['m1'] }, { kind: 'want', text: 'MOCK-JUJUE 一个人去看了MOCK海边的日出', from: ['m1'] }] }));
@@ -173,14 +173,18 @@ test('every entry of an answer is checked on its own: length, where it came from
   const fresh = night(task => ({ add: [{ ...good, from: ['r1', task.moods.at(-1).ref] }], refresh: [{ ref: ref(task, '曙暮光的文章'), from: [task.moods.at(-1).ref] }] }));
   assert.deepEqual([fresh.result.refreshed, fresh.result.rejected], [2, {}]);
   const { wonder: wonder2, want: want2 } = byKind();
-  assert.deepEqual([wonder2.refreshCount, wonder2.refreshedAt, wonder2.expiresAt, wonder2.derivedFrom.initiative.length, want2.refreshCount, want2.derivedFrom.initiative.length], [1, clock.now, clock.now + SELF_ITEMS.wonder.ttlMs, 1, 1, 2]);
-  // The limit of a kind: the entry over it is refused, nothing older is pushed out.
-  for (let index = 0; index < SELF_ITEMS.want.max - 1; index++) a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: `filler-${index}`, kind: 'want', text: `MOCK 填充 ${index}`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, expiresAt: clock.now + DAY, state: 'open', revision: a.store.nextRevision() }, clock.now, { importance: 0.5 }));
+  assert.deepEqual([wonder2.refreshCount, wonder2.refreshedAt, wonder2.derivedFrom.initiative.length, want2.refreshCount, want2.derivedFrom.initiative.length], [1, clock.now, 1, 1, 2]);
+  // However many of a kind there are, one more is kept, and nothing older is pushed out.
+  for (let index = 0; index < 20; index++) a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: `filler-${index}`, kind: 'want', text: `MOCK 填充 ${index}`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, state: 'open', revision: a.store.nextRevision() }, clock.now, { importance: 0.5 }));
   const full = night(() => ({ add: [{ kind: 'want', text: 'MOCK 想再多一条', from: ['m1'] }] }));
-  assert.deepEqual([full.result.added, full.result.rejected], [0, { limit: 1 }]);
-  // A drop removes the row; an item that is gone by then cannot be refreshed.
+  assert.deepEqual([full.result.added, full.result.rejected, items().filter(item => item.kind === 'want').length], [1, {}, 22]);
+  // A drop fades the item: it cannot be refreshed in the same answer, is not handed out again, and stays.
   const dropped = night(task => { const ref = task.items.find(row => row.kind === 'view').ref; return { drop: [ref, ref], refresh: [{ ref, from: ['r1'] }] }; });
-  assert.deepEqual([dropped.result.dropped, dropped.result.rejected, items().some(item => item.kind === 'view')], [1, { not_live: 1 }, false]);
+  assert.deepEqual([dropped.result.dropped, dropped.result.rejected, items().find(item => item.kind === 'view').faded], [1, { not_live: 1 }, true]);
+  // Written again from newer material it is on her mind again: the same item, not a second one.
+  clock.now += HOUR; learn('MOCK-学习笔记 傍晚也有曙暮光');
+  const back = night(task => { assert.ok(!task.items.some(row => row.kind === 'view')); return { add: [{ kind: 'view', text: 'MOCK 那条笔记讲得太短了', from: [task.seen.at(-1).ref] }] }; });
+  assert.deepEqual([back.result.added, back.result.refreshed, items().filter(item => item.kind === 'view').map(item => [item.faded, item.refreshCount])], [0, 1, [[undefined, 1]]]);
 });
 
 test('the self document: locked by the owner, never from outside content alone, only from items that came back, a bounded change a night; versions follow each other', t => {
@@ -231,7 +235,6 @@ test('the owner\'s page and hand: her items and document per card without what t
     [1, 'card:default', true, false, null, 'MOCK 我好像对安静的东西更有耐心，也更愿意等', ['MOCK 我好像对安静的东西更有耐心'], dayName(1), 'written']);
   assert.deepEqual(card.items.map(item => [item.kind, item.text, item.sourceType, item.taint, item.refreshCount, item.state, item.activity]).sort(),
     [['want', 'MOCK 想找一篇讲耐心的文章', 'diary', false, 0, 'open', 'web'], ['wonder', 'MOCK 想多了解耐心是怎么来的', 'diary', false, 1, 'active', undefined]]);
-  assert.ok(card.items.every(item => Number.isFinite(item.expiresAt)));
   // IDs of what an item was made from, a person's label or an account are nowhere in the page.
   assert.doesNotMatch(JSON.stringify(view), /derivedFrom|taskId|p-[0-9a-f]{6}|9999/);
   // The lock: written here, read by the commit; the items still change while it holds.
@@ -276,7 +279,7 @@ test('the owner\'s page and hand: her items and document per card without what t
   for (const route of ['/self/reflection', '/self/doc/lock', '/self/doc/clear', '/self/item/delete', '/v1/self/reflection']) assert.notEqual((await call('api.sock', tokens.qq, route, {})).status, 200);
 });
 
-test('outcomes: a replayed commit, a changed retry, an answer out of shape (three give the night up), the spend tier, a changed persona card, a lapsed item removed after 30 days', t => {
+test('outcomes: a replayed commit, a changed retry, an answer out of shape (three give the night up), the spend tier, a changed persona card, an item is on her mind however old', t => {
   const { a, clock, chat, diary, wake, next, commit, night, items, state, audit } = fixture(t);
   chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲');
   clock.now = at(1, 5);
@@ -308,14 +311,14 @@ test('outcomes: a replayed commit, a changed retry, an answer out of shape (thre
   a.activatePersonaCard({ id: card.id, reason: 'MOCK' });
   assert.throws(() => commit({ taskId: stale.taskId, outcome: 'ok' }), { code: 'CONFLICT' });
   a.activatePersonaCard({ id: 'card:default', reason: 'MOCK' });
-  // An item past its time is not shown; 30 days later it is removed, its ID in the audit only.
+  // Half a year later it is still hers to reflect on, while the character budget holds it: the freshest come first.
   const [wonder] = items();
-  clock.now = wonder.expiresAt + HOUR; wake({ mood: 'MOCK 心情 很久以后' });
-  night(reflection => { assert.deepEqual(reflection.items, []); return {}; });
-  assert.equal(items().length, 1);
-  clock.now = wonder.expiresAt + SELF_ITEMS.keptMs; wake({ mood: 'MOCK 心情 更久以后' });
-  night(() => ({}));
-  assert.deepEqual([items().length, audit('reflection.lapsed').includes(wonder.id), /想多了解海/.test(audit('reflection.lapsed'))], [0, true, false]);
+  a.store.db.prepare("UPDATE memory_items SET body=json_set(body,'$.expiresAt',?) WHERE id=?").run(clock.now + DAY, wonder.id);
+  clock.now += 180 * DAY; wake({ mood: 'MOCK 心情 很久以后' });
+  night(reflection => { assert.deepEqual(reflection.items.map(row => row.text), ['MOCK 想多了解海']); return {}; });
+  for (let index = 0; index < 20; index++) { clock.now += 1000; a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id: `filler-${index}`, kind: 'wonder', text: `MOCK 填充 ${String(index).padStart(2, '0')} ${'想'.repeat(48)}`, personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', derivedFrom: { diaries: [], memories: [], initiative: [] }, at: clock.now, refreshedAt: clock.now, state: 'active', revision: a.store.nextRevision() }, clock.now, { importance: 0.5 })); }
+  night(reflection => { assert.deepEqual([reflection.items.length, reflection.items.at(-1).text.slice(0, 10)], [16, 'MOCK 填充 19']); return {}; });
+  assert.equal(items().length, 21);
 });
 
 test('from a real reflection to a forget: what she kept from a diary, from a mood and from those items goes when the line it all came from is forgotten', t => {
@@ -353,45 +356,43 @@ test('from a real reflection to a forget: what she kept from a diary, from a moo
   assert.equal(a.store.db.prepare("SELECT COUNT(*) AS n FROM maintenance_tasks WHERE mode='reflection'").get().n, 0);
 });
 
-/** Two private diaries naming topics of chats (with A on day 0, with B on the running day 1), and two diaries the
- * reflection does not take topics from (another persona card's, and one older than a week). */
-function topicDiaries(f) {
+/** Two private diaries (from a chat with A on day 0, from one with B on the running day 1), and two the reflection is
+ * not given (another persona card's, and one older than a week). */
+function twoDiaries(f) {
   const { a, clock, chat, diary, propose, say } = f;
-  chat(A, '我周末想去MOCK漫展', 'MOCK-摘要甲 对方周末想去漫展');
-  clock.now = at(1, 5);
-  const first = diary('MOCK-私密第0天：有人聊起了漫展和深海。', { topics: ['MOCK某个漫展', 'MOCK深海鱼', 'MOCK小舟的画'] });
-  // A name that became known after that diary was written: its topic is filtered out of the reflection's input.
+  chat(A, '我周末想去MOCK漫展看一整天', 'MOCK-摘要甲 对方周末想去漫展');
   assert.equal(propose(say(A, 'MOCK-A 叫我MOCK小舟就行'), 'fact.report', { key: 'MOCK 昵称', value: 'MOCK小舟', quote: '叫我' }).status, 'accepted');
+  clock.now = at(1, 5);
+  // The diary is hers alone and may say who and what; what she makes of it for herself may not.
+  const first = diary('MOCK-私密第0天：MOCK小舟说我周末想去MOCK漫展看一整天，还聊起了深海。');
   clock.now += HOUR; chat(B, 'MOCK-B 最近迷上了一个歌手的现场', 'MOCK-摘要乙 对方在看演唱会回放');
-  const second = diary('MOCK-私密第1天：又有人说到漫展。', { live: true, topics: ['MOCK 某个漫展。', 'MOCK某歌手的 live'] });
-  const insert = (body) => a.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run(`diary-${body.day}`, DEFAULT_ENTITY_ID, 'private', 'private', a.store.nextRevision(), clock.now, JSON.stringify({ v: 2, text: 'MOCK-旁的日记', readDiaryIds: [], ...body }));
-  insert({ day: '2026-01-01', cardId: 'card:default', topics: ['MOCK-JUJUE 一周以前的话题'], at: clock.now - 8 * DAY });
-  insert({ day: '2026-01-02', cardId: 'card:other', topics: ['MOCK-JUJUE 别的卡的话题'], at: clock.now });
+  const second = diary('MOCK-私密第1天：有人说到一个歌手的现场。', { live: true });
+  const insert = (body) => a.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run(`diary-${body.day}`, DEFAULT_ENTITY_ID, 'private', 'private', a.store.nextRevision(), clock.now, JSON.stringify({ v: 2, readDiaryIds: [], ...body }));
+  insert({ day: '2026-01-01', cardId: 'card:default', text: 'MOCK-JUJUE 一周以前的日记', at: clock.now - 8 * DAY });
+  insert({ day: '2026-01-02', cardId: 'card:other', text: 'MOCK-JUJUE 别的卡的日记', at: clock.now });
   return { first, second };
 }
 
-test('the topics of chats her private diaries of the last week named are material of the reflection: once each, under short refs, filtered again; a want made of one is from chat and derived from every diary that named it, and a wake-up that reads about it settles it', t => {
-  const f = fixture(t), { a, clock, night, items } = f;
-  const { first, second } = topicDiaries(f);
+test('the reflection reads her diaries of the last week themselves: what a chat put there may become something she wants to do (from chat, derived from that diary), but nobody\'s name, label or words pass through a diary into an item; a wake-up that reads about it settles it', t => {
+  const f = fixture(t), { a, clock, night, items, audit } = f;
+  const { first, second } = twoDiaries(f);
   const { task, result } = night(task => {
-    const topic = text => task.topics.find(row => row.text === text).ref;
-    return { add: [{ kind: 'want', text: 'MOCK 想查查那个漫展什么时候开', activity: 'web', from: [topic('MOCK 某个漫展。')] }, { kind: 'wonder', text: 'MOCK 想知道深海鱼怎么发光', source: 'diary', from: [topic('MOCK深海鱼')] },
-      { kind: 'wonder', text: 'MOCK 想多了解现场演出', source: 'chat', from: [task.diaries.find(row => row.text.includes('第1天')).ref] }] };
+    const day = text => task.diaries.find(row => row.text.includes(text)).ref;
+    return { add: [{ kind: 'want', text: 'MOCK 想查查漫展什么时候开', activity: 'web', source: 'chat', from: [day('第0天')] }, { kind: 'wonder', text: 'MOCK 想多了解现场演出', from: [day('第1天')] },
+      { kind: 'want', text: 'MOCK-JUJUE 我周末想去MOCK漫展看一整天', source: 'chat', from: [day('第0天')] }, { kind: 'wonder', text: 'MOCK-JUJUE 想知道MOCK小舟喜欢什么', source: 'diary', from: [day('第0天')] }] };
   });
-  // The newest diary's wording of a topic both named; another card's, a week-old one and a now-known name are left out.
-  assert.deepEqual(task.topics.map(row => row.ref), ['t1', 't2', 't3']);
-  assert.deepEqual(task.topics.map(row => row.text).sort(), ['MOCK 某个漫展。', 'MOCK深海鱼', 'MOCK某歌手的 live'].sort());
-  assert.ok(task.topics.every(row => Object.keys(row).join() === 'ref,text,from' && row.from === 'chat'));
-  assert.doesNotMatch(JSON.stringify(task), new RegExp(`JUJUE|小舟|${first}|${second}|derivedFrom|p-[0-9a-f]{6}|9999\\d{8}`));
-  // A topic alone is no diary: "diary" must cite one. "chat" may cite a topic or a diary.
-  assert.deepEqual([result.added, result.rejected], [2, { source: 1 }]);
+  assert.deepEqual(Object.keys(task).sort(), ['day', 'diaries', 'doc', 'essays', 'items', 'moods', 'persona', 'seen', 'taskId']);
+  assert.deepEqual(task.diaries.map(row => row.ref), ['r1', 'r2']);
+  assert.doesNotMatch(JSON.stringify(task), new RegExp(`JUJUE|${first}|${second}|derivedFrom|p-[0-9a-f]{6}|9999\\d{8}`));
+  assert.deepEqual([result.added, result.rejected], [2, { 'sensitive:quote': 1, 'sensitive:name': 1 }]);
+  assert.doesNotMatch(JSON.stringify([items(), audit('reflection.committed')]), /JUJUE/);
   const want = items().find(item => item.kind === 'want'), wonder = items().find(item => item.kind === 'wonder');
-  assert.deepEqual([want.sourceType, want.taint, want.activity, want.state, want.derivedFrom.diaries.sort(), want.derivedFrom.memories, want.derivedFrom.initiative], ['chat', false, 'web', 'open', [first, second].sort(), [], []]);
-  assert.deepEqual([wonder.text, wonder.sourceType, wonder.derivedFrom.diaries], ['MOCK 想多了解现场演出', 'chat', [second]]);
+  assert.deepEqual([want.sourceType, want.taint, want.activity, want.state, want.derivedFrom], ['chat', false, 'web', 'open', { diaries: [first], memories: [], initiative: [] }]);
+  assert.deepEqual([wonder.sourceType, wonder.derivedFrom.diaries], ['diary', [second]]);
   // Her next wake-up shows the want under a short ref; a read about it settles it, like any want.
   clock.now += HOUR; a.initiativeWake(); const { initiation } = a.initiationNext('qq', {});
   assert.equal(initiation?.kind, 'wake');
-  assert.match(initiation.briefing, /MOCK 想查查那个漫展什么时候开（想做的事 · 来自聊天/);
+  assert.match(initiation.briefing, /MOCK 想查查漫展什么时候开（想做的事 · 来自聊天/);
   const itemRefs = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value).out.itemRefs, about = Object.keys(itemRefs).find(ref => itemRefs[ref] === want.id);
   const read = a.selfRecord('qq', { streamId: OWN, activity: { action: 'read', url: 'https://example.com/MOCK/expo', about } });
   assert.equal(read.activity, 'accepted');
@@ -401,19 +402,16 @@ test('the topics of chats her private diaries of the last week named are materia
   assert.deepEqual([items().find(item => item.id === want.id).state, items().find(item => item.id === want.id).settledAt], ['done', clock.now]);
 });
 
-test('a forget follows a topic back to the diaries that named it: forgetting the line behind one diary takes along what was made of its topics, and what was made of another diary\'s topics stays', t => {
+test('a forget follows an item back through the diary it was made of: forgetting the line behind one diary takes along what was made of it, and what was made of another diary stays', t => {
   const f = fixture(t), { a, night, items } = f;
-  const { first, second } = topicDiaries(f);
-  // `second` was written from B's digest only (its topics: the show, and the fair again).
+  const { first, second } = twoDiaries(f);
   const line = a.store.db.prepare("SELECT o.id FROM observations o WHERE json_extract(o.body,'$.text')=?").get('MOCK-B 最近迷上了一个歌手的现场').id;
   const { result } = night(task => {
-    const topic = text => task.topics.find(row => row.text === text).ref;
-    return { add: [{ kind: 'want', text: 'MOCK 想查查那个漫展什么时候开', activity: 'web', from: [topic('MOCK 某个漫展。')] }, { kind: 'want', text: 'MOCK 想看一段现场演出', activity: 'video', from: [topic('MOCK某歌手的 live')] },
-      { kind: 'wonder', text: 'MOCK 想知道深海鱼怎么发光', from: [topic('MOCK深海鱼')] }] };
+    const day = text => task.diaries.find(row => row.text.includes(text)).ref;
+    return { add: [{ kind: 'want', text: 'MOCK 想看一段现场演出', activity: 'video', source: 'chat', from: [day('第1天')] }, { kind: 'wonder', text: 'MOCK 想知道深海鱼怎么发光', from: [day('第0天')] }, { kind: 'wonder', text: 'MOCK 想知道漫展和演出哪个更热闹', from: [day('第0天'), day('第1天')] }] };
   });
-  assert.deepEqual([result.added, items().map(item => item.sourceType)], [3, ['chat', 'chat', 'chat']]);
+  assert.equal(result.added, 3);
   const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [line] });
-  // Through the digest and `diary_sources` to the diary, and from it along `derivedFrom.diaries` to what its topics made.
   assert.deepEqual([preview.diaryIds, preview.selfItemIds.length], [[second], 2]);
   a.setWorldPaused({ paused: true });
   a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: [line], expectedMemoryEpoch: preview.memoryEpoch });
@@ -421,8 +419,7 @@ test('a forget follows a topic back to the diaries that named it: forgetting the
   const diaryIds = a.store.db.prepare('SELECT id FROM diaries').all().map(row => row.id);
   assert.deepEqual([diaryIds.includes(first), diaryIds.includes(second)], [true, false]);
   const dump = a.store.db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(({ name }) => JSON.stringify(a.store.db.prepare(`SELECT * FROM "${name}"`).all())).join('\n');
-  assert.doesNotMatch(dump, /某歌手|现场演出|漫展什么时候开/);
-  assert.match(dump, /MOCK某个漫展/, 'the topic stays in the diary that is not forgotten');
+  assert.doesNotMatch(dump, /歌手的现场|现场演出|哪个更热闹/);
 });
 
 test('routes: the reflection calls need the maintenance credential; the operator trigger exists only when the private configuration allows it', async t => {

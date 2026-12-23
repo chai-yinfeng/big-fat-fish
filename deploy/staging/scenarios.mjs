@@ -811,7 +811,7 @@ export const STEPS = {
   /** Her own items (operator GET /memory, the ones owned by nobody but her) whose text contains `contains`: exactly
    * `count` (default 1), each of `kind` when given, private, marked as hers and as written by the reflection, with the
    * persona card it was written under; the listing of none carries an account number or a person label in its text.
-   * `state`: what each is now ('active', 'open', 'done' or 'expired'). `source`: where each came from ('chat', …). */
+   * `state`: what each is now ('active', 'open', 'done' or 'faded'). `source`: where each came from ('chat', …). */
   async expectSelfItem(run, _ctx, { contains, kind, state, source, count = 1 }) {
     const found = (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.personIsSelf === true && typeof item.text === 'string' && item.text.includes(contains));
     if (found.length !== count) fail(`${found.length} of her own items contain ${JSON.stringify(contains)}, expected ${count}`);
@@ -948,14 +948,12 @@ export const STEPS = {
     if (found.length !== count) fail(`${found.length} read(s) of ${host} are ${status}${title === undefined ? '' : ' with a title containing ' + JSON.stringify(title)}, expected ${count}`);
   },
   /** Exactly one diary (operator GET /memory, the current format) whose text contains `contains`: a private one,
-   * of a Beijing day, carrying the persona card it was written under. No open diary is written. `topics`: the topics
-   * of chats it keeps, exactly (`[]`: none, and no field). */
-  async expectDiary(run, _ctx, { contains, topics, timeoutMs = 90000 }) {
+   * of a Beijing day, carrying the persona card it was written under. No open diary is written. */
+  async expectDiary(run, _ctx, { contains, timeoutMs = 90000 }) {
     const found = await run.poll(async () => { const diaries = (await run.diaries()).filter(diary => diary.text.includes(contains)); return diaries.length ? diaries : null; }, timeoutMs, `Authority has no diary containing ${JSON.stringify(contains)}`);
     if (found.length !== 1 || found[0].kind !== 'private') fail(`the diaries containing ${JSON.stringify(contains)} are ${JSON.stringify(found.map(diary => diary.kind))}, expected one private diary`);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(found[0].day)) fail('the diary is not of a Beijing day');
     if (typeof found[0].cardId !== 'string' || !found[0].cardId) fail('the diary does not carry its persona card');
-    if (topics !== undefined && JSON.stringify(found[0].topics ?? []) !== JSON.stringify(topics)) fail(`the diary keeps the topics ${JSON.stringify(found[0].topics ?? [])}, expected ${JSON.stringify(topics)}`);
   },
   async expectNoDiary(run, _ctx, { contains }) {
     if ((await run.diaries()).some(diary => diary.text.includes(contains))) fail(`Authority has a diary containing ${JSON.stringify(contains)}`);
@@ -1463,19 +1461,13 @@ export const STEPS = {
       if (++cuts > trims) fail(`${what}: the history start moved ${cuts} times in ${chain.length} requests`);
     }
   },
-  /** How many lines of the person make a private chat lively (operator POST /conversation/settings `zestMessages`);
-   * the answer must carry the value set. */
-  async zestMessages(run, _ctx, { value }) {
-    const set = await run.operator('POST', '/conversation/settings', { zestMessages: value });
-    if (set?.zestMessages !== value) fail(`the lively-chat threshold is ${JSON.stringify(set?.zestMessages)}, expected ${value}`);
-  },
   /** Her own next line while a private chat is lively (operator POST /initiative/settings `followup`); the answer must
    * carry the switch as set. The requests of that kind already on the list are remembered, so `expectFollowups` looks
    * at this scenario's only. */
   async followup(run, ctx, { enabled }) {
     const set = await run.operator('POST', '/initiative/settings', { followup: { enabled } });
     if (set?.followup?.enabled !== enabled) fail(`the lively-chat follow-up switch is ${JSON.stringify(set?.followup?.enabled)}, expected ${enabled}`);
-    ctx.followups ??= new Set((await run.operator('GET', '/initiative/log')).items.filter(item => item.source === 'zest').map(item => item.id));
+    ctx.followups ??= new Set((await run.operator('GET', '/initiative/log')).items.filter(item => item.kind === 'followup').map(item => item.id));
   },
   /** The requests for her next line in a lively chat made since `followup` (operator GET /initiative/log), oldest first:
    * waits until there are as many as `outcomes` and all are closed, then each must have ended as listed. The list
@@ -1486,7 +1478,7 @@ export const STEPS = {
       const log = await run.operator('GET', '/initiative/log');
       const leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => JSON.stringify(log).includes(account.qq));
       if (leaked) fail(`the initiation list contains the account number ${leaked.qq}`);
-      const items = log.items.filter(item => item.source === 'zest' && !ctx.followups.has(item.id)).reverse();
+      const items = log.items.filter(item => item.kind === 'followup' && !ctx.followups.has(item.id)).reverse();
       return items.length >= outcomes.length && items.every(item => item.status === 'closed') ? items : null;
     }, timeoutMs, `the follow-ups never came to ${outcomes.length}, all ended`);
     if (JSON.stringify(ended.map(item => item.outcome)) !== JSON.stringify(outcomes)) fail(`the follow-ups ended as ${JSON.stringify(ended.map(item => item.outcome))}, expected ${JSON.stringify(outcomes)}`);

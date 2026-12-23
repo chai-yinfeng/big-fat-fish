@@ -12,25 +12,17 @@
 // An open diary carries the card id as a record only: it is written for its person, who reads it whatever card is
 // current (open-diary.js); no conversation and no memory tool reads it either.
 //
-// The private diary's call also hands back the topics of the day's chats (`topics`, a few short noun phrases, each
-// with `from`, the refs of the material it came from): a topic whose `from` is missing or names material the diary
-// does not use is dropped whole, so every topic's material is among the diary's `diary_sources` and a forget of any of
-// it removes the diary with its topics (and what her reflection made of them). Each also passes `refusedSelfText`
-// (wake.js) or is dropped whole, so no label, name or run of anybody's words is kept. They are material of her
-// nightly reflection only (reflection.js), which may make something she wants to do of them.
-//
 // Her own material of the day (`own`, private diary only): the moods and essays she wrote that day under this card
 // (self-records.js), a mood or an essay written after reading or watching something marked as such (`after: 'read'`: her own
 // thought on it). What she read or watched itself (titles, excerpts: outside content) is never in it. They are
-// sources like the chats: a topic may come from them, and a forget of any of them removes the diary with its topics.
-// A topic all of whose material is hers is marked as hers (`topicMeta`, parallel to `topics`: `{from:'chat'}` or
-// `{from:'self', taint?: true}`, `taint` when all of that material was written after reading), which the nightly
-// reflection passes on as where an item came from. A day without chat material is still not written.
+// sources like the chats: a forget of any of them removes the diary (and what her nightly reflection, which reads it,
+// made of it). A diary written from nothing but what she wrote after reading carries `taint: true`, which the
+// reflection passes on. A day without chat material is still not written.
 // Her private diary's tokens (no text) are in `diary_tokens` (self-records.js), so her memory tools in her own
 // conversation find it; it goes with the diary.
 //
 // Storage: `diaries` rows of kind 'private' / 'open' with body
-// `{v:2, day, text, cardId, readDiaryIds, topics?, topicMeta?, taskId, at}` (private; `topics` only when one was kept) or
+// `{v:2, day, text, cardId, readDiaryIds, taint?, taskId, at}` (private) or
 // `{v:2, day, text, cardId, personId, taskId, at}` (open, status 'open'); `diary_sources` links a diary to the digests
 // and notes it used; the marker "last Beijing day that is done" lives under the metadata key 'consolidation'
 // (`<entity>.diary` for the private diary, `<entity>.openDiary.people.<person>` for each open one), written in the
@@ -44,7 +36,6 @@ import { SENSITIVE } from './policies.js';
 import { opaquePerson } from './context.js';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
-import { refusedSelfText } from './wake.js';
 import { indexDiary } from './self-records.js';
 
 const DAY = 86400000;
@@ -60,9 +51,6 @@ export const DIARY = Object.freeze({
   ownChars: 1200,
   /** The diary's text. */
   textChars: 500,
-  /** Topics of the day's chats handed back with the private diary: how many are kept (the first ones), and the
-   * length of each. */
-  topics: 5, topicChars: 20,
   /** Unusable model answers for a day before that day is given up. */
   maxInvalid: 3,
 });
@@ -225,7 +213,7 @@ export class DiaryDomain extends ConsolidationDomain {
   /** Maintenance credential only. `outcome`: 'ok' with the model's answer, 'invalid' (unusable answer) or
    * 'deferred' (the gateway's daily spend cap refused the call: the reservation is returned). */
   diaryCommit(entityId, input) {
-    closed(input, ['taskId', 'outcome', 'private', 'open', 'usedIds', 'topics'], ['taskId', 'outcome']);
+    closed(input, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
     identifier(input.taskId);
     enumeration(input.outcome, ['ok', 'invalid', 'deferred']);
     const encoding = sha256(canonical(input));
@@ -265,26 +253,13 @@ export class DiaryDomain extends ConsolidationDomain {
       }
       // The only check on what she wrote: a diary matching the sensitive lexicon is refused (the day is done all the same).
       const rejected = SENSITIVE.test(answer.text) ? 'sensitive' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
-      // The topics: from material the diary uses (so a forget of it reaches them through `diary_sources`), about a
-      // topic, never about a person (the filter of her own items); a refused one is dropped whole, only its code is
-      // counted (audit), and those past the first `DIARY.topics` are not looked at.
-      const topics = [], topicMeta = [], topicsRejected = {}, refuse = code => { topicsRejected[code] = (topicsRejected[code] ?? 0) + 1; };
-      // A topic all of whose material is her own (moods, essays) is hers; tainted when all of it was written after reading.
-      const ownRef = ref => /^[me]\d+$/.test(ref), meta = from => from.every(ownRef) ? { from: 'self', ...(from.every(ref => (task.ownTaint ?? []).includes(ref)) ? { taint: true } : {}) } : { from: 'chat' };
-      if (!rejected && answer.topics.length) {
-        const guard = this.selfTextGuard(e.id, now), fold = value => value.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '').toLowerCase();
-        for (const { text: topic, from } of answer.topics.slice(0, DIARY.topics)) {
-          const code = (!from.length ? 'no_from' : from.some(ref => !answer.usedIds.includes(ref)) ? 'from' : null)
-            ?? refusedSelfText(topic, DIARY.topicChars, guard) ?? (topics.some(kept => fold(kept) === fold(topic)) ? 'same' : null);
-          if (code) refuse(code); else { topics.push(topic); topicMeta.push(meta(from)); }
-        }
-        if (answer.topics.length > DIARY.topics) topicsRejected.too_many = answer.topics.length - DIARY.topics;
-      }
+      // Nothing but what she wrote after reading or watching something: outside content to her reflection.
+      const taint = answer.usedIds.every(ref => (task.ownTaint ?? []).includes(ref));
       let privateId = null;
       if (!rejected) {
         privateId = randomUUID();
         this.store.db.prepare('INSERT INTO diaries(id,entity_id,kind,status,revision,world_at,body) VALUES(?,?,?,?,?,?,?)').run(privateId, e.id, 'private', 'private', this.store.nextRevision(), world.worldNow, JSON.stringify({
-          v: 2, day: task.day, text: answer.text, cardId: task.cardId, readDiaryIds: task.readDiaryIds, ...(topics.length ? { topics, topicMeta } : {}), taskId: input.taskId, at: now,
+          v: 2, day: task.day, text: answer.text, cardId: task.cardId, readDiaryIds: task.readDiaryIds, ...(taint ? { taint } : {}), taskId: input.taskId, at: now,
         }));
         for (const sourceId of sourceIds) this.store.db.prepare('INSERT INTO diary_sources(diary_id,memory_id) VALUES(?,?)').run(privateId, sourceId);
         if (this.store.diaryTokens) indexDiary(this.store.db, e.id, privateId, answer.text);
@@ -293,8 +268,7 @@ export class DiaryDomain extends ConsolidationDomain {
       this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(input.taskId, 'diary', '', encoding);
       const result = { day: task.day, privateId, ...(rejected ? { rejected } : {}) };
       // IDs, the day, the card and counts only: no diary text.
-      this.store.audit({ type: 'diary.committed', entityId: e.id, ...result, cardId: task.cardId, sources: sourceIds.length, read: task.readDiaryIds.length,
-        ...(answer.topics.length ? { topics: topics.length, topicsRejected } : {}), revision: this.store.nextRevision(), at: now });
+      this.store.audit({ type: 'diary.committed', entityId: e.id, ...result, cardId: task.cardId, sources: sourceIds.length, read: task.readDiaryIds.length, revision: this.store.nextRevision(), at: now });
       this.saveConsolidationState(all);
       return { status: 'committed', ...result };
     });
@@ -360,15 +334,10 @@ export class DiaryDomain extends ConsolidationDomain {
 }
 
 /** The model's answer in bounded form, or null: structure, length, and `usedIds` out of what was given. `field`
- * is the diary the request was for ('private' or 'open'); the other one, if sent along, is ignored, and so are
- * `topics` sent along with an open diary. `topics`, when given, is a list of `{text, from?}` (`from`: refs; each topic
- * is checked on commit). */
+ * is the diary the request was for ('private' or 'open'); the other one, if sent along, is ignored. */
 function validAnswer(input, refs, field) {
   const text = value => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 && typeof value.text === 'string' && value.text.trim() && value.text.length <= DIARY.textChars && !value.text.includes('\0');
   if (!text(input[field])) return null;
   if (!Array.isArray(input.usedIds) || !input.usedIds.length || input.usedIds.length > 200 || input.usedIds.some(ref => typeof ref !== 'string' || !Object.hasOwn(refs, ref))) return null;
-  const topic = value => value !== null && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(key => ['text', 'from'].includes(key)) && typeof value.text === 'string' && !value.text.includes('\0')
-    && (value.from === undefined || Array.isArray(value.from) && value.from.length <= 200 && value.from.every(ref => typeof ref === 'string'));
-  if (input.topics !== undefined && (!Array.isArray(input.topics) || input.topics.length > 200 || !input.topics.every(topic))) return null;
-  return { text: input[field].text.trim(), usedIds: [...new Set(input.usedIds)], topics: field === 'private' ? (input.topics ?? []).map(entry => ({ text: entry.text.trim(), from: [...new Set(entry.from ?? [])] })) : [] };
+  return { text: input[field].text.trim(), usedIds: [...new Set(input.usedIds)] };
 }

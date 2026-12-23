@@ -5,6 +5,9 @@
 
 ## Unreleased
 
+- 按意思联想：联想和 `recall {query}` 在按词匹配之外，另用本地 CPU 模型 bge-small-zh-v1.5（内容服务里常驻的 `llama-server`，文本不出本机）按意思找，两路 RRF 合并、用同一个 `visibility()`；查询最多等 250 ms，超时或模型不在就只按词。**加一张表：迁移 4 `memory-vectors`**（先备份、加性、可直接回退；向量随条目删除），提示契约不变。开关 `memory.settings.semanticRecall` 默认关，关着时不算向量、不问内容服务；带它的第二个发布里删除。**要装本地模型**：主人跑 `ops/install-embed.mjs`，见 docs/OPERATIONS.md。Mac 上 recall bench（真模型）R@6：0.74 → 0.90（无噪声）、0.74 → 0.87（每人 200 条噪声）、0.66 → 0.79（1000 条），泄漏 0。未验证：home-agent 上的编译和延迟、staging。
+- recall bench 加“前几句和当前句拼成一段”“前几句按权重相加”两种算向量的方式，持平或更差，生产只用当前句；e2e bench 加 `--semantic on|off`、`--noise N` 和 8 个闲聊用例（判断联想到的条目有没有妨碍）。只改开发脚本。
+- 记忆改造第 6 步：旧的慢慢排后，不再到期、按条数删或按年龄排除。她自己的看法、好奇、想做的事没有期限和条数上限，放下的只标淡化，简报和自省按最近刷新装满字数；当前卡的看法和好奇像别的记忆一样进私聊联想（标明是她自己的想法，群、别的卡、learning 看不到），兴头块、`{zestMessages}` 设置和 `zest` 记录删除；日记不再交回话题，自省直接读近 7 天的日记，防泄露过滤照旧；新鲜度从最近一次写下、说起或刷新算起。不改表结构、不迁移数据，存着的 `expiresAt`、`zest`、`zestMessages`、日记 `topics` 忽略。**提示契约变**（附注里的记忆分组、日记和自省的 worker 提示和返回格式）。recall bench（无噪声、200、1000 条噪声）R@6 与第 5 步相同，泄漏 0。未验证：真模型的对话效果、staging。
 - 代码清理：删除 `authority/src/ctl.js`、`capabilities/qq/ingress.js`、`deploy/qq/verify-media.mjs`、`deploy/authority/verify-live.mjs`、`verify-standalone-console.mjs`；`unifiedRecall`、`recentTurns` 固定为开，开关和关掉时聊天用的旧工具路径一起删；她的记录不再写回 metadata `initiative`。不改表结构、不迁移数据，提示契约与开关打开时相同。
 - 按编号维护固定为开：删掉开关 `memory.settings.maintainById`（存着的旧值忽略）、旧的整理提示和提交路径、operator `/memory/settings` 和 `/world` 的 `memory`。画像只由后台整理改写：只在开关关掉时才跑的夜间画像任务（`/v1/maintenance/portrait/*`、`/memory/portrait/trigger`、控制台的“上次运行”）一起删；已写的画像保留。另删没有调用方的 `/v1/maintenance/diary`。不改表结构、不迁移数据，提示契约与开关打开时相同。
 - 文档与测试清单：去掉已放弃路线的叙述；DEV_WORKFLOW 按读者拆成 STAGING、RELEASE、OPERATIONS、WECHAT_DRIVER；本文件按部署分节；完整测试和 `test:deploy` 改用 glob，补上原来漏掉的 6 个测试文件。不改表结构、不迁移数据，提示契约不变。

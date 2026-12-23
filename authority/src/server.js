@@ -4,13 +4,15 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { CONTENT_ACTIONS, CONTENT_FIELDS } from '../../capabilities/providers/index.js';
+import { EMBED_MODEL } from '../../capabilities/media/embed.js';
+import { SEMANTIC, embedText } from './semantic.js';
 
 const SCHEMAS = {
   '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
   '/v1/sleep/observe': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
   '/v1/sleep/state': [],
   '/v1/proposals': ['proposalId', 'observationId', 'type', 'payload'],
-  '/v1/context': ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'zest', 'windowFromAt'],
+  '/v1/context': ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'windowFromAt'],
   '/v1/admin/capabilities': ['id', 'policy'],
   '/v1/admin/actors': ['capabilityId', 'externalActorId', 'personId'],
   '/v1/admin/streams': ['capabilityId', 'streamId', 'personId', 'audience', 'entityId'],
@@ -34,7 +36,7 @@ const SCHEMAS = {
   '/v1/maintenance/consolidation/next': [],
   '/v1/maintenance/consolidation/commit': ['taskId', 'outcome', 'digest', 'facts', 'intents', 'ops', 'portrait'],
   '/v1/maintenance/diary/next': [],
-  '/v1/maintenance/diary/commit': ['taskId', 'outcome', 'private', 'open', 'usedIds', 'topics'],
+  '/v1/maintenance/diary/commit': ['taskId', 'outcome', 'private', 'open', 'usedIds'],
   '/v1/maintenance/reflection/next': [],
   '/v1/maintenance/reflection/commit': ['taskId', 'outcome', 'add', 'refresh', 'drop', 'doc', 'docFrom'],
   '/v1/maintenance/night/next': [],
@@ -115,7 +117,7 @@ async function recoverSocket(socketPath) {
 }
 
 /** Unix-only transport. The caller supplies the already-exclusive authority. */
-export function createAuthorityServer({ authority, socketPath, credentials, contentControl, contentJobs, contentForget, cleanupRetryMs = CLEANUP_RETRY_MS, maxBodyBytes = 32768, socketMode = 0o600, batchSize = 32, onFatal = () => {} }) {
+export function createAuthorityServer({ authority, socketPath, credentials, contentControl, contentJobs, contentForget, contentEmbed, cleanupRetryMs = CLEANUP_RETRY_MS, maxBodyBytes = 32768, socketMode = 0o600, batchSize = 32, onFatal = () => {} }) {
   if (!path.isAbsolute(socketPath) || !Array.isArray(credentials) || credentials.length === 0) throw new Error('Explicit socket and credentials are required');
   if (!Number.isInteger(maxBodyBytes) || maxBodyBytes < 1024 || maxBodyBytes > 65536) throw new Error('Invalid protocol body limit');
   if (![0o600, 0o660].includes(socketMode)) throw new Error('Socket mode must be private or explicitly group-scoped');
@@ -151,6 +153,46 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
       }
     } catch {} finally { forgetting = false; }
   }
+  // Semantic recall (semantic.js), while the operator's switch is on and the content service embeds: the query's
+  // vector for a context() or a recall, waited for SEMANTIC.queryTimeoutMs at most (otherwise, or when anything fails,
+  // the token match alone); and a background pass that embeds what has no vector yet, SEMANTIC.batch items a call, one
+  // call at a time, soon after a write and every SEMANTIC.idleMs otherwise. Nothing waits for it and nothing fails by it.
+  const semanticWanted = () => { try { return Boolean(contentEmbed) && !closed && authority.semanticWanted(); } catch { return false; } };
+  async function semanticQuery(query) {
+    if (typeof query !== 'string' || !query.trim() || !semanticWanted()) return undefined;
+    const started = Date.now();
+    try {
+      const value = await contentEmbed([embedText(query)], { timeoutMs: SEMANTIC.queryTimeoutMs });
+      const vector = value?.model === EMBED_MODEL.id && Array.isArray(value.vectors?.[0]) ? Float32Array.from(value.vectors[0]) : null;
+      return vector ? { model: value.model, vector, state: 'ok', ms: Date.now() - started } : { state: 'unavailable', ms: Date.now() - started };
+    } catch { const ms = Date.now() - started; return { state: ms >= SEMANTIC.queryTimeoutMs ? 'timeout' : 'unavailable', ms }; }
+  }
+  let embedding = false, embedTimer = null;
+  async function embedPass() {
+    embedTimer = null;
+    if (closed || embedding || !contentEmbed) return;
+    embedding = true;
+    let next = SEMANTIC.idleMs;
+    try {
+      const pending = authority.semanticPending(EMBED_MODEL.id, SEMANTIC.batch);
+      if (pending.length) {
+        const value = await contentEmbed(pending.map(item => item.text), { timeoutMs: SEMANTIC.writeTimeoutMs });
+        if (!closed && value?.model === EMBED_MODEL.id && Array.isArray(value.vectors) && value.vectors.length === pending.length) {
+          authority.semanticStore({ model: value.model, items: pending.map((item, index) => ({ id: item.id, revision: item.revision, vector: value.vectors[index] })) });
+          next = SEMANTIC.busyMs;
+        }
+      }
+    } catch {} finally {
+      embedding = false;
+      if (!closed && !embedTimer) { embedTimer = setTimeout(() => { void embedPass(); }, next); embedTimer.unref(); }
+    }
+  }
+  /** Something may have been written: embed it soon (only while the pass waits out an idle pause). */
+  function wakeEmbed() {
+    if (closed || !contentEmbed || embedding) return;
+    clearTimeout(embedTimer);
+    embedTimer = setTimeout(() => { void embedPass(); }, 0); embedTimer.unref();
+  }
   function schedule() {
     if (closed || scheduled || unhealthy) return;
     scheduled = true;
@@ -160,6 +202,7 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
       try {
         const processed = authority.processPending({ limit: batchSize });
         if (processed.length === batchSize) schedule();
+        if (processed.length) wakeEmbed();
       } catch { unhealthy = true; onFatal(new Error('Authority review transaction failed')); }
     });
   }
@@ -225,7 +268,7 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         const body = await bodyOf(req, SCHEMAS[route], maxBodyBytes);
         if (route === '/v1/maintenance/consolidation/next') value = authority.consolidationNext(grant.entityId, body);
         // A commit may queue quoted facts: they are reviewed like any other proposal.
-        else if (route === '/v1/maintenance/consolidation/commit') { value = authority.consolidationCommit(grant.entityId, body); schedule(); }
+        else if (route === '/v1/maintenance/consolidation/commit') { value = authority.consolidationCommit(grant.entityId, body); schedule(); wakeEmbed(); }
         else if (route === '/v1/maintenance/diary/next') value = authority.diaryNext(grant.entityId, body);
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
@@ -253,12 +296,12 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/sleep/observe') value = authority.observe(grant.capabilityId, body, true);
         else if (route === '/v1/sleep/state') value = authority.sleepState(grant.capabilityId, body);
         else if (route === '/v1/proposals') { value = authority.submit(grant.capabilityId, body); schedule(); }
-        else if (route === '/v1/context') value = authority.context(grant.capabilityId, body);
-        else if (route === '/v1/memory/search') value = authority.memorySearch(grant.capabilityId, body);
+        else if (route === '/v1/context') { const semantic = await semanticQuery(body.query); value = authority.context(grant.capabilityId, body, semantic ? { semantic } : {}); }
+        else if (route === '/v1/memory/search') { const semantic = await semanticQuery(body.query); value = authority.memorySearch(grant.capabilityId, body, semantic?.vector ? { semantic } : {}); }
         else if (route === '/v1/memory/read') value = authority.memoryRead(grant.capabilityId, body);
         else if (route === '/v1/memory/recall') value = authority.memoryRecall(grant.capabilityId, body);
         // The conversation's `remember` with a target: one operation by id on this person's own items.
-        else if (route === '/v1/memory/maintain') value = authority.memoryMaintain(grant.capabilityId, body);
+        else if (route === '/v1/memory/maintain') { value = authority.memoryMaintain(grant.capabilityId, body); wakeEmbed(); }
         else if (route === '/v1/people/admit') value = authority.admitPerson(grant.capabilityId, body);
         // Group chat: the caller's own channel only. Which of its groups she listens in (and the names she answers to),
         // and the bridge's report of who is in one of them.
@@ -311,11 +354,13 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
       fs.chmodSync(socketPath, socketMode);
       schedule();
       if (contentForget) { forgetTimer = setInterval(() => { void forgetContent(); }, cleanupRetryMs); forgetTimer.unref(); void forgetContent(); }
+      if (contentEmbed) { embedTimer = setTimeout(() => { void embedPass(); }, SEMANTIC.busyMs); embedTimer.unref(); }
     },
     async close() {
       if (closed) return;
       closed = true;
       clearInterval(forgetTimer);
+      clearTimeout(embedTimer);
       server.closeIdleConnections();
       await new Promise(resolve => server.close(resolve));
     },
