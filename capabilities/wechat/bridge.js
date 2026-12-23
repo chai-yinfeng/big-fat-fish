@@ -39,8 +39,7 @@ export const EVENTS_WAIT_S = 25;
 /** How many times a send the driver says is still in progress is asked again (same sendId: the result, never a resend). */
 export const IN_PROGRESS_ASKS = 3;
 const INITIATION_PREFIX = 'wechat:init:';
-// `followup`: her own next line while the chat is lively (as on QQ).
-const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。', followup: '对方还没有接着说。' };
+const INITIATION_EVENTS = { proactive: '现在没有人给你发消息。你可以主动找对方说一两句：想到什么、想问什么都行，照你平时的样子，简短一点。' };
 // Fixed notices to the owner (as on QQ); none has a slot to fill.
 const NOTICES = {
   fuse: '[系统提醒] 主动找人的保险触发了：今天已停止主动醒来和主动找人，明天自动恢复。详情见控制台“渠道”页的“她的私下时间”。',
@@ -823,9 +822,8 @@ export class WeChatBridge {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing, timeoutMs: initiation.timeoutMs, workspaceClear: initiation.workspaceClear === true });
       const target = typeof streamId === 'string' ? TARGET.exec(streamId) : null;
       if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
-      // `followup`: her own next line in this person's lively private chat; checked and run like her reach-out.
       // `timed`: what she promised this person for this time (capabilities/channels/timed.js).
-      const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, followup = kind === 'followup', timed = kind === 'timed' ? timedInput(initiation) : null;
+      const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, timed = kind === 'timed' ? timedInput(initiation) : null;
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
       if (kind === 'timed' && !timed) return end('dropped:target');
       if (notice ? noticed === null : !completion && !timed && !Object.hasOwn(INITIATION_EVENTS, kind)) return end('dropped:unsupported');
@@ -834,7 +832,7 @@ export class WeChatBridge {
       if (reach && (typeof initiation.event !== 'string' || !initiation.event || initiation.event.length > 4000)) return end('dropped:target');
       if (!target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
       if (completion && (typeof jobRef !== 'string' || !JOB_REF.test(jobRef) || !this.content)) return end('dropped:target');
-      if (target[1] !== cfg.ownerAccount && !reach && !followup && !completion && !timed) return end('dropped:target');
+      if (target[1] !== cfg.ownerAccount && !reach && !completion && !timed) return end('dropped:target');
       if (!(this.clock() < expiresAt)) return end('dropped:expired');
       const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
       if (world.paused) return end('dropped:paused');
@@ -855,7 +853,7 @@ export class WeChatBridge {
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);
       if (!lease) return end('dropped:person_spoke');
-      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}), ...(followup ? { light: true, followup: true } : {}) }), undefined, lease);
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, account: target[1], ...(completion ? { jobRef } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
   /** Her morning turn in one private conversation (as on QQ): the person's messages of her night, already observed,
@@ -907,7 +905,7 @@ export class WeChatBridge {
   }
   /** The initiated run: a turn with no message of the person, its reply sent like any reply. A finished job's result
    * (`jobRef`) is read first: one that cannot be read (or is not a finished job) runs nothing (`failed`). */
-  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, followup = false, morning = null, timed = null }) {
+  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, morning = null, timed = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { item.status = status; this.save(); };
     // A timed turn she may not let pass ends with the fixed line instead (`reminded`; capabilities/channels/timed.js):
@@ -926,7 +924,7 @@ export class WeChatBridge {
       item.status = 'processing'; this.save();
       const event = morning ? null : given ?? (jobRef ? completionEvent(await this.jobResult(scope, jobRef)) : INITIATION_EVENTS[kind]);
       await this.turns.renew(streamId);
-      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(followup ? { followup: true } : {}), ...(timed?.mustSpeak ? { timed: true } : {}) };
+      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(timed?.mustSpeak ? { timed: true } : {}) };
       const reply = await executeConversation(this.executor, { scope, requestId, input });
       const text = this.sayable(reply);
       if (DECLINED.test(text)) return timed?.mustSpeak ? await remind() : end('declined');
@@ -934,7 +932,7 @@ export class WeChatBridge {
       report = [...pieces.map(textPart), ...markerParts(reply)];
       pieces.forEach((piece, index) => meant.set(report[index], piece));
       if (!report.length) report = [{ kind: 'text', status: 'unsent' }];
-      if ((kind === 'proactive' || kind === 'followup' || timed) && pieces.length > MAX_INITIATED_MESSAGES) return timed?.mustSpeak ? await remind() : end('dropped:fuse_messages');
+      if ((kind === 'proactive' || timed) && pieces.length > MAX_INITIATED_MESSAGES) return timed?.mustSpeak ? await remind() : end('dropped:fuse_messages');
       if (!pieces.length) return timed ? await remind() : end('failed');
       const status = await this.sendPieces({ cfg, stream, item, mark: end, account, requestId, pieces, parts: report });
       // In the outcomes Authority knows (sendPieces only says paused or held before anything went out).

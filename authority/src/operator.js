@@ -426,7 +426,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // Whether retrieval also ranks by meaning (semanticRecall, off unless turned on). Applies from the next call on.
         value = authority.setMemorySettings(object(body, ['semanticRecall']));
       } else if (req.url === '/initiative/settings') {
-        value = authority.initiationSettings(object(body, ['wake', 'reach', 'followup']));
+        value = authority.initiationSettings(object(body, ['wake', 'reach']));
       } else if (req.url === '/initiative/wake') {
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));

@@ -377,26 +377,9 @@ test('her self document: asked for in a person\'s conversation, between the pers
   assert.equal(f.gateway.state.bodies.length, 3);
 });
 
-test('her own next line while the chat is lively: only the channel marks it, with `initiated`; its note line in place of the initiated one; same system and tools; spent as proactive', async t => {
+test('a timed turn on time: only the channel marks it, with `initiated` and never `light`; its note says to speak now and offers no way to decline; same system and tools', async t => {
   const f = await setup(t);
-  const followup = (extra = {}, id = 'qq:init:followup-1') => ({ scope, requestId: id, input: { text: 'MOCK-EVENT 对方还没有接着说。', initiated: true, light: true, followup: true, ...extra }, timeoutMs: 10000 });
-  for (const input of [{ text: 'MOCK', followup: true }, { text: 'MOCK', initiated: true, followup: 'true' }, { text: 'MOCK', initiated: true, light: true, poke: true, followup: true }, { text: 'MOCK', wake: true, followup: true }])
-    await assert.rejects(f.executor.execute({ scope, requestId: 'qq:init:bad', input, timeoutMs: 10000 }), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(input));
-  f.gateway.state.script.push(reply('一号'));
-  await f.executor.execute(request('聊得正热'));
-  f.gateway.state.script.push(reply('对了，MOCK-还想问一句'));
-  assert.equal(await f.executor.execute(followup()), '对了，MOCK-还想问一句');
-  const [ordinary, added] = f.gateway.state.bodies, said = note(lastUser(added));
-  assert.ok(said.includes(`你刚回完对方。你们聊得正起劲：如果刚才聊到的东西让你想到了什么想接着说或想问的，可以另起一条说出来；没有就只回复 ${DECLINE_MARK}，那样什么都不会发出去。`));
-  assert.doesNotMatch(said, /对方现在什么都没说/);
-  assert.equal(added.messages[0].content, ordinary.messages[0].content, 'the same system text');
-  assert.equal(JSON.stringify(added.tools), JSON.stringify(ordinary.tools), 'the same tools');
-  assert.deepEqual(f.gateway.state.marks, [null, 'initiated']);
-});
-
-test('a timed turn on time: only the channel marks it, with `initiated` and never `light` or `followup`; its note says to speak now and offers no way to decline; same system and tools', async t => {
-  const f = await setup(t);
-  for (const input of [{ text: 'MOCK', timed: true }, { text: 'MOCK', initiated: true, timed: 'true' }, { text: 'MOCK', initiated: true, light: true, timed: true }, { text: 'MOCK', initiated: true, followup: true, timed: true }, { text: 'MOCK', wake: true, timed: true }])
+  for (const input of [{ text: 'MOCK', timed: true }, { text: 'MOCK', initiated: true, timed: 'true' }, { text: 'MOCK', initiated: true, light: true, timed: true }, { text: 'MOCK', wake: true, timed: true }])
     await assert.rejects(f.executor.execute({ scope, requestId: 'qq:init:bad', input, timeoutMs: 10000 }), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(input));
   f.gateway.state.script.push(reply('一号'));
   await f.executor.execute(request('平常一句'));

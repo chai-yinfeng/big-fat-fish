@@ -668,8 +668,6 @@ export class Authority extends PortraitDomain {
       if(night&&this.store.db.prepare('SELECT audience FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId,input.streamId)?.audience!=='private')fail('VALIDATION_ERROR','Only a private message is kept for the morning');
       if(night&&!this.asleepNow())return{asleep:false};
       const kept=this.#observeRow(capabilityId,input,encoded);
-      // A line of hers, new: in a lively private conversation it may lead to her own next line (initiations.js).
-      if(!night&&input.role==='assistant'&&!kept.duplicate)this.followupAfterReply(capabilityId,input.streamId);
       return night?{...kept,asleep:true}:kept;
     });
   }
@@ -887,7 +885,7 @@ export class Authority extends PortraitDomain {
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
     matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,thoughts:personal,...(semantic?.vector?{semantic}:{})}),
-    // Asked by earlier lines alone (her wake-up or work time, her own next line in a lively chat): what they match first,
+    // Asked by earlier lines alone (her wake-up or work time): what they match first,
     // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
     rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt})]:matched,
     // The best-ranked few only; what is left out was not injected and can come in on a later call.
