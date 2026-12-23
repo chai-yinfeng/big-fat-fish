@@ -5,7 +5,9 @@ import base64
 import os
 import random
 import struct
+import subprocess
 import sys
+import time
 import unittest
 import zlib
 
@@ -96,7 +98,7 @@ class CaptureTest(unittest.TestCase):
     def setUp(self):
         self.screen, self.clock, self.rows = Screen(), synth.FakeClock(), []
 
-    def go(self, seconds=10, ocr=None, steps=None, code='Z01'):
+    def go(self, seconds=10, ocr=None, steps=None, code='Z01', stopped=lambda: False):
         """steps: called before every look with the seconds so far."""
         start = self.clock()
 
@@ -105,7 +107,7 @@ class CaptureTest(unittest.TestCase):
             if steps:
                 steps(self.clock() - start)
         c = capture.Capture(code, capture.ReadOnly(self.screen), ocr or TitleOcr(self.screen), CAL,
-                            self.rows.append, clock=self.clock, sleep=sleep)
+                            self.rows.append, clock=self.clock, sleep=sleep, stopped=stopped)
         c.run(seconds)
         frames = [unpng(base64.b64decode(r['png'])) for r in self.rows if 'frame' in r]
         self.assertEqual(self.rows[-1]['kept'], len(frames))
@@ -167,6 +169,59 @@ class CaptureTest(unittest.TestCase):
         self.assertGreaterEqual(len(frames), 5)
         self.assertLessEqual(len(frames), 10)
 
+    def test_ten_minutes_of_new_messages_keep_the_last_ones_and_no_picture_twice(self):
+        self.screen.current = OWNER
+        sent = []
+
+        def steps(t):
+            # A message every 4 s; between two of them the driver goes to its parking chat and comes back.
+            if t >= 4 * (len(sent) + 1) and t < 590:
+                sent.append(t)
+                self.screen.chats[OWNER].append(synth.left('合成新消息%d' % len(sent)))
+            self.screen.current = PARK if t % 4 > 3 else OWNER
+        frames, _ = self.go(600, steps=steps)
+        self.assertGreater(len(sent), 140)
+        self.assertEqual(len(frames), len({f.tobytes() for f in frames}))
+        self.assertGreaterEqual(len(frames), len(sent))
+        self.assertTrue((frames[-1] == self.screen.chat_of(OWNER)).all())
+
+    def test_a_picture_that_comes_back_is_kept_once(self):
+        self.screen.current = OWNER
+        messages = self.screen.chats[OWNER]
+        more = messages + [synth.left('合成动图另一格')]
+
+        def steps(t):
+            self.screen.chats[OWNER] = more if int(t / 2) % 2 else messages
+        self.assertEqual(len(self.go(20, steps=steps)[0]), 2)
+
+    def test_the_counts_are_reported_every_second_and_a_stop_ends_it_at_once(self):
+        self.screen.current = OWNER
+        start = self.clock()
+        frames, dropped = self.go(900, stopped=lambda: self.clock() - start > 10)
+        self.assertLess(self.clock() - start, 11)
+        self.assertEqual(len(frames), 1)
+        reports = [r for r in self.rows if 'left' in r]
+        self.assertGreaterEqual(len(reports), 7)
+        self.assertEqual((reports[-1]['kept'], reports[-1]['dropped']), (1, dropped))
+
+    def test_the_process_ends_when_its_input_closes_though_its_output_is_still_read(self):
+        with open(os.path.join(HERE, 'capture.py'), encoding='utf-8') as f:
+            program = f.read()
+        p = subprocess.Popen([sys.executable, '-I', '-B', os.path.abspath(__file__), '--container', '-I', '-B', '-c', program, 'Z01', '900'],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertIn(b'"ready"', p.stdout.readline())
+            p.stdin.write(b'typed\n')
+            p.stdin.flush()
+            self.assertIn(b'"left"', p.stdout.readline())       # typing alone does not end it
+            p.stdin.close()
+            self.assertIn(b'"done"', p.stdout.read().splitlines()[-1])
+            self.assertEqual(p.wait(10), 0)
+        finally:
+            p.kill()
+            p.wait()
+            p.stdout.close()
+
     def test_whatever_the_screen_does_only_the_owners_chat_leaves(self):
         titles, taken = list(self.screen.chats), 0
         for seed in range(6):
@@ -199,6 +254,15 @@ def container(args):
     import xbackend
     screen = Screen()
     screen.current = OWNER
+    look, started, fails = screen.capture, time.monotonic(), os.environ.get('CAPTURE_TEST_FAILS_AFTER')
+
+    def looked():
+        if fails and time.monotonic() - started > float(fails):
+            raise RuntimeError('合成故障')
+        if os.environ.get('CAPTURE_TEST_GROWS'):         # a new message every 2 s
+            screen.chats[OWNER] = [synth.left('合成新消息%d' % i) for i in range(1 + int((time.monotonic() - started) / 2))]
+        return look()
+    screen.capture = looked
     xbackend.XdotoolBackend = lambda display, fb_path: screen
     ocr.load_engine = lambda name: TitleOcr(screen)
     config.load = lambda path: dict(config.DEFAULTS)

@@ -240,3 +240,22 @@ test('transport: the QQ capability fetches and reports with an empty or fixed bo
   assert.deepEqual([log.status, log.value.items.length, log.value.items[0].outcome], [200, 1, 'sent']);
   for (const account of [SELF, OWNER]) assert.ok(!JSON.stringify(log.value).includes(account));
 });
+
+test('a database of a release that had her next line in a lively chat: its stored switch is read past, an open request of that kind is closed and never handed out, and the setting is refused', t => {
+  const { a, clock, say, tamper, next, outcomes } = fixture(t);
+  const day = clock.now - HOUR, stored = { enabled: true, streams: { [`qq\u0000${stream(A)}`]: { usedAt: day } }, people: { [`person:qq:${A}`]: [day] } };
+  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify({ followup: stored }));
+  assert.equal('followup' in a.initiativeView(), false);
+  // Ten lines and her reply within a minute: nothing is registered.
+  for (let n = 0; n < 10; n++) { clock.now += 1000; say(A, 'MOCK-话'); }
+  clock.now += 1000; say(A, 'MOCK-她的话', { she: true }); clock.now += MINUTE;
+  assert.deepEqual([next(), outcomes()], [{ initiation: null, reason: 'idle' }, []]);
+  // One left waiting by that release, and one it handed out that was never reported.
+  const old = change => { a.initiationPoke(); tamper(state => Object.assign(state.items.at(-1), { kind: 'followup', source: 'followup', streamId: stream(A), personId: `person:qq:${A}`, notBefore: clock.now }, change)); };
+  old({});
+  assert.deepEqual([next(), outcomes()], [{ initiation: null, reason: 'idle' }, ['dropped:target']]);
+  old({ status: 'issued', issuedAt: clock.now });
+  clock.now += INITIATION.reportMs;
+  assert.deepEqual([next(), outcomes()], [{ initiation: null, reason: 'idle' }, ['unknown', 'dropped:target']]);
+  assert.throws(() => a.initiationSettings({ followup: { enabled: true } }), { code: 'VALIDATION_ERROR' });
+});

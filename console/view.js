@@ -591,8 +591,6 @@ export function WorldConsole({ t, standalone = false }) {
         save: value => write('/initiative/settings', () => ({ reach: { recentMinutes: number(value, 0, 1440) } }), loadWake) },
       ...FUSES.map(name => ({ id: `fuse_${name}`, value: Number.isInteger(fuses?.[name]) ? String(fuses[name]) : null, input: { type: 'number', min: 1, max: 1000, step: 1 },
         save: value => write('/initiative/settings', () => ({ reach: { fuses: { [name]: number(value, 1, 1000) } } }), loadWake) })),
-      // Her own next line while a private chat is lively (an Authority before it sends none: unknown).
-      { id: 'followup', toggle: typeof wake?.followup?.enabled === 'boolean' ? wake.followup.enabled : null, save: next => write('/initiative/settings', { followup: { enabled: next } }, loadWake) },
       // Her night (an Authority before it sends none): the two centres, the first may be the evening before.
       { id: 'sleepWindow', value: typeof wake?.sleep?.sleepAt === 'string' ? `${wake.sleep.sleepAt}–${wake.sleep.wakeAt}` : null, input: { type: 'text' }, save: value => write('/initiative/settings', () => ({ wake: sleepWindow(value) }), loadWake) },
       // Fixed in the code, no route to change them: shown read-only, marked so, with no input.

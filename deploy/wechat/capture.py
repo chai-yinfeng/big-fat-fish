@@ -2,7 +2,9 @@
 owner's Mac) hands this file to the container's Python as an argument; nothing is installed or written there.
 
 It reads the frame buffer and asks X for the window list, nothing else: no click, no key, no file, no signal, no call to
-the driver. It uses the wxscreen modules the image already has (those of the image of 2026-12-12 are enough).
+the driver. Its standard input carries nothing: when it closes (the owner pressed Ctrl-C, or the connection is gone),
+this process ends at the next look. It uses the wxscreen modules the image already has (those of the image of
+2026-12-12 are enough).
 
 A frame leaves the container only when all of this holds, otherwise it is dropped here:
   - the driver's own health check calls the screen LOGGED_IN, with one WeChat window that fills the screen (no search
@@ -18,6 +20,7 @@ import base64
 import hashlib
 import json
 import os
+import select
 import signal
 import struct
 import sys
@@ -28,9 +31,18 @@ HOLD = 0.8             # seconds of the same title and window around a frame
 STEP = 0.2             # seconds between looks
 MAX_GAP = 0.7          # looks further apart than this say nothing about what was between them
 SPACING = 1.0          # at most one frame a second
-MAX_FRAMES = 60
 MIN_CONFIDENCE = 0.9
-MAX_SECONDS = 120
+MAX_SECONDS = 900
+MAX_FRAMES = 900       # one a second for the longest run: never why the last messages are missing
+BEAT = 1.0             # seconds between reports of the counts
+
+
+def input_closed(fd=0):
+    """Whether the other side of standard input is gone; what was typed there is thrown away."""
+    while select.select([fd], [], [], 0)[0]:
+        if not os.read(fd, 4096):
+            return True
+    return False
 
 
 class ReadOnly:
@@ -51,18 +63,19 @@ def png(img):
 
 
 class Capture:
-    def __init__(self, code, backend, ocr, cal, emit, clock=time.monotonic, sleep=time.sleep):
+    def __init__(self, code, backend, ocr, cal, emit, clock=time.monotonic, sleep=time.sleep, stopped=lambda: False):
         import attribution
         import frame
         import health
         self.attribution, self.fr, self.health = attribution, frame, health
         self.code, self.x, self.ocr, self.cal, self.emit = code, backend, ocr, cal, emit
-        self.clock, self.sleep = clock, sleep
+        self.clock, self.sleep, self.stopped = clock, sleep, stopped
         self.titles = {}           # title pixels (digest) -> whether they are the owner's chat
         self.run_title = None      # the title pixels that have stood since run_start
         self.run_start = self.last_look = 0.0
         self.waiting = []          # [(time, chat crop)] not yet HOLD seconds old
-        self.last_kept = None      # (time, digest) of the frame kept last
+        self.last_kept = None      # the time of the frame kept last
+        self.seen = set()          # digests of the frames kept
         self.kept = 0
         self.dropped = {}
 
@@ -140,9 +153,10 @@ class Capture:
 
     def keep(self, at, chat):
         digest = hashlib.sha256(chat.tobytes()).digest()
-        if self.last_kept and (digest == self.last_kept[1] or at - self.last_kept[0] < SPACING):
-            return          # the same picture, or too soon after the last one: not a loss
-        self.last_kept = (at, digest)
+        if digest in self.seen or self.last_kept is not None and at - self.last_kept < SPACING:
+            return          # a picture already kept, or too soon after the last one: not a loss
+        self.last_kept = at
+        self.seen.add(digest)
         self.kept += 1
         data = png(chat)
         self.emit({'frame': self.kept, 'width': chat.shape[1], 'height': chat.shape[0],
@@ -152,11 +166,11 @@ class Capture:
         end = self.clock() + seconds
         self.last_look = self.clock()
         beat = self.clock()
-        while self.clock() < end and self.kept < MAX_FRAMES:
+        while self.clock() < end and self.kept < MAX_FRAMES and not self.stopped():
             self.look()
-            if self.clock() - beat >= 5:       # also notices that the Mac side is gone (the write fails)
+            if self.clock() - beat >= BEAT:    # the counts so far: all the Mac side has after a Ctrl-C
                 beat = self.clock()
-                self.emit({'left': max(0, int(end - beat)), 'kept': self.kept})
+                self.emit({'left': max(0, int(end - beat)), 'kept': self.kept, 'dropped': self.dropped})
             self.sleep(STEP)
         self.restart('changing')
         self.emit({'done': True, 'kept': self.kept, 'dropped': self.dropped})
@@ -181,7 +195,7 @@ def main(argv):
         out.write('@@wxcap@@' + json.dumps(row) + '\n')
         out.flush()
     backend = ReadOnly(XdotoolBackend(cfg['display'], cfg['fb_path']))
-    capture = Capture(code, backend, load_engine(cfg['ocr_engine']), CALIBRATION, emit)
+    capture = Capture(code, backend, load_engine(cfg['ocr_engine']), CALIBRATION, emit, stopped=input_closed)
     emit({'ready': True, 'seconds': seconds})
     capture.run(seconds)
 
