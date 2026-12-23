@@ -9,7 +9,7 @@ const persona = { name: 'MOCK', identity: 'MOCK 身份', traits: [], boundaries:
 const world = { world: { paused: true, revision: 1 }, persona: { revision: 1, value: persona }, counts: { facts: 0, notes: 0, experiences: 0, pending: 0 }, channels: [], bindings: [], model: { provider: 'deepseek', model: 'deepseek-flash', configured: true, status: 'configured' }, spend: null };
 const AT = 1794000000000;
 const item = (id, kind, text, extra = {}) => ({ id, kind, text, sourceType: 'diary', taint: false, refreshCount: 0, at: AT, refreshedAt: AT, state: kind === 'want' ? 'open' : 'active', ...extra });
-const reflection = (extra = {}) => ({ entityId: 'entity:test', reflection: { lastDay: '2026-11-27', lastAt: AT, skipped: 1, last: { day: '2026-11-27', added: 2, refreshed: 1, dropped: 0, doc: 'doc_taint', rejected: { unsafe_text: 1, source: 2 } } },
+const reflection = (extra = {}) => ({ entityId: 'entity:test', reflection: { lastDay: '2026-11-27', lastAt: AT, skipped: 1, last: { day: '2026-11-27', added: 2, refreshed: 1, dropped: 0, doc: 'doc_not_recurring', rejected: { unsafe_text: 1, source: 2 } } },
   cards: [{ cardId: 'card:default', title: 'MOCK 卡', current: true, locked: false, clearedAt: null,
     doc: { id: 'd2', text: 'MOCK 我好像更愿意等', at: AT, by: 'reflection', origin: 'mixed' }, versions: [{ id: 'd1', text: 'MOCK 我好像更有耐心', at: AT - 86400000, by: 'reflection' }],
     items: [item('w1', 'wonder', 'MOCK 想多了解耐心', { refreshCount: 2, sourceType: 'chat', origin: 'person', person: 'p-0a1b2c', personIsOwner: false, share: true }), item('n1', 'want', 'MOCK 想找一篇文章', { state: 'done', sourceType: 'chat', origin: 'person', person: 'p-0d0e0f', personIsOwner: true }), item('v1', 'view', 'MOCK 那篇说得有点满', { sourceType: 'web', taint: true, state: 'faded', origin: 'own' })] }], ...extra });
@@ -73,7 +73,7 @@ test('her self-knowledge on the memory page is read on request: the last reflect
   await h.press(h.section(h.render(), 'selfPanel.title'), 'selfPanel.read');
   assert.deepEqual(h.calls, [['GET', '/self/reflection', undefined]]);
   const shown = squeezed(h.textOf(h.section(h.render(t), zh['selfPanel.title'])));
-  for (const part of ['夜间自省: 上次整理的一天 2026-11-27 · 放弃的次数 1 · 上次结果 2026-11-27: 新增 2 · 刷新 1 · 淡化 0 · self 文档: 只来自外部内容', '有长数字或中枢标记 ×1、来源对不上 ×2', '人格卡: MOCK 卡', '当前人格卡', 'MOCK 我好像更愿意等', '之前的版本 (1)', 'MOCK 我好像更有耐心', '下一版改了: − 有耐心 · + 愿意等'])
+  for (const part of ['夜间自省: 上次整理的一天 2026-11-27 · 放弃的次数 1 · 上次结果 2026-11-27: 新增 2 · 刷新 1 · 淡化 0 · self 文档: 引用的条目没有反复出现', '有长数字或中枢标记 ×1、来源对不上 ×2', '人格卡: MOCK 卡', '当前人格卡', 'MOCK 我好像更愿意等', '之前的版本 (1)', 'MOCK 我好像更有耐心', '下一版改了: − 有耐心 · + 愿意等'])
     assert.ok(shown.includes(part), part);
   // One document: the self document first, then each item in the order Authority lists them, each with what it is.
   const doc = h.nodes(h.section(h.render(t), zh['selfPanel.title'])).find(node => node.type === 'article');
@@ -202,7 +202,7 @@ test('her moods and notes (essays on the memory page) are removed by a forget, o
 test('strings of her page exist in both locales, for every kind, source, state and reason code Authority can produce', async () => {
   const view = await readFile(new URL('./view.js', import.meta.url), 'utf8');
   const keys = [...new Set([...view.matchAll(/'(selfPanel\.[A-Za-z.]+)'/g)].map(match => match[1]).filter(key => !key.endsWith('.')))];
-  const codes = ['written', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'source', 'no_new_material', 'not_live', 'doc_not_own', 'doc_locked', 'doc_taint', 'doc_not_recurring', 'doc_same', 'doc_too_much'];
+  const codes = ['written', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'source', 'no_new_material', 'not_live', 'doc_not_own', 'doc_locked', 'doc_not_recurring', 'doc_same', 'doc_too_much'];
   const wanted = [...keys, 'memoryPanel.machine.reflection', ...['wonder', 'want', 'view'].map(kind => `selfPanel.kind.${kind}`), ...['chat', 'diary', 'video', 'web', 'self'].map(source => `selfPanel.source.${source}`), ...['active', 'open', 'done', 'faded'].map(state => `selfPanel.state.${state}`),
     ...['record', 'item', 'doc'].flatMap(type => [`selfPanel.confirm.${type}`, `selfPanel.confirmWarning.${type}`]), ...['own', 'person', 'mixed'].map(origin => `selfPanel.origin.${origin}`), ...['source', 'origin', 'refreshed', 'freshened'].map(key => `selfPanel.columns.${key}`), ...codes.map(code => `selfPanel.rejected.${code}`)];
   assert.ok(keys.length > 20);

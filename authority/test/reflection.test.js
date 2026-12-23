@@ -179,7 +179,7 @@ test('each part is given material of one origin only: her own nobody\'s, a perso
     ['chat', ['MOCK-摘要甲 对方要搬家还没找到房子'], ['MOCK 甲的念头']],
     ['chat', ['MOCK-摘要乙 对方在学琴'], ['MOCK 乙的打算']],
   ], 'her own first, then the owner, then the others in a fixed order');
-  assert.deepEqual([parts[0].seen.map(row => [row.ref, row.kind, [...row.note].length > 100]), parts[0].doc], [[['s1', 'learning', false], ['s2', 'web', true]], { text: '', locked: true }], 'a document of an earlier release is not shown, and none is asked for');
+  assert.deepEqual([parts[0].seen.map(row => [row.ref, row.kind, [...row.note].length > 100]), parts[0].doc], [[['s1', 'learning', false], ['s2', 'web', true]], undefined], 'no thought came back: no document is asked for');
   // Nothing written by herself, nothing of a group, nothing that says whose part it is, no link, no internal ID.
   assert.doesNotMatch(sent.join('\n'), /替人着急|搬家是什么感觉|私密第0天|挂在甲名下|露营|旧条目|旧的自我认识|[pm]-[0-9a-f]{6}|9999\d{8}|person:|origin|share|derivedFrom|https?:|[0-9a-f]{8}-[0-9a-f]{4}-/);
 });
@@ -247,32 +247,35 @@ test('every entry of an answer is checked on its own: length, the sensitive lexi
   assert.deepEqual([back.result.added, back.result.refreshed, items().filter(item => item.kind === 'view').map(item => [item.faded, item.refreshCount])], [0, 1, [[undefined, 1]]]);
 });
 
-test('the self document: for now none is asked for and none is written at night (all her own material is outside content, and what came of it carries that mark), however often a thought comes back', t => {
-  const { a, clock, learn, night, items, ref } = fixture(t);
+test('from what she read to her self document: a thought made of it, brought back by more of it, raises a document; none is asked for before a thought came back', t => {
+  const { a, clock, learn, night, items, ref, body } = fixture(t);
+  const WONDER = '耐心是怎么来的', TEXT = 'MOCK 我好像对安静的东西更有耐心', raise = from => night('own', task => ({ doc: { text: TEXT }, docFrom: from(task) }));
   learn('MOCK-学习笔记 一篇讲耐心的文章');
   night('own', () => ({ add: [{ kind: 'wonder', text: 'MOCK 想多了解耐心是怎么来的', from: ['s1'] }] }));
+  const early = raise(task => [ref(task, WONDER)]);
+  assert.deepEqual([early.task.doc, early.result.rejected], [undefined, { doc_not_recurring: 1 }]);
   clock.now += HOUR; learn('MOCK-学习笔记 又一篇讲耐心的文章');
-  assert.equal(night('own', task => ({ refresh: [{ ref: ref(task, '耐心是怎么来的'), from: ['s2'] }] })).result.refreshed, 1);
-  for (const from of [() => ['s1'], task => [ref(task, '耐心是怎么来的')], task => ['s1', ref(task, '耐心是怎么来的')]]) {
-    const { task, result } = night('own', task => ({ doc: { text: 'MOCK 我好像对安静的东西更有耐心' }, docFrom: from(task) }));
-    assert.deepEqual([task.doc, result.doc, result.rejected], [{ text: '', locked: true }, 'doc_taint', { doc_taint: 1 }]);
-  }
-  assert.deepEqual([items().filter(item => item.kind === 'selfdoc'), a.reflectionView().cards[0].locked], [[], false], 'the owner\'s lock is not what holds it');
+  // Brought back by this very answer: it counts from the next reflection on.
+  assert.deepEqual(night('own', task => ({ refresh: [{ ref: ref(task, WONDER), from: ['s2'] }], doc: { text: TEXT }, docFrom: [ref(task, WONDER)] })).result.rejected, { doc_not_recurring: 1 });
+  const { task, result } = raise(task => [ref(task, WONDER)]), doc = items().find(item => item.kind === 'selfdoc');
+  assert.deepEqual([task.doc, result.doc, result.rejected, doc.text, body(doc.id).origin], [{ text: '', locked: false }, 'written', {}, TEXT, 'own']);
 });
 
-test('the self document, where something of her own is not outside content: only from items that came back, a bounded change a night; versions follow each other; a version of another origin gives way and leaves nothing in the new one', t => {
+test('the self document: only from items that came back, at least one, a bounded change a night; versions follow each other; a version of another origin gives way and leaves nothing in the new one', t => {
   const { a, clock, learn, night, items, keep, ref, body } = fixture(t);
   learn('MOCK-学习笔记 一篇讲耐心的文章');
   const old = keep('selfdoc', 'MOCK-旧版 混着大家的事的自我认识', { origin: undefined, derivedFrom: { diaries: ['old-diary'], memories: ['old-memory'], initiative: [] } });
   const WONDER = '耐心是怎么来的', wonder = keep('wonder', 'MOCK 想多了解耐心是怎么来的');
-  const doc = (text, from) => night('own', task => { assert.equal(task.doc.locked, false); return { doc: { text }, docFrom: from.map(name => name.startsWith('#') ? ref(task, name.slice(1)) : name) }; }).result;
+  const doc = (text, from) => night('own', task => { assert.notEqual(task.doc?.locked, true); return { doc: { text }, docFrom: from.map(name => name.startsWith('#') ? ref(task, name.slice(1)) : name) }; }).result;
   const docs = () => items().filter(item => item.kind === 'selfdoc' && item.id !== old);
-  assert.deepEqual([doc('MOCK 我好像对安静的东西更有耐心', ['s1']).rejected, doc('MOCK 我好像对安静的东西更有耐心', ['#' + WONDER, 's1']).rejected], [{ doc_taint: 1 }, { doc_not_recurring: 1 }]);
+  assert.deepEqual([doc('MOCK 我好像对安静的东西更有耐心', ['s1']).rejected, doc('MOCK 我好像对安静的东西更有耐心', ['#' + WONDER, 's1']).rejected], [{ doc_not_recurring: 1 }, { doc_not_recurring: 1 }]);
   clock.now += HOUR; learn('MOCK-学习笔记 又一篇');
-  night('own', task => { assert.deepEqual(task.doc, { text: '', locked: false }, 'the current version is of mixed origin: its text is not given'); return { refresh: [{ ref: ref(task, WONDER), from: ['s2'] }] }; });
+  night('own', task => ({ refresh: [{ ref: ref(task, WONDER), from: ['s2'] }] }));
+  assert.deepEqual(night('own').task.doc, { text: '', locked: false }, 'the current version is of mixed origin: its text is not given');
+  assert.deepEqual(doc('MOCK 我好像对安静的东西更有耐心', ['s1']).rejected, { doc_not_recurring: 1 }, 'a page cited alone is no thought of hers');
   assert.deepEqual([doc('MOCK 字' + '多'.repeat(REFLECTION.docDelta), ['#' + WONDER]).rejected, docs()], [{ doc_too_much: 1 }, []]);
   const first = doc('MOCK 我好像对安静的东西更有耐心', ['#' + WONDER]);
-  assert.deepEqual([first.doc, first.rejected, docs().map(item => [item.text, item.status, item.by, item.previousId, item.taint, body(item.id).origin])], ['written', {}, [['MOCK 我好像对安静的东西更有耐心', 'active', 'reflection', undefined, false, 'own']]]);
+  assert.deepEqual([first.doc, first.rejected, docs().map(item => [item.text, item.status, item.by, item.previousId, body(item.id).origin])], ['written', {}, [['MOCK 我好像对安静的东西更有耐心', 'active', 'reflection', undefined, 'own']]]);
   const { derivedFrom } = docs()[0];
   assert.deepEqual([derivedFrom.diaries, derivedFrom.memories.includes(wonder), derivedFrom.memories.some(id => id === old || id === 'old-memory'), items().find(item => item.id === old).status], [[], true, false, 'superseded']);
   // The next reflection is shown the document; the same text again changes nothing; a new version replaces it.

@@ -21,8 +21,7 @@ test('a request says what its part is for and carries one JSON message of that p
   assert.deepEqual(JSON.parse(reflectionMessages(chat({ doc: { text: 'MOCK-文档' }, seen: own().seen }))[1].content), { day: '2026-11-10', persona: 'MOCK 人设', digests: chat().digests, items: chat().items });
   // Her document is asked about only when it may be written; a person's part knows no document and no view.
   assert.match(reflectionPrompt(own()), /doc 是你对自己的认识/);
-  const locked = reflectionMessages(own({ doc: { text: 'MOCK-文档', locked: true } }));
-  assert.doesNotMatch(locked.map(message => message.content).join(''), /doc|MOCK-文档/);
+  for (const doc of [{ text: 'MOCK-文档', locked: true }, undefined]) assert.doesNotMatch(reflectionMessages(own({ doc })).map(message => message.content).join(''), /doc|MOCK-文档/);
   assert.doesNotMatch(reflectionPrompt(chat()), /doc|view/);
   // `share` belongs to a person's part, and is left out when unsure.
   assert.match(reflectionPrompt(chat()), /"share":true，意思是在认识对方的熟人面前想起它也没关系；拿不准就不写，对方说过要保密的、明显私人的事不写/);

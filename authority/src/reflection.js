@@ -9,8 +9,8 @@
 // (never what an answer says), and memory.js `visibility()` reads it. No text is compared with names, words or topics;
 // what is written passes `refusedText` (wake.js: length, the sensitive lexicon, a note delimiter, a long number).
 // Her moods, essays and diaries are of mixed origin and are in no part; nor is anything of a group.
-// A self document is never raised from outside content alone (`onlyOutside`). All that her own part is given now is
-// outside content or came of it, so for the time being it is asked for no document and none is written at night.
+// A new self document rests on thoughts of her own that came back (each refreshed at least once): what keeps returning to
+// her mind is part of her, what crossed it once is not. While she has none, it is not asked for.
 // The worker only carries text (capabilities/memory/reflection.js): Authority decides when, builds the input, checks
 // every entry of the answer and writes. An item records what it was made from as internal IDs (`derivedFrom`), which is
 // what a forget follows (memory.js). No memory, person or conversation ID leaves Authority, only short refs.
@@ -76,9 +76,6 @@ function validAnswer(input, refs) {
   return { add, refresh, drop: [...new Set(drop)], doc: doc && { text: doc.text.trim(), from: [...new Set(input.docFrom)] } };
 }
 
-/** Whether material is outside content through and through (`taints`: of each piece, whether it is). No self document
- * is raised from such material: the one rule both what is asked for and what is written go by. */
-const onlyOutside = taints => taints.every(taint => taint === true);
 /** Whether an item (a memory entry) is on her mind: neither faded nor done, and still there. */
 const onHerMind = item => Boolean(item) && item.status === 'active' && item.kind !== 'selfdoc' && ['active', 'open'].includes(selfItemState(item));
 
@@ -208,7 +205,7 @@ export class ReflectionDomain extends InitiationDomain {
     return { refs, rows: { ...rows, items }, fresh, left };
   }
   /** Her own part: machine notes of outside content (learning notes, and the kept title and excerpt of what she read or
-   * watched on her own), so whatever comes of them alone is tainted. */
+   * watched on her own); what comes of them alone is marked so when it is shown (`taint`). */
   #ownRows(e, cardId, now, refs) {
     const safe = row => !SENSITIVE.test(row.text);
     const learned = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id IS NULL AND collection='notes' AND kind='learning' AND status='active' ORDER BY revision DESC LIMIT ?").all(e.id, REFLECTION.learning)
@@ -262,8 +259,7 @@ export class ReflectionDomain extends InitiationDomain {
         if (!material.fresh) { Object.assign(part, { day, at: now }); delete part.invalid; continue; }
         if (own.calls >= CONSOLIDATION.perDay) return idle('budget');
         const mine = origin === OWN_ORIGIN, doc = mine ? this.ownSelfDoc(e.id, cardId) : null;
-        // No document is asked for while the owner has it locked, nor when none could be raised from this material.
-        const locked = this.reflectionSettings()[e.id]?.cards?.[cardId]?.locked === true || onlyOutside(Object.values(material.refs).map(ref => ref.taint));
+        const locked = this.reflectionSettings()[e.id]?.cards?.[cardId]?.locked === true;
         // (`since`: a day reflected on a second time, which only the staging trigger does, is a request of its own.)
         const taskId = sha256(canonical({ kind: 'reflection', entityId: e.id, day, origin, since, cardId, refs: material.refs, docId: doc?.id ?? null, locked, epoch: e.memory_epoch, worldRevision: world.revision }));
         this.store.db.prepare('INSERT OR IGNORE INTO maintenance_tasks(id,entity_id,epoch,cursor,world_revision,mode,source_ids) VALUES(?,?,?,?,?,?,?)')
@@ -274,7 +270,9 @@ export class ReflectionDomain extends InitiationDomain {
         return done({ entityId: e.id, task: {
           taskId, day, kind: mine ? 'own' : 'chat', persona: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, REFLECTION.personaChars),
           // Short refs and Beijing times only: no memory, person or conversation ID, no label, no account.
-          ...material.rows, ...(mine ? { doc: { text: doc?.text ?? '', locked } } : {}),
+          ...material.rows,
+          // Her document only when there is a thought that came back to raise it from.
+          ...(mine && material.rows.items.some(item => item.refreshed >= 1) ? { doc: { text: doc?.text ?? '', locked } } : {}),
         } });
       }
       reflection.lastDay = day; reflection.lastAt = now; delete reflection.issued; delete reflection.invalid; delete reflection.liveDay;
@@ -350,7 +348,7 @@ export class ReflectionDomain extends InitiationDomain {
           else newestAt = Math.max(newestAt, ref.at ?? 0);
           if (ref.t === 'activity' || ref.t === 'learning') seen.add(ref.kind === 'video' ? 'video' : 'web');
         }
-        return { derivedFrom: Object.fromEntries(Object.entries(derived).map(([key, ids]) => [key, [...ids]])), taint: onlyOutside(names.map(name => task.refs[name].taint)), seen: [...seen], newestAt };
+        return { derivedFrom: Object.fromEntries(Object.entries(derived).map(([key, ids]) => [key, [...ids]])), taint: names.every(name => task.refs[name].taint === true), seen: [...seen], newestAt };
       };
       const merged = (a, b) => Object.fromEntries(['diaries', 'memories', 'initiative'].map(key => [key, [...new Set([...(a?.[key] ?? []), ...(b?.[key] ?? [])])]]));
       /** Refreshes an item from material newer than its last refresh (a faded one is on her mind again); false when
@@ -398,15 +396,15 @@ export class ReflectionDomain extends InitiationDomain {
         // The owner's lock as it stands now, not as it stood when the request was handed out.
         doc = !mine ? 'doc_not_own' : this.reflectionSettings()[e.id]?.cards?.[task.cardId]?.locked === true ? 'doc_locked'
           : refusedText(text, SELF_ITEMS.selfdoc.chars)
-          // Only what keeps coming back is raised into the document, and never outside content alone.
-          ?? (cited.some(name => !recurring[name] || !held[name]) ? 'doc_not_recurring' : source.taint ? 'doc_taint'
+          // Only what keeps coming back is a part of her: at least one thought, and each one cited, was refreshed before.
+          ?? (!cited.length || cited.some(name => !recurring[name] || !held[name]) ? 'doc_not_recurring'
             : text === (base?.text ?? '') ? 'doc_same' : editDistance(base?.text ?? '', text) > REFLECTION.docDelta ? 'doc_too_much' : null);
         if (doc) refuse(doc);
         else {
           const id = randomUUID();
           if (current) this.store.db.prepare("UPDATE memory_items SET status='superseded',superseded_by=?,revision=? WHERE id=?").run(id, this.store.nextRevision(), current.id);
           this.store.insertMemory(e.id, 'notes', {
-            id, kind: 'selfdoc', text, personId: SELF_PERSON, visibility: 'private', cardId: task.cardId, origin: task.origin, sourceType: 'self', taint: false,
+            id, kind: 'selfdoc', text, personId: SELF_PERSON, visibility: 'private', cardId: task.cardId, origin: task.origin, sourceType: 'self',
             derivedFrom: merged(source.derivedFrom, base ? { ...base.derivedFrom, memories: [...(base.derivedFrom?.memories ?? []), base.id] } : {}),
             ...(base ? { previousId: base.id } : {}), by: 'reflection', at: now, refreshedAt: now, refreshCount: 0, state: 'active', taskId: input.taskId, via: 'reflection', revision: this.store.nextRevision(),
           }, world.worldNow, { importance: SELF_ITEMS.importance });

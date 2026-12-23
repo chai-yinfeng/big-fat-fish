@@ -19,7 +19,7 @@ credential and its own instance of the release's conversation executor. The repl
 in segments (a scenario's `segment`, 1 when not given): before each, the world is reset as
 before any replay (services stopped, today's spend, batches and consolidation, diary and
 reflection markers, her wake-up state and the bridge's day), so a later segment does not find
-the day's 24 maintenance batches used up by the earlier one.
+the day's maintenance batches used up by the earlier one.
 
 Both directions are tested. After the upgrade has been smoked and has replayed the
 scenarios, tools/migration-drill.mjs drills a schema migration on a copy of the
@@ -565,9 +565,9 @@ def reset_consolidation(database, now=None):
     own scope key `group:<stream>`) restarts the same way: a group gets two batches a day like anybody, and without
     this the second replay of a day finds a group's batches used up by the first and writes no group digest.
     The private diary and the reflection are marked written up to the Beijing day before `now` (default: the
-    wall clock), not removed: before 06:00 Beijing Authority holds back a batch of the day's 24 for each of the two
-    that has not covered yesterday yet, so a replay at night would get 22 and one by day 24. Marked so, a replay
-    gets 24 at any hour; the running day can still be triggered. No owner's lock of a portrait is left.
+    wall clock), not removed: before 06:00 Beijing Authority holds back a batch of the day's 200 for each of the two
+    that has not covered yesterday yet, so a replay at night would get 198 and one by day 200. Marked so, a replay
+    gets 200 at any hour; the running day can still be triggered. No owner's lock of a portrait is left.
     Returns the number of conversations."""
     if not Path(database).exists():
         return 0
