@@ -378,8 +378,9 @@ export class WeChatBridge {
    * as it opens the chat); if they have, this one and the rest are not sent (`dropped:newer` / `partial:newer`, their
    * parts unsent with reason `newer`) and the next turn answers. After NEWER_RETRIES such turns in a row the reply
    * goes all the same (ceiling `wechat.newer_retries`). A stop of the process ends it before the next one
-   * (`partial`; see `stop`). -> the turn's status. */
-  async sendPieces({ cfg, stream, item, account, requestId, pieces, parts, first, newer = false }) {
+   * (`partial`; see `stop`). mark: the turn's `end`: every message the turn answers is `sending` from the first
+   * handover on, so a restart answers none of them again. -> the turn's status. */
+  async sendPieces({ cfg, stream, item, mark, account, requestId, pieces, parts, first, newer = false }) {
     const check = newer && this.turns.newerCount(stream.streamId) < NEWER_RETRIES;
     let capped = false;
     const held = index => {
@@ -405,7 +406,7 @@ export class WeChatBridge {
       if (ended) return ended === 'newer' ? held(index) : ended;
       if (this.stopping) { if (index) return 'partial'; await this.mayHandOver(); }
       this.handing.add(item);
-      item.status = 'sending'; parts[index].status = 'unknown'; this.save();
+      parts[index].status = 'unknown'; mark('sending');
       const sendId = sendIdOf(requestId, index), status = await this.sendOne({ account, text: piece, sendId, checkNewer: check });
       if (status === 'newer') { await this.newerWaiting(stream.streamId); return held(index); }
       if (status === 'failed') { parts[index].status = 'unsent'; return item.receipts?.length ? 'partial' : 'failed'; }
@@ -480,7 +481,7 @@ export class WeChatBridge {
       if (!report.parts.length) report.parts = [{ kind: 'text', status: 'unsent' }];
       if (!pieces.length) return end('failed');
       const readChars = turn.reduce((n, entry) => n + entry.message.chars, 0), lastAt = Math.max(...turn.map(entry => entry.receivedAt));
-      const status = await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report.parts, newer: true, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) });
+      const status = await this.sendPieces({ cfg, stream, item, mark: end, account, requestId, pieces, parts: report.parts, newer: true, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) });
       stopped = status.endsWith(':newer');
       end(status);
     } catch (error) {
@@ -763,7 +764,7 @@ export class WeChatBridge {
       // Counted as they are handed over: a message whose result is unknown may still have gone out.
       for (const piece of sending) if (piece) this.groupLimits.add(`sent\0${streamId}`, this.clock());
       const readChars = turn.reduce((n, entry) => n + entry.message.chars, 0), lastAt = turn.length ? Math.max(...turn.map(entry => entry.receivedAt)) : this.clock();
-      end(await this.sendPieces({ cfg, stream, item, account: group.account, requestId, pieces: sending, parts: report.parts, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) }));
+      end(await this.sendPieces({ cfg, stream, item, mark: end, account: group.account, requestId, pieces: sending, parts: report.parts, first: piece => firstDelay(piece, readChars, this.clock() - lastAt, this.pacing, this.random) }));
     } catch (error) {
       if (SPEND_CODES.includes(error?.code)) this.heartbeatsRestUntil = this.clock() + HOUR_MS;
       if (error?.status === 403) void this.refreshGroups();
@@ -935,7 +936,7 @@ export class WeChatBridge {
       if (!report.length) report = [{ kind: 'text', status: 'unsent' }];
       if ((kind === 'proactive' || kind === 'followup' || timed) && pieces.length > MAX_INITIATED_MESSAGES) return timed?.mustSpeak ? await remind() : end('dropped:fuse_messages');
       if (!pieces.length) return timed ? await remind() : end('failed');
-      const status = await this.sendPieces({ cfg, stream, item, account, requestId, pieces, parts: report });
+      const status = await this.sendPieces({ cfg, stream, item, mark: end, account, requestId, pieces, parts: report });
       // In the outcomes Authority knows (sendPieces only says paused or held before anything went out).
       end({ sent_unobserved: 'sent', partial_unknown: 'partial', paused: 'dropped:stale', held: 'dropped:offline' }[status] ?? status);
     } catch (error) {

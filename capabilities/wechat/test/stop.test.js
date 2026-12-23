@@ -77,11 +77,11 @@ test('SIGTERM while the bridge waits to ask an absent driver again: it exits wit
 
 const THREE = '第一句话。\n\n第二句话。\n\n第三句话。';
 const statuses = f => ({ turns: Object.values(f.state().records).map(item => item.status), sends: Object.values(f.state().sends).map(send => send.status) });
-/** The bridge started, and the owner's message in; -> the process once `check` holds. */
-async function sending(f, check, what) {
+/** The bridge started, and the owner's messages in; -> the process once `check` holds. */
+async function sending(f, check, what, texts = ['在吗']) {
   const bridge = f.start();
   await until(() => f.driver.polls === 1, 'the long poll');
-  f.driver.inject({ account: OWNER, kind: 'text', text: '在吗', ocrConfidence: 0.95 });
+  for (const text of texts) f.driver.inject({ account: OWNER, kind: 'text', text, ocrConfidence: 0.95 });
   await until(check, what);
   return bridge;
 }
@@ -152,6 +152,32 @@ test('SIGTERM during a /send the driver never answers: exit after about 10 s, th
   const second = await restarted(f);
   assert.deepEqual(statuses(f), { turns: ['unknown'], sends: ['unknown'] });
   assert.equal(f.driver.calls.length, 1); assert.equal(f.driver.sent.length, 1);
+  quick(await second.stop());
+});
+
+test('two messages answered by one turn, stopped during a /send the driver never answers: both are unknown after the restart, and neither is answered again', async t => {
+  const f = await processes(t);
+  f.driver.sendResult('hang');
+  const { code } = await (await sending(f, () => f.driver.calls.length === 1, 'the send', ['第一条', '第二条'])).stop();
+  assert.equal(code, 0); assert.equal(f.asked['/execute'].length, 1);
+  assert.deepEqual(statuses(f), { turns: ['sending', 'sending'], sends: ['sending'] });
+  f.driver.sendResult('sent');
+  const second = await restarted(f);
+  assert.deepEqual(statuses(f), { turns: ['unknown', 'unknown'], sends: ['unknown'] });
+  assert.equal(f.asked['/execute'].length, 1); assert.equal(f.driver.calls.length, 1);
+  quick(await second.stop());
+});
+
+test('two messages answered by one turn, stopped before anything was handed over: the next start answers them once, together', async t => {
+  const f = await processes(t, { firstMs: 1500 });
+  quick(await (await sending(f, () => f.asked['/execute'].length === 1, 'the reply', ['第一条', '第二条'])).stop());
+  assert.deepEqual(statuses(f), { turns: ['processing', 'processing'], sends: [] });
+  const second = f.start();
+  await until(() => parts(f).length === 1, 'the answer after the restart');
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.equal(f.asked['/execute'].length, 2); assert.equal(f.driver.calls.length, 1);
+  assert.match(f.asked['/execute'][1].input.text, /第一条[^]*第二条/);
+  assert.deepEqual(statuses(f), { turns: ['sent', 'sent'], sends: ['sent'] });
   quick(await second.stop());
 });
 
