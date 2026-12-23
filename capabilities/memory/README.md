@@ -28,7 +28,7 @@ A third task of the same worker (`diary.js`). Each tick it asks Authority whethe
 - Reasoning is on: the gateway's memory entry thinks (high). Only the answer (`content`) is read; the reasoning (`reasoning_content`) is never stored, committed or written to a state file.
 - An answer cut at the cap (`finish_reason: length`, error `MEMORY_TRUNCATED`) is not an invalid answer: nothing is committed (status `truncated`), so the batch or day is handed out again on a later tick and the cursor does not move. It has already taken one of the day's calls, so a conversation that keeps being cut waits for the next day's batches rather than being skipped. The same holds for consolidation.
 - The worker waits at most 180 s for an answer (`MEMORY_TIMEOUT_MS`, was 90 s): thinking with up to 4096 output tokens can take well over a minute; the gateway's own upstream deadline is 300 s.
-- The answer `{private:{text}, topics, usedIds}` is only shaped here (fenced JSON and a bare string are read, anything else is dropped; of `topics` the strings, trimmed, empty ones left out). `topics` are the topics of the day's chats she is interested in herself: at most 5 short noun phrases, topics only, nobody, no name and nobody's words, each `{text, from}` with the refs of the material it came from, which are also in `usedIds` (a bare string is passed on as a topic without `from`). Authority keeps the few hard checks: structure, at most 500 characters, `usedIds` out of what was given, the sensitive lexicon (a diary that matches is not stored), and each topic: its `from` must be refs among `usedIds`, and its text must pass the filter of her own items (dropped whole when refused). Unparseable output is reported as `invalid`; Authority gives a day up after three.
+- The answer `{private:{text}, usedIds}` is only shaped here (fenced JSON and a bare string are read, anything else is dropped). Authority keeps the few hard checks: structure, at most 500 characters, `usedIds` out of what was given, the sensitive lexicon (a diary that matches is not stored). Unparseable output is reported as `invalid`; Authority gives a day up after three.
 - A 429 from the gateway is reported as `deferred` and no request is taken for `consolidationDeferMs`, as for consolidation.
 - Nothing is kept by the worker: no marker, prompt or diary; its status is an enum in memory.
 - A diary belongs to the persona card it was written under; Authority gives the worker only that card's earlier private diaries and feelings. The private diary is read back nowhere else.
@@ -39,7 +39,7 @@ A third task of the same worker (`diary.js`). Each tick it asks Authority whethe
 
 A fourth task of the same worker (`reflection.js`), run after the diary in the same tick. It asks Authority whether a night is due (`/v1/maintenance/reflection/next`), sends the model one request and hands the answer back (`/v1/maintenance/reflection/commit`). Authority decides when, builds the input, checks every entry and writes her own items (authority/PROTOCOL.md "Her nightly reflection").
 
-- The request says what the reflection is for ("这是你自己的整理时间"), that it is hers to do or not, and that nobody is to be named, plus one JSON user message `{day, persona, diaries, topics, moods, essays, seen, items, doc}`. `topics` are the topics of chats her diaries of the last week named (`{ref:'t1', text}`); what she wants to look into of them is hers to keep (`source: 'chat'`). Nothing in it names a person: Authority replaced every label. The whole request fits the gateway's 16000 characters (was 8000); the persona gives way first, and with every list full it is not cut.
+- The request says what the reflection is for ("这是你自己的整理时间"), that it is hers to do or not, and that nobody is to be named, plus one JSON user message `{day, persona, diaries, moods, essays, seen, items, doc}`. What a diary says she talked about and wants to look into herself is hers to keep (`source: 'chat'`). Nothing in it names a person: Authority replaced every label. The whole request fits the gateway's 16000 characters (was 8000); the persona gives way first, and with every list full it is not cut.
 - It goes through `/v1/memory/completions` like the diary: thinking on, `max_tokens` 4096, the ledger's consolidation row, the `maintenance` spend class.
 - The answer `{add?, refresh?, drop?, doc?, docFrom?}` is only taken out of the reply here (fenced JSON is read, other keys are dropped); every field is Authority's to check.
 - An answer cut at the output cap is not committed (the night is handed out again); a 429 of the daily cap commits `deferred` and keeps the worker away for `consolidationDeferMs`; an unreadable answer commits `invalid` (three give the night up). The worker keeps nothing: no prompt, answer or marker; its status is an enum.
@@ -95,14 +95,10 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
   的日子不调模型。
 - 输入是当天所有人的摘要（≤4500 字符，超出保留置顶和较新的）、她当天的对话里的自省（≤800）、最近两篇私密日记（≤1000）和人格（≤1000），
   以及“她自己的材料”`own`：她当天醒来写的心情和随笔（≤1200 字，读过、看过东西之后写的标 `after:'read'`；读过看过的网页和视频本身不放）。
-  只有这些、没有摘要和自省的一天仍然不写。这些材料也能进 `usedIds` 和话题的 `from`，写进 `diary_sources`；话题的材料全是她自己的，
-  就记成来自她自己（`topicMeta` `from:'self'`），夜间自省据此给话题标 `from`，由它记下的条目来源可以是 `self`。
+  只有这些、没有摘要和自省的一天仍然不写。这些材料也能进 `usedIds`，写进 `diary_sources`；用到的全是她读过、看过东西之后写的，
+  日记就带 `taint`，夜间自省当成来自外部内容。
 - 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、敏感词（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
-- 同一次调用顺带交回 `topics`：这一天聊到的、她自己也有兴趣的话题，最多 5 个短名词短语（只写话题，不写人、名字和原话），每个带 `from`
-  （来自哪些材料的 ref，也要在 `usedIds` 里）。Authority 只看前 5 个：`from` 为空（`no_from`）或指向这篇日记没用到的材料（`from`）的整条丢掉，
-  这样话题的出处都在日记的 `diary_sources` 里，忘记其中任何一份都会整篇删掉日记连同话题；再过她自有条目的过滤（`refusedSelfText`：≤20 字、敏感词与类别、标签、近 14 天原话 8 字连续相同、已知名字）、和前面留下的不重复，
-  不过的整条丢弃、只在审计里记拒绝码；留下的存进日记 body 的 `topics`（一个都没留就没有这个字段，旧日记也没有），只进夜间自省的输入。
-- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `topics` 和 `topicMeta`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到（目前那里的执行器不提供记忆工具，只在 Authority 一侧生效）；来源链用 `diary_sources`，位置标记“最后写完的北京日”
+- 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`、可选的 `taint`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到（目前那里的执行器不提供记忆工具，只在 Authority 一侧生效）；来源链用 `diary_sources`，位置标记“最后写完的北京日”
   在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 200 批里的一批，网关到每日花费上限时暂停，00:00–06:00 后台整理
   给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
   （`finish_reason: length`）不计入三次无效、不提交，下一拍重试。
@@ -137,13 +133,12 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
 ### 夜间自省（`authority/src/reflection.js`，不改表结构）
 
 - 每个北京日一次模型调用，在当天私密日记之后（03:00 起，05:00 前等后台整理和日记写完；只做刚结束的那一晚，不补）。
-- 输入只有她自己的东西、只取当前人格卡：最近 3 篇私密日记（≤1200 字，人的标签一律换成“某个人”）、“最近聊到的话题”（近 7 天私密日记的
-  `topics`，归一后去重、再过一次过滤，最新 8 个 ≤120 字，短 ref `t1..`）、近 7 天的心情和随笔、她自己读过看过的机器笔记、有效的自有条目和
-  self 文档；不放挂在人名下的笔记、摘要、小卡、原话和群内容，只给短 ref。整个请求在网关 16000 字以内（原来 8000，记忆 worker 的各项请求一起放宽）：
+- 输入只有她自己的东西、只取当前人格卡：近 7 天里最近 3 篇私密日记（≤1200 字，人的标签一律换成“某个人”）、近 7 天的心情和随笔、她自己读过看过的机器笔记、她的自有条目（没放下、没做完的，
+  最近刷新的在前，装满为止）和 self 文档；不放挂在人名下的笔记、摘要、小卡、原话和群内容，只给短 ref。整个请求在网关 16000 字以内（原来 8000，记忆 worker 的各项请求一起放宽）：
   日记放宽到 1200（提示要三百字左右、最多 500，三篇平均 400 字以内都放得下），其余材料预算不变，各项全满时人格也不用截。
-- 从话题提出的条目来源记 `chat`（`chat` 要引用话题或日记，`diary` 只能引用日记）；`derivedFrom.diaries` 记下提过这个话题的每一篇日记，
+- 从日记里聊到的事提出的条目来源记 `chat`（`chat` 和 `diary` 都要引用日记）；`derivedFrom.diaries` 记下引用的日记，
   忘记让其中任何一篇被删（摘要被忘 → `diary_sources` → 日记），由它产生的条目一起删。醒来时 `activity.about` 指到这样的 want，照常标成已做。
-- 回答逐条校验（字数、来源一致、敏感词表和类别、标签、近 14 天原话 8 字连续相同、已知名字、条数上限），不合格整条丢弃只记拒绝码；刷新必须
+- 回答逐条校验（字数、来源一致、敏感词表和类别、标签、近 14 天原话 8 字连续相同、已知名字），不合格整条丢弃只记拒绝码；引用日记的条目过同一道过滤。没有条数上限和期限，放下（`drop`）只是标成淡化；刷新必须
   引用更新的材料；self 文档要求引用的条目刷新过、不能只来自外部内容、一晚改动不超过 160 字，主人可锁。
 - 每次调用占当天 200 批里的一批，夜里给日记和夜间自省各留一批。写入的条目带 `derivedFrom`（含被引用条目自己的来源），忘记沿它级联。
 - 主人在控制台“记忆”页读她的条目和 self 文档（`GET /self/reflection`，不含 `derivedFrom`），可以锁定或清空某张卡的 self 文档、删掉单条条目
@@ -172,7 +167,7 @@ Private reflection is not returned to external conversation capabilities. The op
 
 ## Explicit forgetting
 
-Natural aging only lowers routine recall/archives by world time. Explicit search/read/date recall can retrieve authorized cold memories; pinning protects routine recall. Unknown event time remains unknown and distinct from recording time.
+Aging only lowers an item's rank in association, counted from when it was last said or refreshed; no item is left out for its age, and search, read and date recall find it as before. Pinned items rank first. Unknown event time remains unknown and distinct from recording time.
 
 Explicit forgetting is a previewed operator operation while paused. Authority erases controlled source content and tracked derivatives, records source tombstones, increments the memory epoch of the affected conversations (only the person's own streams for person-private material; every stream for public material), and leaves an external-cleanup job pending. This worker has no part in that cleanup any more: the content service, the channel's bridge and its executor each erase their own files inside their own running process and confirm to Authority, which keeps who has confirmed and refuses to resume the world until all have (authority/PROTOCOL.md, "Operator API and forgetting"). Nothing is stopped or restarted. The worker holds no operator token, runs no `systemctl` and opens no TCP connection; `base`, `operatorTokenFile` and `operatorPort` in memory-worker.json are no longer read (they stay in the file for a release rolled back to, see `config.js` ROLLBACK).
 
