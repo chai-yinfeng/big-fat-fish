@@ -12,20 +12,26 @@ const MAIN = fileURLToPath(new URL('../main.mjs', import.meta.url));
 const until = async (check, what) => { for (let i = 0; i < 500; i++) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 10)); } assert.fail('waited too long: ' + what); };
 
 /** The bridge as its own process (main.mjs) against the fake driver, with an Authority and an executor that answer only
- * what one private turn needs. `stop()`: SIGTERM -> { code, signal, ms }. */
-async function processes(t, { driver: withDriver = true } = {}) {
+ * what one private turn needs. reply: hers; gapMs: the pause between two of its messages, firstMs: before the first;
+ * reports: 'fail' | 'hang': what /delivered does instead of recording. `asked`: the bodies of the calls, by route.
+ * `stop()`: SIGTERM -> { code, signal, ms }. */
+async function processes(t, { driver: withDriver = true, reply = '好', gapMs = 0, firstMs = 0, reports } = {}) {
   // AF_UNIX paths are short (104 bytes on macOS).
   const dir = fs.realpathSync(fs.mkdtempSync('/tmp/wxs-')), file = name => path.join(dir, name);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const driver = withDriver ? await startFakeDriver({ socketPath: file('d.sock') }) : null;
   if (driver) t.after(() => driver.close());
+  const asked = { '/execute': [], '/delivered': [], '/v1/observations': [] };
   const answers = {
     '/v1/health': { world: { paused: false, revision: 1 } }, '/v1/context': { entityId: 'entity:test', memoryEpoch: 0 },
-    '/v1/observations': { observationId: 'observation-1' }, '/v1/groups': { groups: [], callNames: [] }, '/execute': { text: '好' }, '/delivered': { recorded: true },
+    '/v1/observations': { observationId: 'observation-1' }, '/v1/groups': { groups: [], callNames: [] }, '/execute': { text: reply }, '/delivered': { recorded: true },
   };
   for (const name of ['a.sock', 'e.sock']) {
-    const server = http.createServer((req, res) => {
-      req.resume(); const value = answers[req.url];
+    const server = http.createServer(async (req, res) => {
+      let raw = ''; for await (const chunk of req) raw += chunk;
+      asked[req.url]?.push(JSON.parse(raw));
+      if (req.url === '/delivered' && reports === 'hang') return;
+      const value = req.url === '/delivered' && reports === 'fail' ? undefined : answers[req.url];
       res.writeHead(value ? 200 : 404, { 'content-type': 'application/json' }); res.end(JSON.stringify(value ? { ok: true, value } : { ok: false }));
     });
     await new Promise(resolve => server.listen(file(name), resolve));
@@ -36,7 +42,7 @@ async function processes(t, { driver: withDriver = true } = {}) {
   write('bridge.json', JSON.stringify({
     authority: { socketPath: file('a.sock'), tokenFile: file('token') }, conversation: { socketPath: file('e.sock'), tokenFile: file('token') },
     controlSocket: file('c.sock'), driverSocket: file('d.sock'), operatorTokenHash: '0'.repeat(64), settingsFile: file('settings.json'), stateFile: file('dispatch.json'),
-    pacing: { burstQuietMs: 500, burstMaxWaitMs: 1000, gapBaseMs: 0, gapPerLogMs: 0, gapJitterMs: 0, gapMinMs: 0, gapMaxMs: 0, firstMinMs: 0, firstMaxMs: 0 },
+    pacing: { burstQuietMs: 500, burstMaxWaitMs: 1000, gapBaseMs: 0, gapPerLogMs: 0, gapJitterMs: 0, gapMinMs: gapMs, gapMaxMs: gapMs, firstMinMs: firstMs, firstMaxMs: firstMs },
   }));
   const start = () => {
     const child = spawn(process.execPath, [MAIN, '--config', file('bridge.json')], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -45,7 +51,7 @@ async function processes(t, { driver: withDriver = true } = {}) {
     t.after(() => { child.kill('SIGKILL'); return exited; });
     return { output: () => output, async stop() { const at = Date.now(); child.kill('SIGTERM'); return { ...await exited, ms: Date.now() - at }; } };
   };
-  return { driver, start, state: () => JSON.parse(fs.readFileSync(file('dispatch.json'), 'utf8')) };
+  return { driver, asked, start, state: () => JSON.parse(fs.readFileSync(file('dispatch.json'), 'utf8')) };
 }
 const quick = ({ code, signal, ms }) => { assert.deepEqual({ code, signal }, { code: 0, signal: null }); assert.ok(ms < 2000, `${ms} ms`); };
 
@@ -69,23 +75,82 @@ test('SIGTERM while the bridge waits to ask an absent driver again: it exits wit
   quick(await bridge.stop());
 });
 
-test('SIGTERM during a /send: the record says sending, the next start makes it unknown, and nothing is sent again', async t => {
-  const f = await processes(t), first = f.start();
+const THREE = '第一句话。\n\n第二句话。\n\n第三句话。';
+const statuses = f => ({ turns: Object.values(f.state().records).map(item => item.status), sends: Object.values(f.state().sends).map(send => send.status) });
+/** The bridge started, and the owner's message in; -> the process once `check` holds. */
+async function sending(f, check, what) {
+  const bridge = f.start();
   await until(() => f.driver.polls === 1, 'the long poll');
-  f.driver.sendResult('hang');
   f.driver.inject({ account: OWNER, kind: 'text', text: '在吗', ocrConfidence: 0.95 });
-  await until(() => f.driver.calls.length === 1, 'the send');
-  await until(() => f.driver.polls === 1, 'the long poll beside the send');
-  quick(await first.stop());
-  assert.deepEqual(Object.values(f.state().sends).map(send => send.status), ['sending']);
-  f.driver.sendResult('sent');
-  const second = f.start();
-  // An event after the restart makes the bridge write its state; the old message must not be answered again meanwhile.
+  await until(check, what);
+  return bridge;
+}
+/** The next start, given time to answer anything it would: an event after it makes the bridge write its state. */
+async function restarted(f) {
+  const bridge = f.start();
   await until(() => f.driver.polls === 1, 'the next long poll');
   const { seq } = f.driver.inject({ account: OWNER, kind: 'recall' });
   await until(() => f.state().cursor === seq, 'the event after the restart');
   await new Promise(resolve => setTimeout(resolve, 1500));
-  assert.deepEqual(Object.values(f.state().sends).map(send => send.status), ['unknown']);
+  return bridge;
+}
+const parts = f => f.asked['/delivered'].map(report => report.delivery.parts.map(part => part.status));
+
+test('SIGTERM during the first /send of three: its result is waited for and recorded, the rest is reported unsent, and nothing more is sent', async t => {
+  const f = await processes(t, { reply: THREE });
+  f.driver.sendDelayMs = 3000;
+  const { code, signal, ms } = await (await sending(f, () => f.driver.calls.length === 1, 'the send')).stop();
+  assert.deepEqual({ code, signal }, { code: 0, signal: null }); assert.ok(ms > 2000 && ms < 6000, `${ms} ms`);
+  assert.deepEqual(statuses(f), { turns: ['partial'], sends: ['sent'] });
+  assert.deepEqual(parts(f), [['sent', 'unsent', 'unsent']]);
+  // Hers, observed: the message that arrived, and what did not go out.
+  assert.equal(f.asked['/v1/observations'].filter(value => value.role === 'assistant').length, 2);
+  f.driver.sendDelayMs = 0;
+  const second = await restarted(f);
+  assert.deepEqual(statuses(f), { turns: ['partial'], sends: ['sent'] });
+  assert.equal(f.driver.calls.length, 1); assert.equal(f.asked['/execute'].length, 1); assert.equal(parts(f).length, 1);
+  quick(await second.stop());
+});
+
+test('SIGTERM between two messages of a reply: the turn ends at once as partial, and the rest is never sent', async t => {
+  const f = await processes(t, { reply: THREE, gapMs: 20000 });
+  const first = await sending(f, () => Object.values(f.state().records).some(item => item.receipts?.length), 'the first receipt');
+  await new Promise(resolve => setTimeout(resolve, 300));
+  quick(await first.stop());
+  assert.deepEqual(statuses(f), { turns: ['partial'], sends: ['sent'] });
+  assert.deepEqual(parts(f), [['sent', 'unsent', 'unsent']]);
+  const second = await restarted(f);
+  assert.equal(f.driver.calls.length, 1); assert.equal(f.asked['/execute'].length, 1);
+  quick(await second.stop());
+});
+
+test('SIGTERM before the first message of a reply: nothing is sent or reported, and the next start answers once', async t => {
+  const f = await processes(t, { firstMs: 1500 });
+  quick(await (await sending(f, () => f.asked['/execute'].length === 1, 'the reply')).stop());
+  assert.deepEqual(statuses(f), { turns: ['processing'], sends: [] }); assert.deepEqual(parts(f), []);
+  const second = f.start();
+  await until(() => parts(f).length === 1, 'the answer after the restart');
+  assert.deepEqual(parts(f), [['sent']]); assert.equal(f.driver.calls.length, 1);
+  quick(await second.stop());
+});
+
+for (const reports of ['fail', 'hang']) test(`SIGTERM while /delivered is unavailable (${reports}): the bridge still exits with 0 in time, and what was sent stays recorded`, async t => {
+  const f = await processes(t, { reply: THREE, reports });
+  f.driver.sendDelayMs = 500;
+  const { code, signal, ms } = await (await sending(f, () => f.driver.calls.length === 1, 'the send')).stop();
+  assert.deepEqual({ code, signal }, { code: 0, signal: null }); assert.ok(ms < (reports === 'fail' ? 2000 : 12000), `${ms} ms`);
+  assert.deepEqual(statuses(f), { turns: ['partial'], sends: ['sent'] }); assert.equal(f.driver.calls.length, 1);
+});
+
+test('SIGTERM during a /send the driver never answers: exit after about 10 s, the record says sending, the next start makes it unknown, and nothing is sent again', async t => {
+  const f = await processes(t);
+  f.driver.sendResult('hang');
+  const { code, signal, ms } = await (await sending(f, () => f.driver.calls.length === 1, 'the send')).stop();
+  assert.deepEqual({ code, signal }, { code: 0, signal: null }); assert.ok(ms > 9000 && ms < 12000, `${ms} ms`);
+  assert.deepEqual(statuses(f).sends, ['sending']);
+  f.driver.sendResult('sent');
+  const second = await restarted(f);
+  assert.deepEqual(statuses(f), { turns: ['unknown'], sends: ['unknown'] });
   assert.equal(f.driver.calls.length, 1); assert.equal(f.driver.sent.length, 1);
   quick(await second.stop());
 });

@@ -17,7 +17,7 @@ WeChat is read off the screen of the official Linux client. Two processes:
 | `driver-client.js` | the bridge's client of DRIVER-API.md |
 | `dispatch-forget.js` | forgetting the bridge's records (in process and offline) |
 | `config.js`, `wechat-bridge.example.json` | `operator/wechat-bridge.json`: keys, checks, an example with placeholder values |
-| `main.mjs` | the process: event long poll, state and initiation timers, the operator control socket; SIGTERM ends the long poll at once (an event not begun is read again by the next start) |
+| `main.mjs` | the process: event long poll, state and initiation timers, the operator control socket; SIGTERM ends the long poll at once (an event not begun is read again by the next start) and gives a turn that is sending at most 10 s to end |
 | `test/fake-driver.mjs` | a fake driver on the same socket interface (tests and staging) |
 
 Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `deploy/authority/prepare-wechat.mjs`.
@@ -62,6 +62,10 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   went out; anything else is `unknown`; a restart turns `sending` into `unknown`; a sendId is never handed over twice
   as a new attempt (an `unknown` with reason `in_progress` is asked again with the same sendId, at most 3 times: that
   only reads the result).
+- A stop (SIGTERM) hands nothing more to the driver. A turn that has sent something ends at once, or as soon as the
+  driver answers for the message in flight: the rest is unsent (`partial`), reported and observed as usual. A turn that
+  has sent nothing yet is taken up again by the next start. Known limit: when the driver does not answer within those
+  10 s, or the process crashes, no delivery report is made, so her replayed history shows the whole reply as sent.
 - While the driver is not `LOGGED_IN` nothing is sent: a ready reply waits up to `sendHoldMs` (15 min), then the turn
   ends `held` and its messages stay unsent for good.
 - Pacing is QQ's (`capabilities/qq/pacing.js`) except the wait for a burst: quiet 5 s, at most 15 s after its first

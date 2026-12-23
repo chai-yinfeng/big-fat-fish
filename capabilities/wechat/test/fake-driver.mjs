@@ -11,6 +11,7 @@
 //   driver.sendResult('sent' | 'failed' | 'unknown' | (request) => status | { status, reason } | 'hang')
 //                    a result { status: 'unknown', reason: 'in_progress' } is not final: the same sendId asked again
 //                    gets the result chosen anew (nothing is typed again)
+//   driver.sendDelayMs  how long a new send takes before it is answered (0)
 //   driver.newerOnce(event)  the next send that asks `checkNewer` finds `event` (injected then) and answers failed /
 //                    newer_messages, nothing typed (as the driver does when the person said more before it pasted)
 //   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
@@ -48,7 +49,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
   const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set(), media = new Map();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events, groups, media, version: 'fake-0',
+    sent, calls, events, groups, media, version: 'fake-0', sendDelayMs: 0,
     putMedia(mediaId, png = MOCK_PNG) { media.set(mediaId, png); },
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
@@ -109,6 +110,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         const value = { sendId: request.sendId, ...(typeof chosen === 'string' ? { status: chosen } : chosen) };
         results.set(request.sendId, value);
         if (value.status !== 'failed') sent.push({ account: request.account, text: request.text, sendId: request.sendId, status: value.status });
+        if (driver.sendDelayMs) await new Promise(resolve => setTimeout(resolve, driver.sendDelayMs));
         return answer(res, 200, value);
       }
       answer(res, 404, { error: 'NOT_FOUND' });

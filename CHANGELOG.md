@@ -8,7 +8,7 @@
 - 代码清理：删除 `authority/src/ctl.js`、`capabilities/qq/ingress.js`、`deploy/qq/verify-media.mjs`、`deploy/authority/verify-live.mjs`、`verify-standalone-console.mjs`；`unifiedRecall`、`recentTurns` 固定为开，开关和关掉时聊天用的旧工具路径一起删；她的记录不再写回 metadata `initiative`。不改表结构、不迁移数据，提示契约与开关打开时相同。
 - 按编号维护固定为开：删掉开关 `memory.settings.maintainById`（存着的旧值忽略）、旧的整理提示和提交路径、operator `/memory/settings` 和 `/world` 的 `memory`。画像只由后台整理改写：只在开关关掉时才跑的夜间画像任务（`/v1/maintenance/portrait/*`、`/memory/portrait/trigger`、控制台的“上次运行”）一起删；已写的画像保留。另删没有调用方的 `/v1/maintenance/diary`。不改表结构、不迁移数据，提示契约与开关打开时相同。
 - 文档与测试清单：去掉已放弃路线的叙述；DEV_WORKFLOW 按读者拆成 STAGING、RELEASE、OPERATIONS、WECHAT_DRIVER；本文件按部署分节；完整测试和 `test:deploy` 改用 glob，补上原来漏掉的 6 个测试文件。不改表结构、不迁移数据，提示契约不变。
-- 微信桥收到停止信号立刻中断等事件的长轮询并退出，不再等到被 SIGKILL；没开始处理的事件下次启动再读，发送记录的规则不变。
+- 微信桥收到停止信号立刻中断等事件的长轮询，不再等到被 SIGKILL，也不再发新消息；正在发的那一轮最多等 10 秒，没发出的几条如实记为没发出，没有在发的就直接退出。没开始处理的事件下次启动再读，发送记录的规则不变。
 - 微信驱动镜像换新标签（驱动 0.2.0；**镜像还没构建，生产容器不动**），内容变了而标签没变时测试失败；控制台渠道页显示正在跑的驱动版本和本版本期望的是否一致。
 - 微信真机截图工具 `deploy/wechat/capture.mjs`：主人在 Mac 上只读地取自己那段聊天的聊天区，供离线校准。只用合成画面测过，没在生产上跑。
 
