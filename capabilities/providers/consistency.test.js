@@ -125,7 +125,7 @@ test('frozen tools: recall, remember and companion_content offer the written-out
 // tool of its own, offered in her own conversation only: it is not among the tools of a conversation with a
 // person (whose definitions and pinned hashes it leaves alone), no capability declaration offers anything through it,
 // and the frozen list above does not apply to it. Changing what it takes is changing this list.
-const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read', 'videos', 'watch'], fields: ['action', 'query', 'url', 'pick', 'about'], query: 64, url: 2048, pick: 8 }, work: 'boolean', timer: { fields: ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], ref: 4, text: 200, at: 40, repeats: ['once', 'daily', 'weekly'], nights: ['stay', 'rise'] } });
+const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason', 'about'], required: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read', 'videos', 'watch'], fields: ['action', 'query', 'url', 'pick', 'about'], query: 64, url: 2048, pick: 8 }, work: 'boolean', timer: { fields: ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], ref: 4, text: 200, at: 40, repeats: ['once', 'daily', 'weekly'], nights: ['stay', 'rise'] } });
 
 test('companion_self: the private wake-up\'s own tool, apart from the tools of a conversation and from every declaration', () => {
   const { name, parameters } = SELF_TOOL_SCHEMA;
@@ -134,9 +134,10 @@ test('companion_self: the private wake-up\'s own tool, apart from the tools of a
   // Asking for time in her workspace is a yes and nothing else: no path, no person, no text.
   assert.equal(parameters.properties.work.type, SELF_TOOL.work);
   assert.deepEqual([parameters.properties.mood.maxLength, parameters.properties.note.maxLength], [SELF_TOOL.fields.mood, SELF_TOOL.fields.note]);
-  // A person is named by the opaque label of a card and a reason, at most two of them, and by nothing else.
+  // One person at most, named by the opaque label of a card, with a reason and, if she likes, the short ref of what she
+  // wants to pick up (`about`), and nothing else.
   const { reach } = parameters.properties;
-  assert.deepEqual([reach.type, reach.maxItems, reach.items.additionalProperties, reach.items.required, Object.keys(reach.items.properties), reach.items.properties.reason.maxLength], ['array', SELF_TOOL.reach.people, false, SELF_TOOL.reach.fields, SELF_TOOL.reach.fields, SELF_TOOL.reach.reason]);
+  assert.deepEqual([reach.type, reach.maxItems, reach.items.additionalProperties, reach.items.required, Object.keys(reach.items.properties), reach.items.properties.reason.maxLength], ['array', SELF_TOOL.reach.people, false, SELF_TOOL.reach.required, SELF_TOOL.reach.fields, SELF_TOOL.reach.reason]);
   // What she does on her own: a web search or one read, the videos she may choose from or one number of them, and nothing
   // else; a read takes a link and no page, source or scope, a video no link at all.
   const { activity } = parameters.properties;
@@ -146,7 +147,7 @@ test('companion_self: the private wake-up\'s own tool, apart from the tools of a
   const { timer } = parameters.properties, tp = timer.properties;
   assert.deepEqual([timer.type, timer.additionalProperties, timer.required, Object.keys(tp), tp.ref.maxLength, tp.text.maxLength, tp.at.maxLength, tp.repeat.enum, tp.night.enum, tp.cancel.type],
     ['object', false, undefined, SELF_TOOL.timer.fields, SELF_TOOL.timer.ref, SELF_TOOL.timer.text, SELF_TOOL.timer.at, SELF_TOOL.timer.repeats, SELF_TOOL.timer.nights, 'boolean']);
-  // Nothing in it selects a conversation or a scope, or takes an identifier other than that label.
+  // Nothing in it selects a conversation or a scope, or takes an identifier other than that label and the short refs of her briefing.
   assert.equal(JSON.stringify(SELF_TOOL_SCHEMA).match(/streamId|memoryEpoch|entityId|personId|requestId/), null);
   assert.ok(!Object.hasOwn(FROZEN_TOOLS, name) && ![ACTIVITY_TOOL, CONTENT_TOOL].includes(name));
   for (const item of DECLARATIONS) for (const action of item.actions) assert.notEqual(action.model && action.model.tool, name, `${item.id}.${action.name}`);
