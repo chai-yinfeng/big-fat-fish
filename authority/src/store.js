@@ -58,6 +58,8 @@ export function inspect(db) {
   else if(['entities','memory_items','memory_tokens','memory_sources','relationships','diaries','diary_sources','source_tombstones','maintenance_tasks','diary_receipts','cleanup_jobs'].some(t=>!tables.includes(t)))fail('SCHEMA_ERROR','Incomplete authority v2 schema',409);
   return version;
 }
+/** The audit table is kept for a year (the owner's decision of 2026-12): what `pruneAudit` deletes, and how much at a time. */
+export const AUDIT_KEEP=Object.freeze({days:365,batch:500,since:Date.UTC(2020,0,1)});
 /** SQLite retains the EXCLUSIVE writer lease, including through schema migration. */
 export class Store {
   constructor(file,initialState,options={}){
@@ -196,6 +198,12 @@ export class Store {
   }
   audit(entry){
     this.db.prepare('INSERT INTO audit(body) VALUES(?)').run(JSON.stringify(entry));
+  }
+  /** Deletes the oldest audit rows written more than AUDIT_KEEP.days before `now`, at most one batch; true once none is
+   * left. A row without a reliable time (`at` in milliseconds, not before 2020) stays. */
+  pruneAudit(now){
+    const {changes}=this.db.prepare("DELETE FROM audit WHERE seq IN (SELECT seq FROM audit WHERE CASE WHEN json_valid(body) AND json_type(body,'$.at')='integer' THEN json_extract(body,'$.at') BETWEEN ? AND ? ELSE 0 END ORDER BY seq LIMIT ?)").run(AUDIT_KEEP.since,now-AUDIT_KEEP.days*86400000-1,AUDIT_KEEP.batch);
+    return Number(changes)<AUDIT_KEEP.batch;
   }
   close(){
     if(!this.closed){

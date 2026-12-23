@@ -118,7 +118,7 @@ NapCat WebUI 6099 / OneBot WS 3001（RELEASE.md “发布与回退”第 3 步�
 | unit 快照与 Git 镜像 | /var/lib/companion-deploy/unit-snapshots/、mirror.git | 手动（root）；不要删掉 current/previous 对应的快照 |
 | systemd 日志 | journald | `sudo journalctl --vacuum-size=…` / `--vacuum-time=…` |
 | NapCat 镜像与容器日志 | docker（companion-world-qq） | 人类手动处理；companion-deploy 不碰。NapCat 上游与镜像已下架（2026-11），镜像只剩备份：不要 prune、重拉或重建这个容器和镜像 |
-| 世界数据（聊天、记忆、媒体） | /home/companion/.local/share/companion-world-v1 | 从不自动删除；任何清理都须用户明确批准 |
+| 世界数据（聊天、记忆、媒体） | /home/companion/.local/share/companion-world-v1 | 从不自动删除；任何清理都须用户明确批准。例外：审计表里超过 365 天的行每晚自动分批删除（主人已批准） |
 | 按次诊断导出 | /srv/companion-diag/<时间>-<标签> | 自动：导出工具每次运行先删 48 小时前的导出，systemd-tmpfiles 的 2 天规则兜底（见“生产问题的按次导出”） |
 
 这里只是说明，除诊断导出目录外目前没有自动清理任务。

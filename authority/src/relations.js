@@ -27,8 +27,9 @@
 // consolidation, the private diary and the reflection of that day are done), one call a night at most, and only when
 // somebody has a new fact since the last run. The call is one of the entity's daily batches (CONSOLIDATION.perDay)
 // and goes through the gateway's daily spend cap. The marker `consolidation.<entity>.relations` `{lastDay,lastAt,
-// revision,invalid,issued,liveDay,last,skipped}`; an admitted request is a maintenance_tasks row (mode 'relations'); a
-// commit leaves a diary_receipts row (kind 'relations') holding a hash only.
+// revision,invalid,issued,liveDay,last,skipped,auditDay}`; an admitted request is a maintenance_tasks row (mode 'relations'); a
+// commit leaves a diary_receipts row (kind 'relations') holding a hash only. The same nightly poll deletes audit rows
+// older than a year (store.js `pruneAudit`; `auditDay`: the night it was last done).
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
 import { ReflectionDomain } from './reflection.js';
@@ -166,6 +167,9 @@ export class RelationsDomain extends ReflectionDomain {
       if (!live && hour < DIARY.fromHour) return idle('idle');
       if (live ? this.consolidationWaiting(e.id, now) || own.diary?.liveDay === today || own.reflection?.liveDay === today
         : hour < DIARY.regardlessHour && (this.consolidationWaiting(e.id, now) || !((own.diary?.lastDay ?? '') >= day) || !((own.reflection?.lastDay ?? '') >= day))) return idle('waiting');
+      // The night's housekeeping, whether or not relations are due: audit rows older than a year, one batch a poll until none
+      // is left, once a night (`auditDay`).
+      if ((mine.auditDay ?? '') < day && this.store.pruneAudit(now)) mine.auditDay = day;
       if ((mine.lastDay ?? '') >= day) return idle('idle');
       this.#sweep(e, now);
       const material = this.#material(e);
