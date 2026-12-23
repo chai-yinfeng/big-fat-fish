@@ -130,7 +130,7 @@ export class AuthorityClient {
     closed(value, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared', 'timer'], ['streamId']);
     if (!text(value.streamId) || ['mood', 'note'].some(key => value[key] !== undefined && typeof value[key] !== 'string') || value.work !== undefined && value.work !== true) throw fail('INVALID_REQUEST');
     if (['activity', 'activityResult', 'workspace', 'workspaceCleared', 'timer'].some(key => value[key] !== undefined && (value[key] === null || typeof value[key] !== 'object' || Array.isArray(value[key])))) throw fail('INVALID_REQUEST');
-    if (value.reach !== undefined && (!Array.isArray(value.reach) || value.reach.length > 2 || value.reach.some(item => item === null || typeof item !== 'object' || typeof item.label !== 'string' || typeof item.reason !== 'string'))) throw fail('INVALID_REQUEST');
+    if (value.reach !== undefined && (!Array.isArray(value.reach) || value.reach.length > 2 || value.reach.some(item => item === null || typeof item !== 'object' || typeof item.label !== 'string' || typeof item.reason !== 'string' || item.about !== undefined && typeof item.about !== 'string'))) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/self', value);
   }
   /** A conversation channel's credential, as an ordinary turn of this conversation begins: a finished background job of it that

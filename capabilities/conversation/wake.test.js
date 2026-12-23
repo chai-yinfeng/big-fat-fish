@@ -63,7 +63,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   assert.ok(Number.isSafeInteger(windowFromAt));
   // What she wrote down went to Authority under the bound conversation, and she was told how it went.
   assert.deepEqual(f.authority.state.requests.filter(r => r.route === '/v1/self').map(r => r.body), [{ streamId: OWN.streamId, mood: 'MOCK 有点想出去走走', reach: [{ label: 'p-0a1b2c', reason: 'MOCK 想问问近况' }] }]);
-  assert.deepEqual(JSON.parse(second.messages.findLast(m => m.role === 'tool').content), { mood: '记下了。', reach: ['p-0a1b2c：记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会，理由会带过去；到时候说不说仍然由你决定。'] });
+  assert.deepEqual(JSON.parse(second.messages.findLast(m => m.role === 'tool').content), { mood: '记下了。', reach: ['p-0a1b2c：记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会；到时候说不说仍然由你决定。'] });
   // Its own session file; no other conversation's file exists or is touched.
   assert.deepEqual(fs.readdirSync(f.sessionsDir), [conversationSessionId(OWN.streamId, 0) + '.jsonl']);
   const run = JSON.parse(fs.readFileSync(path.join(f.sessionsDir, conversationSessionId(OWN.streamId, 0) + '.jsonl'), 'utf8'));
@@ -134,12 +134,12 @@ test('wake-up: only the channel can mark one, and with nothing but the briefing 
 
 test('companion_self: a call must carry something within its bounds; a refusal comes back with what to do about it; the world is re-checked first', async () => {
   const sent = [], lines = [];
-  let guarded = 0, answer = body => ({ ...(body.mood === undefined ? {} : { mood: 'accepted' }), ...(body.note === undefined ? {} : { note: 'rejected:sensitive' }), ...(body.reach === undefined ? {} : { reach: body.reach.map((_, index) => ['accepted', 'rejected:sensitive:health'][index]) }) });
+  let guarded = 0, answer = body => ({ ...(body.mood === undefined ? {} : { mood: 'accepted' }), ...(body.note === undefined ? {} : { note: 'rejected:sensitive' }), ...(body.reach === undefined ? {} : { reach: body.reach.map((_, index) => ['accepted', 'rejected:sensitive'][index]) }) });
   const [tool] = createSelfTools({ authority: { selfRecord: async body => { sent.push(body); return answer(body); } }, scope: OWN, guard: async () => { guarded++; }, log: line => lines.push(line) });
   const call = async args => JSON.parse((await tool.execute('call', args)).content[0].text);
   const one = { label: 'p-0a1b2c', reason: 'MOCK 想问问近况' };
   const bad = [{}, { mood: '' }, { mood: '   ' }, { mood: '长'.repeat(121) }, { note: '长'.repeat(401) }, { outreach: 'yes' }, { mood: 'x', person: 'p-0a1b2c' }, { mood: 'x', streamId: PERSON.streamId }, null, 'x',
-    { reach: one }, { reach: [one, one] }, { reach: ['p-0a1b2c'] }, { reach: [{ label: 'p-0a1b2c' }] }, { reach: [{ ...one, streamId: PERSON.streamId }] }, { reach: [{ label: '', reason: 'x' }] }, { reach: [{ label: 'p-0a1b2c', reason: '长'.repeat(81) }] }, { reach: [{ label: 'p-0a1b2c', reason: ' ' }] }];
+    { reach: one }, { reach: [one, one] }, { reach: ['p-0a1b2c'] }, { reach: [{ label: 'p-0a1b2c' }] }, { reach: [{ ...one, streamId: PERSON.streamId }] }, { reach: [{ about: 'c1' }] }, { reach: [{ label: '', reason: 'x' }] }, { reach: [{ label: 'p-0a1b2c', reason: '长'.repeat(81) }] }, { reach: [{ label: 'p-0a1b2c', reason: ' ' }] }];
   for (const args of bad) await assert.rejects(tool.execute('call', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
   assert.deepEqual([sent.length, guarded], [0, 0]);
   const told = await call({ mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one] });
@@ -148,13 +148,22 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   assert.deepEqual(sent, [{ streamId: OWN.streamId, mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one] }]);
   assert.equal(guarded, 1);
   // The label is trimmed; a refused reason says why.
-  answer = () => ({ reach: ['rejected:sensitive:health'] });
-  assert.match((await call({ reach: [{ label: ' p-1b2c3d ', reason: 'MOCK 第二个理由' }] })).reach[0], /^p-1b2c3d：没有记下：理由里有不该带到对方那里的内容/);
+  answer = () => ({ reach: ['rejected:sensitive'] });
+  assert.match((await call({ reach: [{ label: ' p-1b2c3d ', reason: 'MOCK 第二个理由' }] })).reach[0], /^p-1b2c3d：没有记下：涉及密码、证件、健康等敏感信息/);
   assert.deepEqual(sent.at(-1), { streamId: OWN.streamId, reach: [{ label: 'p-1b2c3d', reason: 'MOCK 第二个理由' }] });
+  // What she wants to pick up: its short number, with or without the brackets it stands in; an empty one is none. She is
+  // told when it was left out.
+  answer = () => ({ reach: ['accepted'] });
+  for (const [about, passed] of [['c1', { about: 'c1' }], [' [c1] ', { about: 'c1' }], ['', {}]]) {
+    assert.doesNotMatch((await call({ reach: [{ ...one, about }] })).reach[0], /about/);
+    assert.deepEqual(sent.at(-1), { streamId: OWN.streamId, reach: [{ ...one, ...passed }] });
+  }
+  answer = () => ({ reach: ['accepted'], reachAboutIgnored: 1 });
+  assert.match((await call({ reach: [{ ...one, about: 'c9' }] })).reach[0], /^p-0a1b2c：记下了。.*about 指的那条不能带到对方那里.*这次不带。$/);
   // Nobody this time is a choice too; every refusal has its own words.
   answer = body => ({ reach: body.reach.map(() => 'accepted') });
   assert.deepEqual(await call({ reach: [] }), { reach: '这次不找人。' });
-  for (const [check, words] of Object.entries({ 'rejected:own_time': /这次醒来是你自己的时间，不找人/, 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:after_read': /读过网页以后/, 'rejected:sensitive:quote': /不该带到对方那里/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
+  for (const [check, words] of Object.entries({ 'rejected:own_time': /这次醒来是你自己的时间，不找人/, 'rejected:not_candidate': /不在这次的小卡里/, 'rejected:duplicate': /只用写一次/, 'rejected:too_long': /太长了/, 'rejected:whatever': /被拒收/ })) {
     answer = () => ({ reach: [check] });
     assert.match((await call({ reach: [one] })).reach[0], words);
   }
@@ -310,7 +319,7 @@ test('wake-up with an activity: the searches and the read of one run, through Au
 
 test('association at a wake-up and at work time: retrieval asks by her briefing as Authority wrote it (cards, essays, what she thinks about, her mood; files and what she thinks about), weakest first', async t => {
   const now = Date.parse('2027-01-15T08:00:00Z'), DAY = 86400000;
-  const card = renderCard({ label: 'p-0a1b2c', stats: { lastAt: now - DAY }, intents: [{ text: 'MOCK 问问游泳课', dueDate: null }], digests: [{ day: '2027-01-14', summary: 'MOCK 对方说起第一节游泳课' }] }, now);
+  const card = renderCard({ label: 'p-0a1b2c', stats: { lastAt: now - DAY }, intents: [{ ref: 'c1', text: 'MOCK 问问游泳课', dueDate: null }], digests: [{ ref: 'c2', day: '2027-01-14', summary: 'MOCK 对方说起第一节游泳课' }] }, now);
   const items = [{ ref: 'i1', kind: 'wonder', text: 'MOCK 想知道极光怎么形成', sourceType: 'self', at: now - DAY }];
   const briefing = renderBriefing({ now, reason: 'schedule', diary: { day: '2027-01-14', text: 'MOCK 日记不算' }, mood: { text: 'MOCK 有点想出去走走', at: now - DAY }, cards: [card], essays: [{ text: 'MOCK 写过一篇关于雪的随笔', at: now - DAY }], items });
   assert.deepEqual(briefingRecall(briefing), ['MOCK 问问游泳课 MOCK 对方说起第一节游泳课', 'MOCK 写过一篇关于雪的随笔', 'MOCK 想知道极光怎么形成', 'MOCK 有点想出去走走']);

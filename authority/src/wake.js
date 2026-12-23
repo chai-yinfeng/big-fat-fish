@@ -1,7 +1,8 @@
 // Her private wake-up (design §3.0): a turn of her own, in a conversation that is nobody's. A scheduler here decides
 // when (a few times a Beijing day, at times drawn at random within a window of the day; no model is asked); the bridge of the channel the owner last spoke on fetches it
 // with its other initiated runs (`kind: 'wake'`), runs it and sends nothing. In it she may rest, write down a mood or a
-// note, and name one person she wants to reach out to, with a short reason (`reach`).
+// note, and name one person she wants to reach out to (`reach`), with a short reason and, if there is one, the thing she
+// wants to pick up with them (`about`).
 // What she is told (the briefing): the time, her newest private diary and her last mood (both of the persona card now
 // current), and one small card for every person she may reach out to now. A person appears as an opaque label; a card
 // holds soft facts (counts and times), the text of her unsettled intents about that person and one or two machine
@@ -12,8 +13,11 @@
 // holds nothing of anybody (no card, no diary, no count of reach-outs) but her mood, her notes, what she has been
 // thinking about, how she sees herself and the titles of the pages she read lately, and `reach` is refused (`own_time`).
 // The others, one the operator asked for and her work time (work.js) are what they were.
-// What leaves that space is checked by Authority, never by her: a label must be one of this wake-up's cards, the
-// forced rules and the high fuses apply, and the reason passes the filter below or the whole entry is dropped.
+// What leaves that space is decided by where it came from, never by what she wrote: a label must be one of this wake-up's
+// cards, the forced rules and the high fuses apply, and nothing she writes there reaches a person's conversation. Her
+// reason stays in the wake log, for the owner. Of `about` Authority keeps which item it points to: one on that person's
+// own card, or a thought of hers that person's conversation may read anyway (memory.js `visibility()`); its text is read
+// again when the turn is handed out (`renderReachEvent`).
 // Storage (no schema change): the metadata keys 'initiative' (settings, schedule, per-person switches and reach-out
 // records, the wake that is out; her moods and notes are rows, self-records.js) and 'initiative.log' (the newest wake-ups
 // and, merged per Beijing day, why one that was due did not happen). The reserved conversation is an ordinary `streams`
@@ -21,6 +25,7 @@
 import { SENSITIVE } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
+import { outsideMark } from './context.js';
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
 import { renderReads } from './work.js';
 import { parseAt } from './intents.js';
@@ -112,7 +117,6 @@ export const REACH = Object.freeze({
  * made of one she finished waits at most `watchedTtlMs` for the short wake-up that shows it to her, and is handed out
  * at most `watchedTries` times when the bridge did not run it. */
 export const ACTIVITY = Object.freeze({ perDay: 50, readsPerWake: 1, searchesPerWake: 3, queryChars: 64, urlChars: 2048, titleChars: 80, excerptChars: 300, videosPerWake: 1, videosPerDay: 12, watchedTtlMs: 2 * DAY, watchedTries: 3, noteChars: 1200 });
-export const LABEL = /p-[0-9a-f]{6}/g;
 
 export const beijingDay = at => new Date(at + BEIJING).toISOString().slice(0, 10);
 export const beijingMidnight = at => Math.floor((at + BEIJING) / DAY) * DAY - BEIJING;
@@ -156,7 +160,7 @@ export function nextWake(now, settings, plan, after, random) {
   }
 }
 
-/** Why a mood or a note is not kept (the checks of a machine digest: the sensitive lexicon, a note delimiter, 7 or
+/** Why a mood, a note or a reason for reaching out is not kept (the checks of a machine digest: the sensitive lexicon, a note delimiter, 7 or
  * more consecutive digits), or null. */
 export function refusedText(value, max) {
   if (typeof value !== 'string' || !value.trim()) return 'empty';
@@ -166,9 +170,8 @@ export function refusedText(value, max) {
   return null;
 }
 
-// What a reason for reaching out may not carry into another person's conversation, beyond the sensitive lexicon:
-// deliberately broad keywords and patterns, category by category. A reason that is refused by mistake costs one
-// reach-out; one that is let through by mistake tells somebody what another person said in private.
+// What a search query of hers may not carry out of this system, beyond the sensitive lexicon: deliberately broad keywords
+// and patterns, category by category. A query that is refused by mistake costs one search.
 export const REASON_CATEGORIES = Object.freeze([
   ['health', /病|癌|瘤|症|炎|手术|住院|医院|医生|看诊|门诊|急诊|体检|化验|检查结果|确诊|复查|吃药|服药|药物|处方|怀孕|流产|心理咨询|精神科|失眠|hospital|surgery|cancer|pregnan|illness|disease|therap|medication|clinic/iu],
   ['finance', /钱|工资|薪|收入|存款|贷|借了|欠|债|股票|基金|理财|投资|亏|赚|余额|转账|房租|房价|年终奖|\d\s*(?:元|块|万|千|[kw]\b)|salary|debt|loan|income|mortgage|invest/iu],
@@ -176,25 +179,15 @@ export const REASON_CATEGORIES = Object.freeze([
   ['account', /账号|帐号|账户|帐户|QQ\s*号|微信号|手机号|电话|号码|邮箱|住址|地址|门牌|验证码|\d{5,}|@|https?:|www\./iu],
   ['quote', /[“”"「」『』‘’]|说[:：]|原话|原文|的话是|亲口/u],
 ]);
-/** Why a reason for reaching out is refused, or null: empty, too long, the sensitive lexicon, a note delimiter or a
- * long number, or one of the categories above (`sensitive:<category>`). */
-export function refusedReason(value) {
-  const plain = refusedText(value, REACH.reasonChars);
-  if (plain) return plain;
-  const hit = REASON_CATEGORIES.find(([, pattern]) => pattern.test(value));
-  return hit ? `sensitive:${hit[0]}` : null;
-}
 const loose = value => String(value).normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '').toLowerCase();
-/** Does `reason` repeat a run of `length` characters from one of `texts` (what people wrote), punctuation and spacing
+/** Does `value` repeat a run of `length` characters from one of `texts` (what people wrote), punctuation and spacing
  * aside? That is a quotation, whatever marks it carries. */
-export function repeatsWords(reason, texts, length = 8) {
-  const wanted = loose(reason);
+export function repeatsWords(value, texts, length = 8) {
+  const wanted = loose(value);
   if (wanted.length < length) return false;
   const runs = Array.from({ length: wanted.length - length + 1 }, (_, index) => wanted.slice(index, index + length));
   return texts.some(text => { const held = loose(text); return runs.some(run => held.includes(run)); });
 }
-/** A reason as it may be kept: the label of the person it is for becomes "对方", any other label "另一个人". */
-export const withoutLabels = (reason, label) => reason.replace(LABEL, found => found === label ? '对方' : '另一个人').trim();
 /** Why a search query she sends out on her own is refused, or null. It leaves this system, so it is about a topic and
  * never about a person: beyond the checks of a mood (`refusedText`) it may not
  * match a category above (`sensitive:<category>`), hold a person or group-member label (`sensitive:label`), repeat a
@@ -238,8 +231,9 @@ export function softFacts(stats, now) {
 /** When a timed thing goes out, in her words: its Beijing time (`at`, ms) and how it repeats. */
 const REPEAT_WORDS = { once: '', daily: '，每天这个时候', weekly: '，每周这个时候' };
 export const timedWhen = (at, repeat = 'once') => `${beijingClock(at)}${REPEAT_WORDS[repeat] ?? ''}`;
-// A timed one (intents.js TIMED) says its next time (or the one it had) and how it repeats.
-const intentLine = intent => `- ${intent.at !== undefined ? `（定在 ${timedWhen(intent.nextAt ?? parseAt(intent.at), intent.repeat)}）` : intent.dueDate ? `（到 ${intent.dueDate}）` : '（没定日子）'}${JSON.stringify(clip(intent.text, REACH.intentChars))}`;
+// A timed one (intents.js TIMED) says its next time (or the one it had) and how it repeats. `ref`: its number on a card.
+const refMark = ref => ref ? `[${ref}] ` : '';
+const intentLine = intent => `- ${refMark(intent.ref)}${intent.at !== undefined ? `（定在 ${timedWhen(intent.nextAt ?? parseAt(intent.at), intent.repeat)}）` : intent.dueDate ? `（到 ${intent.dueDate}）` : '（没定日子）'}${JSON.stringify(clip(intent.text, REACH.intentChars))}`;
 /** Has her last message to this person had no answer yet (`stats` of initiations.js #personStats)? Then since when,
  * and whether it was her reach-out (her reach-out record is the newest thing she did there). Null otherwise. */
 export function waitingOn(stats) {
@@ -254,7 +248,8 @@ export function cardOrder(candidates, today) {
   const group = candidate => candidate.intents.some(intent => intent.dueDate && intent.dueDate <= today) ? 0 : waitingOn(candidate.stats) ? 2 : 1;
   return [...candidates].sort((a, b) => group(a) - group(b) || (b.stats.lastAt ?? -1) - (a.stats.lastAt ?? -1));
 }
-/** One person's card. `card`: { label, stats, intents: [{ text, dueDate|null }], digests: [{ day, summary }] }. Below the
+/** One person's card. `card`: { label, stats, intents: [{ ref, text, dueDate|null }], digests: [{ ref, day, summary }] };
+ * `ref`: the short number of a line in this wake-up (`c1`..), by which `reach` may point to it. Below the
  * soft facts, when there is something to say: how much you two said today, and that her last message has no answer. */
 export function renderCard(card, now) {
   const waiting = waitingOn(card.stats), today = (card.stats.todayUser ?? 0) + (card.stats.todaySelf ?? 0);
@@ -263,7 +258,7 @@ export function renderCard(card, now) {
     ...(today ? [`  今天你们聊过：对方说了 ${card.stats.todayUser ?? 0} 句，你说了 ${card.stats.todaySelf ?? 0} 句。`] : []),
     ...(waiting ? [`  你发的最后一条${waiting.reach ? '（你主动找的那条）' : ''}对方还没回，是 ${ago(now - waiting.since)}前发的。`] : []),
     card.intents.length ? `  你留给这个人的打算：\n${card.intents.map(intent => '  ' + intentLine(intent)).join('\n')}` : '  你没有给这个人留下打算。',
-    ...(card.digests.length ? [`  最近的经历摘要（机器整理，不是原话）：\n${card.digests.map(digest => `  - （${digest.day}）${JSON.stringify(digest.summary)}`).join('\n')}`] : []),
+    ...(card.digests.length ? [`  最近的经历摘要（机器整理，不是原话）：\n${card.digests.map(digest => `  - ${refMark(digest.ref)}（${digest.day}）${JSON.stringify(digest.summary)}`).join('\n')}`] : []),
   ].join('\n');
 }
 /** What she is told when she wakes. `diary`: { day, text } or null; `mood`: { text, at } or null (both her own earlier
@@ -284,7 +279,7 @@ export function renderBriefing({ now, reason, diary = null, mood, cards = [], re
     ownTime ? '这是你自己的时间，这次不找人。' : diary ? `你最近一篇日记（${diary.day}）：${JSON.stringify(diary.text)}` : '你还没有写过日记。',
     mood ? `你上次写下的心情（${ago(now - mood.at)}前）：${JSON.stringify(mood.text)}` : '你还没有写过心情。',
     ...(ownTime ? [] : [`今天你已经主动找过 ${reachedToday} 个人。`,
-    cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，方括号里是这个人的代号；卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。']),
+    cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，开头方括号里是这个人的代号，每条前面方括号里的（如 c1）是那一条的编号；卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。']),
     ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
     ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
     ...(ownTime ? renderReads(reads, now) : []),
@@ -314,12 +309,26 @@ export function renderTimedEvent({ text, at, repeat = 'once', late = 0, now }) {
     late > 0 ? `现在是 ${beijingClock(now)}，已经晚了 ${ago(late)}（那时没能发出去）。现在还要不要说、怎么说，由你决定。` : '现在就跟对方说，照你平时的样子，简短一点。',
   ].join('\n');
 }
+/** What she wants to pick up, as one line of the event block. `item`: the memory entry `about` points to, as it stands now
+ * (an intent about this person, a digest of their dialogue, or a thought of hers). */
+function aboutLine(item, intents) {
+  const intent = intents.find(entry => entry.id === item.id);
+  if (intent) return intentLine(intent);
+  if (item.kind === 'digest') return `- 你们之前聊过的（${beijingDay(item.toAt)}，机器整理的摘要，不是原话）：${JSON.stringify(clip(item.summary, REACH.digestChars))}`;
+  const { outside } = outsideMark(item);
+  return `- 你自己在想的事（你自己的想法，不是对方说的${outside ? `；${outside}` : ''}）：${JSON.stringify(item.text)}`;
+}
 /** What stands where a message would be in the turn she starts in one person's conversation (the bridge passes it on
- * unchanged). Only this person's: her reason as Authority kept it, her intents about them, the soft facts about them. */
-export function renderReachEvent({ reason, intents, stats, now }) {
+ * unchanged). Only what this person's conversation may hold, all of it read by Authority at this moment: `about`, what she
+ * wants to pick up (a memory entry, or null: nothing in particular, or it is gone), her other intents about them, the soft
+ * facts about them. Nothing she wrote in her wake-up is in it. */
+export function renderReachEvent({ about: item = null, intents, stats, now }) {
+  // An intent settled since is no longer something to pick up.
+  const about = item?.kind === 'intent' && !intents.some(intent => intent.id === item.id) ? null : item;
+  const others = intents.filter(intent => intent.id !== about?.id);
   return [
-    `你想找他，因为：${reason}`,
-    intents.length ? `你留给对方的打算：\n${intents.map(intentLine).join('\n')}` : '你没有给对方留下具体的事。',
+    about ? `你想找他，接着聊这件事：\n${aboutLine(about, intents)}` : '你想找他说说话：想到什么、想问什么都行。',
+    ...(others.length ? [`你留给对方的打算：\n${others.map(intentLine).join('\n')}`] : about ? [] : ['你没有给对方留下具体的事。']),
     `关于对方的几件事实（只是事实，不是要求）：${softFacts(stats, now)}`,
     '照你平时的样子，简短一点。',
   ].join('\n');

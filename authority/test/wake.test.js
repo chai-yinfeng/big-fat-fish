@@ -7,7 +7,7 @@ import http from 'node:http';
 import { createHash } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { opaquePerson } from '../src/context.js';
-import { SELF_PERSON, WAKE, REACH, ACTIVITY, REASON_CATEGORIES, defaultOwnCount, nextWake, wakePlan, withOwnTimes, refusedReason, refusedText, repeatsWords, withoutLabels, renderBriefing, renderCard, renderReachEvent, cardOrder } from '../src/wake.js';
+import { SELF_PERSON, WAKE, REACH, ACTIVITY, REASON_CATEGORIES, defaultOwnCount, nextWake, wakePlan, withOwnTimes, refusedSelfText, refusedText, repeatsWords, renderBriefing, renderCard, renderReachEvent, cardOrder } from '../src/wake.js';
 import { createAuthorityServer } from '../src/server.js';
 import { createOperatorServer } from '../src/operator.js';
 import { SELF_RECORDS, recordBody, recordOf, writeRecord } from '../src/self-records.js';
@@ -340,8 +340,8 @@ test('the briefing: her diary and mood, and one card for each person she may rea
   assert.match(text, /现在可以去找的人有 2 个/);
   const card = uid => text.split('\n[').find(part => part.startsWith(label(uid) + ']'));
   assert.match(card(A), /上次聊天是 19 小时前；最近 14 天对方说了 2 句；你还没有主动找过对方；最近 7 天你主动找过对方 0 次；认识 19 小时了。/);
-  assert.match(card(A), /你留给这个人的打算：\n  - （到 2027-01-20）"MOCK-打算甲 问问面试怎么样"/);
-  assert.match(card(A), /最近的经历摘要（机器整理，不是原话）：\n  - （2027-01-15）"MOCK-摘要甲：对方说下周有个面试，有点紧张。"/);
+  assert.match(card(A), /你留给这个人的打算：\n  - \[c\d\] （到 2027-01-20）"MOCK-打算甲 问问面试怎么样"/);
+  assert.match(card(A), /最近的经历摘要（机器整理，不是原话）：\n  - \[c\d\] （2027-01-15）"MOCK-摘要甲：对方说下周有个面试，有点紧张。"/);
   assert.match(card(OWNER), /你没有给这个人留下打算。/);
   // Nothing of B or C in any form, no line anybody wrote, and nothing that identifies a person outside Authority.
   for (const absent of [label(B), label(C), 'MOCK-摘要乙', 'MOCK-打算乙', 'MOCK-A-原话', 'MOCK-OWNER-原话', '大提琴', '别找我']) assert.ok(!text.includes(absent), absent);
@@ -397,12 +397,19 @@ test('the cards of one briefing are bounded together: a card that does not fit i
 
 test('briefing and event text: plain functions of what they are given', () => {
   const now = START, stats = { lastAt: now - 3 * DAY, lines14: 12, firstAt: now - 40 * DAY, reachedAt: now - 5 * DAY, unanswered: 2, reached7: 1 };
-  const card = renderCard({ label: 'p-0a1b2c', stats, intents: [{ text: 'MOCK 问问', dueDate: null }], digests: [] }, now);
-  assert.equal(card, '[p-0a1b2c] 上次聊天是 3 天前；最近 14 天对方说了 12 句；你上次主动找对方是 5 天前，对方还没回（连续 2 次没回）；最近 7 天你主动找过对方 1 次；认识 40 天了。\n  你留给这个人的打算：\n  - （没定日子）"MOCK 问问"');
+  const card = renderCard({ label: 'p-0a1b2c', stats, intents: [{ ref: 'c1', text: 'MOCK 问问', dueDate: null }], digests: [{ ref: 'c2', day: '2027-01-01', summary: 'MOCK 摘要' }] }, now);
+  assert.equal(card, '[p-0a1b2c] 上次聊天是 3 天前；最近 14 天对方说了 12 句；你上次主动找对方是 5 天前，对方还没回（连续 2 次没回）；最近 7 天你主动找过对方 1 次；认识 40 天了。\n  你留给这个人的打算：\n  - [c1] （没定日子）"MOCK 问问"\n  最近的经历摘要（机器整理，不是原话）：\n  - [c2] （2027-01-01）"MOCK 摘要"');
   const briefing = renderBriefing({ now, reason: 'schedule', diary: null, mood: null, cards: [card], reachedToday: 1 });
   assert.match(briefing, /这次醒来是因为：到点了。\n你还没有写过日记。\n你还没有写过心情。\n今天你已经主动找过 1 个人。\n现在可以去找的人有 1 个/);
-  const event = renderReachEvent({ reason: 'MOCK 想问问近况', intents: [], stats: { ...stats, unanswered: 0 }, now });
-  assert.match(event, /^你想找他，因为：MOCK 想问问近况\n你没有给对方留下具体的事。\n关于对方的几件事实（只是事实，不是要求）：.*对方回了；/);
+  const facts = '\n关于对方的几件事实（只是事实，不是要求）：', base = { stats: { ...stats, unanswered: 0 }, now };
+  const event = given => renderReachEvent({ intents: [], ...base, ...given }).split(facts)[0];
+  assert.match(renderReachEvent({ intents: [], ...base }), /^你想找他说说话：想到什么、想问什么都行。\n你没有给对方留下具体的事。\n关于对方的几件事实（只是事实，不是要求）：.*对方回了；.*\n照你平时的样子，简短一点。$/);
+  // What she wants to pick up says what it is; an intent is not listed twice, and one settled since is nothing.
+  const intents = [{ id: 'x', text: 'MOCK 甲', dueDate: null }, { id: 'y', text: 'MOCK 乙', dueDate: null }];
+  assert.equal(event({ intents, about: { id: 'x', kind: 'intent', text: 'MOCK 甲' } }), '你想找他，接着聊这件事：\n- （没定日子）"MOCK 甲"\n你留给对方的打算：\n- （没定日子）"MOCK 乙"');
+  assert.equal(event({ about: { id: 'z', kind: 'intent', text: 'MOCK 丙' } }), event({}));
+  assert.equal(event({ about: { id: 'd', kind: 'digest', summary: 'MOCK 摘要', toAt: now } }), '你想找他，接着聊这件事：\n- 你们之前聊过的（2027-01-15，机器整理的摘要，不是原话）："MOCK 摘要"');
+  assert.equal(event({ about: { id: 'w', kind: 'wonder', text: 'MOCK 好奇' } }), '你想找他，接着聊这件事：\n- 你自己在想的事（你自己的想法，不是对方说的）："MOCK 好奇"');
 });
 
 test('what she writes down: only inside the wake-up that is out, checked like a machine digest, kept with the wake-up and the persona card, all of them', t => {
@@ -411,7 +418,7 @@ test('what she writes down: only inside the wake-up that is out, checked like a 
   assert.throws(() => a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 太早' }), { code: 'CONFLICT' });
   const wake = wakeNow();
   assert.throws(() => a.selfRecord('qq', { streamId: stream(A), mood: 'MOCK 别处' }), { code: 'CONFLICT' });
-  for (const body of [{ streamId: OWN, mood: 1 }, { streamId: OWN, outreach: 'yes' }, { streamId: OWN, person: A }, { mood: 'MOCK' }, { streamId: OWN, reach: 'p-000000' }, { streamId: OWN, reach: [{ label: 'p-000000' }] }, { streamId: OWN, reach: [1, 2, 3].map(() => ({ label: 'p-000000', reason: 'MOCK' })) }])
+  for (const body of [{ streamId: OWN, mood: 1 }, { streamId: OWN, outreach: 'yes' }, { streamId: OWN, person: A }, { mood: 'MOCK' }, { streamId: OWN, reach: 'p-000000' }, { streamId: OWN, reach: [{ label: 'p-000000' }] }, { streamId: OWN, reach: [{ label: 'p-000000', reason: 'MOCK', about: null }] }, { streamId: OWN, reach: [1, 2, 3].map(() => ({ label: 'p-000000', reason: 'MOCK' })) }])
     assert.throws(() => a.selfRecord('qq', body), { code: 'VALIDATION_ERROR' }, JSON.stringify(body));
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 有点想找人说话', note: 'MOCK 随笔：今天的云很低。' }), { mood: 'accepted', note: 'accepted' });
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: 'x'.repeat(WAKE.moodChars + 1) }), { mood: 'rejected:too_long' });
@@ -439,10 +446,10 @@ test('what she writes down: only inside the wake-up that is out, checked like a 
   assert.deepEqual([view().moods.length, view().moods[0].text, records(a, 'moods').length, records(a, 'moods').at(-1).text], [36, 'MOCK 心情 34', 36, 'MOCK 心情 34']);
 });
 
-test('reach: a label must be one of this wake-up\'s cards, a sensitive reason drops the whole entry, and another person\'s label in a reason becomes "另一个人"', t => {
+test('reach: a label must be one of this wake-up\'s cards; her reason is kept for the owner whatever it is about and is nowhere in the turn that person gets', t => {
   const { a, clock, say, view, enable, wakeNow, done, reach, next } = fixture(t);
   a.admitPerson('qq', admit(C));
-  say(A, 'MOCK-A 我最近在准备马拉松比赛训练计划'); say(B, 'MOCK-B 随便聊聊'); say(C, 'MOCK-C 嗯');
+  say(A, 'MOCK-A 我住院了，最近不能跑马拉松'); say(B, 'MOCK-B 随便聊聊'); say(C, 'MOCK-C 嗯');
   clock.now += HOUR; enable(A, B);
   const wake = wakeNow();
   // C has no card (the switch is off); a label of nobody; twice the same person.
@@ -452,44 +459,38 @@ test('reach: a label must be one of this wake-up\'s cards, a sensitive reason dr
   assert.deepEqual(reach([A, 'MOCK 一']), ['accepted']);
   // One person a wake-up: a second is refused as a whole.
   assert.throws(() => reach([A, 'MOCK 一'], [B, 'MOCK 二']), { code: 'VALIDATION_ERROR' });
-  // Every category refuses; so does the old lexicon, a long number, an empty or an over-long reason.
-  const refused = {
-    'sensitive:health': 'MOCK 另一个人说他住院了，想问问', 'sensitive:finance': 'MOCK 听说工资的事', 'sensitive:romance': 'MOCK 另一个人分手了', 'sensitive:account': 'MOCK 想要个手机号',
-    'sensitive:quote': 'MOCK 另一个人说：“我好累”', sensitive: 'MOCK 那个诊断的事', unsafe_text: 'MOCK 9999000', empty: '  ', too_long: 'MOCK' + '长'.repeat(REACH.reasonChars),
-  };
+  // The general floor of what she writes: the old lexicon, a long number, an empty or an over-long one.
+  const refused = { sensitive: 'MOCK 那个诊断的事', unsafe_text: 'MOCK 9999000', empty: '  ', too_long: 'MOCK' + '长'.repeat(REACH.reasonChars) };
   for (const [why, reason] of Object.entries(refused)) assert.deepEqual(reach([B, reason]), [`rejected:${why}`], reason);
-  // Repeating a run of what somebody wrote is a quotation, whatever marks it carries.
-  assert.deepEqual(reach([B, 'MOCK 有人最近在准备马拉松比赛训练']), ['rejected:sensitive:quote']);
-  // The latest `reach` of a wake-up is the one that counts. B's reason names A by label: it is kept without the label.
-  assert.deepEqual(reach([OWNER, 'MOCK 那件事 @不该有']), ['rejected:sensitive:account']);
-  assert.deepEqual(reach([B, `MOCK ${label(A)} 提到在练跑步，想问问 ${label(B)} 要不要一起`]), ['accepted']);
+  assert.doesNotMatch(everything(a), /那个诊断的事/);
+  // The latest `reach` of a wake-up is the one that counts. B's reason tells what A said, word for word: the owner reads it.
+  const reason = `MOCK ${label(A)} 说：“我住院了，最近不能跑马拉松”，想问问 ${label(B)} 知不知道`;
+  assert.deepEqual(reach([B, reason]), ['accepted']);
   done(wake.id);
   const [entry] = view().log;
-  assert.deepEqual(entry.reach.map(item => [item.person, item.owner, item.check, item.reason]), [[label(B), undefined, 'accepted', 'MOCK 另一个人 提到在练跑步，想问问 对方 要不要一起']]);
+  assert.deepEqual(entry.reach.map(item => [item.person, item.owner, item.check, item.reason]), [[label(B), undefined, 'accepted', reason]]);
   assert.equal(entry.did.reach, 1);
-  // A refused reason is kept nowhere.
-  assert.doesNotMatch(JSON.stringify([view(), a.store.db.prepare("SELECT value FROM metadata WHERE key IN ('initiative','initiative.log','initiations')").all()]), /不该有|住院|分手/);
-  // What reaches B's conversation holds neither label.
+  // The request does not hold it, and nothing of it is in B's turn: neither the event nor the context of the conversation.
+  assert.deepEqual(metadata(a, 'initiations').items.filter(item => item.source === 'reach').map(item => ['reason' in item, 'about' in item]), [[false, false]]);
   const { initiation } = next();
   assert.equal(initiation.streamId, stream(B));
-  assert.doesNotMatch(initiation.event, /p-[0-9a-f]{6}/);
-  assert.match(initiation.event, /^你想找他，因为：MOCK 另一个人 提到在练跑步，想问问 对方 要不要一起\n/);
+  assert.match(initiation.event, /^你想找他说说话：想到什么、想问什么都行。\n你没有给对方留下具体的事。\n/);
+  assert.doesNotMatch(initiation.event + JSON.stringify(a.context('qq', { streamId: stream(B), query: reason.slice(0, 200) })), /住院|马拉松|p-[0-9a-f]{6}/);
 });
 
-test('reason filter: categories, quotation and labels as plain functions', () => {
+test('search query filter: categories and quotation as plain functions', () => {
   assert.deepEqual(REASON_CATEGORIES.map(([name]) => name), ['health', 'finance', 'romance', 'account', 'quote']);
-  for (const fine of ['想问问最近过得怎么样', '另一个人提到他最近不开心，想问问对方知不知道', '好久没聊了', '答应过要问问面试结果']) assert.equal(refusedReason(fine), null, fine);
+  for (const fine of ['最近有什么好看的展', '灯塔的历史', '猫为什么怕黄瓜']) assert.equal(refusedSelfText(fine, 100), null, fine);
   const hits = { health: ['去医院复查', '感冒发烧症状', 'her surgery'], finance: ['借了他三千块', '欠钱', '3 万'], romance: ['和女朋友吵架', '离婚', 'his crush'], account: ['QQ号', '12345', 'a@b', 'https://x'], quote: ['他说：好', '「好」', '原话是这样'] };
-  for (const [category, reasons] of Object.entries(hits)) for (const reason of reasons) assert.equal(refusedReason(reason), `sensitive:${category}`, reason);
-  assert.equal(refusedReason('x'.repeat(REACH.reasonChars + 1)), 'too_long');
+  for (const [category, queries] of Object.entries(hits)) for (const query of queries) assert.equal(refusedSelfText(query, 100), `sensitive:${category}`, query);
+  assert.equal(refusedText('x'.repeat(REACH.reasonChars + 1), REACH.reasonChars), 'too_long');
   assert.equal(refusedText('', 10), 'empty');
   assert.equal(repeatsWords('想问问，周末去了海边玩得怎么样', ['我 周末去了海边玩得很开心！']), true);
   assert.equal(repeatsWords('想问问周末过得怎么样', ['我周末去了海边玩得很开心']), false);
   assert.equal(repeatsWords('短', ['短']), false);
-  assert.equal(withoutLabels('p-aaaaaa 和 p-bbbbbb 还有 p-cccccc', 'p-bbbbbb'), '另一个人 和 对方 还有 另一个人');
 });
 
-test('6c: an accepted person gets a turn she starts in their own conversation, with her reason, their intents and facts about them only; delivery settles the due intents and is counted for good', t => {
+test('6c: an accepted person gets a turn she starts in their own conversation, with their intents and facts about them only; delivery settles the due intents and is counted for good', t => {
   const { a, clock, say, propose, view, enable, wakeNow, done, reach, next } = fixture(t);
   assert.equal(propose(say(A, 'MOCK-A 周三面试'), 'intent.note', { text: 'MOCK-打算甲 问问面试', quote: '周三面试', due: '2027-01-15' }).status, 'accepted');
   assert.equal(propose(say(A, 'MOCK-A 下个月搬家'), 'intent.note', { text: 'MOCK-打算甲 问问搬家', quote: '下个月搬家', due: '2027-02-10' }).status, 'accepted');
@@ -506,7 +507,7 @@ test('6c: an accepted person gets a turn she starts in their own conversation, w
   const first = next().initiation;
   assert.deepEqual(Object.keys(first).sort(), ['event', 'expiresAt', 'id', 'kind', 'light', 'memoryEpoch', 'streamId']);
   assert.deepEqual([first.kind, first.streamId, first.light, first.expiresAt], ['proactive', stream(A), true, clock.now + REACH.ttlMs]);
-  assert.match(first.event, /^你想找他，因为：MOCK 想问问面试的事\n你留给对方的打算：\n- （到 2027-01-15）"MOCK-打算甲 问问面试"\n- （到 2027-02-10）"MOCK-打算甲 问问搬家"\n关于对方的几件事实（只是事实，不是要求）：上次聊天是 1 小时前；最近 14 天对方说了 2 句；你还没有主动找过对方；/);
+  assert.match(first.event, /^你想找他说说话：想到什么、想问什么都行。\n你留给对方的打算：\n- （到 2027-01-15）"MOCK-打算甲 问问面试"\n- （到 2027-02-10）"MOCK-打算甲 问问搬家"\n关于对方的几件事实（只是事实，不是要求）：上次聊天是 1 小时前；最近 14 天对方说了 2 句；你还没有主动找过对方；/);
   assert.doesNotMatch(first.event, /打算乙|演出|p-[0-9a-f]{6}|9999\d{8}|person:/);
   assert.deepEqual(next(), { initiation: null, reason: 'busy' });
   assert.deepEqual(a.initiationAck('qq', { id: first.id, outcome: 'sent' }), { status: 'recorded' });
@@ -1085,7 +1086,7 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   assert.deepEqual([page.length, page.at(-1).id, records(a, 'activities').length, records(a, 'activities').some(item => item.id === 'old-0')], [before + 31, 'old-0', before + 31, true]);
 });
 
-test('what her memory tools give back in a wake-up counts as what its briefing showed: something she read makes the rest of it after a read (a reason refused, a mood marked); her own words alone do not', t => {
+test('what her memory tools give back in a wake-up counts as what its briefing showed: something she read makes the rest of it after a read (a mood marked); her own words alone do not', t => {
   const { a, clock, say, enable, wakeNow, done, reach } = fixture(t);
   say(A, 'MOCK-A 随便聊聊'); clock.now += HOUR; enable(A);
   const record = input => a.selfRecord('qq', { streamId: OWN, ...input });
@@ -1098,15 +1099,14 @@ test('what her memory tools give back in a wake-up counts as what its briefing s
   done(first.id);
   const mood = a.store.db.prepare("SELECT id FROM memory_items WHERE kind='mood'").get().id;
   clock.now += HOUR;
-  // Her own mood read back (no outside content): its ID is kept as shown, a reason passes.
+  // Her own mood read back (no outside content): its ID is kept as shown.
   const second = wakeNow();
   assert.equal(a.memoryRead('qq', { streamId: OWN, id: mood }).item.kind, 'mood');
   assert.ok(out().shownIds.includes(mood) && !out().afterRead);
-  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['accepted']);
   // Then the page she read, by a search: from now on the wake-up is after a read, as if she had read it now.
   assert.ok(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 4 }).items.some(item => item.kind === 'activity'));
   assert.ok(out().afterRead && out().shownIds.includes(read.activityId));
-  assert.deepEqual(reach([A, 'MOCK 想聊聊灯塔']), ['rejected:after_read']);
+  assert.deepEqual(reach([A, 'MOCK 想聊聊灯塔']), ['accepted']);
   assert.deepEqual(record({ mood: 'MOCK 心情 想起灯塔' }), { mood: 'accepted' });
   done(second.id);
   assert.equal(records(a, 'moods').at(-1).afterRead, true);
@@ -1116,33 +1116,34 @@ test('what her memory tools give back in a wake-up counts as what its briefing s
   a.memorySearch('qq', { streamId: stream(A), query: '灯塔' });
   assert.ok(!out().afterRead);
   assert.ok(a.memoryRecall('qq', { streamId: OWN, fromAt: 0, toAt: clock.now, limit: 8 }).items.some(item => item.kind === 'activity'));
-  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['rejected:after_read']);
+  assert.ok(out().afterRead);
   done(third.id);
 });
 
-test('what she writes in a wake-up after a page she read in it is marked as such, and no reason to reach out is kept after it; what came before the read is not marked', t => {
-  const { a, clock, say, enable, wakeNow, done, reach, view } = fixture(t);
+test('what she writes in a wake-up after a page she read in it is marked as such, and she may still reach out; what came before the read is not marked', t => {
+  const { a, clock, say, enable, wakeNow, done, reach, view, next } = fixture(t);
   say(A, 'MOCK-A 随便聊聊'); clock.now += HOUR; enable(A);
   const record = input => a.selfRecord('qq', { streamId: OWN, ...input });
   const first = wakeNow();
-  // Before the read: a mood, a note and a reason, as always.
+  // Before the read: a mood and a note, as always.
   assert.deepEqual(record({ mood: 'MOCK 心情 读之前', note: 'MOCK 随笔 读之前' }), { mood: 'accepted', note: 'accepted' });
-  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['accepted']);
   // A read asked for and not yet reported changes nothing: nothing of the page was put before her.
   const read = record({ activity: { action: 'read', url: 'https://example.com/MOCK/page' } });
   assert.equal(read.activity, 'accepted');
   assert.deepEqual(record({ mood: 'MOCK 心情 读的时候' }), { mood: 'accepted' });
   assert.deepEqual(record({ activityResult: { id: read.activityId, title: 'MOCK 页面', excerpt: 'MOCK 摘录' } }), { activityResult: 'recorded' });
-  // After it: a mood and a note are kept with the mark; a reason is refused with its own code, and replaces the earlier one.
+  // After it: a mood and a note are kept with the mark; reaching out carries nothing of it (the reason goes nowhere).
   assert.deepEqual(record({ mood: 'MOCK 心情 读之后', note: 'MOCK 随笔 读之后' }), { mood: 'accepted', note: 'accepted' });
-  assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊']), ['rejected:not_candidate']);
-  assert.deepEqual(reach([A, 'MOCK 想聊聊天']), ['rejected:after_read']);
+  assert.deepEqual(reach([A, 'MOCK 想聊聊那个页面']), ['accepted']);
   done(first.id);
   assert.deepEqual(records(a, 'moods').map(item => [item.text, item.afterRead]), [['MOCK 心情 读之前', undefined], ['MOCK 心情 读的时候', undefined], ['MOCK 心情 读之后', true]]);
   assert.deepEqual(records(a, 'notes').map(item => [item.text, item.afterRead]), [['MOCK 随笔 读之前', undefined], ['MOCK 随笔 读之后', true]]);
   const entry = view().log.find(item => item.id === first.id);
-  assert.deepEqual(entry.reach.map(item => item.check), ['rejected:after_read']);
-  assert.equal((a.store.db.prepare("SELECT value FROM metadata WHERE key='initiations'").get() ? metadata(a, 'initiations').items : []).filter(item => item.source === 'reach').length, 0, 'nobody is reached out to');
+  assert.deepEqual(entry.reach.map(item => item.check), ['accepted']);
+  const { initiation } = next();
+  assert.equal(initiation.streamId, stream(A));
+  assert.doesNotMatch(initiation.event, /页面|摘录/);
+  a.initiationAck('qq', { id: initiation.id, outcome: 'declined' });
   // The next wake-up starts unmarked.
   clock.now += HOUR;
   const second = wakeNow();

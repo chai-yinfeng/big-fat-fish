@@ -365,15 +365,16 @@ test('scripted model: "@text" in an activity\'s `pick` is the number of the vide
 });
 
 test('scripted model: a list under `self` is one companion_self call after another, then the reply; "@text" in an activity\'s `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {
-  const calls = [{ activity: { action: 'search', query: 'MOCK-自查 星光', about: '@讲星光的文章' } }, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, { mood: 'MOCK 读完了' }];
+  const calls = [{ activity: { action: 'search', query: 'MOCK-自查 星光', about: '@讲星光的文章' } }, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, { mood: 'MOCK 读完了' }, { reach: [{ label: 'p-0a1b2c', reason: 'MOCK', about: '@问问面试' }] }];
   const script = [{ match: '私下时间', self: calls, reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
-  const briefing = '[私下时间 · 这不是任何人发来的话] 现在是 MOCK\n最近在想的事（MOCK）：\n- [i1] MOCK 想多了解星星（好奇 · 来自你自己 · 0 天前）\n- [i2] MOCK 想找一篇讲星光的文章（想做的事 · 来自你自己 · 0 天前）';
+  const briefing = '[私下时间 · 这不是任何人发来的话] 现在是 MOCK\n最近在想的事（MOCK）：\n- [i1] MOCK 想多了解星星（好奇 · 来自你自己 · 0 天前）\n- [i2] MOCK 想找一篇讲星光的文章（想做的事 · 来自你自己 · 0 天前）\n[p-0a1b2c] MOCK\n  - [c3] （没定日子）"MOCK 问问面试"';
   const turn = [{ role: 'system', content: system }, user(briefing)], result = { role: 'tool', content: '{}' }, asked = { role: 'assistant', tool_calls: [] };
   const plan = results => planReply({ stream: true, tools: own, messages: [...turn, ...Array.from({ length: results }, () => [asked, result]).flat()] }, script);
   assert.deepEqual([plan(0).kind, plan(0).call.arguments], ['tool', { activity: { action: 'search', query: 'MOCK-自查 星光', about: 'i2' } }]);
   assert.deepEqual(plan(1).call.arguments, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, 'a text that is on no line stays as written (Authority refuses it)');
   assert.deepEqual(plan(2).call.arguments, { mood: 'MOCK 读完了' });
-  assert.deepEqual([plan(3).kind, plan(3).text], ['text', '<休息>']);
+  assert.deepEqual(plan(3).call.arguments, { reach: [{ label: 'p-0a1b2c', reason: 'MOCK', about: 'c3' }] }, 'a line on a card as well');
+  assert.deepEqual([plan(4).kind, plan(4).text], ['text', '<休息>']);
   // Without the tool on offer nothing is called, as with a single `self`.
   assert.equal(planReply({ stream: true, tools, messages: turn }, script).kind, 'text');
   const root = fs.mkdtempSync('/tmp/fmodel-');

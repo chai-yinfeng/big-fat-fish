@@ -265,7 +265,7 @@ test('faces off (QQ\'s declaration by default): an initiated run sends her [微�
 });
 
 // Reaching out from her wake-up (Authority's event block comes with the request) and the fixed notice to the owner.
-const FRIEND_STREAM = 'qq:100:private:201', EVENT = '你想找他，因为：MOCK 想问问近况\n你没有给对方留下具体的事。';
+const FRIEND_STREAM = 'qq:100:private:201', EVENT = '你想找他说说话：想到什么、想问什么都行。\n你没有给对方留下具体的事。';
 
 test('a request from her wake-up goes to the owner or a friend with Authority\'s event block as its text, without thinking of its own; never to a stranger or a group', async t => {
   const f = await fixture(t);

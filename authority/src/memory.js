@@ -193,6 +193,14 @@ export class MemoryDomain {
     }
     return{sql:`${CARD_BOUND_SQL} AND ${v.sql}`,args:[this.currentCardId(scope.entityId),...v.args]};
   }
+  /** One item that this person's own private conversation may read (`visibility()`, her thoughts by origin included), as it
+   * stands now, or null: gone, settled, or not theirs to see. A digest of theirs counts whether or not its dialogue is
+   * still replayed. For what she points to when she wants to reach out to them (initiations.js); not a route. */
+  readableBy(entityId,personId,id){
+    const v=this.visibility({audience:'private',entityId,personId,streamId:''},'conversation.v1',{digestsBefore:Number.MAX_SAFE_INTEGER,thoughts:true});
+    const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('notes','experiences')`).get(id,entityId,...v.args);
+    return row?this.store.memory(row):null;
+  }
   #visibility(scope,policy,{digestsBefore,records=false}={}){
     if(scope.audience==='shared'){
       const open=NOT_SELF+" AND m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";

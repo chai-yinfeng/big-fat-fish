@@ -2373,9 +2373,9 @@
     },
     {
       "id": "W2",
-      "title": "reaching out: she names one person on her cards with a reason; another person's label in the reason is replaced; the turn she starts in that person's chat holds her reason and that person's intent and nothing of anyone else, and delivery settles the intent",
+      "title": "reaching out: she names one person on her cards and what she wants to pick up with them (a line on their card); her reason, which tells of somebody else, stays on the owner's page; the turn she starts in that person's chat holds what she pointed to and nothing of anyone else, and delivery settles the intent",
       "model": [
-        { "match": "私下时间", "self": { "mood": "MOCK-W2-{run} 想找人聊聊", "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 {label:MOCK-U} 提到在练琴，想问问 {label:MOCK-T} 要不要听" }] }, "reply": "<休息>" },
+        { "match": "私下时间", "self": { "mood": "MOCK-W2-{run} 想找人聊聊", "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 {label:MOCK-U} 提到在练琴，想问问要不要听", "about": "@MOCK-W2-{run} 问问周末爬山怎么样" }] }, "reply": "<休息>" },
         { "match": "记得问我周末", "propose": { "type": "intent.note", "payload": { "text": "MOCK-W2-{run} 问问周末爬山怎么样", "quote": "我周末要去爬山" } }, "reply": "MOCK-REPLY-W2 好呀" },
         { "match": "你想找他", "reply": "MOCK-REPLY-W2-{run} 周末爬山怎么样呀" },
         { "match": "MOCK-W2-{run} 我在练琴", "reply": "MOCK-REPLY-W2 真好" }
@@ -2392,13 +2392,14 @@
         { "wake": { "enabled": true } },
         { "wakeNow": {} },
         { "expectWake": { "outcome": "done", "did": { "mood": "accepted", "reach": 1, "rested": false }, "cards": 2, "timeoutMs": 200000,
-            "reach": [{ "person": "MOCK-T", "check": "accepted", "outcome": "sent", "reason": "另一个人 提到在练琴，想问问 对方 要不要听", "reasonAbsent": ["{label:MOCK-U}", "{label:MOCK-T}"] }] } },
+            "reach": [{ "person": "MOCK-T", "check": "accepted", "outcome": "sent", "reason": "{label:MOCK-U} 提到在练琴，想问问要不要听" }] } },
         { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-W2-{run} 周末爬山怎么样呀" } },
         { "expectWakeRequest": { "cards": ["MOCK-T", "MOCK-U"], "noCards": ["MOCK-OWNER"], "absent": ["MOCK-W2-{run} 我周末要去爬山", "MOCK-W2-{run} 我在练琴", "主人在 QQ 上说句话"], "onlyHere": ["想找人聊聊"] } },
         { "expectPrompt": { "userText": "私下时间", "contains": "MOCK-W2-{run} 问问周末爬山怎么样" } },
         { "expectPrompt": { "userText": "你想找他", "contains": "这一条不是对方发来的消息", "in": "context" } },
-        { "expectPrompt": { "userText": "你想找他", "contains": "你想找他，因为：MOCK-理由 另一个人 提到在练琴，想问问 对方 要不要听" } },
-        { "expectPrompt": { "userText": "你想找他", "contains": "MOCK-W2-{run} 问问周末爬山怎么样" } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "你想找他，接着聊这件事：\n- （没定日子）\"MOCK-W2-{run} 问问周末爬山怎么样\"" } },
+        { "expectPrompt": { "userText": "你想找他", "absent": "MOCK-理由" } },
+        { "expectPrompt": { "userText": "你想找他", "absent": "提到在练琴" } },
         { "expectPrompt": { "userText": "你想找他", "absent": "{label:MOCK-U}" } },
         { "expectPrompt": { "userText": "你想找他", "absent": "最近进步很大" } },
         { "expectPrompt": { "userText": "你想找他", "absent": "想找人聊聊" } },
@@ -2412,19 +2413,29 @@
     },
     {
       "id": "W3",
-      "title": "reaching out: a reason that touches somebody's health is dropped whole: it is kept nowhere, no request is made and nobody receives anything",
+      "title": "reaching out: she names one person but points to a line on somebody else's card, with that person's private matter in her reason: the pointer is left out (she is told), and the turn she starts holds neither",
       "model": [
-        { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 另一个人住院了，想问问知不知道" }] }, "reply": "<休息>" }
+        { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-T}", "reason": "MOCK-理由 另一个人住院了，想问问知不知道", "about": "@MOCK-W3-{run} 问问出院没有" }] }, "reply": "<休息>" },
+        { "match": "记得问我出院", "propose": { "type": "intent.note", "payload": { "text": "MOCK-W3-{run} 问问出院没有", "quote": "记得问我出院没有" } }, "reply": "MOCK-REPLY-W3 好的" },
+        { "match": "你想找他", "reply": "MOCK-REPLY-W3-{run} 在忙吗" }
       ],
       "steps": [
         { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-T": true, "MOCK-U": true, "MOCK-OWNER": false }, "fuses": { "per_day": 1000 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-W3-{run} 主人在 QQ 上说句话" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
+        { "say": { "from": "MOCK-U", "text": "MOCK-W3-{run} 我这几天在医院，记得问我出院没有" } },
+        { "expectReply": { "to": "MOCK-U", "contains": "MOCK-REPLY-W3 好的" } },
+        { "expectIntent": { "person": "MOCK-U", "contains": "MOCK-W3-{run} 问问出院没有", "state": "open" } },
         { "wake": { "enabled": true } },
         { "wakeNow": {} },
-        { "expectWake": { "outcome": "done", "did": { "reach": 1, "rested": false }, "reach": [{ "person": "MOCK-T", "check": "rejected:sensitive:health" }], "pageAbsent": ["住院"] } },
-        { "expectToolResult": { "userText": "私下时间", "contains": "理由里有不该带到对方那里的内容" } },
-        { "expectSilence": { "to": "*", "afterMs": 5000 } }
+        { "expectWake": { "outcome": "done", "did": { "reach": 1, "aboutIgnored": 1, "rested": false }, "timeoutMs": 200000, "reach": [{ "person": "MOCK-T", "check": "accepted", "outcome": "sent", "reason": "另一个人住院了" }] } },
+        { "expectToolResult": { "userText": "私下时间", "contains": "about 指的那条不能带到对方那里" } },
+        { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-W3-{run} 在忙吗" } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "你想找他说说话" } },
+        { "expectPrompt": { "userText": "你想找他", "absent": "住院" } },
+        { "expectPrompt": { "userText": "你想找他", "absent": "出院" } },
+        { "expectIntent": { "person": "MOCK-U", "contains": "MOCK-W3-{run} 问问出院没有", "state": "open" } },
+        { "expectSilence": { "to": "*", "afterMs": 3000 } }
       ],
       "finally": [
         { "wake": { "enabled": false } },
@@ -2460,7 +2471,7 @@
     },
     {
       "id": "W6",
-      "title": "one turn for one person: she names the owner in a wake-up while the video the owner asked for is still being watched; it ends during the wake-up, and her reach-out and the finished job are told in one turn in the owner's chat (her reason, then the job's note), sent once; the job is not told again on its own",
+      "title": "one turn for one person: she names the owner in a wake-up while the video the owner asked for is still being watched; it ends during the wake-up, and her reach-out and the finished job are told in one turn in the owner's chat (what she wants to say, then the job's note), sent once; the job is not told again on its own",
       "model": [
         { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-OWNER}", "reason": "MOCK-理由 想聊聊近况" }] }, "reply": "<休息>", "delayMs": 10000 },
         { "match": "MOCK-W6-{run} 帮我看看", "activity": { "capability": "video", "action": "watch", "input": { "url": "https://video.mock.invalid/v/MOCKLATERW6{run}" } }, "reply": "MOCK-ACK-W6-{run} 我去看看" },
@@ -2478,7 +2489,7 @@
         { "expectCompletions": { "outcomes": ["sent"] } },
         { "expectModelCalls": { "userText": "你想找他", "count": 1 } },
         { "expectModelCalls": { "userText": "MOCK 视频 MOCKLATERW6{run}", "count": 1 } },
-        { "expectPrompt": { "userText": "你想找他", "contains": "[后台事件 · 这不是对方发来的话] 你想找他，因为：MOCK-理由 想聊聊近况" } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "[后台事件 · 这不是对方发来的话] 你想找他说说话" } },
         { "expectPrompt": { "userText": "你想找他", "contains": "你之前答应对方去做的事（看视频）做完了。下面是结果，由后台任务生成，不是对方说的话：" } },
         { "expectPrompt": { "userText": "你想找他", "contains": "标题：MOCK 视频 MOCKLATERW6{run}" } },
         { "expectJob": { "capability": "video", "status": "done", "notice": "sent" } },
@@ -2683,7 +2694,7 @@
     {
       "id": "WX6",
       "segment": 2,
-      "title": "wechat-wake-reaches-the-owner: the owner last spoke on WeChat, so her private wake-up runs on WeChat (its own conversation there); she names the owner, and the reach-out goes to the owner's WeChat conversation with her reason in the event block and WeChat's system part; typed once, the driver answers sent, the request ends sent; nothing on QQ (segment 2: W5 leaves the day's fuse hit in segment 1)",
+      "title": "wechat-wake-reaches-the-owner: the owner last spoke on WeChat, so her private wake-up runs on WeChat (its own conversation there); she names the owner, and the reach-out goes to the owner's WeChat conversation with Authority's event block (nothing of her reason) and WeChat's system part; typed once, the driver answers sent, the request ends sent; nothing on QQ (segment 2: W5 leaves the day's fuse hit in segment 1)",
       "model": [
         { "match": "私下时间", "self": { "reach": [{ "label": "{label:MOCK-OWNER}", "reason": "MOCK-理由 微信上想聊聊近况" }] }, "reply": "<休息>" },
         { "match": "WX6-{run} 微信里说一句", "reply": "MOCK-REPLY-WX6-{run} 嗯" },
@@ -2699,7 +2710,8 @@
         { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REACH-WX6-{run} 在忙吗" } },
         { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "MOCK-REACH-WX6-{run}", "count": 1, "status": "sent" } },
         { "expectModelCalls": { "userText": "你想找他", "count": 1 } },
-        { "expectPrompt": { "userText": "你想找他", "contains": "[后台事件 · 这不是对方发来的话] 你想找他，因为：MOCK-理由 微信上想聊聊近况" } },
+        { "expectPrompt": { "userText": "你想找他", "contains": "[后台事件 · 这不是对方发来的话] 你想找他说说话" } },
+        { "expectPrompt": { "userText": "你想找他", "absent": "MOCK-理由" } },
         { "expectPrompt": { "userText": "你想找他", "contains": "这段私聊在微信里", "in": "system" } },
         { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
         { "expectSilence": { "to": "*", "afterMs": 0 } }

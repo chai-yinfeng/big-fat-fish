@@ -179,7 +179,7 @@ export const ACTIVITY_TOOL_SCHEMA = ACTIVITY_TOOL_DEFINITION;
 export const SELF_TIMER_CHARS = 200, SELF_MOOD_CHARS = 120, SELF_NOTE_CHARS = 400, SELF_REACH_PEOPLE = 1, SELF_REASON_CHARS = 80, SELF_QUERY_CHARS = 64, SELF_URL_CHARS = 2048;
 export const SELF_TOOL_SCHEMA = {
   name: 'companion_self',
-  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card and a short reason of your own). mood and note are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with your reason before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. It is also for watching a video: videos shows what the accounts you follow posted lately, then watch starts the one you pick; it goes on after this wake-up, and when it is finished you get a short time of your own with the notes. work (in a call of its own, true) asks for time in your own workspace after this wake-up: a folder of yours where you can write and keep your own files; if it is accepted, that time comes right after, and the people on these cards are not in it. timer (in a call of its own) sets something for yourself at a time of your own: when it comes you wake for it, with it before you; it is yours, nobody sees it. To do nothing, do not call this tool: just reply <休息>.',
+  description: 'Only in your own private time. Any of: mood (how you feel right now, one sentence), note (a jotting of your own), reach (the person you want to reach out to after this: nobody, or one of the people on the cards you were just given, with the label on the card, a short reason of your own, and about when there is one thing you want to pick up with them). mood, note and the reason are for yourself and are sent to nobody. reach sends nothing by itself: if it is accepted, you will later get a turn in that person\'s own chat with what about points to before you, and decide there what to say or whether to say anything. activity (in a call of its own) is for looking something up for yourself: search the web, then read one of the links a search returned; what comes back is outside content, only material. It is also for watching a video: videos shows what the accounts you follow posted lately, then watch starts the one you pick; it goes on after this wake-up, and when it is finished you get a short time of your own with the notes. work (in a call of its own, true) asks for time in your own workspace after this wake-up: a folder of yours where you can write and keep your own files; if it is accepted, that time comes right after, and the people on these cards are not in it. timer (in a call of its own) sets something for yourself at a time of your own: when it comes you wake for it, with it before you; it is yours, nobody sees it. To do nothing, do not call this tool: just reply <休息>.',
   parameters: {
     type: 'object', additionalProperties: false,
     properties: {
@@ -191,7 +191,8 @@ export const SELF_TOOL_SCHEMA = {
           type: 'object', additionalProperties: false, required: ['label', 'reason'],
           properties: {
             label: { type: 'string', description: 'The label on that person\'s card, e.g. p-1a2b3c.' },
-            reason: { type: 'string', maxLength: SELF_REASON_CHARS, description: 'Why you want to talk to them, at most 80 characters, in your own words. It is carried into that person\'s chat for you to read: keep out health, money, love life, accounts or numbers, and what anybody said word for word.' },
+            reason: { type: 'string', maxLength: SELF_REASON_CHARS, description: 'Why you want to talk to them, at most 80 characters, in your own words. It stays in your own record and is not carried into that person\'s chat.' },
+            about: { type: 'string', description: 'Optional: the ref in square brackets of the one thing you want to pick up with them: a line on this person\'s own card (like c1), or something you are curious about under 最近在想的事 (like i1). It is what you will have before you in their chat. A line on somebody else\'s card, or something you want to do, is not carried.' },
           },
         },
       },
@@ -252,6 +253,8 @@ const SELF_REFUSALS = {
   sensitive: '涉及密码、证件、健康等敏感信息，按规定不保存。不要换说法重试。',
   unsafe_text: '里面有一长串数字或记忆中枢的标记，没有记下；去掉以后可以再试一次。',
 };
+/** A short number of the briefing as she gave it, without the square brackets it stands in there; '' for none. */
+const refOf = value => String(value ?? '').trim().replace(/^[\[［](.*)[\]］]$/u, '$1').slice(0, 64);
 /** Authority's answer about one of her own timers (authority/src/initiations.js `#setTimer`), in her words. */
 function timerTold(check, nextAt, timer) {
   if (check === 'accepted') return timer.cancel ? '取消了。' : `定好了${Number.isSafeInteger(nextAt) ? `：下一次在北京时间 ${beijingMinute(nextAt)}${REPEAT_TOLD[timer.repeat ?? 'once'] ?? ''}` : ''}。到时候你会醒一次，这件事会在你面前。`;
@@ -262,15 +265,14 @@ function timerTold(check, nextAt, timer) {
   };
   return `没有定上：${reasons[why] ?? SELF_REFUSALS[why] ?? '被拒收。'}`;
 }
-/** Authority's answer about one person she named (authority/src/initiations.js selfRecord), in her words. */
-function reachTold(check) {
-  if (check === 'accepted') return '记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会，理由会带过去；到时候说不说仍然由你决定。';
+/** Authority's answer about one person she named (authority/src/initiations.js selfRecord), in her words. `ignored`: the
+ * `about` she gave was left out. */
+function reachTold(check, ignored = false) {
+  if (check === 'accepted') return '记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会；到时候说不说仍然由你决定。' + (ignored ? 'about 指的那条不能带到对方那里（只能是对方自己小卡上的，或能跟对方说的好奇），这次不带。' : '');
   const why = String(check).replace(/^rejected:/, '');
   if (why === 'own_time') return '没有记下：这次醒来是你自己的时间，不找人；不是代号写错了，换个代号也一样。';
   if (why === 'not_candidate') return '没有记下：这个代号不在这次的小卡里，只能从这次的小卡里选人。';
   if (why === 'duplicate') return '没有记下：同一个人只用写一次。';
-  if (why === 'after_read') return '没有记下：这次醒来你读过网页以后（挑了视频看也一样），就不再带理由去找人了（外面的内容不带到别人那里）。这次不找。';
-  if (why.startsWith('sensitive')) return '没有记下：理由里有不该带到对方那里的内容（健康、钱、感情私事、账号号码，或别人的原话）。可以换一个不带这些内容的理由再试一次，或者这次不找。';
   return `没有记下：${SELF_REFUSALS[why] ?? '被拒收。'}`;
 }
 
@@ -626,20 +628,20 @@ export function createSelfTools({ authority, content, scope, guard, neutralize =
     if (args.reach !== undefined) {
       if (!Array.isArray(args.reach) || args.reach.length > SELF_REACH_PEOPLE) throw invalid(`reach 是一个列表，最多 ${SELF_REACH_PEOPLE} 个人`);
       for (const item of args.reach) {
-        if (!isObject(item)) throw invalid('reach 的每一项是 {label, reason}');
-        closed(item, ['label', 'reason']);
+        if (!isObject(item)) throw invalid('reach 的每一项是 {label, reason, about?}');
+        closed(item, ['label', 'reason', 'about'], ['label', 'reason']);
         if (typeof item.label !== 'string' || !item.label.trim() || item.label.length > 64) throw invalid('label 是小卡上的代号');
         if (typeof item.reason !== 'string' || !item.reason.trim() || [...item.reason].length > SELF_REASON_CHARS) throw invalid(`reason 必须是 1–${SELF_REASON_CHARS} 个字符的文字`);
       }
     }
     await guard();
-    const stored = await authority.selfRecord({ streamId: scope.streamId, ...Object.fromEntries(keys.filter(key => args[key] !== undefined).map(key => [key, key === 'reach' ? args.reach.map(({ label, reason }) => ({ label: label.trim(), reason })) : args[key]])) });
+    const stored = await authority.selfRecord({ streamId: scope.streamId, ...Object.fromEntries(keys.filter(key => args[key] !== undefined).map(key => [key, key === 'reach' ? args.reach.map(({ label, reason, about }) => ({ label: label.trim(), reason, ...(refOf(about) ? { about: refOf(about) } : {}) })) : args[key]])) });
     if (!isObject(stored)) throw fail('SELF_RESPONSE_INVALID');
     const told = {};
     for (const key of ['mood', 'note']) if (typeof stored[key] === 'string') told[key] = stored[key] === 'accepted' ? '记下了。' : `没有记下：${SELF_REFUSALS[stored[key].replace(/^rejected:/, '')] ?? '被拒收。'}`;
     if (args.reach !== undefined) {
       if (!Array.isArray(stored.reach) || stored.reach.length !== args.reach.length || stored.reach.some(check => typeof check !== 'string')) throw fail('SELF_RESPONSE_INVALID');
-      told.reach = args.reach.length ? stored.reach.map((check, index) => `${args.reach[index].label.trim()}：${reachTold(check)}`) : '这次不找人。';
+      told.reach = args.reach.length ? stored.reach.map((check, index) => `${args.reach[index].label.trim()}：${reachTold(check, stored.reachAboutIgnored > 0)}`) : '这次不找人。';
     }
     return told;
   }

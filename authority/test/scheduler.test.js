@@ -51,8 +51,8 @@ test('a bridge that says it can merge gets her reach-out and the finished jobs o
   notices();
   const { initiation } = merging([first, second, other]);
   assert.deepEqual([initiation.kind, initiation.streamId, initiation.jobRefs], ['proactive', stream(A), [first.id, second.id]]);
-  // Her reason is the event; the jobs are references only. It answers what the person asked for: not light.
-  assert.match(initiation.event, /^你想找他，因为：MOCK 想聊聊/);
+  // What she wants to say is the event; the jobs are references only. It answers what the person asked for: not light.
+  assert.match(initiation.event, /^你想找他说说话：/);
   assert.equal(initiation.light, undefined);
   assert.ok(!JSON.stringify(initiation).includes('MOCK-RESULT'));
   assert.deepEqual(notices(), [{ id: first.id, state: 'issued' }, { id: second.id, state: 'issued' }]);

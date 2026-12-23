@@ -1241,9 +1241,9 @@ export const STEPS = {
   /** The wake-up `wakeNow` asked for, as the operator's page shows it (GET /initiative): waits until it is logged and
    * nothing is out, then checks how it ended (`outcome`), what she did (`did`: fields of the log entry's own), how
    * many `cards` she was given, a `mood` she wrote in it, and `reach`: the people she named, in order, each
-   * `{ person (a name; null: no card's label), check, outcome?, reason?, reasonAbsent? }`. With an `outcome` the step
-   * waits until the request to that person has ended that way; `reason` must be in her reason as Authority kept it,
-   * `reasonAbsent` (a text or a list) must not. `fuse`: the entry records that this high fuse was hit.
+   * `{ person (a name; null: no card's label), check, outcome?, reason? }`. With an `outcome` the step
+   * waits until the request to that person has ended that way; `reason` must be in her reason as the owner's
+   * page shows it. `fuse`: the entry records that this high fuse was hit.
    * The page never holds an account number, nor any of `pageAbsent`. With `watched: true` it is instead the short
    * wake-up that followed a video she chose in that one. */
   async expectWake(run, ctx, { outcome = 'done', did = {}, cards, mood, reach, fuse, watched = false, pageAbsent = [], timeoutMs = 90000 }) {
@@ -1271,8 +1271,6 @@ export const STEPS = {
         if (logged.check !== 'accepted' && (logged.reason !== undefined || logged.initiationId !== undefined)) fail(`reach ${index + 1} was refused, yet its reason or a request was kept`);
         if (item.outcome !== undefined && logged.outcome !== item.outcome) fail(`the request of reach ${index + 1} ended as ${logged.outcome}, expected ${item.outcome}`);
         if (item.reason !== undefined && !logged.reason?.includes(item.reason)) fail(`the reason of reach ${index + 1} is ${JSON.stringify(logged.reason)}, expected it to contain ${JSON.stringify(item.reason)}`);
-        const kept = list(item.reasonAbsent ?? []).find(value => logged.reason?.includes(value));
-        if (kept) fail(`the reason of reach ${index + 1} still contains ${JSON.stringify(kept)}`);
       }
     }
   },

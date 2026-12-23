@@ -223,9 +223,11 @@ export function planReply(body, rules = []) {
       const shown = [...messages.slice(last + 1).filter(message => message?.role === 'tool').map(message => textOf(message.content)).join('\n').matchAll(/"pick":"(v\d+)","title":"([^"]*)"/g)].find(([, , title]) => title.includes(pick.slice(1)));
       return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: { ...args, activity: { ...args.activity, pick: shown?.[1] ?? pick } } } };
     }
-    // "@text": the ref of the briefing line that holds it ("- [i2] ...text..."); one that is nowhere stays as written.
-    const ref = typeof about === 'string' && about.startsWith('@') ? /^- \[(i\d+)\] /.exec(userText.split('\n').find(line => /^- \[i\d+\] /.test(line) && line.includes(about.slice(1))) ?? '')?.[1] ?? about : about;
-    return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: about === undefined ? args : { ...args, activity: { ...args.activity, about: ref } } } };
+    // "@text": the ref of the briefing line that holds it ("- [i2] ...text...", "  - [c1] ...text..." on a card); one that
+    // is nowhere stays as written.
+    const refOf = value => typeof value === 'string' && value.startsWith('@') ? /^ *- \[([ci]\d+)\] /.exec(userText.split('\n').find(line => /^ *- \[[ci]\d+\] /.test(line) && line.includes(value.slice(1))) ?? '')?.[1] ?? value : value;
+    return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: { ...args, ...(about === undefined ? {} : { activity: { ...args.activity, about: refOf(about) } }),
+      ...(Array.isArray(args.reach) ? { reach: args.reach.map(item => item?.about === undefined ? item : { ...item, about: refOf(item.about) }) } : {}) } } };
   }
   // Her work time: the same, one companion_workspace call after another (only when the request offers that tool).
   const workCalls = rule.workspace === undefined ? [] : Array.isArray(rule.workspace) ? rule.workspace : [rule.workspace];

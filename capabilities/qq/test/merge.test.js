@@ -14,7 +14,7 @@ import { TurnLeases } from '../../../authority/src/turns.js';
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };
 const stream = uid => `qq:100:private:${uid}`;
 const JOB = 'job:00000000-0000-4000-8000-000000000001', OTHER_JOB = 'job:00000000-0000-4000-8000-000000000002';
-const REACH_EVENT = '你想找他，因为：MOCK 想聊聊\n你没有给对方留下具体的事。';
+const REACH_EVENT = '你想找他说说话：想到什么、想问什么都行。\n你没有给对方留下具体的事。';
 const merged = (id, extra = {}) => ({ id, kind: 'proactive', streamId: stream(201), memoryEpoch: 0, expiresAt: Date.now() + 300000, event: REACH_EVENT, jobRefs: [JOB, OTHER_JOB], ...extra });
 async function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'qq-merge-'));
@@ -66,7 +66,7 @@ test('the bridge says it can merge; a merged turn is her reach-out\'s event and 
   assert.equal(f.runs.length, 1);
   const { input } = f.runs[0];
   assert.deepEqual([input.initiated, input.light], [true, undefined]);
-  assert.match(input.text, /^你想找他，因为：MOCK 想聊聊\n你没有给对方留下具体的事。\n\n你之前答应对方去做的事（MOCK 视频甲）做完了。.*MOCK-RESULT 1\n\n你之前答应对方去做的事（MOCK 视频乙）做完了。.*MOCK-RESULT 2$/s);
+  assert.match(input.text, /^你想找他说说话：想到什么、想问什么都行。\n你没有给对方留下具体的事。\n\n你之前答应对方去做的事（MOCK 视频甲）做完了。.*MOCK-RESULT 1\n\n你之前答应对方去做的事（MOCK 视频乙）做完了。.*MOCK-RESULT 2$/s);
   assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['201', 'MOCK 想你啦，视频也看完了']]);
   assert.deepEqual(f.acks, [{ id: 'm-1', outcome: 'sent' }]);
   // It held the person's lease while it ran, and gave it back.

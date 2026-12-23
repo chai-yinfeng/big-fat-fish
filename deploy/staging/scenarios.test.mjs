@@ -1045,7 +1045,7 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   let page;
   const paged = new Runner({ data: shipped(), operator: async (_method, route) => route === '/people' ? { people } : page, sleep: async () => {} }), ctx = { wakes: new Set(['w-old']) };
   const expectWake = (item, args = {}, moods = [{ text: mood, at: 3, wakeId: 'w-new' }]) => { page = { out: null, fuse: null, moods, notes: [], log: [item, logged({ id: 'w-old' })] }; return STEPS.expectWake(paged, ctx, { timeoutMs: 0, ...args }); };
-  const wanted = [{ person: 'MOCK-T', check: 'accepted', outcome: 'sent', reason: '另一个人 提到', reasonAbsent: ['p-3d4e5f'] }, { person: 'MOCK-U', check: 'rejected:sensitive:health' }, { person: null, check: 'rejected:not_candidate' }];
+  const wanted = [{ person: 'MOCK-T', check: 'accepted', outcome: 'sent', reason: '另一个人 提到' }, { person: 'MOCK-U', check: 'rejected:sensitive:health' }, { person: null, check: 'rejected:not_candidate' }];
   await expectWake(logged(), { did: { mood: 'accepted', reach: 3, rested: false }, cards: 2, mood, reach: wanted });
   await assert.rejects(expectWake(logged({ id: 'w-old' })), /she never woke/);
   await assert.rejects(expectWake(logged({ outcome: 'failed' })), /ended as failed, expected done/);
@@ -1058,7 +1058,6 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], person: 'MOCK-U' }, wanted[1], wanted[2]] }), /reach 1 names p-0a1b2c, expected MOCK-U/);
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], check: 'rejected:switch' }, wanted[1], wanted[2]] }), /reach 1 was accepted, expected rejected:switch/);
   await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], reason: 'MOCK 别的理由' }, wanted[1], wanted[2]] }), /expected it to contain "MOCK 别的理由"/);
-  await assert.rejects(expectWake(logged(), { reach: [{ ...wanted[0], reasonAbsent: '另一个人' }, wanted[1], wanted[2]] }), /still contains "另一个人"/);
   // The request to a person has not ended as expected (still waiting, or ended otherwise): the step waits, then fails.
   await assert.rejects(expectWake(logged({ reach: [{ ...reach[0], outcome: null }, reach[1], reach[2]] }), { reach: wanted }), /did not end as expected/);
   await assert.rejects(expectWake(logged({ reach: [{ ...reach[0], outcome: 'declined' }, reach[1], reach[2]] }), { reach: wanted }), /did not end as expected/);

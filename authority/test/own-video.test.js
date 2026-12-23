@@ -72,7 +72,7 @@ test('the briefing says that there is a list to choose from, never what is on it
   assert.equal(renderBriefing({ ...base, ownTime: true }), renderBriefing({ ...base, ownTime: true, videos: false }));
 });
 
-test('looking at the list marks nothing and does not stop a reach-out; starting a video does both; one not started after all leaves no trace', t => {
+test('looking at the list marks nothing; starting a video marks what she writes after it; one not started after all leaves no trace', t => {
   const f = fixture(t);
   f.say(A, 'MOCK-A 早'); f.clock.now += HOUR;
   const reach = () => f.self({ reach: [{ label, reason: 'MOCK 想聊聊最近' }] }).reach[0], afterRead = () => f.records('essay').at(-1).afterRead === true;
@@ -88,7 +88,7 @@ test('looking at the list marks nothing and does not stop a reach-out; starting 
   const started = f.watch();
   assert.deepEqual(f.self({ activityResult: { id: started.activityId, outcome: 'watching' } }), { activityResult: 'recorded' });
   f.self({ note: 'MOCK 开始看了' });
-  assert.deepEqual([reach(), afterRead(), f.a.selfActivities().items.map(row => [row.kind, row.status, row.title, row.host])], ['rejected:after_read', true, [['video', 'started', '', null]]]);
+  assert.deepEqual([reach(), afterRead(), f.a.selfActivities().items.map(row => [row.kind, row.status, row.title, row.host])], ['accepted', true, [['video', 'started', '', null]]]);
   f.end(wake.id);
   const entry = f.a.initiativeView().log.find(row => row.id === wake.id);
   assert.deepEqual([entry.did.videos, entry.did.watch, entry.did.activityRefused], [1, 1, 1]);
