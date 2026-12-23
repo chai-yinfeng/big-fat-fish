@@ -259,7 +259,7 @@ test('her diary is written with her own moods and essays of the day (never what 
   clock.now += MINUTE; a.reflectionTrigger({ entityId: DEFAULT_ENTITY_ID });
   const parts = [];
   for (let task; (task = a.reflectionNext(DEFAULT_ENTITY_ID).task);) { parts.push(task); a.reflectionCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok' }); }
-  assert.deepEqual(parts.map(task => [task.kind, Object.keys(task).sort()]), [['own', ['day', 'doc', 'items', 'kind', 'persona', 'seen', 'taskId']], ['chat', ['day', 'digests', 'items', 'kind', 'persona', 'taskId']]]);
+  assert.deepEqual(parts.map(task => [task.kind, Object.keys(task).sort()]), [['own', ['day', 'items', 'kind', 'persona', 'seen', 'taskId']], ['chat', ['day', 'digests', 'items', 'kind', 'persona', 'taskId']]]);
   assert.match(JSON.stringify(parts[0]), /深海鱼图鉴/);
   assert.doesNotMatch(JSON.stringify(parts), /有点想海|怎么发光|私密日记/);
   // Forgetting the essay: the diary goes whole.
