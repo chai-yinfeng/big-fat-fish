@@ -31,7 +31,7 @@ import yaml
 
 VERSION = "v1.19.33"
 # Release directory: Mihomo version plus helper revision, so a new helper never overwrites the old one.
-RELEASE = "v1.19.33-2"
+RELEASE = "v1.19.33-3"
 SERVICE = "home-agent-proxy.service"
 MAX_BODY = 4 * 1024 * 1024
 MAX_NODES = 256
@@ -46,11 +46,13 @@ MAX_DNS_POLICIES = 16
 MAX_DNS_SERVERS = 8
 DNS_SECONDS = 5
 CONNECT_SECONDS = 5
-# Explicitly authorized for public software/dependency downloads, not model/channel traffic.
-DOWNLOAD_DOMAINS = (
+# The only destinations let through: public software/dependency downloads, plus OpenAI for the
+# workshop sandbox (approved by the owner on 2026-12-25).
+ALLOWED_DOMAINS = (
     "docker.io", "docker.com", "cloudflarestorage.com",
     "github.com", "githubusercontent.com", "npmjs.org",
     "pypi.org", "pythonhosted.org", "nodejs.org",
+    "openai.com",
 )
 BYPASS = "localhost,127.0.0.1,::1,.ts.net,100.64.0.0/10,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
 CHECKS = frozenset({
@@ -454,7 +456,7 @@ def project_subscription(body: bytes) -> dict:
     # Resolve destination names before CIDR matching; no-resolve would allow a private-IP hostname bypass.
     rules += [f"IP-CIDR,{network},REJECT" for network in PRIVATE_NETWORKS]
     rules += [f"IP-CIDR6,{network},REJECT" for network in PRIVATE_NETWORKS6]
-    rules += [f"DOMAIN-SUFFIX,{domain},AUTO" for domain in DOWNLOAD_DOMAINS]
+    rules += [f"DOMAIN-SUFFIX,{domain},AUTO" for domain in ALLOWED_DOMAINS]
     return {
         "mixed-port": 7890, "allow-lan": False, "bind-address": "127.0.0.1",
         "mode": "rule", "log-level": "silent", "ipv6": False, "find-process-mode": "off",

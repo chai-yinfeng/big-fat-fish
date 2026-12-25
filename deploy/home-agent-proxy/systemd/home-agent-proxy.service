@@ -7,7 +7,7 @@ ConditionPathExists=%h/.config/home-agent-proxy/config.json
 [Service]
 Type=simple
 WorkingDirectory=%h/.local/state/home-agent-proxy/core
-ExecStart=%h/.local/lib/home-agent-proxy/releases/v1.19.33-2/mihomo -d %h/.local/state/home-agent-proxy/core -f %h/.config/home-agent-proxy/config.json
+ExecStart=%h/.local/lib/home-agent-proxy/releases/v1.19.33-3/mihomo -d %h/.local/state/home-agent-proxy/core -f %h/.config/home-agent-proxy/config.json
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=15s

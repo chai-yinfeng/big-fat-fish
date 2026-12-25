@@ -1,6 +1,6 @@
-# home-agent 下载代理（Mihomo）
+# home-agent 出站代理（Mihomo）
 
-home-agent（中国大陆）上只供公共软件与依赖下载的用户级代理，监听 `127.0.0.1:7890`
+home-agent（中国大陆）上只供公共软件与依赖下载、以及工坊沙箱访问 OpenAI（主人 2026-12-25 批准）的用户级代理，监听 `127.0.0.1:7890`
 （AGENTS.md“home-agent 网络先走本机代理”指的就是它）。跑在用户 `blackmagic` 下，不是
 companion 账号，与 big-fat-fish 生产服务无关；不需要 sudo。
 
@@ -25,7 +25,7 @@ companion 账号，与 big-fat-fish 生产服务无关；不需要 sudo。
 | `~/.local/state/home-agent-proxy/` | `status.json`、更新锁、`core/`、`recovery/`（旧单元备份） |
 | `~/.config/systemd/user/home-agent-proxy*` | 三个单元，`ExecStart` 写死当前 release 路径 |
 
-release 名是 Mihomo 版本加 helper 修订（`manage.py` 的 `RELEASE`，现为 `v1.19.33-2`）；
+release 名是 Mihomo 版本加 helper 修订（`manage.py` 的 `RELEASE`，现为 `v1.19.33-3`）；
 改 helper 就把修订号加一，同时改 `systemd/` 里的路径，安装脚本会核对两者一致。
 `v1.19.33` 是迁入前的旧 release。
 
@@ -40,7 +40,7 @@ Mihomo 固定 `v1.19.33`（源码 commit `3f27ef39f8c96bbfbc8b0b9bb10f5c9ef60149
   provider、脚本等顶层配置一律不加载，格式变化拒绝更新。
 - 先拒绝 loopback、私网、链路本地、tailnet 目的地，再只放行 `docker.io`、`docker.com`、
   `cloudflarestorage.com`、`github.com`、`githubusercontent.com`、`npmjs.org`、`pypi.org`、
-  `pythonhosted.org`、`nodejs.org`，其余 `MATCH,REJECT`，不回退 DIRECT。
+  `pythonhosted.org`、`nodejs.org`、`openai.com`，其余 `MATCH,REJECT`，不回退 DIRECT。
 - 节点的 `skip-cert-verify` 按订阅（主人接受），只影响节点这一层；目标网站 HTTPS 照常校验。
 - 输出（status/diagnose/journal）只有固定错误码、检查名和计数，不出现订阅、节点名、地址、端口、
   密码、SNI 或 DNS 服务器。私密目录 `0700`、文件 `0600`，读写不跟随 symlink，配置原子替换。

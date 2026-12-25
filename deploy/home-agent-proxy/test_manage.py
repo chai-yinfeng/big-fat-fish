@@ -137,6 +137,13 @@ class ProjectionSafetyTests(unittest.TestCase):
             self.assertGreater(rules.index(rule), rules.index("IP-CIDR,127.0.0.0/8,REJECT"))
         self.assertFalse(any("deepseek" in rule or "wecom" in rule for rule in rules))
 
+    def test_openai_is_allowed_only_after_every_private_destination_rejection(self):
+        rules = manage.project_subscription(subscription())["rules"]
+        allowed = rules.index("DOMAIN-SUFFIX,openai.com,AUTO")
+        rejections = [index for index, rule in enumerate(rules) if rule.endswith(",REJECT") and rule != "MATCH,REJECT"]
+        self.assertGreater(allowed, max(rejections))
+        self.assertEqual(rules[-1], "MATCH,REJECT")
+
 
 class FetchSafetyTests(unittest.TestCase):
     def test_unsafe_urls_are_rejected(self):
