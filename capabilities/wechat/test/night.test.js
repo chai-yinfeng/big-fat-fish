@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { renderMorning } from '../../../authority/src/wake.js';
-import { fixture } from './fixture.mjs';
+import { fixture, morningHandOut } from './fixture.mjs';
 import { eventFromDriver, wechatRequestId, FACTS } from '../source.js';
 import { EARLIER_HEAD, NIGHT_KEEP_MS, nightOf, withNight } from '../night.js';
 import { MAX_TURN_CHARS } from '../../channels/completion.js';
@@ -30,14 +30,7 @@ async function setup(t, { describe, ...options } = {}) {
   f.executor.reply = () => 'MOCK 早';
   const file = path.join(f.dir, 'dispatch.night.json');
   const stored = () => fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-  /** The hand-out Authority makes of the kept messages: `shown` the newest ones, the others counted. */
-  const handOut = (id, { shown = f.authority.kept.length, carried = false, ...extra } = {}) => {
-    const kept = f.authority.kept, newest = kept.slice(-shown), before = { earlier: kept.length - newest.length }, lines = newest.map(row => row.text);
-    let at = renderMorning({ lines: [], ...before }).length + 1;
-    const places = newest.map(row => { const place = { at, length: row.text.length, typed: row.origin !== 'attachment' }; at += row.text.length + 1; return place; });
-    return { id, kind: 'morning', streamId: STREAM, memoryEpoch: 0, expiresAt: f.now + 600000, ...(carried ? { carried: true } : {}), text: renderMorning({ lines, ...before, carried }), queryText: lines.join('\n').slice(-512),
-      evidence: newest.map((row, index) => ({ ref: 'obs-' + index, eventId: row.eventId, role: 'user' })), night: { shown: places, earlier: kept.slice(0, -shown).map(row => row.eventId) }, ...extra };
-  };
+  const handOut = (id, options) => morningHandOut(f, STREAM, id, options);
   const wakeUp = async (id, options, bridge = f.bridge) => { f.authority.asleep = false; f.authority.initiations.push(handOut(id, options)); await bridge.pollInitiations(); await f.settle(); };
   return Object.assign(f, { calls, file, stored, handOut, wakeUp });
 }
@@ -178,6 +171,22 @@ test('the earlier messages Authority only sums up: their content stands before t
   assert.equal(text.slice(text.indexOf(EARLIER_HEAD)), [EARLIER_HEAD, ...events.slice(3).map(lineOf), said.text].join('\n'));
   assert.deepEqual([evidence.length, f.authority.ceilings, f.stored()], [3, ['wechat.night_content'], {}]);
   assert.ok(f.logs.includes(`ceiling reached: wechat.night_content left=3 max=${MAX_TURN_CHARS}`));
+});
+
+test('texts read with low confidence carry the by-day mark in the morning, with or without a quote; an earlier one that has nothing else adds no line', async t => {
+  const f = await setup(t);
+  f.authority.asleep = true;
+  const low = { ocrConfidence: 0.5 };
+  const events = [f.say('Z01', 'MOCK 早先看不清', low), f.say('Z01', 'MOCK 看不清', low), f.say('Z01', 'MOCK 也看不清', { ...low, ...QUOTE }), f.say('Z01', 'MOCK 清楚')];
+  await f.exchange();
+  assert.ok(!/看不清|清楚/.test(fs.readFileSync(f.file, 'utf8')));
+  assert.equal(Object.keys(f.stored()).length, 3);
+  await f.wakeUp('m1', { shown: 3 });
+  const { text } = f.requests[0].input;
+  assert.equal(text, renderMorning({ lines: events.slice(1).map(lineOf), earlier: 1 }));
+  assert.equal(text.split(FACTS.lowConfidence).length, 3);
+  assert.ok(!text.includes(EARLIER_HEAD));
+  assert.deepEqual(f.stored(), {});
 });
 
 test('a morning that does not go out (paused, expired, another epoch, a failed run) empties the file as well; without any morning it goes after NIGHT_KEEP_MS', async t => {

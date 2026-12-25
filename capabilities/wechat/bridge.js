@@ -305,7 +305,7 @@ export class WeChatBridge {
    * lease, and no later message waits for it. One that cannot be looked at keeps its observation's line. */
   keepOvernight(message, requestId) {
     const { streamId } = message.observation;
-    if (message.quote) this.night.keep(requestId, streamId, { quote: message.quote, ...(message.low ? { low: true } : {}) });
+    if (message.quote || message.low) this.night.keep(requestId, streamId, { ...(message.quote ? { quote: message.quote } : {}), ...(message.low ? { low: true } : {}) });
     else if (message.lookup !== undefined) this.night.keep(requestId, streamId, { line: message.line, lookup: message.lookup });
     else if (message.mediaId && this.content) {
       const fetched = this.fetchPicture(message);

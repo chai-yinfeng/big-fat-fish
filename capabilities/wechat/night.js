@@ -3,7 +3,8 @@
 // the observations (a fixed line, or the person's typed words); this content is derived, never observed, no evidence.
 // A file of the bridge's own beside its state (0600, written whole), by the message's request id:
 //   { streamId, at, line, lookup? , refs? }   a voice, card, file, picture or sticker: its whole line, as by day
-//   { streamId, at, quote, low? }             a text with a quote: the line before it (the words are the observation's)
+//   { streamId, at, quote?, low? }            a text with a quote (the line before it) or read with low confidence (the
+//                                             mark after it); the words are the observation's
 // Never a typed text, never a picture's bytes. Nothing here starts a turn: a restart only reads it back.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -88,10 +89,11 @@ export function nightOf(morning, night) {
  * what was said and seen, as by day (else by Authority's `queryText`). -> { morning, refs, left } */
 export function withNight(morning, night, entryOf, room) {
   const first = night.shown[0].at, found = [];
-  for (const eventId of night.earlier) { const entry = entryOf(eventId); if (entry) found.push({ entry, at: first, length: 0, earlier: true, text: (entry.line ?? entry.quote) + '\n' }); }
+  // (An earlier text that is only marked as maybe misread has nothing to add: its words are not shown.)
+  for (const eventId of night.earlier) { const entry = entryOf(eventId); const said = entry?.line ?? entry?.quote; if (said) found.push({ entry, at: first, length: 0, earlier: true, text: said + '\n' }); }
   for (const { at, length, eventId } of night.shown) {
     const entry = entryOf(eventId);
-    if (entry) found.push({ entry, at, length, text: entry.line ?? `${entry.quote}\n${morning.text.slice(at, at + length)}${entry.low ? '\n' + FACTS.lowConfidence : ''}` });
+    if (entry) found.push({ entry, at, length, text: entry.line ?? `${entry.quote ? entry.quote + '\n' : ''}${morning.text.slice(at, at + length)}${entry.low ? '\n' + FACTS.lowConfidence : ''}` });
   }
   let from = found.length, headed = false, left = room;
   while (from > 0) {

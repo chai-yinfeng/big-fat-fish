@@ -71,9 +71,9 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   nor a quote.
 - While she sleeps Authority keeps a message's observation (a fixed line, or the typed words); what else it says is kept
   by the bridge (`night.js`, `dispatch.night.json` beside the state file, 0600, written whole, by the message's opaque
-  request id): a voice's transcript, a card's or file's line, a quote, what was seen in a picture or sticker. No typed
-  text, no picture bytes, no evidence. A picture is fetched and looked at when it comes (the driver holds it for 10
-  minutes), under the same cap, with no turn or lease, and nothing waits for it; one that cannot be looked at keeps its
+  request id): a voice's transcript, a card's or file's line, a quote, what was seen in a picture or sticker, and that
+  a text was read with low confidence (the mark, as by day). No typed text, no picture bytes, no evidence. A picture is
+  fetched and looked at when it comes (the driver holds it for 10 minutes), under the same cap, with no turn or lease, and nothing waits for it; one that cannot be looked at keeps its
   observation's line, and one a restart interrupts is not looked at again. Her morning turn, or the turn it rides on,
   reads every message as it would read by day, in its place (Authority says where each stands: `night` of the
   hand-out); the content of the earlier ones Authority only sums up stands before the first shown one. Without typed

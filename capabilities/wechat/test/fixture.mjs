@@ -6,6 +6,7 @@ import { DriverClient } from '../driver-client.js';
 import { PACING } from '../../qq/pacing.js';
 import { startFakeDriver } from './fake-driver.mjs';
 import { opaqueMember } from '../../../authority/src/context.js';
+import { renderMorning } from '../../../authority/src/wake.js';
 
 export const OWNER = 'Z00';
 /** What a test undoes at its end, last thing first (`t.after` runs them first to last): what uses a directory is stopped
@@ -90,4 +91,13 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   const records = (on = bridge) => Object.values(on.state.records);
   return { dir, after, bridge, make, driver, authority, executor, world, observations, requests, delivered, admitted, acks, logs, timers, sleeps, hooks, say, send, poll, advance, exchange, settle, records, members, groupSay, beat,
     setEpoch: value => { epoch = value; }, tick: ms => { now += ms; }, get now() { return now; } };
+}
+/** The morning request Authority makes of the messages it kept (`f.authority.kept`; authority/src/initiations.js):
+ * `shown` the newest ones, the others only counted. */
+export function morningHandOut(f, streamId, id, { shown = f.authority.kept.length, carried = false, ...extra } = {}) {
+  const { kept } = f.authority, newest = kept.slice(-shown), before = { earlier: kept.length - newest.length }, lines = newest.map(row => row.text);
+  let at = renderMorning({ lines: [], ...before }).length + 1;
+  const places = newest.map(row => { const place = { at, length: row.text.length, typed: row.origin !== 'attachment' }; at += row.text.length + 1; return place; });
+  return { id, kind: 'morning', streamId, memoryEpoch: 0, expiresAt: f.now + 600000, ...(carried ? { carried: true } : {}), text: renderMorning({ lines, ...before, carried }), queryText: lines.join('\n').slice(-512),
+    evidence: newest.map((row, index) => ({ ref: 'obs-' + index, eventId: row.eventId, role: 'user' })), night: { shown: places, earlier: kept.slice(0, -shown).map(row => row.eventId) }, ...extra };
 }

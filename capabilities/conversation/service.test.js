@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { CHANNELS, CHANNEL_PROMPT_CHARS, channelPrompt } from '../channels/index.js';
 import { eventFromDriver } from '../wechat/source.js';
+import { fixture as wechat, morningHandOut } from '../wechat/test/fixture.mjs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { AuthorityClient } from '../../authority/src/client.js';
@@ -1116,4 +1117,32 @@ test('recent: a run asks Authority by its own words and, apart, the conversation
   // A run she starts herself has no input of the person: asked by nothing but what the channel names, as before.
   await f.executor.execute({ scope, requestId: 'qq-init-1', input: { text: 'MOCK 定时问候', initiated: true }, timeoutMs: 10000 });
   assert.deepEqual([asked().query, asked().recent], ['', undefined]);
+});
+
+test('WeChat: her morning turn and a turn it rides on, both with pictures of the night, are taken by this executor as the bridge sends them', async t => {
+  const f = await setup(t), streamId = 'wechat:private:Z01';
+  let n = 0;
+  const content = { call: async ({ action }) => action === 'ingest' ? { id: `media:MOCK-${++n}` } : { description: `MOCK-PICTURE ${n}`, ref: `media:desc-${n}` } };
+  const w = await wechat(t, { content });
+  w.executor.reply = value => f.executor.execute(value);
+  const night = async () => {
+    w.authority.asleep = true; w.authority.kept = [];
+    w.send('Z01', 'image', { mediaId: String(n + 1).repeat(32) }); w.say('Z01', 'MOCK 晚安', { ocrConfidence: 0.5 });
+    await w.exchange(); await w.settle(); w.authority.asleep = false;
+  };
+  const refs = k => [{ id: `media:MOCK-${k}`, kind: 'image' }, { id: `media:desc-${k}`, kind: 'description' }];
+  await night();
+  f.gateway.state.script.push(reply('MOCK 早'));
+  w.authority.initiations.push(morningHandOut(w, streamId, 'm1'));
+  await w.bridge.pollInitiations();
+  assert.deepEqual([w.requests[0].input.morning, w.requests[0].input.mediaRefs, w.acks.at(-1)], [true, refs(1), { id: 'm1', outcome: 'sent' }]);
+  await night();
+  f.gateway.state.script.push(reply('MOCK 早呀'));
+  const carry = [morningHandOut(w, streamId, 'c1', { carried: true })];
+  w.authority.initiationCarry = async () => ({ initiation: carry.shift() ?? null });
+  w.say('Z01', 'MOCK 早'); await w.exchange();
+  assert.deepEqual([w.requests[1].input.morning, w.requests[1].input.mediaRefs, w.acks.at(-1)], [true, refs(2), { id: 'c1', outcome: 'carried' }]);
+  // Both reached the model whole, and both replies went out.
+  assert.deepEqual(f.gateway.state.bodies.map(body => said(lastUser(body))), w.requests.map(value => value.input.text));
+  assert.deepEqual(w.driver.sent.map(sent => sent.text), ['MOCK 早', 'MOCK 早呀']);
 });
