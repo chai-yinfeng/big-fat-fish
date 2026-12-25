@@ -58,10 +58,18 @@ class _Job:
         self.result = None
 
 
+class Held:
+    """A message not reported yet, and what is known of it so far."""
+
+    def __init__(self, seen):
+        self.seen = seen           # first seen (mono)
+        self.digest = None         # voice: of its transcript's pixels at the last look
+        self.again = False         # voice: it failed and was asked for once more
+
+
 class Wait:
-    """A private chat with messages held back: `held` has one [first seen,
-    digest of its transcript's pixels] per message not reported yet, `lefts`
-    how many of them are the peer's."""
+    """A private chat with messages held back: `held` has one Held per
+    message, `lefts` how many of them are the peer's."""
 
     def __init__(self, lefts=0):
         self.held = []
@@ -309,7 +317,7 @@ class Driver:
                     self.log('gap', count=wait.lefts)
                 return
         elif (not wait.settling and wait.pressed is None and self._unchanged(img)
-              and all(now - seen < t['picture_wait'] for seen, _ in wait.held)):
+              and all(now - h.seen < t['picture_wait'] for h in wait.held)):
             return
         try:
             self._read_open(account, None)
@@ -321,50 +329,73 @@ class Driver:
         store.write_json(self.waits_path, {a: w.lefts for a, w in self.waits.items()})
 
     def _hold(self, account, new):
-        """How many of the new [(entry, item)] can be reported now. The first
-        voice without a transcript or picture without its pixels, seen less
-        than its time ago, holds itself and all after it back. A transcript
-        counts once two looks in a row saw the same."""
-        t, now = self.cal['timing'], self.mono()
+        """-> (how many of the new [(entry, item)] can be reported now, what to
+        do on the screen meanwhile: None, 'ask' (transcripts) or ('again',
+        item)). The first one that is not ready and was first seen less than
+        its time ago holds itself and all after it back."""
+        now = self.mono()
         wait = self.waits.get(account) or Wait()
-        held, count, settling, ask = [], None, False, False
+        held, count, settling, do = [], None, False, None
         for j, (_, item) in enumerate(new):
-            seen, digest = wait.held[j] if j < len(wait.held) else (now, None)
-            limit = 0
-            if item.side == bubbles.LEFT and item.kind == 'voice':
-                limit = t['transcript_wait']
-                last, digest = digest, None
-                if item.result_box is not None:
-                    digest = hashlib.sha256(fr.crop(item.frame, item.result_box).tobytes()).digest()
-                if digest is not None and digest == last:
-                    limit = 0
-            elif item.side == bubbles.LEFT and item.loading:
-                limit = t['picture_wait']
-            if now - seen < limit:
+            h = wait.held[j] if j < len(wait.held) else Held(now)
+            limit, settles, act = self._pending(h, item, wait) if item.side == bubbles.LEFT else (0, False, None)
+            if now - h.seen < limit:
                 count = j if count is None else count
-                if item.kind == 'voice':
-                    settling, ask = settling or digest is not None, ask or digest is None
-            held.append((seen, digest))
+                settling = settling or settles
+                do = act if do in (None, 'ask') and act else do      # asking can wait: it is asked at every look
+            held.append(h)
         if count is None:
             if self.waits.pop(account, None) is not None:
                 self._save_waits()
-            return len(new), False
+            return len(new), None
         wait.held, wait.settling, wait.failed = held[count:], settling, 0
         wait.lefts = sum(1 for _, item in new[count:] if item.side == bubbles.LEFT)
         self.waits.setdefault(account, wait)
         self._save_waits()
-        return count, ask
+        return count, do
 
-    def _ask_transcripts(self, account):
+    def _pending(self, h, item, wait):
+        """A message of the peer's -> (how long after it was first seen it is
+        waited for: 0 when it is ready; whether to look again though the
+        screen does not change; what to do, see _hold)."""
+        t = self.cal['timing']
+        if item.kind == 'voice':
+            last, h.digest = h.digest, None
+            if item.result_box is None:
+                return t['transcript_wait'], False, 'ask'
+            h.digest = hashlib.sha256(fr.crop(item.frame, item.result_box).tobytes()).digest()
+            if h.digest != last:
+                return t['transcript_wait'], True, None       # it counts once two looks in a row saw the same
+            if h.again or not bubbles.transcript_failed(item, self.ocr, self.cal):
+                return 0, False, None
+            # WeChat could not: once more when it offers the button again, never twice.
+            if bubbles.transcribe_button(item.frame, self.ocr, self.cal, item.box) is None:
+                return 0, False, None
+            if wait.pressed is not None and self.mono() - wait.pressed < t['button_again']:
+                return t['transcript_wait'], True, None
+            h.again, h.digest = True, None
+            return t['transcript_wait'], True, ('again', item)
+        if item.loading:
+            return t['picture_wait'], False, None
+        return 0, False, None
+
+    def _do(self, account, do):
+        """What _hold asked for. -> whether it was done."""
+        if do == 'ask':
+            return self._ask_transcripts(account)
+        return do is not None and self._ask_transcripts(account, do[1].box)
+
+    def _ask_transcripts(self, account, voice=None):
         """Click 转文字 beside the topmost voice without a transcript: WeChat
-        then writes one for it and for every such voice below it. The button
-        is found, then found again unchanged in a fresh frame just before the
-        click, so nothing else is ever clicked. -> whether it was."""
+        then writes one for it and for every such voice below it (`voice`:
+        beside the voice with that box, which failed). The button is found,
+        then found again unchanged in a fresh frame just before the click, so
+        nothing else is ever clicked. -> whether it was."""
         wait, now = self.waits[account], self.mono()
         if wait.pressed is not None and now - wait.pressed < self.cal['timing']['button_again']:
             return True
         img = self.x.capture()
-        box = bubbles.transcribe_button(img, self.ocr, self.cal)
+        box = bubbles.transcribe_button(img, self.ocr, self.cal, voice)
         if box is None:
             return False
         # A message that came in meanwhile moves everything: the button must still be there.
@@ -449,12 +480,12 @@ class Driver:
                     self.nav.scroll_chat('down')
                 return []
         # Groups are read as they are: nothing is waited for or clicked there.
-        count, ask = (len(pairs) - a.start, False) if group else self._hold(account, pairs[a.start:])
-        asked = ask and self._ask_transcripts(account)
+        count, do = (len(pairs) - a.start, None) if group else self._hold(account, pairs[a.start:])
+        done = self._do(account, do)
         for _ in range(pages + 1 if pages else 0):
             self.nav.scroll_chat('down')     # back to the newest messages
-        if ask and pages and not asked:
-            self._ask_transcripts(account)
+        if pages and not done:
+            self._do(account, do)
         end = a.start + count
         # Read before anything is reported: a failing OCR then leaves all of it for the next look.
         new = [(entry, item if group else self._read_more(item)) for entry, item in pairs[a.start:end]]

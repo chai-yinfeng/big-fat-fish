@@ -24,6 +24,7 @@ GRAY_TEXT = (150, 150, 150)
 RED = (250, 81, 81)
 QUOTE_BAR = (228, 228, 228)
 VOICE_BUTTON = (237, 237, 237)     # 4.1's 转文字 button beside a peer voice
+FAILED_INK = (170, 170, 170)     # WeChat's own line under a voice it could not transcribe
 AVATAR = (180, 180, 180)
 
 
@@ -102,8 +103,8 @@ class Msg:
         self.quote, self.quote_conf, self.quote_gap = quote, quote_conf, quote_gap
         self.quote_ink = quote_ink
         # a left voice of status 'new': what 转文字 makes of it (None: it never ends), and
-        # what hangs under it now: None, 'spinning' or 'done'
-        self.transcript, self.result = transcript, None
+        # what hangs under it now: None, 'spinning', 'done' or 'failed' (`fails` times first)
+        self.transcript, self.result, self.fails, self.spun = transcript, None, 0, 0
         # a left card: {type: link|miniprogram|file, title, description, source, size}
         self.card = card or {'type': 'link', 'title': text or 'card', 'source': 'src'}
         self.conf = conf       # what the OCR reports for this bubble's text
@@ -181,6 +182,7 @@ class FakeWeChat(XBackend):
         self.button = None           # (box, message) of the 转文字 button on the last frame
         self.button_clicks = 0
         self.other_chat_clicks = 0   # clicks in the chat area on anything else
+        self.button_after_failure = False
         self.spin_captures = 2       # frames a transcript spins for before it is there
         self.speaker_gap = 3         # rows between a nickname line and its message
 
@@ -234,7 +236,7 @@ class FakeWeChat(XBackend):
             self.button_clicks += 1
             msgs = self.chats[self.current]
             for m in msgs[msgs.index(self.button[1]):]:
-                if m.status == 'new' and m.result is None:
+                if m.status == 'new' and m.result in (None, 'failed'):
                     m.result, m.spun = 'spinning', 0
         else:
             self.other_chat_clicks += 1
@@ -340,9 +342,12 @@ class FakeWeChat(XBackend):
             self._render_main(img, reg)
             self._render_popup(img, reg)
         for m in self.chats.get(self.current, []):
-            if m.result == 'spinning' and m.transcript is not None:
+            if m.status == 'auto' and m.result is None:       # 自动转文字 is on: no button, it starts by itself
+                m.result = 'spinning'
+            elif m.result == 'spinning' and (m.transcript is not None or m.fails):
                 m.spun += 1
-                m.result = 'done' if m.spun > self.spin_captures else m.result
+                if m.spun > self.spin_captures:
+                    m.result, m.fails = 'failed' if m.fails else 'done', max(0, m.fails - 1)
         self.registry[id(img)] = reg
         self._frames.append(img)
         if len(self._frames) > 16:
@@ -448,7 +453,7 @@ class FakeWeChat(XBackend):
                 self._text(chat, sub_reg, (x0, y0, x0 + 12 * len(m.speaker), y0 + SPEAKER_H),
                            m.speaker, GRAY_TEXT)
             self._draw_msg(chat, sub_reg, m, x0, y0 + extra, w, h)
-            if m.kind == 'voice' and m.status == 'new' and m.result is None:
+            if m.kind == 'voice' and m.status == 'new' and (m.result is None or m.result == 'failed' and self.button_after_failure):
                 offered.append((m, x0 + w, y0 + extra, h))
             if m.result:
                 self._draw_result(chat, sub_reg, m, x0 + 1, y0 + extra + h + RESULT_GAP)
@@ -497,6 +502,8 @@ class FakeWeChat(XBackend):
     def _result_size(self, m):
         if m.result == 'spinning':
             return 37, 60
+        if m.result == 'failed':
+            return 37, 140
         lines = max(1, math.ceil(len(m.transcript) / 18))
         return 16 + 20 * lines, 24 + 14 * min(18, len(m.transcript))
 
@@ -507,6 +514,11 @@ class FakeWeChat(XBackend):
         if m.result == 'spinning':
             disc(chat, x0 + 21 + m.spun % 2, y0 + 18, 9, GRAY_TEXT, ring=3)
             reg.append((x0 + 21, y0 + 18, 'O', 0.9))
+            return
+        if m.result == 'failed':
+            disc(chat, x0 + 21, y0 + 18, 8, FAILED_INK, ring=2)
+            reg.append((x0 + 21, y0 + 18, 'i', 0.9))
+            self._text(chat, reg, (x0 + 36, y0 + 13, x0 + 122, y0 + 24), '语音未能转换', FAILED_INK, conf=0.95)
             return
         for i in range(0, len(m.transcript), 18):
             part = m.transcript[i:i + 18]

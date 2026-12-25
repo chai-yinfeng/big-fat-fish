@@ -132,6 +132,11 @@ CALIBRATION = {
         'button_dx': (14, 40),         # from the voice bubble's right edge
         'button_text': '转文字',
         'spinner_max_w': 70, 'spinner_max_h': 45,
+        # What WeChat writes there when it could not: a circled i and this in light gray (seen in a photo of the real
+        # screen, its gray not measured). A transcript's ink is black: 10th percentile of its luminance 25 (measured).
+        'failed_text': '语音未能转换',
+        'failed_min_lum': 90,
+        'failed_min_similarity': 0.75,
         'spinner_min_pad': 20,         # background right of the ring (a short text has 12)
     },
 

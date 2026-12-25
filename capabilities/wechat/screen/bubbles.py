@@ -24,6 +24,7 @@ still being made), a gray line behind a thin bar is a quote (quote_box).
 Thresholds: calibration 'bubbles', 'under', 'transcript', 'card', 'quote'.
 """
 
+import difflib
 import hashlib
 import re
 import unicodedata
@@ -474,10 +475,35 @@ def _spinning(img, box, cal):
             and ink.shape[1] - int(cols[-1]) - 1 + bc['text_pad'] >= tc['spinner_min_pad'])
 
 
+def same_words(a, b):
+    """0..1: how alike two short fixed texts are, the way OCR may misread one."""
+    a, b = (''.join(unicodedata.normalize('NFKC', s).split()) for s in (a, b))
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _gray_result(item, cal):
+    """Is what stands under a voice written in gray: WeChat's own line, not a transcript?"""
+    bc = cal['bubbles']
+    px = fr.crop(item.frame, inner(item.result_box, bc['text_pad']))
+    ink = fr.gray(px)[~fr.near(px, bc['white'], bc['color_tolerance'])]
+    return len(ink) > 0 and float(np.percentile(ink, 10)) >= cal['transcript']['failed_min_lum']
+
+
+def transcript_failed(item, ocr, cal):
+    """Did WeChat write under this voice that it could not transcribe it?
+    Both its words and their gray: the person may have said the same words."""
+    tc = cal['transcript']
+    if item.result_box is None or not _gray_result(item, cal):
+        return False
+    text = ocr.read(item.frame, inner(item.result_box, cal['bubbles']['text_pad'])).text
+    words = ''.join(re.findall(r'[\u4e00-\u9fff]', text))        # without the icon, whatever it was read as
+    return same_words(words, tc['failed_text']) >= tc['failed_min_similarity']
+
+
 def read_transcript(item, ocr, cal):
     """{text, ocrConfidence} of a voice's finished transcript, or None (none
-    there, empty, or not read surely enough)."""
-    if item.result_box is None:
+    there, empty, not read surely enough, or WeChat's own gray line)."""
+    if item.result_box is None or _gray_result(item, cal):
         return None
     res = ocr.read(item.frame, inner(item.result_box, cal['bubbles']['text_pad']))
     text = res.text.strip()
@@ -486,13 +512,14 @@ def read_transcript(item, ocr, cal):
     return {'text': text, 'ocrConfidence': res.confidence}
 
 
-def transcribe_button(img, ocr, cal):
-    """The box of the 转文字 button beside a peer's voice, or None: a pill of
-    its exact gray and size at its place right of a voice bubble, whose text
-    OCR reads as 转文字."""
+def transcribe_button(img, ocr, cal, voice=None):
+    """The box of the 转文字 button beside a peer's voice that has nothing
+    under it (`voice`: beside the one with that box, whatever is under it), or
+    None: a pill of its exact gray and size at its place right of a voice
+    bubble, whose text OCR reads as 转文字."""
     bc, tc = cal['bubbles'], cal['transcript']
     for b in segment(img, cal):
-        if b.side != LEFT or b.kind != 'voice':
+        if b.side != LEFT or b.kind != 'voice' or (b.result_box is not None if voice is None else b.box != voice):
             continue
         x0, x1 = b.box[2] + tc['button_dx'][0], b.box[2] + tc['button_dx'][1] + tc['button_w'][1]
         pill = fr.near(img[b.box[1]:b.box[3], x0:x1], tc['button_color'], tc['button_tolerance'])

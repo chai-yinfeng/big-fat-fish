@@ -99,6 +99,64 @@ class TranscriptTest(Base):
         self.assertEqual(self.kinds(evs), [('Z01', 'voice')])
         self.assertEqual((self.s.button_clicks, self.s.other_chat_clicks), (0, 0))
 
+    def test_a_failed_one_is_no_transcript_and_is_not_waited_for(self):
+        m = voice(3)
+        m.fails = 1
+        self.s.incoming(MOM, m, left('合成跟着的话'))
+        evs = self.ticks(8)
+        self.assertEqual(self.kinds(evs), [('Z01', 'voice'), ('Z01', 'text')])
+        self.assertNotIn('transcript', evs[0])
+        self.assertEqual((m.result, self.s.button_clicks, self.s.other_chat_clicks), ('failed', 1, 0))
+
+    def test_a_failed_one_is_asked_for_once_more_when_the_button_is_back(self):
+        self.s.button_after_failure = True
+        for fails, said_then in ((1, '合成第二次成了'), (5, None)):
+            clicks, m = self.s.button_clicks, voice(3, '合成第二次成了')
+            m.fails = fails
+            self.s.incoming(MOM, m)
+            evs = self.ticks(20)
+            self.assertEqual(self.kinds(evs), [('Z01', 'voice')])
+            self.assertEqual(evs[0].get('transcript', {}).get('text'), said_then)
+            self.assertEqual(self.s.button_clicks - clicks, 2)
+
+    def test_a_person_who_says_those_words_is_heard(self):
+        self.s.incoming(MOM, voice(3, '语音未能转换'))
+        evs = self.ticks(8)
+        self.assertEqual(evs[0]['transcript']['text'], '语音未能转换')
+
+    def test_the_failed_line_is_known_though_misread(self):
+        import bubbles
+        from ocr import OcrResult
+
+        class Reads:
+            def __init__(self, text):
+                self.text = text
+
+            def read(self, frame, box, scale=1):
+                return OcrResult(self.text, 0.6)
+        m = voice(3)
+        m.result = 'failed'
+        self.s.add_chat(MOM, [m])
+        self.s._open(MOM)
+        item, = bubbles.read_items(self.s.capture(), FakeOcr(self.s), self.d.cal)
+        for text, failed in (('i语音未能转换', True), ('①语音末能转换', True), ('语音未能转', True), ('明天能不能来', False), ('', False)):
+            self.assertEqual(bubbles.transcript_failed(item, Reads(text), self.d.cal), failed, text)
+            self.assertIsNone(bubbles.read_transcript(item, Reads(text), self.d.cal))
+
+    def test_transcripts_that_come_by_themselves(self):
+        # 自动转文字 in WeChat's settings: there is no button, the ring is there at once
+        self.s.incoming(MOM, Msg('left', 'voice', seconds=3, status='auto', transcript='合成自动一'),
+                        Msg('left', 'voice', seconds=4, status='auto', transcript='合成自动二'))
+        evs = self.ticks(10)
+        self.assertEqual([(e['kind'], e['transcript']['text']) for e in evs], [('voice', '合成自动一'), ('voice', '合成自动二')])
+        self.assertEqual((self.s.button_clicks, self.s.other_chat_clicks), (0, 0))
+        failed = Msg('left', 'voice', seconds=5, status='auto')
+        failed.fails = 1
+        self.s.incoming(MOM, failed)
+        evs = self.ticks(10)
+        self.assertEqual(self.kinds(evs), [('Z01', 'voice')])
+        self.assertNotIn('transcript', evs[0])
+
     def test_an_unsure_transcript_is_left_out(self):
         self.s.incoming(MOM, voice(3, '合成看不清', conf=0.6))
         evs = self.ticks(8)

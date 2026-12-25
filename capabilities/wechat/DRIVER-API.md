@@ -189,7 +189,9 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
   read it. A machine's hearing read by a machine: never the person's words. The driver clicks the 转文字 button beside the
   topmost voice on screen that has none (found by colour, size, place and its text, and found unchanged again right
   before the click; nothing else is clicked), and WeChat does the voices below by itself. Missing when none came in 30 s
-  (`transcript_wait`), when there was no button, or when it read below 0.85.
+  (`transcript_wait`), when there was no button, when it read below 0.85, or when WeChat wrote under the voice that it
+  could not transcribe it (gray, 语音未能转换: not waited for; asked for once more when the button is back). With
+  WeChat's own automatic transcription on there is no button and nothing is clicked.
 - **`card`** on a `card` event: `{ type?, title?, description?, source?, size?, ocrConfidence }`, every text at most 200
   characters. `type`: `link` (an article, a video), `miniprogram` or `file`; left out when the driver cannot tell. `source`
   is the account or app name; of a file `title` is its name and `size` as shown (`12.5K`). `ocrConfidence` is the lowest
