@@ -65,7 +65,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 - 微信或驱动崩溃：容器自己退出，`restart: unless-stopped` 拉起；主机重启后 Docker 自动拉起。
 - `<COMPOSE_SHA256>` 由主机上那份 `compose.yaml` 用的镜像标签和 companion 的 uid/gid 定，**不随发行包变**：部署了标签更新的版本而没有换镜像时，仍用原来那个值。
   忘了就在 Mac 上 `IMAGE` 还是那个标签的提交处 `node deploy/wechat/prepare.mjs --expected-sha256 <UID> <GID>` 重算；在新标签处算出来的值对不上，命令会在核对哈希时停下，不动容器。
-  2026-12-25 起在跑的 `companion-wechat-driver:0.3.0-wechat4.1.13.29` 用提交 380c668 算。
+  2026-12-25 起在跑的 `companion-wechat-driver:0.3.0-wechat4.1.13.29` 用提交 380c668 算；仓库里的 0.4.0 还没有构建。
 - 没换镜像时不带 `--upgrade` 运行新版本的 `prepare.mjs` 会报 `EXISTING_RUNTIME_VERSION_MISMATCH`，什么都不改，属正常。
 - 渠道页显示正在跑的驱动版本和本版本期望的版本，不一致就是镜像还没换。
 - 校准用的真机截图：`node deploy/wechat/capture.mjs <备注码>`（只读，见 [deploy/wechat/README.md](../deploy/wechat/README.md)“真机截图”）。

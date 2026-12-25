@@ -573,9 +573,9 @@ class FakeWeChat(XBackend):
                 else:
                     self._text(chat, reg, (x, y0 + 10, x + 14 * len(t), y0 + 18), t)
                     x += 14 * len(t)
-        elif m.kind == 'voice' and m.status in ('new', 'unplayed', 'played', 'bare'):
+        elif m.kind == 'voice' and m.side == 'left':
             # 4.1's peer voice: wave icon, "N″", then (unplayed) a red dot and
-            # the 转文字 button beside the bubble ('bare': neither). OCR over
+            # the 转文字 button beside the bubble (other statuses: neither). OCR over
             # the whole bubble reads the icon as characters.
             fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
             fill(chat, (x0 + 21, y0 + 10, x0 + 33, y0 + h - 10), (122, 122, 123))
@@ -611,6 +611,14 @@ class FakeWeChat(XBackend):
                 fill(chat, (x0 + w // 2 - 8, y0 + h // 2 - 6, x0 + w // 2 + 8, y0 + h // 2 + 6), (225, 225, 225))
             else:
                 self._noise(chat, (x0, y0, x0 + w, y0 + h), m.text or 'img')
+            if m.status in ('flat', 'light'):    # a picture that is nearly the peer's bubble colour
+                px = np.full((h - 2, w - 2, 3), 240, dtype=np.uint8)
+                if m.status == 'light':
+                    px[:] = np.linspace(232, 246, w - 2).astype(np.uint8)[None, :, None]
+                    px[20:24, 20:60] = 90
+                chat[y0 + 1:y0 + h - 1, x0 + 1:x0 + w - 1] = px
+                chat[[y0, y0 + h - 1], x0 + 1:x0 + w - 1] = 240
+                chat[y0 + 1:y0 + h - 1, [x0, x0 + w - 1]] = 240
         elif m.kind == 'sticker':
             disc(chat, x0 + w // 2, y0 + h // 2, w // 2, (255, 160, 40))
         elif m.kind == 'card':

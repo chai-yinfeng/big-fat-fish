@@ -3,13 +3,15 @@
 The chat area is split into horizontal blocks separated by background rows
 (the avatar columns and the scrollbar are ignored). Each block is classified
 by colour and position:
-  green bubble               -> right, text (or voice by its "N″" text)
-  white bubble               -> left text; one of a card's exact width with
+  green bubble               -> right, text
+  white bubble               -> left text (a picture is only near that gray,
+                                not filled with it); one of a card's exact width with
                                 gray lines in it -> card (link, mini-program,
                                 file: read_card);
                                 with something beside it on its right (4.1:
                                 the unplayed dot, the 转文字 button) -> voice,
-                                never text
+                                never text; so is one with the wave icon and
+                                "N″" in it
   no bubble colour, gray,
   centred                    -> center system line (time / recall / other)
   no bubble colour, at a side -> image, or sticker (small, square-ish, square
@@ -271,6 +273,10 @@ def _bubble(band, fgband, x_off, y_off, cal):
         if (m[y0:y1, x0:x1].mean() < bc['bubble_min_fraction']      # a mini-program's cover fills most of it
                 and not (name == 'white' and _is_card(band[y0:y1, x0:x1], cal))):
             continue
+        if name == 'white':
+            fill = fr.near(band, bc[name], bc['fill_tolerance']) & m
+            if fill.sum() < bc['fill_min_share'] * m.sum():
+                continue        # a light gray picture
         runs = _runs(xs, bc['run_gap'])
         if len(runs) > 1:
             x0, x1 = max(runs, key=lambda r: int(m[:, r[0]:r[1]].sum()))
@@ -345,17 +351,24 @@ _RECALL = '撤回了一条消息'
 
 
 def _voice_seconds(img, b, ocr, cal):
-    """(seconds or None, confidence) of a voice bubble, read past the wave
-    icon at its start (left: the icon is on the left)."""
+    """(seconds or None, confidence) of a peer's voice bubble, read past the
+    wave icon at its start."""
     bc = cal['bubbles']
-    x0, y0, x1, y1 = inner(b.box, bc['text_pad'])
-    if b.side == RIGHT:
-        x1 = b.box[2] - bc['voice_icon_w']
-    else:
-        x0 = b.box[0] + bc['voice_icon_w']
-    res = ocr.read(img, (x0, y0, x1, y1), 2)
+    _, y0, x1, y1 = inner(b.box, bc['text_pad'])
+    res = ocr.read(img, (b.box[0] + bc['voice_icon_w'], y0, x1, y1), 2)
     m = _VOICE.match(res.text.strip())
     return (int(m.group(1)) if m else None), res.confidence
+
+
+def _voice_icon(img, b, cal):
+    """Is the ink at the start of a peer's bubble a voice's wave icon: at its
+    place, nothing on either side of it? A typed line starts further left and
+    runs on through that place."""
+    bc = cal['bubbles']
+    ink = ~fr.near(fr.crop(img, inner(b.box, bc['text_pad'])), bc['white'], bc['color_tolerance'])
+    dx = np.nonzero(ink.any(axis=0))[0] + bc['text_pad']
+    dx = dx[dx < bc['voice_icon_w']]
+    return bool(len(dx)) and dx[0] >= bc['voice_icon_dx'][0] and dx[-1] < bc['voice_icon_dx'][1]
 
 
 def inner(box, pad):
@@ -611,7 +624,7 @@ def _read_bubble(img, b, ocr, cal, templates):
             return Item(b.side, 'text', b.box, text, conf)
         res = ocr.read(img, box)
         text = res.text.strip()
-        if _VOICE_END.search(text):
+        if b.side == LEFT and _VOICE_END.search(text) and _voice_icon(img, b, cal):
             # A voice; its icon may have been read as characters (a digit too): read again without it.
             seconds, conf = _voice_seconds(img, b, ocr, cal)
             if seconds is not None:

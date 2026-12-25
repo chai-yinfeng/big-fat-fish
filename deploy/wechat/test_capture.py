@@ -32,6 +32,7 @@ class Screen(synth.FakeWeChat):
     def __init__(self):
         super().__init__()
         self.stale = None
+        self.drawn = (None, None)      # (what was on screen, its frame): the same screen is drawn once
         for i, title in enumerate([OWNER, 'Z02 合成他人', '合成家人群(5)', 'Z01 合成群(5)', '合成路人', 'Z010']):
             self.add_chat(title, [synth.left('合成消息%d' % i), synth.Msg('left', 'image', 'img%d' % i)])
         self.chats[PARK] = [synth.right('合成停车')]
@@ -41,10 +42,13 @@ class Screen(synth.FakeWeChat):
     click = key = set_clipboard = scroll = move_resize = _refuse
 
     def capture(self):
-        img = super().capture()
-        if self.stale:
-            img[self.chat_slice()] = self.chat_of(self.stale)
-        return img
+        shown = (self.mode, self.current, self.stale, self.search, [list(self.chats[t]) for t in (self.current, self.stale) if t])
+        if shown != self.drawn[0]:
+            img = super().capture()
+            if self.stale:
+                img[self.chat_slice()] = self.chat_of(self.stale)
+            self.drawn = shown, img
+        return self.drawn[1].copy()
 
     def chat_slice(self):
         x0, y0, x1, y1 = CAL['regions']['chat']
@@ -185,6 +189,24 @@ class CaptureTest(unittest.TestCase):
         self.assertGreaterEqual(len(frames), len(sent))
         self.assertTrue((frames[-1] == self.screen.chat_of(OWNER)).all())
 
+    def test_a_chat_open_for_little_more_than_a_second_is_kept(self):
+        # As the driver does it: open the chat (its messages a little late), read, search box, parking chat.
+        self.screen.current = PARK
+        owners = []
+
+        def steps(t):
+            visit, at = int(t / 5), t % 5
+            if visit == len(owners):
+                self.screen.chats[OWNER].append(synth.left('合成新消息%d' % visit))
+                owners.append(self.screen.chat_of(OWNER))
+            self.screen.current = OWNER if 3 <= at < 4.6 else PARK
+            self.screen.search = '合成' if 4.2 <= at < 4.6 else None
+            self.screen.stale = PARK if 3 <= at < 3.2 else OWNER if at < 0.3 and visit else None
+        frames, _ = self.go(50, steps=steps)
+        self.assertEqual(len(frames), 10)
+        for frame, expected in zip(frames, owners):
+            self.assertTrue((frame == expected).all())
+
     def test_a_picture_that_comes_back_is_kept_once(self):
         self.screen.current = OWNER
         messages = self.screen.chats[OWNER]
@@ -213,7 +235,8 @@ class CaptureTest(unittest.TestCase):
             self.assertIn(b'"ready"', p.stdout.readline())
             p.stdin.write(b'typed\n')
             p.stdin.flush()
-            self.assertIn(b'"left"', p.stdout.readline())       # typing alone does not end it
+            rows = iter(p.stdout.readline, b'')
+            self.assertTrue(any(b'"left"' in row for row in rows))       # typing alone does not end it
             p.stdin.close()
             self.assertIn(b'"done"', p.stdout.read().splitlines()[-1])
             self.assertEqual(p.wait(10), 0)
@@ -228,18 +251,20 @@ class CaptureTest(unittest.TestCase):
             rng = random.Random(seed)
             self.rows = []
             owners = self.screen.chat_of(OWNER)
-            state = {'next': 0.0, 'fresh': 0.0}
+            state = {'next': 0.0, 'fresh': 0.0, 'title': self.screen.current}
 
             def steps(t):
                 if t >= state['fresh']:
-                    self.screen.stale = None
+                    self.screen.stale, self.screen.current = None, state['title']
                 if t >= state['next']:
-                    # A chat opens: its title at once, its messages up to 0.6 s later.
-                    self.screen.stale = self.screen.current
-                    self.screen.current = rng.choice(titles + [OWNER] * 4)
+                    # A chat opens: its title at once, its messages up to 0.6 s later, or the other way round.
+                    before, after = self.screen.current, rng.choice(titles + [OWNER] * 4)
+                    state['title'] = after
+                    early = rng.random() < 0.5
+                    self.screen.stale, self.screen.current = (after, before) if early else (before, after)
                     self.screen.search = '合成' if rng.random() < 0.2 else None
                     state['fresh'] = t + rng.random() * 0.6
-                    state['next'] = t + rng.random() * 5
+                    state['next'] = state['fresh'] + rng.random() * 5
             for frame in self.go(40, steps=steps)[0]:
                 self.assertTrue((frame == owners).all())
                 taken += 1

@@ -126,13 +126,14 @@ only on `sent`, and never sends again what is `unknown`.
 ## `GET /health`
 
 ```json
-{ "ok": true, "version": "0.3.0" }
+{ "ok": true, "version": "0.4.0" }
 ```
 
 Liveness of the driver process only; says nothing about the login (that is `/state`). `version` is `screen/config.py`
 `VERSION`; the bridge shows it beside the version its release was made with (`driver-client.js` `DRIVER_VERSION`), since
 the driver's image is released apart. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
-`0.2.0` no `transcript` and no `card`.
+`0.2.0` no `transcript` and no `card`; `0.3.0` has the same fields and takes some messages for another kind (a typed
+line ending in `27"` for a voice, a light gray picture for a text).
 
 ## Small emoji in a text
 

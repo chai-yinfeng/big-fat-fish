@@ -68,6 +68,8 @@ CALIBRATION = {
         'white': (238, 238, 240),      # the peer's bubble (light gray on 4.1, the name is historical)
         'green': (157, 242, 159),
         'color_tolerance': 10,
+        'fill_tolerance': 1,           # a bubble is filled flat with its colour; a light gray picture only comes near it
+        'fill_min_share': 0.3,         # share of the near-colour pixels that are the fill itself (a card's cover may be near too)
         'bubble_min_fraction': 0.45,   # share of a block in bubble colour to call it a bubble
         'avatar_left': (333, 372),     # x range of the peer's avatar column (excluded)
         'avatar_right': (1217, 1256),  # x range of our avatar column (excluded)
@@ -90,6 +92,7 @@ CALIBRATION = {
         'voice_beside_min_px': 20,     # foreground right of a peer bubble: a voice (dot 30 px, button 140 px)
         'text_min_conf': 0.85,         # a peer text read below this is reported as a gap, never as their words
         'voice_icon_w': 38,            # wave icon at a voice's start: dx 21-33 from the bubble's box, the digits from 41
+        'voice_icon_dx': (19, 36),     # ... so its ink before the digits lies in here; a typed line's starts further left (about 17)
         'system_pad': 4,               # margin around a centred line before OCR (none: often read as empty)
     },
 

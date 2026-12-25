@@ -11,8 +11,10 @@ A frame leaves the container only when all of this holds, otherwise it is droppe
     popup, dialog or viewer over it);
   - the title is the owner's private chat: read twice (as it is and doubled), both times with that remark code at
     MIN_CONFIDENCE or more, and not a group's title;
-  - the title did not change and the window stayed alone for HOLD seconds before and after the frame, so a chat being
-    opened or left is never taken;
+  - it is not a chat being opened or left, when title and messages may change up to HOLD seconds apart: the title stayed
+    and the window stayed alone while the very same picture of the chat stood for HOLD seconds (a picture of another
+    chat, late or early under this title, does not last that long), or for HOLD seconds before and after the frame (a
+    chat that moves all the time);
   - the strip at the left edge of the chat area is plain chat background (the conversation list has not moved into it).
 What leaves is the chat area only: the conversation list, the title and the input box are cut off.
 """
@@ -27,8 +29,8 @@ import sys
 import time
 import zlib
 
-HOLD = 0.8             # seconds of the same title and window around a frame
-STEP = 0.2             # seconds between looks
+HOLD = 0.8             # seconds within which title and messages have both changed
+STEP = 0.1             # seconds between looks
 MAX_GAP = 0.7          # looks further apart than this say nothing about what was between them
 SPACING = 1.0          # at most one frame a second
 MIN_CONFIDENCE = 0.9
@@ -74,6 +76,8 @@ class Capture:
         self.run_title = None      # the title pixels that have stood since run_start
         self.run_start = self.last_look = 0.0
         self.waiting = []          # [(time, chat crop)] not yet HOLD seconds old
+        self.still = None          # digest of the chat area that has stood since still_start
+        self.still_start = 0.0
         self.last_kept = None      # the time of the frame kept last
         self.seen = set()          # digests of the frames kept
         self.kept = 0
@@ -112,7 +116,7 @@ class Capture:
 
     def restart(self, reason):
         self.drop(reason, len(self.waiting))
-        self.waiting, self.run_title = [], None
+        self.waiting, self.run_title, self.still = [], None, None
 
     def look(self):
         try:
@@ -135,19 +139,28 @@ class Capture:
             self.run_title, self.run_start = title, now
         if self.titles.get(title) is False:
             return self.drop('other_chat')
-        if now - self.run_start < HOLD:
-            return self.drop('changing')
         chat = self.fr.crop(img, self.cal['regions']['chat'])
         if not self.plain_edge(chat):
+            self.still = None
             return self.drop('layout')
-        self.waiting.append((now, chat.copy()))
-        if now - self.waiting[0][0] < HOLD:
-            return
-        # The title stood long enough on both sides of the oldest waiting frames: only now is it read.
+        digest = hashlib.sha256(chat.tobytes()).digest()
+        if digest != self.still:
+            self.still, self.still_start = digest, now
+        # The title stood long enough on both sides of these frames.
         ready = [f for f in self.waiting if now - f[0] >= HOLD]
+        older = len(ready)
+        if now - self.still_start >= HOLD:
+            ready.append((now, chat))
+        if now - self.run_start >= HOLD:
+            self.waiting.append((now, chat.copy()))
+        elif not ready:
+            self.drop('changing')
+        if not ready:
+            return
+        # Only now is the title read: that may take longer than a chat stays open.
         if not self.owners(img):
             return self.restart('other_chat')
-        self.waiting = self.waiting[len(ready):]
+        self.waiting = self.waiting[older:]
         for at, crop in ready:
             self.keep(at, crop)
 

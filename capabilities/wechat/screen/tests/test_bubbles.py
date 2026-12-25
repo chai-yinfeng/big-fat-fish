@@ -52,6 +52,24 @@ class BubbleTest(unittest.TestCase):
         self.assertEqual([(i.kind, i.voice_seconds, i.text) for i in items],
                          [('voice', 9, ''), ('voice', 4, ''), ('voice', 12, ''), ('text', None, '嗯')])
 
+    def test_a_typed_line_that_ends_like_a_voice_is_text(self):
+        class PastTheIcon(FakeOcr):
+            # What a real OCR gives for the part of the line right of a voice's icon.
+            def read(self, frame, box, scale=1):
+                res = super().read(frame, box, scale)
+                return res if scale == 1 else type(res)('27"', 0.99)
+        for text in ('屏幕是27"', '他说“我今年5”', "量了 27''", '27″'):
+            for show in (left, right):
+                item, = bubbles.read_items(self.show(show(text)), PastTheIcon(self.s), self.cal)
+                self.assertEqual((item.kind, item.text, item.voice_seconds), ('text', text, None))
+
+    def test_a_light_gray_picture_is_no_text_bubble(self):
+        for status in ('flat', 'light'):
+            img = self.show(left('嗯'), Msg('left', 'image', status=status), left('好'))
+            items = bubbles.read_items(img, FakeOcr(self.s), self.cal)
+            self.assertEqual([i.kind for i in items], ['text', 'image', 'text'], status)
+            self.assertIsNotNone(items[1].crop)
+
     def test_partial_top_block_is_dropped(self):
         msgs = [left('第%02d条' % i) for i in range(30)]
         img = self.show(*msgs)
