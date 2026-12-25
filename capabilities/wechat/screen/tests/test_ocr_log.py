@@ -17,7 +17,7 @@ class OcrLogTest(unittest.TestCase):
             def __init__(self):
                 self.values = [0.97, 0.81, 0.93]
 
-            def read(self, frame, box):
+            def read(self, frame, box, scale=1):
                 return OcrResult('secret text', self.values.pop(0))
 
         tap = OcrTap(Engine())

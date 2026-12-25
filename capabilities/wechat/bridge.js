@@ -455,8 +455,9 @@ export class WeChatBridge {
       const text = [...rows.map(row => row.line), channel('wechat').turnPolicy.ocr].join('\n');
       if (text.length > MAX_TURN_CHARS) throw Object.assign(new Error('WECHAT_MEDIA_CONTEXT_LIMIT'), { code: 'WECHAT_MEDIA_CONTEXT_LIMIT' });
       // What her memory is looked up by: the person's words; a turn without any (pictures, stickers, voice, cards only)
-      // goes by what was seen in the pictures (as on QQ), else by nothing (the executor refuses an empty one).
-      const queryText = (turn.map(entry => entry.message.queryText).filter(Boolean).join('\n') || seen.filter(one => one.refs.length).map(one => one.line).join('\n')).slice(-512);
+      // goes by what a voice's transcript or a card says and what was seen in the pictures (as on QQ), else by nothing
+      // (the executor refuses an empty one).
+      const queryText = (turn.map(entry => entry.message.queryText).filter(Boolean).join('\n') || turn.map((entry, index) => entry.message.lookup || (seen[index].refs.length ? seen[index].line : '')).filter(Boolean).join('\n')).slice(-512);
       const evidence = turn.map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: 'user' }));
       if (!await this.current(cfg, stream, item)) return end('paused');
       const requestId = last.requestId;

@@ -27,6 +27,7 @@ import time
 import unicodedata
 from dataclasses import dataclass
 
+import frame
 import store
 
 MIN_KEY_BYTES = 16
@@ -58,7 +59,11 @@ class Hasher:
         return hmac.new(self._key, normalize(text).encode('utf-8'), hashlib.sha256).hexdigest()[:32]
 
     def entry(self, item):
-        """(side, kind, hmac) for a bubbles.Item."""
+        """(side, kind, hmac) for a bubbles.Item. What of a message may look
+        different later is not part of it: a voice's transcript, a picture that
+        has loaded since, a card's or file's content, thumbnail and download
+        state. An animated sticker may look like a picture in some frames, so
+        both are one kind here."""
         if item.kind == 'voice':
             payload = 'voice:%s' % item.voice_seconds
         elif item.kind in ('text', 'recall', 'system'):
@@ -67,7 +72,7 @@ class Hasher:
             payload = ''
         if getattr(item, 'speaker', None):     # group chats: who said it is part of it
             payload = 'speaker:%s\x00%s' % (item.speaker, payload)
-        return (item.side, item.kind, self.digest(payload))
+        return (item.side, 'image' if item.kind == 'sticker' else item.kind, self.digest(payload))
 
 
 @dataclass(frozen=True)
@@ -79,9 +84,25 @@ class Alignment:
     recall: int = None  # index into visible of a recall line that replaced a tail entry
 
 
-def align(tail, visible, badge=None, can_scroll=False):
+def alike(a, b, max_size_diff, max_bits):
+    """How far two equally long runs of looks (bubbles.Item.look) show the
+    same things: +1 for each pair that does (texts do: their hashes have
+    said it already), -1 for each that does not, 0 where one is unknown."""
+    score = 0
+    for x, y in zip(a, b):
+        if x is not None and y is not None:
+            same = x == y or (isinstance(x, tuple) and isinstance(y, tuple)
+                              and abs(x[0] - y[0]) <= max_size_diff and abs(x[1] - y[1]) <= max_size_diff
+                              and frame.hamming(x[2], y[2]) <= max_bits)
+            score += 1 if same else -1
+    return score
+
+
+def align(tail, visible, badge=None, can_scroll=False, score=lambda k: 0):
     """badge: the unread count, which counts the peer's (left) messages
-    only; our own right-side bubbles and centred lines never raise it."""
+    only; our own right-side bubbles and centred lines never raise it.
+    score(k): how well an overlap of k fits by its looks (`alike`): pictures
+    and cards have no text to tell one from the next. Below 0 it is none."""
     tail = [tuple(e) for e in tail]
     visible = [tuple(e) for e in visible]
     n, m = len(tail), len(visible)
@@ -106,12 +127,9 @@ def align(tail, visible, badge=None, can_scroll=False):
         r = _recalled(tail, visible)
         if r is not None and (badge is None or new_lefts(r[0]) >= badge):
             return Alignment(r[0], recall=r[1])
-    if badge is not None:
-        for k in cands:
-            if new_lefts(k) == badge:
-                return Alignment(k)
-    if cands and (badge is None or new_lefts(cands[0]) >= badge):
-        return Alignment(cands[0])
+    enough = [k for k in cands if score(k) >= 0 and (badge is None or new_lefts(k) >= badge)]
+    if enough:
+        return Alignment(max(enough, key=lambda k: (score(k), k)))     # the longest also comes closest to the badge
     if can_scroll:
         return Alignment(cands[0] if cands else 0, need_more=True)
     if badge is not None:
@@ -136,15 +154,18 @@ def _recalled(tail, visible):
     return found[0] if len(found) == 1 else None
 
 
-def stitch(upper, lower, key=lambda x: x):
-    """Merge an upper (older) page onto a lower page by their longest
-    overlap (upper suffix == lower prefix). Returns (merged, overlap);
-    overlap 0 means the pages could not be joined."""
+def stitch(upper, lower, key=lambda x: x, score=lambda a, b: 0):
+    """Merge an upper (older) page onto a lower page by an overlap (upper
+    suffix == lower prefix): of several, the one that fits best by its looks
+    (score of the two overlapping runs, not below 0), then the longest. Returns
+    (merged, overlap); overlap 0 means the pages could not be joined."""
     ku, kl = [key(x) for x in upper], [key(x) for x in lower]
-    for k in range(min(len(ku), len(kl)), 0, -1):
-        if ku[len(ku) - k:] == kl[:k]:
-            return list(upper) + list(lower[k:]), k
-    return list(lower), 0
+    fits = [(score(upper[len(ku) - k:], lower[:k]), k)
+            for k in range(min(len(ku), len(kl)), 0, -1) if ku[len(ku) - k:] == kl[:k]]
+    best = max((f for f in fits if f[0] >= 0), default=(0, 0))[1]
+    if not best:
+        return list(lower), 0
+    return list(upper) + list(lower[best:]), best
 
 
 class Tails:

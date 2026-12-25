@@ -22,6 +22,7 @@ LIST_BG = (232, 232, 232)
 INK = (40, 40, 40)
 GRAY_TEXT = (150, 150, 150)
 RED = (250, 81, 81)
+QUOTE_BAR = (228, 228, 228)
 VOICE_BUTTON = (237, 237, 237)     # 4.1's 转文字 button beside a peer voice
 AVATAR = (180, 180, 180)
 
@@ -94,12 +95,17 @@ def emoji_pattern(name):
 
 class Msg:
     def __init__(self, side, kind, text='', seconds=None, status='ok', emoji=False, speaker=None, conf=0.97,
-                 quote=None, quote_conf=0.95, quote_ink=None, quote_gap=6, quote_fill=None):
+                 quote=None, quote_conf=0.95, quote_ink=None, quote_gap=8, transcript=None, card=None):
         self.side, self.kind, self.text, self.seconds, self.status = side, kind, text, seconds, status
-        # a left message: the quote block drawn under it ("名字：内容"), what the OCR
-        # reports for it, its ink (default gray), the rows between, its fill
+        # a left message: the quote drawn under it ("名字：内容"; "名字：[图片]" with a
+        # thumbnail), what the OCR reports for it, its ink (default gray), the rows between
         self.quote, self.quote_conf, self.quote_gap = quote, quote_conf, quote_gap
-        self.quote_ink, self.quote_fill = quote_ink, quote_fill
+        self.quote_ink = quote_ink
+        # a left voice of status 'new': what 转文字 makes of it (None: it never ends), and
+        # what hangs under it now: None, 'spinning' or 'done'
+        self.transcript, self.result = transcript, None
+        # a left card: {type: link|miniprogram|file, title, description, source, size}
+        self.card = card or {'type': 'link', 'title': text or 'card', 'source': 'src'}
         self.conf = conf       # what the OCR reports for this bubble's text
         self.emoji = emoji     # draw [名称] tokens in text as small pictures (one line)
         self.speaker = speaker  # group chats: the nickname line drawn above a left message
@@ -135,7 +141,10 @@ def said(speaker, text='', kind='text', **kw):
 
 
 SPEAKER_H = 12
-QUOTE_H = 24
+QUOTE_H, QUOTE_PICTURE_H = 19, 41
+RESULT_GAP = 4         # a voice and its transcript
+CARD_W = 263
+CARD_H = {'link': 149, 'miniprogram': 324, 'file': 95}
 
 
 def system(text):
@@ -169,6 +178,10 @@ class FakeWeChat(XBackend):
         self.on_enter = None
         self.registry = {}
         self._frames = []
+        self.button = None           # (box, message) of the 转文字 button on the last frame
+        self.button_clicks = 0
+        self.other_chat_clicks = 0   # clicks in the chat area on anything else
+        self.spin_captures = 2       # frames a transcript spins for before it is there
         self.speaker_gap = 3         # rows between a nickname line and its message
 
     # ----- test helpers -----
@@ -216,6 +229,15 @@ class FakeWeChat(XBackend):
                 self._open(self.order[row])
         elif ix0 <= x < ix1 and iy0 <= y < iy1:
             self.search = None
+        elif self.button and self.button[0][0] <= x < self.button[0][2] and self.button[0][1] <= y < self.button[0][3]:
+            # this voice and every one below it without a transcript
+            self.button_clicks += 1
+            msgs = self.chats[self.current]
+            for m in msgs[msgs.index(self.button[1]):]:
+                if m.status == 'new' and m.result is None:
+                    m.result, m.spun = 'spinning', 0
+        else:
+            self.other_chat_clicks += 1
 
     def key(self, combo):
         self.keys.append(combo)
@@ -317,6 +339,10 @@ class FakeWeChat(XBackend):
         else:
             self._render_main(img, reg)
             self._render_popup(img, reg)
+        for m in self.chats.get(self.current, []):
+            if m.result == 'spinning' and m.transcript is not None:
+                m.spun += 1
+                m.result = 'done' if m.spun > self.spin_captures else m.result
         self.registry[id(img)] = reg
         self._frames.append(img)
         if len(self._frames) > 16:
@@ -398,17 +424,21 @@ class FakeWeChat(XBackend):
         sub_reg = []
         y = chat.shape[0] - 10
         centre = (cx1 - cx0) // 2
+        self.button, offered = None, []
         for m in reversed(msgs):
             h, w = self._size(m)
             extra = SPEAKER_H + self.speaker_gap if (m.speaker and m.side == 'left') else 0
-            qextra = QUOTE_H + m.quote_gap if (m.quote and m.side == 'left') else 0
+            quote_h = QUOTE_PICTURE_H if (m.quote or '').endswith('[图片]') else QUOTE_H
+            qextra = quote_h + m.quote_gap if (m.quote and m.side == 'left') else 0
+            if m.result:
+                qextra = RESULT_GAP + self._result_size(m)[0]
             y0 = y - h - extra - qextra
             if m.side == 'left':
                 x0 = bc['content_left'] - cx0
-                fill(chat, (bc['avatar_left'][0] - cx0, y0, bc['avatar_left'][1] - cx0, y0 + 40), AVATAR)
+                fill(chat, (bc['avatar_left'][0] - cx0, y0, bc['avatar_left'][1] - cx0, y0 + 36), AVATAR)
             elif m.side == 'right':
                 x0 = bc['content_right'] - cx0 - w
-                fill(chat, (bc['avatar_right'][0] - cx0, y0, bc['avatar_right'][1] - cx0, y0 + 40), AVATAR)
+                fill(chat, (bc['avatar_right'][0] - cx0, y0, bc['avatar_right'][1] - cx0, y0 + 36), AVATAR)
             else:
                 x0 = centre - w // 2
             if y0 < 0:   # cut by the top edge: draw the visible stub only
@@ -418,15 +448,28 @@ class FakeWeChat(XBackend):
                 self._text(chat, sub_reg, (x0, y0, x0 + 12 * len(m.speaker), y0 + SPEAKER_H),
                            m.speaker, GRAY_TEXT)
             self._draw_msg(chat, sub_reg, m, x0, y0 + extra, w, h)
-            if qextra:
+            if m.kind == 'voice' and m.status == 'new' and m.result is None:
+                offered.append((m, x0 + w, y0 + extra, h))
+            if m.result:
+                self._draw_result(chat, sub_reg, m, x0 + 1, y0 + extra + h + RESULT_GAP)
+            elif qextra:
                 qy = y0 + extra + h + m.quote_gap
-                qw = min(400, 12 * len(m.quote) + 24)
-                fill(chat, (x0, qy, x0 + qw, qy + QUOTE_H), m.quote_fill or self.cal['quote']['background'])
-                self._text(chat, sub_reg, (x0 + 12, qy + 7, x0 + qw - 12, qy + QUOTE_H - 7), m.quote,
-                           m.quote_ink or GRAY_TEXT, m.quote_conf)
+                fill(chat, (x0, qy, x0 + 2, qy + quote_h), QUOTE_BAR)
+                name = m.quote[:-len('[图片]')] if quote_h > QUOTE_H else m.quote
+                qw = min(400, 12 * len(name))
+                if name:
+                    self._text(chat, sub_reg, (x0 + 12, qy + 4, x0 + 12 + qw, qy + 15), name,
+                               m.quote_ink or GRAY_TEXT, m.quote_conf)
+                if quote_h > QUOTE_H:
+                    self._noise(chat, (x0 + 29 + qw, qy, x0 + 52 + qw, qy + quote_h), m.quote)
             y = y0 - 14
             if y < 0:
                 break
+        if offered:      # the button stands beside the topmost voice without a transcript only
+            m, x, y, h = offered[-1]
+            box = (x + 25, y + 8, x + 79, y + h - 8)
+            self._draw_button(chat, sub_reg, box)
+            self.button = ((box[0] + cx0, box[1] + cy0, box[2] + cx0, box[3] + cy0), m)
         img[cy0:cy1, cx0:cx1] = chat
         for cx, cy, text, conf in sub_reg:
             if 0 <= cy < chat.shape[0]:
@@ -448,8 +491,75 @@ class FakeWeChat(XBackend):
         if m.kind == 'sticker':
             return 100, 100
         if m.kind == 'card':
-            return 100, 260
+            return CARD_H[m.card['type']] - (24 if m.status == 'uploading' else 0), CARD_W
         raise ValueError(m.kind)
+
+    def _result_size(self, m):
+        if m.result == 'spinning':
+            return 37, 60
+        lines = max(1, math.ceil(len(m.transcript) / 18))
+        return 16 + 20 * lines, 24 + 14 * min(18, len(m.transcript))
+
+    def _draw_result(self, chat, reg, m, x0, y0):
+        """The bubble under a voice: a ring, then the text; no avatar."""
+        h, w = self._result_size(m)
+        fill(chat, (x0, y0, x0 + w, y0 + h), self.cal['bubbles']['white'])
+        if m.result == 'spinning':
+            disc(chat, x0 + 21 + m.spun % 2, y0 + 18, 9, GRAY_TEXT, ring=3)
+            reg.append((x0 + 21, y0 + 18, 'O', 0.9))
+            return
+        for i in range(0, len(m.transcript), 18):
+            part = m.transcript[i:i + 18]
+            y = y0 + 10 + 20 * (i // 18)
+            self._text(chat, reg, (x0 + 12, y, x0 + 12 + 14 * len(part), y + 8), part, conf=m.conf)
+
+    def _draw_button(self, chat, reg, box):
+        fill(chat, box, VOICE_BUTTON)
+        reg.append(((box[0] + box[2]) / 2.0, (box[1] + box[3]) / 2.0, '转文字', 1.0))
+
+    def _noise(self, chat, box, seed):
+        """A colourful picture with rounded corners."""
+        x0, y0, x1, y1 = box
+        rng = np.random.default_rng(_seed(seed))
+        cells = rng.integers(0, 200, size=((y1 - y0) // 10 + 1, (x1 - x0) // 10 + 1, 3)).astype(np.uint8)
+        px = np.repeat(np.repeat(cells, 10, axis=0), 10, axis=1)[:y1 - y0, :x1 - x0]
+        px[:, :, 0] = 200
+        chat[y0:y1, x0:x1] = px
+        for y in (y0, y1 - 1):
+            for x in (x0, x1 - 1):
+                chat[y, x] = self.cal['bubbles']['background']
+
+    def _draw_card(self, chat, reg, m, x0, y0, w, h):
+        """A card as measured on 4.1 (calibration 'card')."""
+        c, bc = m.card, self.cal['bubbles']
+        fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
+
+        def line(dy, text, color, dx=15, max_w=178):
+            if text:
+                self._text(chat, reg, (x0 + dx, y0 + dy, x0 + dx + min(max_w, 12 * len(text)), y0 + dy + 13),
+                           text, color, m.conf)
+        if c['type'] == 'file':
+            line(17, c['title'], INK)
+            state = {'uploading': ' 对方上传中', 'pending': ' 未下载'}.get(m.status, '')
+            line(38, c.get('size', '') + state, GRAY_TEXT)
+            fill(chat, (x0 + 215, y0 + 15, x0 + 248, y0 + 56), (230, 70, 60))
+            if m.status != 'uploading':
+                line(75, '微信电脑版', GRAY_TEXT)
+        elif c['type'] == 'miniprogram':
+            disc(chat, x0 + 24, y0 + 20, 9, (240, 120, 60))
+            line(14, c['source'], GRAY_TEXT, 38, 150)
+            line(44, c['title'], INK, 15, 230)
+            if m.status != 'loading':
+                self._noise(chat, (x0 + 15, y0 + 90, x0 + 248, y0 + 285), c['title'])
+            line(300, '小程序', GRAY_TEXT)
+        else:
+            line(16, c['title'], INK, 15, 230)
+            line(64, c.get('description'), GRAY_TEXT)
+            box = (x0 + 203, y0 + 64, x0 + 253, y0 + 114)
+            fill(chat, box, (242, 242, 242))
+            if m.status != 'loading':
+                self._noise(chat, box, c['title'])
+            line(126, c.get('source'), GRAY_TEXT)
 
     def _draw_msg(self, chat, reg, m, x0, y0, w, h):
         bc = self.cal['bubbles']
@@ -463,7 +573,7 @@ class FakeWeChat(XBackend):
                 else:
                     self._text(chat, reg, (x, y0 + 10, x + 14 * len(t), y0 + 18), t)
                     x += 14 * len(t)
-        elif m.kind == 'voice' and m.status in ('unplayed', 'played', 'bare'):
+        elif m.kind == 'voice' and m.status in ('new', 'unplayed', 'played', 'bare'):
             # 4.1's peer voice: wave icon, "N″", then (unplayed) a red dot and
             # the 转文字 button beside the bubble ('bare': neither). OCR over
             # the whole bubble reads the icon as characters.
@@ -472,11 +582,10 @@ class FakeWeChat(XBackend):
             reg.append((x0 + 27, y0 + h / 2.0, '))', 0.7))
             self._text(chat, [], (x0 + 41, y0 + 12, x0 + 55, y0 + h - 12), '%d″' % m.seconds)
             reg.append((x0 + 48, y0 + h / 2.0, '%d″' % m.seconds, 0.99))
-            if m.status == 'unplayed':
+            if m.status == 'unplayed' or m.status == 'new' and m.result is None:
                 disc(chat, x0 + w + 14, y0 + h // 2, 3, RED)
-            if m.status != 'bare':
-                fill(chat, (x0 + w + 25, y0 + 8, x0 + w + 79, y0 + h - 8), VOICE_BUTTON)
-                reg.append((x0 + w + 52, y0 + h / 2.0, '转文字', 1.0))
+            if m.status in ('unplayed', 'played'):
+                self._draw_button(chat, reg, (x0 + w + 25, y0 + 8, x0 + w + 79, y0 + h - 8))
         elif m.kind in ('text', 'voice'):
             colour = bc['green'] if m.side == 'right' else bc['white']
             fill(chat, (x0, y0, x0 + w, y0 + h), colour)
@@ -496,15 +605,16 @@ class FakeWeChat(XBackend):
             self._text(chat, [], (x0 + 4, y0 + 3, x0 + w - 4, y0 + h - 3), m.text, GRAY_TEXT)
             reg.append((x0 + w / 2.0, y0 + h / 2.0, m.text, 0.95))
         elif m.kind == 'image':
-            rng = np.random.default_rng(_seed(m.text or 'img'))
-            chat[y0:y0 + h, x0:x0 + w] = rng.integers(0, 255, size=(h, w, 3))
-            chat[y0:y0 + h, x0:x0 + w, 0] = 200   # keep it colourful
+            if m.status == 'loading':        # an empty thin frame with a small gray icon
+                fill(chat, (x0, y0, x0 + w, y0 + h), (240, 240, 240))
+                fill(chat, (x0 + 1, y0 + 1, x0 + w - 1, y0 + h - 1), bc['background'])
+                fill(chat, (x0 + w // 2 - 8, y0 + h // 2 - 6, x0 + w // 2 + 8, y0 + h // 2 + 6), (225, 225, 225))
+            else:
+                self._noise(chat, (x0, y0, x0 + w, y0 + h), m.text or 'img')
         elif m.kind == 'sticker':
             disc(chat, x0 + w // 2, y0 + h // 2, w // 2, (255, 160, 40))
         elif m.kind == 'card':
-            fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
-            self._text(chat, [], (x0 + 12, y0 + 14, x0 + 150, y0 + 26), m.text or 'card')
-            fill(chat, (x0 + w - 72, y0 + 20, x0 + w - 12, y0 + 80), (60, 120, 220))
+            self._draw_card(chat, reg, m, x0, y0, w, h)
 
 
 class FakeOcr:
@@ -515,7 +625,7 @@ class FakeOcr:
         self.confidence = confidence
         self.calls = 0
 
-    def read(self, frame, box):
+    def read(self, frame, box, scale=1):
         from ocr import OcrResult
         self.calls += 1
         x0, y0, x1, y1 = box

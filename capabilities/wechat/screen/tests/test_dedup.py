@@ -50,6 +50,28 @@ class AlignTest(unittest.TestCase):
         tail = [L('a'), L('b')]
         self.assertEqual(align(tail, [L('a'), L('b')]).start, 2)
 
+    def test_looks_tell_one_picture_from_the_next(self):
+        img = ('left', 'image', 'h')
+        looks = {'a': (120, 90, 0), 'b': (90, 120, 0xffff), None: None}
+
+        def fit(tail, seen):
+            return lambda k: dedup.alike([looks[x] for x in tail[len(tail) - k:]], [looks[x] for x in seen[:k]], 2, 12)
+        # the tail ends with picture a; the screen shows b only: not the same message
+        self.assertTrue(align([img], [img], None, True, fit(['a'], ['b'])).need_more)
+        self.assertEqual(align([img], [img], None, True, fit(['a'], ['a'])).start, 1)
+        self.assertEqual(align([img], [img], None, True, fit([None], ['b'])).start, 1)     # not known: as before
+        # a, b seen; now b and two like it: only the first is old
+        self.assertEqual(align([img, img], [img, img], None, False, fit(['a', 'b'], ['b', 'a'])).start, 1)
+        up, down = [(img, 'a'), (img, 'b')], [(img, 'b'), (img, 'a')]
+        merged, k = stitch(up, down, lambda p: p[0], lambda a, b: dedup.alike(
+            [looks[p[1]] for p in a], [looks[p[1]] for p in b], 2, 12))
+        self.assertEqual((k, [p[1] for p in merged]), (1, ['a', 'b', 'a']))
+
+    def test_one_changed_picture_among_texts_is_no_gap(self):
+        tail = [L('x'), ('left', 'image', 'h'), L('y')]
+        a = align(tail, tail + [L('z')], None, False, lambda k: {3: 1}.get(k, 0))
+        self.assertEqual((a.start, a.gap), (3, False))
+
     def test_repeated_same_message_uses_badge(self):
         tail = [L('x'), L('好')]
         visible = [L('x'), L('好'), L('好')]

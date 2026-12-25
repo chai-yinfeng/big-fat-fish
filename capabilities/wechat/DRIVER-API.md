@@ -60,10 +60,9 @@ Long poll. Answers as soon as there is at least one event with `seq > after`, or
 - `kind`:
   - `text`: the person's message, `text` as OCR read it (1..4000 characters) and `ocrConfidence` (a number in
     0..1: how sure the OCR is of the whole message).
-  - `image`, `card` (link, contact card or mini-program), `sticker`: the person sent this; nothing of it is read and
-    the event carries only its kind. `image` and `sticker` may also carry `mediaId` (the bubble's thumbnail, see
-    "Pictures, stickers and quotes"). `voice` likewise, and may carry `voiceSeconds` (integer 1..60) as shown on the
-    bubble.
+  - `image`, `sticker`: the person sent this; may carry `mediaId` (the bubble's thumbnail, see "Pictures, stickers and
+    quotes"). `card` (link, contact card, mini-program or file): may carry `card`, what it shows of itself. `voice`: may
+    carry `voiceSeconds` (integer 1..60) as shown on the bubble and `transcript` (both: see "Voices, cards and files").
   - A `text` may carry `quote` (the quote block under it, see "Pictures, stickers and quotes").
   - `recall`: the person withdrew a message.
   - `self_sent_elsewhere`: a message went out from this account that the bridge did not send (somebody typed on the
@@ -114,6 +113,7 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
 - `checkNewer` (optional, default `false`; the bridge sets it for a private reply to the person's messages): once the
   chat is open and before anything is pasted, the driver reads it and aligns it as it would after a badge. If that
   reported a message of the peer's (`text`, `image`, `voice`, `card`, `sticker`), those events are in `/events` first
+  (or follow within about half a minute, when the driver still waits for a transcript or a picture)
   and the answer is `failed` with `reason: "newer_messages"`: nothing was typed, nothing went out. It is a sure "not
   sent": the bridge may answer again later with a **new** `sendId` (this one is spent like any other). A `gap`
   (a low-confidence text included: it is reported as a gap), a `recall` or a `self_sent_elsewhere` does not count:
@@ -126,12 +126,13 @@ only on `sent`, and never sends again what is `unknown`.
 ## `GET /health`
 
 ```json
-{ "ok": true, "version": "0.2.0" }
+{ "ok": true, "version": "0.3.0" }
 ```
 
 Liveness of the driver process only; says nothing about the login (that is `/state`). `version` is `screen/config.py`
 `VERSION`; the bridge shows it beside the version its release was made with (`driver-client.js` `DRIVER_VERSION`), since
-the driver's image is released apart. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`.
+the driver's image is released apart. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
+`0.2.0` no `transcript` and no `card`.
 
 ## Small emoji in a text
 
@@ -143,6 +144,9 @@ the driver's reading, like the rest of the OCR text.
 
 All of it is optional: a bridge that does not know these fields ignores them and works as before. Nothing here
 clicks, right-clicks or opens anything; it is read from the frame the driver reads the chat from anyway.
+
+- A picture that is still loading (4.1 shows an empty frame first) is waited for, at most 20 s (`picture_wait`); it is
+  then reported without `mediaId`. See "Held messages" below.
 
 - **`mediaId`** on an `image` or `sticker` event (left side only): when the driver recognised the bubble it cut out
   the bubble's box (the chat area between the two avatar columns, nothing of the list, the title or another bubble),
@@ -162,8 +166,9 @@ clicks, right-clicks or opens anything; it is read from the frame the driver rea
 - **`/state` `media`** (optional): `{held, bytes, maxItems, maxBytes, stored, taken, expired, refused}`: pictures held
   now and their size, the caps, and counters since start-up.
 - **`quote`** on a `text` event: `{ "text": "名字：内容", "ocrConfidence": 0.93 }`. 4.1 shows a reply's quoted message
-  as a short light-gray block right under the person's bubble; the driver reads that block and passes the OCR reading
-  through as it is. It does not decide who is quoted (the name may be the person, her, or a third person, as WeChat
+  in gray behind a thin bar right under the person's bubble; the driver passes the OCR reading through as it is, except
+  that of a remark name (`Z01 张三`) only the code is kept. A quoted picture's content is `[图片]` (alone, without a
+  name, when the name was not read surely). It does not decide who is quoted (the name may be the person, her, or a third person, as WeChat
   shows it) and the quote is never the person's own words of this message: it is derived content like any OCR. When
   the driver is not sure (reading below 0.85, not of the form name + colon + text, longer than 300 characters) the
   event carries no `quote` and the message is reported as usual. A block it did not recognise as a quote at all is
@@ -173,6 +178,30 @@ clicks, right-clicks or opens anything; it is read from the frame the driver rea
 { "seq": 44, "eventId": "wechat:Z01:44", "account": "Z01", "kind": "image", "mediaId": "3f9c0a…", "at": "…" }
 { "seq": 45, "eventId": "wechat:Z01:45", "account": "Z01", "kind": "text", "text": "好啊", "ocrConfidence": 0.95,
   "quote": { "text": "小鱼：周六去公园吗", "ocrConfidence": 0.92 }, "at": "…" }
+```
+
+## Voices, cards and files
+
+Optional fields too, only on the peer's messages in a private chat (never in a group). An older bridge ignores them.
+
+- **`transcript`** on a `voice` event: `{ "text": "周六去公园吗", "ocrConfidence": 0.97 }`: WeChat's own 转文字, as OCR
+  read it. A machine's hearing read by a machine: never the person's words. The driver clicks the 转文字 button beside the
+  topmost voice on screen that has none (found by colour, size, place and its text, and found unchanged again right
+  before the click; nothing else is clicked), and WeChat does the voices below by itself. Missing when none came in 30 s
+  (`transcript_wait`), when there was no button, or when it read below 0.85.
+- **`card`** on a `card` event: `{ type?, title?, description?, source?, size?, ocrConfidence }`, every text at most 200
+  characters. `type`: `link` (an article, a video), `miniprogram` or `file`; left out when the driver cannot tell. `source`
+  is the account or app name; of a file `title` is its name and `size` as shown (`12.5K`). `ocrConfidence` is the lowest
+  of the parts. Nothing is opened: not the page, not the file. What changes on a card later (its thumbnail, a file's
+  download state) is not a new message.
+- **Held messages**: while the driver waits for a transcript or a picture, that message and those after it in the chat are held
+  and reported in order once it is there or its time is up. Sends and other chats go on meanwhile.
+
+```json
+{ "seq": 46, "eventId": "wechat:Z01:46", "account": "Z01", "kind": "voice", "voiceSeconds": 3,
+  "transcript": { "text": "周六去公园吗", "ocrConfidence": 0.97 }, "at": "…" }
+{ "seq": 47, "eventId": "wechat:Z01:47", "account": "Z01", "kind": "card",
+  "card": { "type": "file", "title": "行程.pdf", "size": "12.5K", "ocrConfidence": 0.95 }, "at": "…" }
 ```
 
 ## Addendum: group chats
@@ -213,7 +242,7 @@ driver knows the group only by its title and a member only by the nickname shown
 
 ## What the driver keeps
 
-Its seq counter, the `sendId`s it has seen with their results, and whatever it needs to tell new bubbles from old ones.
+Its seq counter, the `sendId`s it has seen with their results, how many messages it holds back per chat, and whatever it needs to tell new bubbles from old ones.
 Not the conversation text: event texts are handed to the bridge and not stored beyond what deduplicating the screen
 needs; where it keeps a fingerprint of a bubble, it is a hash, not the text. Thumbnails of pictures and stickers are held in
 memory only, each until it is fetched once or for at most 10 minutes, and never written to disk or the log.

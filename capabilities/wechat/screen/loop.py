@@ -8,19 +8,25 @@ Each tick:
   3. when the list fingerprint changed (or every force_rescan seconds):
      find unread badges; for each: open the row, check the title code,
      read the visible messages, align with the tail, emit events, park
-  4. heartbeat every 5 minutes (state, since, last receive/send time)
+  4. look again at a private chat where a voice has no transcript yet or a
+     picture is still loading (Wait): its messages from that one on are held,
+     in order, until it is ready or its time is up; sends and other chats'
+     badges go on between the looks
+  5. heartbeat every 5 minutes (state, since, last receive/send time)
 
 The HTTP server runs in its own threads and only touches the event store,
 the ledger and the send queue.
 """
 
 import argparse
+import hashlib
 import os
 import queue
 import signal
 import sys
 import threading
 import time
+from dataclasses import replace
 
 import attribution
 import badges as bd
@@ -52,6 +58,20 @@ class _Job:
         self.result = None
 
 
+class Wait:
+    """A private chat with messages held back: `held` has one [first seen,
+    digest of its transcript's pixels] per message not reported yet, `lefts`
+    how many of them are the peer's."""
+
+    def __init__(self, lefts=0):
+        self.held = []
+        self.lefts = lefts
+        self.looked = None         # when the chat was last looked at
+        self.pressed = None        # when the 转文字 button was last clicked
+        self.settling = False      # a transcript has been seen once: look again
+        self.failed = 0            # looks in a row that could not open the chat or find its place in it
+
+
 class Driver:
     def __init__(self, cfg, backend, ocr, cal=CALIBRATION, log=None,
                  clock=time.time, mono=time.monotonic, sleep=time.sleep,
@@ -68,6 +88,9 @@ class Driver:
         self.tracker = health.HealthTracker(sd, self.log, clock)
         self.tails = dedup.Tails(os.path.join(sd, 'tails.json'), cal['tail_length'])
         self.own = dedup.OwnSends(os.path.join(sd, 'own_sends.json'), clock=clock)
+        # Chats with held messages (a badge will not bring us back to them): the counts survive a restart.
+        self.waits_path = os.path.join(sd, 'waits.json')
+        self.waits = {a: Wait(int(n)) for a, n in store.read_json(self.waits_path, {}).items()}
         self.ledger = SendLedger(os.path.join(sd, 'sends.json'), clock)
         self.media = MediaStore(cfg['media_ttl'], cfg['media_max_items'], cfg['media_max_bytes'], mono)
         known = set(cfg['known_accounts']) if cfg.get('known_accounts') else None
@@ -81,6 +104,7 @@ class Driver:
         self.inflight = {}
         self.inflight_lock = threading.Lock()
         self.last_scan = None
+        self.looks = {}               # account -> the looks of its tail (in memory only: dedup.alike)
         self.last_chat = None         # chat area of the frame read last (for _reread)
         self.last_fill = None
         self.last_heartbeat = None
@@ -189,6 +213,7 @@ class Driver:
         # its messages read, so nothing is opened at all.
         if state == health.LOGGED_IN and img is not None and self.ocr_ready:
             self._scan(img)
+            self._look_again()
         self._heartbeat(state)
 
     def _run_sends(self, state):
@@ -209,7 +234,8 @@ class Driver:
                 if opened:
                     try:
                         self.read_conversation(job.account, None)
-                        self._reread(job.account)
+                        if job.account not in self.waits:
+                            self._reread(job.account)
                     except OcrUnavailable:
                         pass
                 self.nav.park()
@@ -237,16 +263,118 @@ class Driver:
         b = found[0]
         count = bd.read_count(img, b, self.ocr, self.log)
         self.nav.open_row(b.row)
+        account = None
         try:
             att = self.nav.attribution(self.x.capture())
             if not att.ok:
                 self.log('unattributed', reason=att.reason)
             else:
-                self.read_conversation(att.account, count)
-                self._reread(att.account)
+                account = att.account
+                self._read_open(account, count)
         finally:
-            self.nav.park()
+            if account not in self.waits:
+                self.nav.park()
             self.last_scan = None     # look again on the next tick
+
+    def _read_open(self, account, badge):
+        """Read the chat that is open, and what came in meanwhile, before it
+        is parked (not when it stays open: _look_again reads it again)."""
+        self.read_conversation(account, badge)
+        if account not in self.waits:
+            self._reread(account)
+
+    def _look_again(self):
+        """One look at the chat that has waited longest. It is left open until
+        nothing is held any more; when a send or another chat's badge has
+        closed it meanwhile it is opened again."""
+        if not self.waits:
+            return
+        account, wait = next(iter(self.waits.items()))
+        now, t = self.mono(), self.cal['timing']
+        if wait.looked is not None and now - wait.looked < t['wait_look']:
+            return
+        wait.looked = now
+        img = self.x.capture()
+        if not self.nav.attribution(img, expect=account).ok:
+            self.nav.open_account(account)
+            img = self.x.capture()
+            if not self.nav.attribution(img, expect=account).ok:
+                self.nav.park()
+                wait.failed += 1
+                self.waits[account] = self.waits.pop(account)      # the next one's turn
+                if wait.failed >= 5:
+                    del self.waits[account]
+                    self._save_waits()
+                    self.events.append(account, 'gap')
+                    self.log('gap', count=wait.lefts)
+                return
+        elif (not wait.settling and wait.pressed is None and self._unchanged(img)
+              and all(now - seen < t['picture_wait'] for seen, _ in wait.held)):
+            return
+        try:
+            self._read_open(account, None)
+        finally:
+            if account not in self.waits:
+                self.nav.park()
+
+    def _save_waits(self):
+        store.write_json(self.waits_path, {a: w.lefts for a, w in self.waits.items()})
+
+    def _hold(self, account, new):
+        """How many of the new [(entry, item)] can be reported now. The first
+        voice without a transcript or picture without its pixels, seen less
+        than its time ago, holds itself and all after it back. A transcript
+        counts once two looks in a row saw the same."""
+        t, now = self.cal['timing'], self.mono()
+        wait = self.waits.get(account) or Wait()
+        held, count, settling, ask = [], None, False, False
+        for j, (_, item) in enumerate(new):
+            seen, digest = wait.held[j] if j < len(wait.held) else (now, None)
+            limit = 0
+            if item.side == bubbles.LEFT and item.kind == 'voice':
+                limit = t['transcript_wait']
+                last, digest = digest, None
+                if item.result_box is not None:
+                    digest = hashlib.sha256(fr.crop(item.frame, item.result_box).tobytes()).digest()
+                if digest is not None and digest == last:
+                    limit = 0
+            elif item.side == bubbles.LEFT and item.loading:
+                limit = t['picture_wait']
+            if now - seen < limit:
+                count = j if count is None else count
+                if item.kind == 'voice':
+                    settling, ask = settling or digest is not None, ask or digest is None
+            held.append((seen, digest))
+        if count is None:
+            if self.waits.pop(account, None) is not None:
+                self._save_waits()
+            return len(new), False
+        wait.held, wait.settling, wait.failed = held[count:], settling, 0
+        wait.lefts = sum(1 for _, item in new[count:] if item.side == bubbles.LEFT)
+        self.waits.setdefault(account, wait)
+        self._save_waits()
+        return count, ask
+
+    def _ask_transcripts(self, account):
+        """Click 转文字 beside the topmost voice without a transcript: WeChat
+        then writes one for it and for every such voice below it. The button
+        is found, then found again unchanged in a fresh frame just before the
+        click, so nothing else is ever clicked. -> whether it was."""
+        wait, now = self.waits[account], self.mono()
+        if wait.pressed is not None and now - wait.pressed < self.cal['timing']['button_again']:
+            return True
+        img = self.x.capture()
+        box = bubbles.transcribe_button(img, self.ocr, self.cal)
+        if box is None:
+            return False
+        # A message that came in meanwhile moves everything: the button must still be there.
+        if not (fr.crop(self.x.capture(), box) == fr.crop(img, box)).all():
+            return False
+        self.x.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+        wait.pressed = now
+        self.log('transcribe')
+        self.nav.pause()
+        return True
 
     def _visible(self, group=False):
         img = self.x.capture()
@@ -256,18 +384,21 @@ class Driver:
 
     def _newer_before_send(self, account):
         """checkNewer: the chat is open, nothing pasted yet. Reads it once; True
-        when that reported a message of the peer's. A gap (a low-confidence
-        text included) is not: no turn would follow it, and she sees it as a
-        gap in her next turn anyway. Recalls and our own bubbles are not."""
+        when that reported a message of the peer's or holds one back (Wait: its
+        event follows). A gap (a low-confidence text included) is not: no turn
+        would follow it, and she sees it as a gap in her next turn anyway.
+        Recalls and our own bubbles are not."""
         kinds = self.read_conversation(account, None)
-        return any(k in NEWER for k in kinds)
+        return any(k in NEWER for k in kinds) or account in self.waits
+
+    def _unchanged(self, img):
+        chat, last = fr.crop(img, self.cal['regions']['chat']), self.last_chat
+        return last is not None and chat.shape == last.shape and bool((chat == last).all())
 
     def _reread(self, account):
         """Once, just before parking: a message that came in while the chat
         was open raises no badge, so look again if the chat area changed."""
-        chat = fr.crop(self.x.capture(), self.cal['regions']['chat'])
-        last = self.last_chat
-        if last is not None and chat.shape == last.shape and (chat == last).all():
+        if self._unchanged(self.x.capture()):
             return
         self.log('reread')
         self.read_conversation(account, None)
@@ -279,23 +410,54 @@ class Driver:
         group = attribution.is_group(account)
         if group:
             self._saw_group(account)
+        elif account in self.waits:
+            badge = (badge or 0) + self.waits[account].lefts     # the held ones were read before
         pairs = self._visible(group)
         key = lambda p: p[0]
         pages = 0
         max_pages = self.cal['timing']['max_scroll_pages']
-        a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=pages < max_pages)
+        seen = self.looks.get(account, [])
+        seen = [None] * (len(tail) - len(seen)) + seen
+
+        def alike(a, b):
+            return dedup.alike(a, [p[1].look for p in b], **self.cal['alike'])
+
+        def align(badge, can_scroll):
+            return dedup.align(tail, [p[0] for p in pairs], badge, can_scroll,
+                               lambda k: alike(seen[len(seen) - k:], pairs[:k]))
+        a = align(badge, pages < max_pages)
         while a.need_more:
             self.nav.scroll_chat('up')
             pages += 1
             upper = self._visible(group)
-            merged, overlap = dedup.stitch(upper, pairs, key)
+            merged, overlap = dedup.stitch(upper, pairs, key, lambda x, y: alike([p[1].look for p in x], y))
             if overlap == 0 or len(merged) == len(pairs):
-                a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=False)
+                a = align(badge, False)
                 break
             pairs = merged
-            a = dedup.align(tail, [p[0] for p in pairs], badge, can_scroll=pages < max_pages)
+            a = align(badge, pages < max_pages)
+        if a.gap and account in self.waits:
+            # Fewer than were held before (one was recalled): the tail alone still says where the new ones begin.
+            alone = align(None, False)
+            a = a if alone.gap else alone
+            wait = self.waits[account]
+            if a.gap and wait.failed < 5:
+                # Transcripts coming in move the pages while they are scrolled: look again before calling it a gap.
+                wait.failed += 1
+                wait.settling = True
+                for _ in range(pages + 1 if pages else 0):
+                    self.nav.scroll_chat('down')
+                return []
+        # Groups are read as they are: nothing is waited for or clicked there.
+        count, ask = (len(pairs) - a.start, False) if group else self._hold(account, pairs[a.start:])
+        asked = ask and self._ask_transcripts(account)
         for _ in range(pages + 1 if pages else 0):
             self.nav.scroll_chat('down')     # back to the newest messages
+        if ask and pages and not asked:
+            self._ask_transcripts(account)
+        end = a.start + count
+        # Read before anything is reported: a failing OCR then leaves all of it for the next look.
+        new = [(entry, item if group else self._read_more(item)) for entry, item in pairs[a.start:end]]
         if a.baseline:
             self.log('baseline', count=len(pairs))
         kinds = []
@@ -303,18 +465,32 @@ class Driver:
             self.events.append(account, 'gap', **self._group(account))
             self.log('gap', count=len(pairs) - a.start)
             kinds.append('gap')
-        visible = [p[0] for p in pairs]
+        visible, looks = [p[0] for p in pairs[:end]], [p[1].look for p in pairs[:end]]
         if a.recall is not None:
             # a message in the tail was recalled: the line stands in its place
             kinds.append(self._emit(account, *pairs[a.recall]))
-            self.tails.set(account, tail[:len(tail) - a.start] + visible)
-        for entry, item in pairs[a.start:]:
+            self._set_tail(account, tail[:len(tail) - a.start] + visible, seen[:len(tail) - a.start] + looks)
+        for entry, item in new:
             kinds.append(self._emit(account, entry, item))
         if a.recall is None:
-            self.tails.set(account, visible if (a.gap or a.baseline or not tail) else tail + visible[a.start:])
-        if len(pairs) > a.start:
+            k = 0 if a.gap or a.baseline or not tail else a.start     # the overlap: seen now, as it looks now
+            self._set_tail(account, tail[:len(tail) - k] * bool(k) + visible, seen[:len(tail) - k] * bool(k) + looks)
+        if new:
             self.last_recv = self.clock()
         return [k for k in kinds if k]
+
+    def _set_tail(self, account, entries, looks):
+        self.tails.set(account, entries)
+        self.looks[account] = looks[-len(self.tails.get(account)):] if entries else []
+
+    def _read_more(self, item):
+        """A new message of the peer's with what is read only once: a voice's
+        transcript, a card's lines."""
+        if item.side == bubbles.LEFT and item.kind == 'voice':
+            return replace(item, transcript=bubbles.read_transcript(item, self.ocr, self.cal))
+        if item.side == bubbles.LEFT and item.kind == 'card':
+            return replace(item, card=bubbles.read_card(item, self.ocr, self.cal))
+        return item
 
     def _saw_group(self, account):
         g = {'account': account, 'title': attribution.group_name(account),
@@ -370,6 +546,9 @@ class Driver:
                 fields = {'ocrConfidence': item.conf}
                 if item.voice_seconds is not None:
                     fields['voiceSeconds'] = item.voice_seconds
+                fields['transcript'] = item.transcript
+            elif item.kind == 'card':
+                fields = {'card': item.card}
             self.events.append(account, item.kind, **fields, **self._group(account, item))
             return item.kind
         else:

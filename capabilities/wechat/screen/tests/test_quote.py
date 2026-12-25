@@ -44,6 +44,16 @@ class QuoteTest(unittest.TestCase):
         self.assertEqual([(i.speaker, i.text) for i in got], [('合成甲', '合成早'), ('合成乙', '合成回复')])
         self.assertEqual(got[1].quote['text'], '合成甲：合成早')
 
+    def test_quoted_picture_says_so(self):
+        got = self.items(quoted('合成回复内容', '合成甲：[图片]'), quoted('合成又一条', '合成甲：[图片]', quote_conf=0.4))
+        self.assertEqual([(i.kind, i.text) for i in got], [('text', '合成回复内容'), ('text', '合成又一条')])
+        self.assertEqual(got[0].quote['text'], '合成甲：[图片]')
+        self.assertEqual(got[1].quote['text'], '[图片]')         # the name was not read surely
+
+    def test_a_remark_name_leaves_its_code_only(self):
+        got = self.items(quoted('合成回复内容', 'Z01 合成备注: 合成原话'))
+        self.assertEqual(got[0].quote['text'], 'Z01: 合成原话')
+
     def test_dark_ink_is_not_a_quote(self):
         # a short box like a quote but with black text: a message of its own
         got = self.items(quoted('合成回复内容', '合成甲：合成原话', quote_ink=INK))
@@ -51,7 +61,7 @@ class QuoteTest(unittest.TestCase):
         self.assertTrue(all(i.quote is None for i in got))
 
     def test_too_far_below_is_not_a_quote(self):
-        far = self.cal['quote']['max_gap'] + 4
+        far = self.cal['under']['max_gap'] + 4
         got = self.items(quoted('合成回复内容', '合成甲：合成原话', quote_gap=far))
         self.assertTrue(all(i.quote is None for i in got))
         self.assertEqual(len(got), 2)
@@ -73,16 +83,16 @@ class QuoteTest(unittest.TestCase):
 
     def test_quote_of_a_message_cut_by_the_top_edge_is_dropped_with_it(self):
         import numpy as np
-        from tests.synth import GRAY_TEXT, fill
-        bc, qc = self.cal['bubbles'], self.cal['quote']
+        from tests.synth import GRAY_TEXT, QUOTE_BAR, fill
+        bc = self.cal['bubbles']
         cx0, cy0, cx1, cy1 = self.cal['regions']['chat']
         img = np.zeros((800, 1280, 3), dtype=np.uint8)
         img[cy0:cy1, cx0:cx1] = bc['background']
         x0 = bc['content_left']
         fill(img, (x0, cy0, x0 + 200, cy0 + 20), bc['white'])               # cut by the top edge
-        fill(img, (x0, cy0 + 26, x0 + 180, cy0 + 50), qc['background'])     # its quote
+        fill(img, (x0, cy0 + 28, x0 + 2, cy0 + 47), QUOTE_BAR)              # its quote
         for x in range(x0 + 12, x0 + 160, 8):
-            fill(img, (x, cy0 + 33, x + 5, cy0 + 43), GRAY_TEXT)
+            fill(img, (x, cy0 + 32, x + 5, cy0 + 43), GRAY_TEXT)
         fill(img, (x0, cy0 + 100, x0 + 150, cy0 + 136), bc['white'])        # a whole message
         blocks = bubbles.segment(img, self.cal)
         self.assertEqual([(b.side, b.kind, b.box[1], b.quote_box) for b in blocks],

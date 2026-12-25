@@ -7,7 +7,7 @@ export const DRIVER_STATES = ['LOGGED_IN', 'QR_SHOWN', 'CONFIRM_ON_PHONE', 'BANN
 export const SEND_STATUSES = ['sent', 'failed', 'unknown'];
 /** The driver's version (screen/config.py VERSION, `GET /health`) this release was made with. The driver is in an image
  * of its own, so an older one may be running (deploy/wechat/prepare.test.mjs keeps the three in step). */
-export const DRIVER_VERSION = '0.2.0';
+export const DRIVER_VERSION = '0.3.0';
 /** Longest long poll the driver takes (seconds). */
 export const MAX_WAIT_S = 30;
 const MAX_RESPONSE_BYTES = 1024 * 1024;

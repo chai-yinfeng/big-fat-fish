@@ -50,6 +50,10 @@ class LoopTest(unittest.TestCase):
                         system('12:01'), system('"妈妈" 撤回了一条消息'))
         self.tick()
         got = self.new_events()
+        self.assertEqual([k for _, k, _ in got], ['image', 'sticker', 'card'])
+        self.clock.sleep(self.driver.cal['timing']['transcript_wait'])   # no transcript came (test_waiting.py)
+        self.tick()
+        got += self.new_events()
         self.assertEqual([k for _, k, _ in got], ['image', 'sticker', 'card', 'voice', 'recall'])
         self.assertTrue(all(t is None for _, _, t in got))
         voice = [e for e in self.driver.events.since(0)[0] if e['kind'] == 'voice'][0]
@@ -61,6 +65,8 @@ class LoopTest(unittest.TestCase):
         self.tick()
         self.new_events()
         self.s.incoming(MOM, Msg('left', 'image'), Msg('left', 'voice', seconds=9, status='unplayed'))
+        self.tick()
+        self.clock.sleep(self.driver.cal['timing']['transcript_wait'])
         self.tick()
         self.assertEqual(self.new_events(), [('Z01', 'image', None), ('Z01', 'voice', None)])
         voice = self.driver.events.since(0)[0][-1]

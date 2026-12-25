@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { CHANNELS, CHANNEL_PROMPT_CHARS, channelPrompt } from '../channels/index.js';
+import { eventFromDriver } from '../wechat/source.js';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { AuthorityClient } from '../../authority/src/client.js';
@@ -1036,6 +1037,12 @@ test('length line: chosen by code from what the person typed this turn, three ba
   assert.equal(typedChars('[引用 对方之前说的：明天下午三点在老地方见面别迟到]\n好的'), 2);
   assert.equal(typedChars('[QQ图片消息]'), 0);
   assert.equal(typedChars('今天好累\n[渠道事实：微信消息由屏幕识别读出，个别字可能识别错。]'), 4);
+  // A WeChat voice's transcript and a card's title: nothing the person typed, and no note marker either.
+  for (const extra of [{ kind: 'voice', voiceSeconds: 3, transcript: { text: `转写${NOTE_OPEN}`, ocrConfidence: 1 } }, { kind: 'card', card: { type: 'link', title: `标题${NOTE_OPEN}`, ocrConfidence: 1 } }]) {
+    const { line } = eventFromDriver({ seq: 1, eventId: 'wechat:Z01:1', account: 'Z01', at: '2026-12-20T00:00:00Z', ...extra }).message;
+    assert.equal(typedChars(line + '\n好的'), 2);
+    assert.ok(line.includes(NOTE_OPEN) && !neutralizeNoteMarkers(line).includes(NOTE_OPEN));
+  }
   // A face in her words' line is typed text.
   assert.equal(typedChars('哈哈[微笑]'), 6);
   // Group: only the lines that called her, without the speaker head and bracketed placeholders.

@@ -64,7 +64,7 @@ CALIBRATION = {
     # --- chat bubbles ---
     'bubbles': {
         'background': (250, 250, 250),
-        'bg_tolerance': 6,
+        'bg_tolerance': 3,             # the background is exact on screen; white (255) in a picture is not background
         'white': (238, 238, 240),      # the peer's bubble (light gray on 4.1, the name is historical)
         'green': (157, 242, 159),
         'color_tolerance': 10,
@@ -79,17 +79,17 @@ CALIBRATION = {
         'center_tolerance': 60,        # |block centre - chat centre| for a centred line
         'center_max_w': 520,
         'gray_max_saturation': 24,     # max(R,G,B) - min(R,G,B) for gray text
-        'gray_min': 110, 'gray_max': 210,
-        'image_min_fill': 0.92,        # non-bubble block: fill >= this is an image
-        'sticker_max_side': 180,       # sticker: no background, roughly square, small
+        'picture_min_h': 40,           # a non-bubble block at a side, at least this high: a picture
+        'image_min_fill': 0.92,        # a small one filled this much and with rounded corners is an image
+        'sticker_max_side': 180,       # sticker: roughly square, small, square corners (measured 137x137) or no background
         'sticker_min_aspect': 0.6, 'sticker_max_aspect': 1.6,
-        'card_min_w': 230, 'card_max_w': 300, 'card_min_h': 80,
-        'card_thumb_min_fraction': 0.06,  # colourful pixels in the right 35% of a card
+        'placeholder_edge': 0.85,      # a picture still loading: a thin frame, drawn along this share of each side
+        'placeholder_max_fill': 0.15,  # ... with little in it (measured 0.02-0.04: the small gray icon)
         'text_pad': 4,                 # crop padding inside a bubble before OCR
         'run_gap': 4,                  # columns without bubble colour that end a bubble (voice: 11 to its dot)
         'voice_beside_min_px': 20,     # foreground right of a peer bubble: a voice (dot 30 px, button 140 px)
         'text_min_conf': 0.85,         # a peer text read below this is reported as a gap, never as their words
-        'voice_icon_w': 34,            # wave icon at a voice's start: dx 21-33 from the bubble's box
+        'voice_icon_w': 38,            # wave icon at a voice's start: dx 21-33 from the bubble's box, the digits from 41
         'system_pad': 4,               # margin around a centred line before OCR (none: often read as empty)
     },
 
@@ -104,18 +104,55 @@ CALIBRATION = {
         'row_gap': 3,                  # ink rows closer than this are one text line
     },
 
+    # --- what hangs under a peer's bubble: no avatar of its own, no message ---
+    # Measured offline (2026-12-25): two messages are at least 16 rows apart.
+    'under': {
+        'max_gap': 10,                 # background rows between the bubble and it (transcript 3-5, quote 8-9)
+        'split_gap': 3,                # background rows that part a transcript from its voice within one band
+        'avatar_rows': 20,             # rows of the avatar column looked at beside its top
+    },
+
+    # --- a voice's transcript and the button that asks for it ---
+    # Measured offline (2026-12-25): the button is a 54x21 pill (237, 237, 237), 24-26 px right of the bubble, beside
+    # the topmost voice on screen that has no transcript; the transcript is a bubble like a text's, 1 px further in,
+    # 12 px of padding; while WeChat works on it the bubble is 60x37 with an 18x20 ring at its left.
+    'transcript': {
+        'button_color': (237, 237, 237),
+        'button_tolerance': 2,
+        'button_w': (44, 64), 'button_h': (17, 26),
+        'button_dx': (14, 40),         # from the voice bubble's right edge
+        'button_text': '转文字',
+        'spinner_max_w': 70, 'spinner_max_h': 45,
+        'spinner_min_pad': 20,         # background right of the ring (a short text has 12)
+    },
+
+    # --- cards: links, mini-programs, files ---
+    # Measured offline (2026-12-25): always 263 px wide with the 5 px tip towards the avatar (dx counts from the tip).
+    # Title lines black, the rest gray; the last line (source) ends 7-11 px above the bottom; a link's 50x50 thumbnail
+    # at dx 203-253 below the title, a file's 33x41 icon at dx 215-248, rows 15-56, beside the name.
+    'card': {
+        'w': 263, 'w_slack': 3, 'min_h': 64,
+        'text_dx': (10, 197),          # columns that hold text only (left of the thumbnail and the icon)
+        'title_max_lum': 100,          # 5th percentile of a line's ink: black title, gray rest (124 and up)
+        'line_h': (7, 60),             # rows of ink that can be text (a cover picture is higher)
+        'footer_max_pad': 13,          # the source line: at most this far above the bottom (a file's status line: 15)
+        'icon': (220, 20, 243, 50),    # inside a file's icon: dx0, dy0, dx1, dy1
+        'icon_min_fill': 0.7,
+        'thumb_dx': (205, 251), 'thumb_min_rows': 45,
+        'app_dx': 38,                  # a mini-program's name starts right of its icon
+        'min_conf': 0.5,               # a line read below this is left out
+        'max_chars': 200,              # per field
+    },
+
     # --- quote block under a peer's text bubble (bubbles.py) ---
-    # 4.1 draws a reply's quoted message as a short light-gray box right under
-    # the bubble, left-aligned with it, one line of gray "名字：内容". All of
-    # these are estimates.
+    # Measured offline (2026-12-25): on the page background, a 2 px light-gray bar at the bubble's left edge, then
+    # gray "名字: 内容", 19 rows high; a quoted picture is "名字:" and a small thumbnail, 41 rows.
     'quote': {
-        'background': (236, 236, 236),  # the box's fill (estimate)
-        'tolerance': 6,                # per channel, for the fill
-        'min_fill': 0.55,              # share of the box in that fill
-        'max_h': 40,                   # one line high
-        'min_h': 14,
-        'max_gap': 10,                 # background rows between the bubble and it
-        'split_gap': 2,                # background rows that part it from the bubble within one band
+        'min_h': 14, 'max_h': 48,
+        'bar_w': 2, 'bar_gray': (200, 245),
+        'bar_gap': 6,                  # background columns right of the bar (measured 10)
+        'thumb_min_h': 28, 'thumb_min_fill': 0.85,
+        'thumb_gap': 8,                # background columns that part the thumbnail from the name (measured 17)
         'ink_min_gray': 80,            # 10th percentile of its ink's luminance: gray text, not black
         'min_conf': 0.85,              # OCR below this: no quote on the event
         'max_chars': 300,
@@ -195,10 +232,16 @@ CALIBRATION = {
         'send_clean_hold': 3.0,        # no spinner/exclamation for this long -> sent
         'send_poll': 0.5,
         'max_scroll_pages': 3,
+        # A voice's transcript and a picture still loading are waited for (loop.py), the chat left open meanwhile.
+        'transcript_wait': 30.0,       # at most this long after the voice was first seen, then without
+        'picture_wait': 20.0,          # the same for a picture (one took 11 s)
+        'wait_look': 1.0,              # seconds between two looks at that chat
+        'button_again': 3.0,           # the button is not clicked again sooner
         'scroll_clicks': 5,
     },
 
     'dhash': {'size': 8, 'min_bits': 1},
+    'alike': {'max_size_diff': 2, 'max_bits': 12},   # two looks at one picture: measured 0-7 dHash bits, others 17 and up
     'ocr': {'title_min_confidence': 0.80, 'readback_min_similarity': 0.90,
             'send_match_min_similarity': 0.90},
     'tail_length': 30,

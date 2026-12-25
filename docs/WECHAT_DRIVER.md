@@ -74,7 +74,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 
 **小号的手机要在手边才能做**：容器会重建、微信会重启，PoC 上两次启动都停在扫码页；没有手机就登录不回去。手机不在就先不换，旧驱动和新桥照常配合，只是新驱动的功能不生效。
 
-现在就是这样：仓库的 `IMAGE` 是 `companion-wechat-driver:0.2.0-wechat4.1.13.29`（图片和表情缩略图、引用块），生产还在 `:1-wechat4.1.13.29`（驱动 0.1.0）。
+现在就是这样：仓库的 `IMAGE` 是 `companion-wechat-driver:0.3.0-wechat4.1.13.29`（图片和表情缩略图、引用、语音转写、卡片和文件信息），生产还在 `:1-wechat4.1.13.29`（驱动 0.1.0）。
 
 新版本的 `deploy/wechat/prepare.mjs` 里 `IMAGE` 换了标签。版本按“发布与回退”部署后：Agent 照“上线或换镜像前 Agent 做的”第 2、3 步给出新值；主人做第 3 步（载入新镜像），然后
 以 companion 身份 `…/deploy/wechat/prepare.mjs --upgrade`（期望 `"upgraded":true`，`composeSha256` 等于新的期望值；只改 compose.yaml 和标记，不动密钥和数据），

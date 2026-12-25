@@ -35,7 +35,7 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   input marks it "可能识别错", and it is no memory evidence: Authority (`policies.js` `SCREEN_OCR_MIN_CONFIDENCE`, kept
   equal) takes a screen read as the person's own words only at 0.9 or above; below that, or without a confidence,
   review rejects it (`ocr_confidence_low`).
-  Pictures, voice, cards and stickers are fixed lines (`origin: 'attachment'`).
+  Pictures, voice, cards, files and stickers are observed as fixed lines (`origin: 'attachment'`).
 - Pictures and stickers (private conversations; DRIVER-API.md "Pictures, stickers and quotes"): an `image` or `sticker`
   event with a `mediaId` is observed as `[对方发了一张图片]` / `[对方发了一个表情]` whatever becomes of its picture (so
   the same message observed again after a restart is the same observation). Just before the message joins its
@@ -50,8 +50,19 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   minutes, a driver restart), no content service or any other failure: the fixed "未读取" line, and the turn goes on.
   The original picture is never opened. Group pictures stay fixed lines. A turn without the person's words looks her
   memory up by what was seen (as on QQ), else carries no `queryText` (the executor refuses an empty one).
-- A quote block (`quote` on a `text` event, private conversations): a line before the person's words of that message,
-  as QQ's quote line, with the block as the screen read it (`[引用：名字：内容]`; whose words is not decided). At an
+- A voice's transcript (`transcript` on a `voice` event, private conversations; WeChat's own 转文字, read by OCR): the
+  voice is observed as `[对方发了一条 N 秒语音]`, never its words, and the transcript follows in her input as a derived
+  block under QQ's label (`channels/perception.js` `TRANSCRIBED`: machine transcription, maybe misheard, not verified
+  words). It is no evidence. Without one: `[对方发了一条 N 秒语音，未转写]`.
+- What a card or file shows (`card` on a `card` event, private conversations): one bracketed line with title,
+  description and source, or a file's name and size, saying that it was not opened and that these are not the
+  person's words; observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. Nothing is opened or
+  downloaded. All of it is checked for type and length and made one line without square brackets of its own; anything
+  out of shape is the fixed "未读取" / "未转写" line. A turn without typed words looks her memory up by the
+  transcript or the title. A message kept while she sleeps is only its observation, as for pictures.
+- A quote (`quote` on a `text` event, private conversations): a line before the person's words of that message,
+  as QQ's quote line, as the screen read it (`[引用：名字：内容]`; whose words is not decided, only the person's own
+  remark code reads `对方`; a quoted picture's content is `[图片]`). At an
   `ocrConfidence` of 0.9 or more (the same threshold as a text) it is the platform's text; below,
   `[引用（屏幕识别，可能识别有误）：…]`. It is never observed and never evidence. The log has neither a description
   nor a quote.
@@ -162,7 +173,8 @@ console's channels page show its version beside the one this release expects (`d
 
 ## What runs now
 
-The bridge and the container run in production, on the image of 2026-12-12: driver 0.1.0, without thumbnails and quotes.
-So pictures and stickers reach her as the fixed "未读取" lines and a quote is not passed on, although the bridge here
-and the driver source (0.2.0) do both. They work once the image is replaced (docs/WECHAT_DRIVER.md "换镜像"), which needs the phone of her
-account at hand. Voice transcripts, cards, files, original pictures and group pictures are not read at all.
+The bridge and the container run in production, on the image of 2026-12-12: driver 0.1.0, without thumbnails, quotes,
+transcripts and what cards and files show. So those reach her as the fixed "未读取" / "未转写" lines, although the bridge
+here and the driver source (0.3.0) do all of it. They work once the image is replaced (docs/WECHAT_DRIVER.md "换镜像"), which needs the phone of her
+account at hand. A link's page, a file's content, original pictures and a group's pictures, voices and cards are not read
+at all.

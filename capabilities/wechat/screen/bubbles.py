@@ -1,25 +1,28 @@
 """Chat-area segmentation (plan §2.2 step 6).
 
 The chat area is split into horizontal blocks separated by background rows
-(the avatar columns are ignored). Each block is classified by colour and
-position:
+(the avatar columns and the scrollbar are ignored). Each block is classified
+by colour and position:
   green bubble               -> right, text (or voice by its "N″" text)
-  white bubble               -> left text; a white box of card width with a
-                                colourful thumbnail on its right -> card;
+  white bubble               -> left text; one of a card's exact width with
+                                gray lines in it -> card (link, mini-program,
+                                file: read_card);
                                 with something beside it on its right (4.1:
                                 the unplayed dot, the 转文字 button) -> voice,
                                 never text
   no bubble colour, gray,
   centred                    -> center system line (time / recall / other)
-  no bubble colour, colourful -> image (fills its box) or sticker (small,
-                                square-ish, transparent corners)
-A block cut by the top edge of the chat area is partial and dropped.
-A short light-gray box right under a peer's text bubble, left-aligned with
-it, with gray text is that message's quote (4.1's reply preview), not a
-message of its own: it becomes the block's quote_box.
-Thresholds: calibration 'bubbles' and 'quote'.
+  no bubble colour, at a side -> image, or sticker (small, square-ish, square
+                                or transparent corners); an empty thin frame
+                                is an image that is still loading
+A block cut by the top or bottom edge of the chat area is partial and dropped.
+What hangs right under a peer's bubble without an avatar of its own is no
+message: a bubble there is a voice's transcript (result_box; a ring in it:
+still being made), a gray line behind a thin bar is a quote (quote_box).
+Thresholds: calibration 'bubbles', 'under', 'transcript', 'card', 'quote'.
 """
 
+import hashlib
 import re
 import unicodedata
 from dataclasses import dataclass, field, replace
@@ -40,6 +43,8 @@ class Block:
     box: tuple       # full-frame (x0, y0, x1, y1)
     speaker_box: object = None   # group chats: the nickname line above it
     quote_box: object = None     # the quote block under a peer's text bubble
+    result_box: object = None    # the avatarless bubble under a peer's bubble (a voice's transcript)
+    loading: bool = False        # image: only its empty frame is there yet
 
 
 @dataclass(frozen=True)
@@ -52,9 +57,16 @@ class Item:
     voice_seconds: object = None
     speaker: object = None       # group chats: the nickname OCR read above it, or None
     quote: object = None         # {text, ocrConfidence} of the quote under it, or None
+    result_box: object = None    # a peer's voice: the finished transcript's bubble, or None (none, or being made)
+    loading: bool = False        # image: not there yet, nothing to cut out
+    # set by loop.py just before the event (read_transcript, read_card):
+    transcript: object = None    # voice: {text, ocrConfidence}
+    card: object = None          # card: {type?, title?, description?, source?, size?, ocrConfidence}
     # a peer's image or sticker: the pixels of its box (in memory only, never
     # compared or hashed; loop.py turns it into a PNG for /media)
     crop: object = field(default=None, compare=False, repr=False)
+    frame: object = field(default=None, compare=False, repr=False)   # voice, card: the frame it was read from
+    look: object = field(default=None, compare=False, repr=False)    # _look: compared by dedup.alike
 
 
 def _saturation(img):
@@ -99,8 +111,8 @@ def _speaker_line(band, fgband, x_off, cal):
 
 
 def _quote_line(band, fgband, x_off, cal):
-    """Is this band a quote block: short, starting at the left content
-    edge, mostly the quote fill, with gray (not black) ink in it?"""
+    """Is this band a quote: a thin light-gray bar at the bubbles' left edge
+    from top to bottom, background right of it, then gray (not black) text?"""
     bc, qc = cal['bubbles'], cal['quote']
     h = band.shape[0]
     if not qc['min_h'] <= h <= qc['max_h']:
@@ -108,21 +120,39 @@ def _quote_line(band, fgband, x_off, cal):
     cols = np.nonzero(fgband.any(axis=0))[0]
     if not len(cols) or abs(x_off + int(cols[0]) - bc['content_left']) > bc['side_slack']:
         return False
-    x0, x1 = int(cols[0]), int(cols[-1]) + 1
-    if x_off + x1 >= bc['content_right'] - bc['side_slack']:
+    x0, text = int(cols[0]), int(cols[0]) + qc['bar_w'] + qc['bar_gap']
+    bar = band[1:-1, x0:x0 + qc['bar_w']]
+    if (_saturation(bar) > bc['gray_max_saturation']).any() \
+            or bar.min() < qc['bar_gray'][0] or bar.max() > qc['bar_gray'][1]:
         return False
-    box, fgb = band[:, x0:x1], fgband[:, x0:x1]
-    fill = fr.near(box, qc['background'], qc['tolerance']) & fgb
-    if fill.sum() < qc['min_fill'] * fgb.size:
+    if fgband[:, x0 + qc['bar_w']:text].any() or not fgband[:, text:].any():
         return False
-    ink = fgb & ~fr.near(box, qc['background'], qc['tolerance'])
-    if ink.sum() < 4:
+    x1 = _quote_thumb(fgband, x0, cal) or fgband.shape[1]
+    px = band[:, text:x1][fgband[:, text:x1]].astype(np.int16)
+    if len(px) < 4 or ((px.max(axis=1) - px.min(axis=1)) > bc['gray_max_saturation']).mean() > 0.1:
         return False
-    px = box[ink].astype(np.int16)
-    if ((px.max(axis=1) - px.min(axis=1)) > bc['gray_max_saturation']).mean() > 0.1:
-        return False
-    lum = px[:, 0] * 0.299 + px[:, 1] * 0.587 + px[:, 2] * 0.114
-    return float(np.percentile(lum, 10)) >= qc['ink_min_gray']
+    return float(np.percentile(fr.gray(px[None]), 10)) >= qc['ink_min_gray']
+
+
+def _quote_thumb(fgband, x0, cal):
+    """The column where a quote's thumbnail starts (its last run of columns,
+    filled over the quote's height), or None."""
+    qc = cal['quote']
+    if fgband.shape[0] < qc['thumb_min_h']:
+        return None
+    runs = _runs(np.nonzero(fgband.any(axis=0))[0], qc['thumb_gap'])
+    a, b = runs[-1]
+    if a <= x0 + qc['bar_w'] or fgband[:, a:b].mean() < qc['thumb_min_fill']:
+        return None
+    return a
+
+
+def _avatarless(region, r0, x_off, cal):
+    """No avatar beside the top of a band that starts at row r0."""
+    bc = cal['bubbles']
+    a0, a1 = bc['avatar_left'][0] - x_off, bc['avatar_left'][1] - x_off
+    return bool(fr.near(region[r0:r0 + cal['under']['avatar_rows'], a0:a1],
+                        bc['background'], bc['bg_tolerance']).all())
 
 
 def segment(img, cal, group=False):
@@ -134,8 +164,17 @@ def segment(img, cal, group=False):
     cx0, cy0, cx1, cy1 = cal['regions']['chat']
     region = fr.crop(img, (cx0, cy0, cx1, cy1))
     fg = ~fr.near(region, bc['background'], bc['bg_tolerance'])
-    for a0, a1 in (bc['avatar_left'], bc['avatar_right']):
-        fg[:, max(0, a0 - cx0):max(0, a1 - cx0)] = False
+    fg[:, max(0, bc['avatar_left'][0] - cx0):bc['avatar_left'][1] - cx0] = False
+    fg[:, bc['avatar_right'][0] - cx0:] = False      # our avatars and the scrollbar
+
+    def under(r0, r1):
+        """'quote', 'result' or None: what of this band would hang under a bubble."""
+        if not _avatarless(region, r0, cx0, cal):
+            return None
+        if _quote_line(region[r0:r1], fg[r0:r1], cx0, cal):
+            return 'quote'
+        b = _bubble(region[r0:r1], fg[r0:r1], cx0, cy0 + r0, cal)
+        return 'result' if b is not None and b.side == LEFT else None
     bands = []
     for r0, r1 in _bands(fg.any(axis=1), bc['band_gap']):
         if group and r0 > 0:
@@ -145,10 +184,9 @@ def segment(img, cal, group=False):
                 bands.append((r0 + sub[0][0], r0 + sub[0][1]))
                 r0 = r0 + sub[1][0]
         if r0 > 0:
-            # a quote close enough under its bubble to share the band
-            sub = _bands(fg[r0:r1].any(axis=1), cal['quote']['split_gap'])
-            if len(sub) > 1 and _quote_line(region[r0 + sub[-1][0]:r0 + sub[-1][1]],
-                                            fg[r0 + sub[-1][0]:r0 + sub[-1][1]], cx0, cal):
+            # a transcript (or a quote) close enough under its bubble to share the band
+            sub = _bands(fg[r0:r1].any(axis=1), cal['under']['split_gap'])
+            if len(sub) > 1 and under(r0 + sub[-1][0], r0 + sub[-1][1]):
                 bands.append((r0, r0 + sub[-2][1]))
                 r0 = r0 + sub[-1][0]
         bands.append((r0, r1))
@@ -157,24 +195,27 @@ def segment(img, cal, group=False):
     cut = None          # bottom row of a block dropped as cut by the top edge
     for r0, r1 in bands:
         band, fgband = region[r0:r1], fg[r0:r1]
-        if group and r0 > 0 and _speaker_line(band, fgband, cx0, cal):
+        if (group and r0 > 0 and _speaker_line(band, fgband, cx0, cal)
+                and not _quote_line(band, fgband, cx0, cal)):
             cols = np.nonzero(fgband.any(axis=0))[0]
             speaker = (cx0 + int(cols[0]), cy0 + r0, cx0 + int(cols[-1]) + 1, cy0 + r1)
             continue
-        if (cut is not None and 0 <= cy0 + r0 - cut <= cal['quote']['max_gap']
-                and _quote_line(band, fgband, cx0, cal)):
-            cut = None
-            continue    # the quote of a message cut by the top edge: dropped with it
-        cut = None
         prev = blocks[-1] if blocks else None
-        if (prev is not None and prev.side == LEFT and prev.kind == 'text' and prev.quote_box is None
-                and 0 <= cy0 + r0 - prev.box[3] <= cal['quote']['max_gap']
-                and _quote_line(band, fgband, cx0, cal)):
+        above = cy0 if cut is None and prev is None else cut if cut is not None else prev.box[3]
+        kind = under(r0, r1) if 0 < r0 and cy0 + r0 - above <= cal['under']['max_gap'] else None
+        if kind and (cut is not None or prev is None):
+            cut = cy0 + r1
+            continue    # it belongs to a message cut off by the top edge: dropped with it
+        cut = None
+        if kind and prev.side == LEFT and r1 < len(region):
             cols = np.nonzero(fgband.any(axis=0))[0]
-            quote = (cx0 + int(cols[0]), cy0 + r0, cx0 + int(cols[-1]) + 1, cy0 + r1)
-            blocks[-1] = replace(prev, quote_box=quote)
+            box = (cx0 + int(cols[0]), cy0 + r0, cx0 + int(cols[-1]) + 1, cy0 + r1)
+            blocks[-1] = replace(prev, **{kind + '_box': box})
             speaker = None
             continue
+        if r1 == len(region):
+            speaker = None
+            continue    # cut by the bottom edge (a page scrolled up)
         if r1 - r0 < bc['min_block_h'] or r0 == 0:
             speaker = None
             cut = cy0 + r1 if r0 == 0 else None
@@ -227,7 +268,8 @@ def _bubble(band, fgband, x_off, y_off, cal):
             continue
         ys, xs = np.nonzero(m.any(axis=1))[0], np.nonzero(m.any(axis=0))[0]
         y0, y1, x0, x1 = int(ys[0]), int(ys[-1]) + 1, int(xs[0]), int(xs[-1]) + 1
-        if m[y0:y1, x0:x1].mean() < bc['bubble_min_fraction']:
+        if (m[y0:y1, x0:x1].mean() < bc['bubble_min_fraction']      # a mini-program's cover fills most of it
+                and not (name == 'white' and _is_card(band[y0:y1, x0:x1], cal))):
             continue
         runs = _runs(xs, bc['run_gap'])
         if len(runs) > 1:
@@ -239,16 +281,36 @@ def _bubble(band, fgband, x_off, y_off, cal):
             return Block(RIGHT, 'text', box)
         side = _side(box, bc)
         beside = int(fgband[:, x1 + bc['run_gap']:].sum())
+        if _is_card(band[y0:y1, x0:x1], cal):
+            return Block(side, 'card', box)
         if side == LEFT and beside >= bc['voice_beside_min_px']:
             return Block(LEFT, 'voice', box)
-        w, h = x1 - x0, y1 - y0
-        if bc['card_min_w'] <= w <= bc['card_max_w'] and h >= bc['card_min_h']:
-            thumb = band[y0:y1, x0 + int(w * 0.65):x1]
-            colourful = (_saturation(thumb) > bc['gray_max_saturation']).mean()
-            if colourful >= bc['card_thumb_min_fraction']:
-                return Block(_side(box, bc), 'card', box)
-        return Block(_side(box, bc), 'text', box)
+        return Block(side, 'text', box)
     return None
+
+
+def _card_lines(card, cal):
+    """[(row0, row1, dark, coloured)] of the text lines of a card (its box's
+    pixels), seen in the columns left of its thumbnail or icon."""
+    bc, cc = cal['bubbles'], cal['card']
+    part = card[:, cc['text_dx'][0]:cc['text_dx'][1]]
+    ink = ~fr.near(part, bc['white'], bc['color_tolerance'])
+    lum, sat = fr.gray(part), _saturation(part)
+    out = []
+    for r0, r1 in _bands(ink.any(axis=1), 1):
+        if r0 > 0 and r1 < len(card) and cc['line_h'][0] <= r1 - r0 <= cc['line_h'][1]:
+            here = ink[r0:r1]
+            out.append((r0, r1, float(np.percentile(lum[r0:r1][here], 5)) < cc['title_max_lum'],
+                        (sat[r0:r1][here] > bc['gray_max_saturation']).mean() > 0.1))
+    return out
+
+
+def _is_card(card, cal):
+    """A card has one fixed width and gray lines besides its title (a text of
+    that width is black, its emoji are coloured)."""
+    cc = cal['card']
+    return (abs(card.shape[1] - cc['w']) <= cc['w_slack'] and card.shape[0] >= cc['min_h']
+            and any(not dark and not coloured for _, _, dark, coloured in _card_lines(card, cal)))
 
 
 def _non_bubble(blk, fgb, box, cal):
@@ -262,18 +324,22 @@ def _non_bubble(blk, fgb, box, cal):
         centre = (box[0] + box[2]) / 2.0
         if abs(centre - (cx0 + cx1) / 2.0) <= bc['center_tolerance'] and w <= bc['center_max_w']:
             return Block(CENTER, 'system', box)
-        return Block(side, 'unknown', box)
-    if fgb.mean() >= bc['image_min_fill']:
-        return Block(side, 'image', box)
+        if side == CENTER or h < bc['picture_min_h']:
+            return Block(side, 'unknown', box)
+    edges = (fgb[:2].any(axis=0), fgb[-2:].any(axis=0), fgb[:, :2].any(axis=1), fgb[:, -2:].any(axis=1))
+    if fgb.mean() <= bc['placeholder_max_fill'] and min(e.mean() for e in edges) >= bc['placeholder_edge']:
+        return Block(side, 'image', box, loading=True)
     aspect = w / float(h)
+    rounded = not (fgb[0, 0] and fgb[0, -1] and fgb[-1, 0] and fgb[-1, -1])
     if (max(w, h) <= bc['sticker_max_side']
-            and bc['sticker_min_aspect'] <= aspect <= bc['sticker_max_aspect']):
+            and bc['sticker_min_aspect'] <= aspect <= bc['sticker_max_aspect']
+            and (fgb.mean() < bc['image_min_fill'] or not rounded)):
         return Block(side, 'sticker', box)
-    return Block(side, 'unknown', box)
+    return Block(side, 'image', box)
 
 
 _VOICE = re.compile(r'^(\d{1,2})\s*(?:″|"|”|\'\')$')
-_TIME = re.compile(r'^(?:\d{1,2}:\d{2}|刚刚|昨天.*|前天.*|星期.*|周.*|\d{4}年.*|\d{1,2}月\d{1,2}日.*|\d{4}/\d{1,2}/\d{1,2}.*)$')
+_TIME = re.compile(r'^(?:\d{1,2}[:：·.]\d{2}|刚刚|昨天.*|前天.*|星期.*|周.*|\d{4}年.*|\d{1,2}月\d{1,2}日.*|\d{4}/\d{1,2}/\d{1,2}.*)$')
 _VOICE_END = re.compile(r'\d\s*(?:″|"|”|\'\')$')
 _RECALL = '撤回了一条消息'
 
@@ -287,7 +353,7 @@ def _voice_seconds(img, b, ocr, cal):
         x1 = b.box[2] - bc['voice_icon_w']
     else:
         x0 = b.box[0] + bc['voice_icon_w']
-    res = ocr.read(img, (x0, y0, x1, y1))
+    res = ocr.read(img, (x0, y0, x1, y1), 2)
     m = _VOICE.match(res.text.strip())
     return (int(m.group(1)) if m else None), res.confidence
 
@@ -323,24 +389,179 @@ def read_items(img, ocr, cal, templates=None, group=False):
             item = replace(item, speaker=name or None)
         if b.quote_box is not None and item.kind == 'text':
             item = replace(item, quote=read_quote(img, b.quote_box, ocr, cal))
-        items.append(item)
+        items.append(replace(item, look=_look(img, item, cal)))
     return items
 
 
+def _look(img, item, cal):
+    """What tells one message from the next beyond its kind, for dedup.alike,
+    or None when nothing does (yet): a picture's (w, h, dHash); the exact
+    pixels of a voice's transcript or of a card's title lines (thumbnail and
+    download state change), as a digest; 'text' for what has words. Not of a
+    sticker: it may be animated."""
+    if item.kind in ('text', 'recall', 'system'):
+        return 'text'
+    if item.kind == 'image' and not item.loading:
+        x0, y0, x1, y1 = item.box
+        return (x1 - x0, y1 - y0, fr.dhash(fr.crop(img, item.box), cal['dhash']['size']))
+    if item.kind == 'voice' and item.result_box is not None:
+        bc = cal['bubbles']
+        px = fr.crop(img, inner(item.result_box, bc['text_pad']))      # its ink only: the bubble's edge may move by a pixel
+        ys, xs = np.nonzero(~fr.near(px, bc['white'], bc['color_tolerance']))
+        px = px[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    elif item.kind == 'card':
+        a, b = cal['card']['text_dx']
+        card = fr.crop(img, item.box)
+        px = np.concatenate([card[r0:r1, a:b] for r0, r1, dark, _ in _card_lines(card, cal) if dark] or [card[:0]])
+    else:
+        return None
+    return hashlib.sha256(px.tobytes()).digest() if len(px) else None
+
+
 _QUOTE = re.compile(r'^[^:：]{1,64}[:：]\s*\S')
+_QUOTE_NAME = re.compile(r'^([^:：]{1,64})[:：]$')
+_REMARK = re.compile(r'^(Z\d{2})(?!\d)[^:：]*(?=[:：])')
+QUOTED_PICTURE = '[图片]'
 
 
 def read_quote(img, box, ocr, cal):
-    """{text, ocrConfidence} of a quote block, its "名字：内容" as OCR read
-    it (nobody is identified from it), or None when the reading is not sure:
-    below quote.min_conf, too long, or not of the form name + colon + text."""
-    qc = cal['quote']
-    res = ocr.read(img, inner(box, cal['bubbles']['text_pad']))
-    text = res.text.strip()
-    if (res.confidence is None or res.confidence < qc['min_conf'] or len(text) > qc['max_chars']
-            or not _QUOTE.match(text)):
+    """{text, ocrConfidence} of a quote, its "名字：内容" as OCR read it
+    (nobody is identified from it; of a remark name only the code is kept, the
+    name stays here), or None when the reading is not sure: below
+    quote.min_conf, too long, or not of the form name + colon + text. A quoted
+    picture's content is "[图片]", with the name when that was read."""
+    bc, qc = cal['bubbles'], cal['quote']
+    x0, y0, x1, y1 = box
+    fg = ~fr.near(fr.crop(img, box), bc['background'], bc['bg_tolerance'])
+    thumb = _quote_thumb(fg, 0, cal)
+    if thumb is not None:
+        x1 = x0 + thumb - 2
+    pad = bc['system_pad']
+    res = ocr.read(img, (x0 + qc['bar_w'] + 1, y0 - pad, x1 + (pad if thumb is None else 0), y1 + pad), 2)
+    text = _REMARK.sub(r'\1', res.text.strip())
+    sure = res.confidence is not None and res.confidence >= qc['min_conf']
+    if thumb is not None:
+        named = sure and _QUOTE_NAME.match(text)
+        return {'text': (text if named else '') + QUOTED_PICTURE, 'ocrConfidence': res.confidence}
+    if not sure or len(text) > qc['max_chars'] or not _QUOTE.match(text):
         return None
     return {'text': text, 'ocrConfidence': res.confidence}
+
+
+def _spinning(img, box, cal):
+    """Is the bubble under a voice still the ring WeChat shows while it works
+    on the transcript (or empty)?"""
+    bc, tc = cal['bubbles'], cal['transcript']
+    ink = ~fr.near(fr.crop(img, inner(box, bc['text_pad'])), bc['white'], bc['color_tolerance'])
+    cols = np.nonzero(ink.any(axis=0))[0]
+    if not len(cols):
+        return True
+    return (box[2] - box[0] <= tc['spinner_max_w'] and box[3] - box[1] <= tc['spinner_max_h']
+            and ink.shape[1] - int(cols[-1]) - 1 + bc['text_pad'] >= tc['spinner_min_pad'])
+
+
+def read_transcript(item, ocr, cal):
+    """{text, ocrConfidence} of a voice's finished transcript, or None (none
+    there, empty, or not read surely enough)."""
+    if item.result_box is None:
+        return None
+    res = ocr.read(item.frame, inner(item.result_box, cal['bubbles']['text_pad']))
+    text = res.text.strip()
+    if not text or res.confidence is None or res.confidence < cal['bubbles']['text_min_conf']:
+        return None
+    return {'text': text, 'ocrConfidence': res.confidence}
+
+
+def transcribe_button(img, ocr, cal):
+    """The box of the 转文字 button beside a peer's voice, or None: a pill of
+    its exact gray and size at its place right of a voice bubble, whose text
+    OCR reads as 转文字."""
+    bc, tc = cal['bubbles'], cal['transcript']
+    for b in segment(img, cal):
+        if b.side != LEFT or b.kind != 'voice':
+            continue
+        x0, x1 = b.box[2] + tc['button_dx'][0], b.box[2] + tc['button_dx'][1] + tc['button_w'][1]
+        pill = fr.near(img[b.box[1]:b.box[3], x0:x1], tc['button_color'], tc['button_tolerance'])
+        ys, xs = np.nonzero(pill.any(axis=1))[0], np.nonzero(pill.any(axis=0))[0]
+        if not len(xs):
+            continue
+        box = (x0 + int(xs[0]), b.box[1] + int(ys[0]), x0 + int(xs[-1]) + 1, b.box[1] + int(ys[-1]) + 1)
+        w, h = box[2] - box[0], box[3] - box[1]
+        if (tc['button_w'][0] <= w <= tc['button_w'][1] and tc['button_h'][0] <= h <= tc['button_h'][1]
+                and xs[0] <= tc['button_dx'][1] - tc['button_dx'][0]
+                and pill[ys[0]:ys[-1] + 1, xs[0]:xs[-1] + 1].mean() >= 0.5
+                and ocr.read(img, box, 2).text.strip() == tc['button_text']):
+            return box
+    return None
+
+
+_SIZE = re.compile(r'^(\d+(?:\.\d+)?)\s*([BKMG])B?(?![A-Za-z0-9])', re.I)
+MINIPROGRAM = '小程序'
+
+
+def read_card(item, ocr, cal):
+    """What a peer's card shows, as OCR read it: {type?: 'link' |
+    'miniprogram' | 'file', title?, description?, source?, size?,
+    ocrConfidence} (the lowest of what is in it), or None when nothing was
+    read. A file has its name as title and its size; what WeChat says of its
+    download is left out. A picture on the card is never read."""
+    cc, img = cal['card'], item.frame
+    x0, y0, x1, y1 = item.box
+    card = fr.crop(img, item.box)
+    lines = _card_lines(card, cal)
+    left_x, right_x = x0 + cc['text_dx'][0], x1 - 5
+    text_x = x0 + cc['text_dx'][1]
+    confs = []
+
+    def read(rows, a, b):
+        if not rows:
+            return None
+        res = ocr.read(img, (a, y0 + rows[0][0] - 3, b, y0 + rows[-1][1] + 3), 2)
+        text = res.text.strip()[:cc['max_chars']]
+        if not text or res.confidence is None or res.confidence < cc['min_conf']:
+            return None
+        confs.append(res.confidence)
+        return text
+
+    footer = [l for l in lines[-1:] if not l[2] and len(card) - l[1] <= cc['footer_max_pad']]
+    body = lines[:-1] if footer else lines
+    dx0, dy0, dx1, dy1 = cc['icon']
+    white = cal['bubbles']['white']
+    icon = ~fr.near(card[dy0:dy1, dx0:dx1], white, cal['bubbles']['color_tolerance'])
+    out = {}
+    if icon.mean() >= cc['icon_min_fill']:
+        out['type'] = 'file'
+        out['title'] = read([l for l in body if l[2]], left_x, text_x + 8)
+        size = _SIZE.match(read([l for l in body if not l[2]][:1], left_x, text_x + 8) or '')
+        out['size'] = size.group(1) + size.group(2).upper() if size else None
+    else:
+        source = read(footer, left_x, right_x)
+        if source and source.endswith(MINIPROGRAM) and len(source) <= len(MINIPROGRAM) + 2:
+            # the app's icon and name, the title, a cover that is no text
+            out['type'] = 'miniprogram'
+            source = read(body[:1], x0 + cc['app_dx'], right_x)
+            title = []
+            for l in body[1:]:
+                if not l[2] or title and l[0] - title[-1][1] > l[1] - l[0]:
+                    break
+                title.append(l)
+            out['title'] = read(title, left_x, right_x)
+        else:
+            title = []
+            for l in body:
+                if not l[2]:
+                    break
+                title.append(l)
+            plain = fr.near(card[:, cc['thumb_dx'][0]:cc['thumb_dx'][1]], white, 1)
+            below = title[-1][1] if title else 0
+            if max((b - a for a, b in _bands(plain[below:].mean(axis=1) < 0.2, 1)), default=0) >= cc['thumb_min_rows']:
+                out['type'] = 'link'
+            out['title'] = read(title, left_x, right_x)
+            # line by line: a wrap cannot be told from lines of their own ("UP主：…", "播放：…")
+            out['description'] = ' '.join(filter(None, (read([l], left_x, text_x) for l in body[len(title):])))[:cc['max_chars']]
+        out['source'] = source
+    out = {k: v for k, v in out.items() if v}
+    return dict(out, ocrConfidence=min(confs)) if confs else None
 
 
 def media_box(box, cal):
@@ -356,6 +577,31 @@ def media_box(box, cal):
 
 def _read_block(img, b, ocr, cal, templates):
     bc = cal['bubbles']
+    if b.side == LEFT and b.kind in ('text', 'voice'):
+        item = _read_bubble(img, b, ocr, cal, templates)
+        if item.kind != 'voice':
+            return item
+        done = b.result_box is not None and not _spinning(img, b.result_box, cal)
+        return replace(item, frame=img, result_box=b.result_box if done else None)
+    if b.kind in ('text', 'voice'):
+        return _read_bubble(img, b, ocr, cal, templates)
+    if b.kind == 'system':
+        res = ocr.read(img, inner(b.box, -bc['system_pad']))
+        text = res.text.strip()
+        if _TIME.match(text):
+            return None
+        kind = 'recall' if _RECALL in text else 'system'
+        return Item(CENTER, kind, b.box, text, res.confidence)
+    if b.side == LEFT and b.kind in ('image', 'sticker'):
+        box = None if b.loading else media_box(b.box, cal)
+        return Item(b.side, b.kind, b.box, crop=fr.crop(img, box).copy() if box else None, loading=b.loading)
+    if b.kind == 'card':
+        return Item(b.side, b.kind, b.box, frame=img)
+    return Item(b.side, b.kind, b.box)
+
+
+def _read_bubble(img, b, ocr, cal, templates):
+    bc = cal['bubbles']
     if b.kind == 'text':
         box = inner(b.box, bc['text_pad'])
         colour = bc['green'] if b.side == RIGHT else bc['white']
@@ -365,29 +611,14 @@ def _read_block(img, b, ocr, cal, templates):
             return Item(b.side, 'text', b.box, text, conf)
         res = ocr.read(img, box)
         text = res.text.strip()
-        m = _VOICE.match(text)
-        if m:
-            return Item(b.side, 'voice', b.box, '', res.confidence, int(m.group(1)))
         if _VOICE_END.search(text):
-            # A voice whose icon was read as characters: read again without it.
+            # A voice; its icon may have been read as characters (a digit too): read again without it.
             seconds, conf = _voice_seconds(img, b, ocr, cal)
             if seconds is not None:
                 return Item(b.side, 'voice', b.box, '', conf, seconds)
         return Item(b.side, 'text', b.box, text, res.confidence)
-    if b.kind == 'voice':
-        seconds, conf = _voice_seconds(img, b, ocr, cal)
-        return Item(b.side, 'voice', b.box, '', conf, seconds)
-    if b.kind == 'system':
-        res = ocr.read(img, inner(b.box, -bc['system_pad']))
-        text = res.text.strip()
-        if _TIME.match(text):
-            return None
-        kind = 'recall' if _RECALL in text else 'system'
-        return Item(CENTER, kind, b.box, text, res.confidence)
-    if b.side == LEFT and b.kind in ('image', 'sticker'):
-        box = media_box(b.box, cal)
-        return Item(b.side, b.kind, b.box, crop=fr.crop(img, box).copy() if box else None)
-    return Item(b.side, b.kind, b.box)
+    seconds, conf = _voice_seconds(img, b, ocr, cal)
+    return Item(b.side, 'voice', b.box, '', conf, seconds)
 
 
 def send_marker(img, box, cal):

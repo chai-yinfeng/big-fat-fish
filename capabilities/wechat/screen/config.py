@@ -6,7 +6,8 @@ import json
 
 # What GET /health answers. Raised with every new image (deploy/wechat/prepare.mjs IMAGE carries it), so the
 # bridge can tell a driver that is not the one its release was made with. 0.1.0: no thumbnails, no quotes.
-VERSION = '0.2.0'
+# 0.2.0: no transcripts, nothing of what a card or file shows, quotes not recognised on the real screen.
+VERSION = '0.3.0'
 
 DEFAULTS = {
     'socket_path': '/run/wxscreen/wxscreen.sock',

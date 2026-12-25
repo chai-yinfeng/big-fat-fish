@@ -29,7 +29,9 @@ class OcrUnavailable(RuntimeError):
 
 
 class OcrEngine:
-    def read(self, frame, box):  # pragma: no cover - interface
+    def read(self, frame, box, scale=1):  # pragma: no cover - interface
+        """scale: enlarge the box this many times first (small gray text is
+        read far better at 2)."""
         raise NotImplementedError
 
     def lines(self, frame, box):  # pragma: no cover - interface
@@ -46,15 +48,15 @@ class OcrTap:
         self.engine = engine
         self.confidence = None
 
-    def read(self, frame, box):
-        res = self.engine.read(frame, box)
+    def read(self, frame, box, scale=1):
+        res = self.engine.read(frame, box, scale)
         if self.confidence is None or res.confidence < self.confidence:
             self.confidence = res.confidence
         return res
 
 
 class UnavailableOcr(OcrEngine):
-    def read(self, frame, box):
+    def read(self, frame, box, scale=1):
         raise OcrUnavailable('no OCR engine configured')
 
     def lines(self, frame, box):
@@ -127,15 +129,15 @@ class RapidOcr(OcrEngine):
                                       'Det.limit_type': 'max', 'Det.limit_side_len': 2000})
         self._engine = engine
 
-    def _run(self, frame, box):
-        """(x0, y0, [(corners, text, score)]) for the box, corners in crop pixels."""
+    def _run(self, frame, box, scale=1):
+        """(x0, y0, [(corners, text, score)]) for the box, corners in crop pixels (times scale)."""
         x0, y0, x1, y1 = (int(v) for v in box)
         h, w = frame.shape[:2]
         x0, y0, x1, y1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
         if x1 <= x0 or y1 <= y0:
             return x0, y0, []
         # RapidOCR takes a 3-channel ndarray as BGR; frames are RGB.
-        crop = frame[y0:y1, x0:x1, ::-1].copy()
+        crop = frame[y0:y1, x0:x1, ::-1].repeat(scale, axis=0).repeat(scale, axis=1)
         res = self._engine(crop)
         if not res.txts:
             return x0, y0, []
@@ -155,8 +157,8 @@ class RapidOcr(OcrEngine):
         out.sort(key=lambda l: (l.box[1], l.box[0]))
         return out
 
-    def read(self, frame, box):
-        _, _, found = self._run(frame, box)
+    def read(self, frame, box, scale=1):
+        _, _, found = self._run(frame, box, scale)
         if not found:
             return OcrResult('', 1.0)
         text, scores = join_lines(found)

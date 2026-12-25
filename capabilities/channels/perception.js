@@ -10,6 +10,9 @@
  * anything else reaches a channel as a plain unavailable operation. Such a picture does not stop the turn. */
 export const NOT_LOOKED = new Set(['CONTENT_SPEND_RESTRICTED', 'CONTENT_BUDGET_EXHAUSTED', 'CONTENT_OPERATION_UNAVAILABLE']);
 
+/** What a voice's transcript is, wherever one is written into her input (QQ: ours; WeChat: the client's own). */
+export const TRANSCRIBED = '的机器转写（可能误识别，不是已核对的真人逐字原话；说话者身份未知）';
+
 /** The parts of one message, in order. A part: `{ kind: 'audio' | 'image' | 'sticker', sticker?, stickerName?, collect?,
  * native? }`; `bytes(part)` -> its content as base64 (called once per part, in order, right before it is filed).
  * `sticker`: the channel says it is a sticker; `stickerName`: a mall sticker's platform name; `collect: false`: a
@@ -27,7 +30,7 @@ export async function perceive(call, sourceEventId, parts, { bytes, seen = '' })
     if (part.kind === 'audio') {
       const result = await call('transcribe', { ref: artifact.id });
       refs.push({ id: result.ref, kind: 'transcript' }); transcripts.push(result.text);
-      descriptions.push(`音频 ${artifact.id} 的机器转写（可能误识别，不是已核对的真人逐字原话；说话者身份未知）：\n${result.text}`);
+      descriptions.push(`音频 ${artifact.id} ${TRANSCRIBED}：\n${result.text}`);
     } else if (part.kind === 'image') {
       // A picture she could not look at does not stop the turn: what came with it is answered, and she is told so.
       const result = await call('describe', { ref: artifact.id, ...(part.sticker ? { sticker: true } : {}), ...(part.stickerName ? { name: part.stickerName } : {}), ...(part.sticker && part.collect === false ? { collect: false } : {}) })

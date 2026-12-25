@@ -12,6 +12,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import { DriverClient, DRIVER_VERSION } from '../driver-client.js';
+import { eventFromDriver } from '../source.js';
 
 const MAIN = fileURLToPath(new URL('../screen/main.py', import.meta.url));
 const PYTHON = process.env.PYTHON || 'python3';
@@ -131,6 +132,22 @@ test('the Python driver in a group: the event names the group, the speaker and a
   assert.deepEqual(chat.msgs.at(-1), { side: 'right', kind: 'text', text: '合成回复来的' });
   assert.equal(chat.enterCount, 1);
   assert.ok(!stderr().includes('合成'), 'no title, nickname or text in the driver log');
+});
+
+test('the Python driver and the bridge\'s reading: a voice comes with its transcript, a card with what it shows, a file with its name and size', { skip: SKIP }, async t => {
+  const { client, command, stderr } = await startDriver(t);
+  command({ op: 'add_chat', title: 'Z01 测试', msgs: [{ side: 'left', text: '很早以前的合成消息' }] });
+  command({ op: 'incoming', title: 'Z01 测试', msgs: [{ kind: 'voice', seconds: 3, status: 'new', transcript: '合成转写一句' },
+    { kind: 'card', card: { type: 'link', title: '合成标题', source: '合成来源' } }, { kind: 'card', card: { type: 'file', title: '合成文件.pdf', size: '12.5K' } }] });
+  let events = [];
+  for (let after = 0; events.length < 3;) { const got = await nextEvents(client, after); events = events.concat(got.events); after = got.lastEventSeq; }
+  assert.deepEqual(events.map(event => event.kind), ['voice', 'card', 'card']);
+  assert.deepEqual(events[0].transcript, { text: '合成转写一句', ocrConfidence: 0.97 });
+  const lines = events.map(event => eventFromDriver(event).message.line);
+  assert.match(lines[0], /^\[对方发了一条 3 秒语音\][^]*的机器转写（[^\n]*）：\n合成转写一句\n/);
+  assert.match(lines[1], /^\[对方发了一张链接卡片（[^\n]*）标题：合成标题；来源：合成来源\]$/);
+  assert.match(lines[2], /^\[对方发了一个文件（[^\n]*）文件名：合成文件\.pdf；大小：12\.5K\]$/);
+  assert.ok(!stderr().includes('合成'), 'no text in the driver log');
 });
 
 test('the Python driver: an image and a sticker carry a mediaId whose PNG is answered once; a quote rides on its text', { skip: SKIP }, async t => {
