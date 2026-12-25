@@ -36,7 +36,7 @@ import { ReflectionDomain } from './reflection.js';
 import { CONSOLIDATION, UNSAFE_DIGEST, beijingDay, beijingHour } from './consolidation.js';
 import { SENSITIVE } from './policies.js';
 import { DIARY } from './diary.js';
-import { opaquePerson } from './context.js';
+import { heardNote, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { MERGES_KEY } from './person-merge.js';
 
@@ -102,7 +102,7 @@ export class RelationsDomain extends ReflectionDomain {
   }
   /** What a person's own private conversation shows (engine.js `context()`), and nothing else: `[{id, text}]`. */
   relationsShown(entityId, personId) {
-    return this.relationRows(entityId, personId).slice(0, RELATIONS.shown).map(item => ({ id: item.id, text: relationLine(item) }));
+    return this.relationRows(entityId, personId).slice(0, RELATIONS.shown).map(item => ({ id: item.id, text: relationLine(item) + heardNote(item) }));
   }
   /** Deletes both rows of each pair named; returns how many rows went. */
   #drop(entityId, pairIds) {
@@ -133,7 +133,7 @@ export class RelationsDomain extends ReflectionDomain {
       if (facts.length > RELATIONS.facts) { left++; facts.length = RELATIONS.facts; }
       const kept = []; let used = 0;
       for (const item of facts) {
-        const row = { ref: `${ref}.f${kept.length + 1}`, key: String(item.key ?? ''), value: String(item.value ?? '') }, size = JSON.stringify(row).length + 1;
+        const row = { ref: `${ref}.f${kept.length + 1}`, key: String(item.key ?? ''), value: String(item.value ?? '') + heardNote(item) }, size = JSON.stringify(row).length + 1;
         if (used + size > share) { left++; continue; }
         used += size; refs[row.ref] = item.id; kept.push(row);
       }

@@ -1,5 +1,11 @@
 /** Shared pure helpers. No I/O, no dependencies. */
 
+/** What a memory item's current text rests on, as a list of parts, each a list of observations any one of which
+ * says it: `valueFrom` where consolidation maintained the item (consolidation.js: an update rests on its newer message,
+ * a merge on every part of what it merged, a confirmation adds its message to every part), otherwise its evidence
+ * alone. When every observation of one part is forgotten, the text has nothing left to stand on (forgetPreview). */
+export const valueFrom=body=>Array.isArray(body?.valueFrom)?body.valueFrom.map(part=>Array.isArray(part)?part:[part]):body?.evidence?.observationId?[[body.evidence.observationId]]:[];
+
 const STOPWORDS = new Set([
   "的", "地", "得", "了", "是", "在", "和", "与", "及", "就", "都", "而",
   "着", "吗", "呢", "啊", "吧", "呀", "哦", "嗯", "我", "你", "他", "她",

@@ -72,7 +72,8 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
 - Authority 校验后在一个事务里写入这个人名下的摘要（`memory_items`，`kind='digest'`，带派生来源 `derivedFrom`）、把抽取的事实连同出处
   （原话的 observation 和一句引文）送进现有审核、推进游标。
 - 审核只硬性要求出处：每条记忆必须指向这个人、这个私聊里一条真实存在的观察；value 按她的理解写（相对日期换算成具体日期），引文与原话
-  对不上的照常入库并标记 `evidence.quoteVerbatim:false`，控制台记忆页标出并可查看来源原话。
+  对不上的照常入库并标记 `evidence.quoteVerbatim:false`，控制台记忆页标出并可查看来源原话。微信私聊的语音转写也可以当出处，但标明可能听错
+  （见 ARCHITECTURE“原话与派生内容”）；和对方打的字冲突时提示要求以打字为准。
 - 摘要只读回给本人的私聊，经 context（接续块和附注里的检索，见 [capabilities/conversation/README.md](../conversation/README.md)“摘要读回”；
   `feeling` 只在接续块和记忆工具里，它出自只含这一个人一段私聊的那次后台整理调用）和记忆工具（search、read、recall 带上本回合的
   `windowFromAt` 时，只返回 id、摘要、感受和北京日期，同样要求覆盖的对话早于窗口起点）。窗口起点只限制当前会话

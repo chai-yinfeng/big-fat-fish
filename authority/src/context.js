@@ -33,6 +33,11 @@ function allocate(demands, budget) {
 }
 /** The mark of a thought of hers (self-items.js) all of whose material was outside content. */
 export const outsideMark = entry => entry.taint === true ? { outside: '由外部内容整理而来，不是你亲历的' } : {};
+/** The mark of what came from a voice's machine transcript (store.js `heard`), wherever the model reads it. */
+export const HEARD = '来自语音转写，可能听错，不是对方的逐字原话';
+export const heardMark = entry => entry.heard === true ? { heard: HEARD } : {};
+/** The same inside a line of text. */
+export const heardNote = entry => entry.heard === true ? '（来自语音转写，可能听错）' : '';
 export function memoryContent(entry) {
   return [entry.key, entry.value, entry.summary, entry.text].filter(value => typeof value === 'string').join(' ');
 }
@@ -76,7 +81,7 @@ function memoryLine(entry) {
   // An intent also gives the Beijing day it is due, when it has one.
   // A group digest read in a member's private conversation says which member label is theirs (`you`, set by context()).
   // A timed one (intents.js TIMED) also its time and how it repeats.
-  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once' } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry) });
+  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once' } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry), ...heardMark(entry) });
 }
 const validAt = at => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15;
 const dated = at => validAt(at) ? { date: new Date(at).toISOString().slice(0, 10) } : {};

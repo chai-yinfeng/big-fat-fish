@@ -77,7 +77,7 @@ export function review({ policy, proposal, observation, identity, state }) {
   const personId = identity.stream.personId;
   // The quote is how she noted the source, not a gate: one that is not in the cited observation is kept and
   // marked, so a cleanup can trace a mistaken memory back to what was really said. Absent means verbatim.
-  const evidence = { observationId: observation.id, quote: payload.quote, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, ...(quoteIsVerbatim(observation.text, payload.quote) ? {} : { quoteVerbatim: false }) };
+  const evidence = { observationId: observation.id, quote: payload.quote, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, ...(quoteIsVerbatim(observation.text, payload.quote) ? {} : { quoteVerbatim: false }), ...(observation.transcript === true ? { transcript: true } : {}) };
   const base = { personId, visibility: 'private', policy, evidence };
   if (policy === 'learning.v1') {
     if (type !== 'learning.note') return rejected('learning_policy_kind_denied');
@@ -88,7 +88,9 @@ export function review({ policy, proposal, observation, identity, state }) {
     return { status: 'accepted', effects: [{ owner: 'self', visibility: 'private', policy, evidence, collection: 'notes', kind: 'learning', text: payload.text }] };
   }
   if (type === 'learning.note') return rejected('conversation_policy_kind_denied');
-  if (observation.origin === 'attachment') return rejected('authored_text_required');
+  // Of what comes with an attachment only a voice's own transcript (`transcript`, see engine.js `observe`) is a source,
+  // marked as one: what rests on it is shown as maybe misheard (store.js `heard`), never as the person's verbatim words.
+  if (observation.origin === 'attachment' && observation.transcript !== true) return rejected('authored_text_required');
   if (observation.origin === 'screen-ocr' && !(typeof observation.confidence === 'number' && observation.confidence >= SCREEN_OCR_MIN_CONFIDENCE)) return rejected('ocr_confidence_low');
   // Assistant authorship comes from trusted transport metadata, not a human
   // actor mapping. Only its person-bound private conversation gets that note.

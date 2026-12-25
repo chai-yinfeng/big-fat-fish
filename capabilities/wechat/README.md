@@ -38,7 +38,8 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   input marks it "可能识别错", and it is no memory evidence: Authority (`policies.js` `SCREEN_OCR_MIN_CONFIDENCE`, kept
   equal) takes a screen read as the person's own words only at 0.9 or above; below that, or without a confidence,
   review rejects it (`ocr_confidence_low`).
-  Pictures, voice, cards, files and stickers are observed as fixed lines (`origin: 'attachment'`).
+  Pictures, voice, cards, files and stickers are observed as fixed lines (`origin: 'attachment'`); a voice's line holds
+  its transcript when there is one.
 - Pictures and stickers (private conversations; DRIVER-API.md "Pictures, stickers and quotes"): an `image` or `sticker`
   event with a `mediaId` is observed as `[对方发了一张图片]` / `[对方发了一个表情]` whatever becomes of its picture (so
   the same message observed again after a restart is the same observation). Just before the message joins its
@@ -54,9 +55,9 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   The original picture is never opened. Group pictures stay fixed lines. A turn without the person's words looks her
   memory up by what was seen (as on QQ), else carries no `queryText` (the executor refuses an empty one).
 - A voice's transcript (`transcript` on a `voice` event, private conversations; WeChat's own 转文字, read by OCR): the
-  voice is observed as `[对方发了一条 N 秒语音]`, never its words, and the transcript follows in her input as a derived
-  block under QQ's label (`channels/perception.js` `TRANSCRIBED`: machine transcription, maybe misheard, not verified
-  words). It is no evidence. Without one: `[对方发了一条 N 秒语音，未转写]`.
+  one line `[对方发了一条 N 秒语音（微信自动转写，可能听错）：…]` is both what is observed (`origin: 'attachment'`,
+  `transcript: true`) and what her input says. It may be a source of memory, and what rests on it stays marked as maybe
+  misheard (authority/PROTOCOL.md). Without one: `[对方发了一条 N 秒语音，未转写]`, no evidence.
 - What a card or file shows (`card` on a `card` event, private conversations): one bracketed line with title,
   description and source, or a file's name and size, saying that it was not opened and that these are not the
   person's words; observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. Nothing is opened or
@@ -69,9 +70,10 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   `ocrConfidence` of 0.9 or more (the same threshold as a text) it is the platform's text; below,
   `[引用（屏幕识别，可能识别有误）：…]`. It is never observed and never evidence. The log has neither a description
   nor a quote.
-- While she sleeps Authority keeps a message's observation (a fixed line, or the typed words); what else it says is kept
+- While she sleeps Authority keeps a message's observation (a fixed line, a voice's line with its transcript, or the
+  typed words); what else it says is kept
   by the bridge (`night.js`, `dispatch.night.json` beside the state file, 0600, written whole, by the message's opaque
-  request id): a voice's transcript, a card's or file's line, a quote, what was seen in a picture or sticker, and that
+  request id): a card's or file's line, a quote, what was seen in a picture or sticker, and that
   a text was read with low confidence (the mark, as by day). No typed text, no picture bytes, no evidence. A picture is
   fetched and looked at when it comes (the driver holds it for 10 minutes), under the same cap, with no turn or lease, and nothing waits for it; one that cannot be looked at keeps its
   observation's line, and one a restart interrupts is not looked at again. Her morning turn, or the turn it rides on,

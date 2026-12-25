@@ -653,11 +653,14 @@ export class Authority extends PortraitDomain {
    * `asleep:true`. */
   observe(capabilityId,input,night=false){
     capability(this.store,capabilityId);
-    closed(input,['eventId','streamId','actorId','role','text','at','origin','confidence'], ['eventId','streamId','actorId','role','text','at']);
+    closed(input,['eventId','streamId','actorId','role','text','at','origin','confidence','transcript'], ['eventId','streamId','actorId','role','text','at']);
     // `screen-ocr`: the text was read off a screen by OCR (a channel without platform text, e.g. WeChat); `confidence`
     // (0..1, only with it) is how sure the reader was. Kept with the observation as it came; review (policies.js) reads it.
     if (input.origin !== undefined) enumeration(input.origin, ['attachment','screen-ocr']);
     if (input.confidence !== undefined && (input.origin !== 'screen-ocr' || typeof input.confidence !== 'number' || !(input.confidence >= 0 && input.confidence <= 1))) fail('VALIDATION_ERROR','confidence is a number in 0..1, only with origin screen-ocr');
+    // `transcript` (only true, only with `attachment`, only of the person): the text is a channel's line that holds a
+    // voice's machine transcript and says so. A source review takes, marked (policies.js).
+    if (input.transcript !== undefined && (input.transcript !== true || input.origin !== 'attachment' || input.role !== 'user')) fail('VALIDATION_ERROR','transcript is true, only with origin attachment, of the person');
     for(const f of ['eventId','streamId','actorId'])identifier(input[f]);
     enumeration(input.role,['user','assistant','external']);
     text(input.text,32000);

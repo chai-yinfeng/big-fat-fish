@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { SELF_PERSON, GROUP_PREFIX, capability, closed, contextScope, enumeration, fail, groupScope, identifier, integer, jsonValue, text } from './identity.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
-import { tokenize, uniqueTokens } from './util.js';
-import { memoryContent, outsideMark, opaquePerson, originView, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
+import { tokenize, uniqueTokens, valueFrom } from './util.js';
+import { memoryContent, heardMark, outsideMark, opaquePerson, originView, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
@@ -13,11 +13,6 @@ import { SEMANTIC, EMBEDDED_COLLECTIONS_SQL, decodeVector, dot, embedText, encod
 import { channel } from '../../capabilities/channels/index.js';
 
 const DAY=86400000;
-/** What a memory item's current text rests on, as a list of parts, each a list of observations any one of which
- * says it: `valueFrom` where consolidation maintained the item (consolidation.js: an update rests on its newer message,
- * a merge on every part of what it merged, a confirmation adds its message to every part), otherwise its evidence
- * alone. When every observation of one part is forgotten, the text has nothing left to stand on (forgetPreview). */
-export const valueFrom=body=>Array.isArray(body?.valueFrom)?body.valueFrom.map(part=>Array.isArray(part)?part:[part]):body?.evidence?.observationId?[[body.evidence.observationId]]:[];
 /** Closed cleanup jobs whose confirmations stay listed for the operator. */
 const CLEANUP_KEPT=20;
 /** The parties of a cleanup job that are processes of a channel (each asks with that channel's credential). */
@@ -88,12 +83,13 @@ const publicEntry=entry=>({
   :undefined
 });
 /** A memory item as the memory tool's `read` returns it: what it says, whose (an opaque label), how it ranks, and when.
- * Of its evidence only the quoted words and who said them, and only when the item is private. Nothing internal (stream,
+ * Of its evidence only the quoted words and who said them (marked when they are a voice's transcript), and only when the item is private. Nothing internal (stream,
  * observation, actor, proposal, task or source IDs; `derivedFrom`; revisions). */
 const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','eventAt','recordedAt','dueDate','state','expiresAt','timedAt','repeat','night'];
 const readItem=(entry,visibility)=>({
   ...Object.fromEntries(READ_FIELDS.filter(field=>entry[field]!==undefined).map(field=>[field,entry[field]])),
-  ...(visibility!=='public'&&entry.evidence?{evidence:{quote:entry.evidence.quote,role:entry.evidence.role}}:{})
+  ...(visibility!=='public'&&entry.evidence?{evidence:{quote:entry.evidence.quote,role:entry.evidence.role,...heardMark({heard:entry.evidence.transcript})}}:{}),
+  ...heardMark(entry)
 });
 // Operator listing only: where an item came from (which channel, whose words, which kind of proposal).
 const PROPOSAL_TYPES={facts:'fact.report',experiences:'experience.remember',appraisals:'appraisal.record'};
@@ -449,7 +445,7 @@ export class MemoryDomain {
       excerpt=content.slice(0,Math.min(remaining,1000));
       if(!excerpt)continue;
       items.push({
-        id:row.id,type:row.type,excerpt,importance:row.importance,pinned:row.pinned,revision:row.revision
+        id:row.id,type:row.type,excerpt,importance:row.importance,pinned:row.pinned,revision:row.revision,...heardMark(row)
       });
       remaining-=excerpt.length;
     }
@@ -462,7 +458,7 @@ export class MemoryDomain {
       }:i.label?{
         id:i.id,label:i.label,text:i.text,...(i.date?{date:i.date}:{})
       }:{
-        id:i.id,text:i.excerpt
+        id:i.id,text:i.excerpt,...(i.heard?{heard:i.heard}:{})
       })).join('\n').slice(0,budget),
       world:this.worldStatus()
     };
@@ -865,7 +861,7 @@ export class MemoryDomain {
           const left=this.store.db.prepare('SELECT observation_id FROM memory_sources WHERE memory_id=? ORDER BY observation_id').all(id).map(r=>r.observation_id),
           wanted=valueFrom(body).flat().find(source=>left.includes(source))??left[0],
           source=wanted&&this.store.db.prepare('SELECT id,body FROM observations WHERE id=?').get(wanted);
-          if(source){const o=JSON.parse(source.body);body.evidence={observationId:source.id,role:o.role,actorId:o.actorId,streamId:o.streamId,at:o.at};}
+          if(source){const o=JSON.parse(source.body);body.evidence={observationId:source.id,role:o.role,actorId:o.actorId,streamId:o.streamId,at:o.at,...(o.transcript?{transcript:true}:{})};}
           else delete body.evidence;
           changed=true;
         }
@@ -1115,7 +1111,7 @@ export class MemoryDomain {
       const content = memoryContent(memory).slice(0, Math.min(1000, remaining));
        remaining -= content.length;
        return {
-        id: row.id, text: content, recordedAt: memory.recordedAt, eventAt: memory.eventAt, dateBasis: memory.eventAt === null ? 'recordedAt' : 'eventAt', importance: row.importance, pinned: Boolean(row.pinned)
+        id: row.id, text: content, recordedAt: memory.recordedAt, eventAt: memory.eventAt, dateBasis: memory.eventAt === null ? 'recordedAt' : 'eventAt', importance: row.importance, pinned: Boolean(row.pinned), ...heardMark(memory)
       };
     }).filter(item => item?.text || item?.summary);
     // In her own conversation her private diaries of the current card written in that time come after, newest first.
@@ -1152,8 +1148,8 @@ export class MemoryDomain {
    * event block of that person's own conversation, nowhere else. Not exposed on any route. */
   openIntents(entityId,personId){
     // A timed one also gives its time and how it repeats (`at`, `repeat`), and the occurrence still to come (`nextAt`).
-    return this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text,json_extract(m.body,'$.dueDate') AS dueDate,json_extract(m.body,'$.timedAt') AS at,json_extract(m.body,'$.repeat') AS repeat,json_extract(m.body,'$.nextAt') AS nextAt FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL}
-      ORDER BY dueDate IS NULL,dueDate,m.revision`).all(entityId,personId,this.now()).map(row=>({id:row.id,text:String(row.text??''),dueDate:row.dueDate??null,...(typeof row.at==='string'?{at:row.at,repeat:row.repeat??'once',nextAt:row.nextAt??null}:{})}));
+    return this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text,json_extract(m.body,'$.dueDate') AS dueDate,json_extract(m.body,'$.timedAt') AS at,json_extract(m.body,'$.repeat') AS repeat,json_extract(m.body,'$.nextAt') AS nextAt,m.body FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL}
+      ORDER BY dueDate IS NULL,dueDate,m.revision`).all(entityId,personId,this.now()).map(row=>({id:row.id,text:String(row.text??''),dueDate:row.dueDate??null,...(typeof row.at==='string'?{at:row.at,repeat:row.repeat??'once',nextAt:row.nextAt??null}:{}),...(this.store.heard(JSON.parse(row.body))?{heard:true}:{})}));
   }
   /** Internal, for a person's card in the private wake-up: that person's newest machine digests (the rule of the
    * continuation block: active, private), newest first. Not exposed on any route. */

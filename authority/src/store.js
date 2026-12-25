@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { AuthorityError, fail } from './identity.js';
-import { tokenize } from './util.js';
+import { tokenize, valueFrom } from './util.js';
 import { MIGRATIONS, ledger, migrate } from './migrations.js';
 import { dropListCopies, hasDiaryTokens } from './self-records.js';
 export const APPLICATION_ID = 0x42464641;
@@ -152,10 +152,24 @@ export class Store {
     for(const token of new Set(tokenize(content)))insert.run(entityId,token,entry.id);
     if(entry.evidence?.observationId&&this.db.prepare('SELECT id FROM observations WHERE id=?').get(entry.evidence.observationId))this.db.prepare('INSERT INTO memory_sources(memory_id,observation_id) VALUES(?,?)').run(entry.id,entry.evidence.observationId);
   }
+  /** Does some part of what an item says rest on nothing but a voice's machine transcript (an observation with
+   * `transcript`)? Read from its sources as they are now, so typed words that say the same take the mark away and
+   * forgetting them brings it back. A relation (relations.js): of the facts it was made from. */
+  heard(body){
+    if(body?.kind==='relation')return this.heardAny(body.sources);
+    const said=this.db.prepare("SELECT 1 FROM observations WHERE id=? AND json_extract(body,'$.transcript')=1");
+    return valueFrom(body).some(part=>part.length>0&&part.every(id=>said.get(id)));
+  }
+  /** The same of any of these memory items. */
+  heardAny(ids){
+    const found=this.db.prepare('SELECT body FROM memory_items WHERE id=?');
+    return(Array.isArray(ids)?ids:[]).some(id=>{const row=found.get(id);return row!==undefined&&this.heard(JSON.parse(row.body));});
+  }
   memory(row){
     const entry = JSON.parse(row.body);
     return{
       ...entry,
+      ...(this.heard(entry)?{heard:true}:{}),
       eventAt: entry.eventAt ?? null,
       recordedAt: entry.evidence?.at ?? entry.at ?? row.created_world_at,
       entityId:row.entity_id,

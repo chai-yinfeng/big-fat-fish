@@ -1,14 +1,15 @@
-// What the person's messages of her night say beyond their observation (a voice's transcript, a card's or file's line,
-// a quote, what was seen in a picture or sticker), kept by the bridge until her morning turn has them. Authority keeps
-// the observations (a fixed line, or the person's typed words); this content is derived, never observed, no evidence.
+// What the person's messages of her night say beyond their observation (a card's or file's line, a quote, what was seen
+// in a picture or sticker), kept by the bridge until her morning turn has them. Authority keeps the observations (a
+// fixed line, a voice's line with its transcript, or the person's typed words); this content is derived, never observed,
+// no evidence.
 // A file of the bridge's own beside its state (0600, written whole), by the message's request id:
-//   { streamId, at, line, lookup? , refs? }   a voice, card, file, picture or sticker: its whole line, as by day
+//   { streamId, at, line, lookup? , refs? }   a card, file, picture or sticker: its whole line, as by day
 //   { streamId, at, quote?, low? }            a text with a quote (the line before it) or read with low confidence (the
 //                                             mark after it); the words are the observation's
 // Never a typed text, never a picture's bytes. Nothing here starts a turn: a restart only reads it back.
 import fs from 'node:fs';
 import path from 'node:path';
-import { FACTS } from './source.js';
+import { FACTS, wordsOfVoice } from './source.js';
 
 /** The longest an entry stays when no morning turn came for it: a night (at most 13 hours) and the 12 hours its
  * morning request may wait (authority/src/wake.js SLEEP, MORNING), with room to spare. */
@@ -18,7 +19,7 @@ export const NIGHT_LOOK_WAIT_MS = 120000;
 /** dispatch.json -> dispatch.night.json. */
 export const nightFileOf = stateFile => stateFile.replace(/\.json$/, '') + '.night.json';
 /** Before the content of messages the morning turn does not show one by one. */
-export const EARLIER_HEAD = '[更早那些消息里附带的内容（语音、卡片、图片、引用），按先后：]';
+export const EARLIER_HEAD = '[更早那些消息里附带的内容（卡片、图片、引用），按先后：]';
 
 export class NightContent {
   constructor({ file, clock, log }) {
@@ -106,6 +107,6 @@ export function withNight(morning, night, entryOf, room) {
   for (const { at, length, text: said } of [...taken].reverse()) text = text.slice(0, at) + said + text.slice(at + length);
   if (headed) text = text.slice(0, first) + EARLIER_HEAD + '\n' + text.slice(first);
   const { queryText: given, ...rest } = morning;
-  const queryText = night.shown.some(row => row.typed) ? given : found.filter(one => !one.earlier).map(({ entry }) => entry.lookup ?? (entry.refs ? entry.line : '')).filter(Boolean).join('\n').slice(-512);
+  const queryText = night.shown.some(row => row.typed) ? given : night.shown.map(({ at, length, eventId }) => { const entry = entryOf(eventId); return entry ? entry.lookup ?? (entry.refs ? entry.line : '') : wordsOfVoice(morning.text.slice(at, at + length)); }).filter(Boolean).join('\n').slice(-512);
   return { morning: { ...rest, text, ...(queryText?.trim() ? { queryText } : {}) }, refs: taken.flatMap(({ entry }) => entry.refs ?? []), left: from };
 }

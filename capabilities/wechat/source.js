@@ -1,6 +1,5 @@
 import { createHash } from 'node:crypto';
 import { channel } from '../channels/index.js';
-import { TRANSCRIBED, derivedBlock } from '../channels/perception.js';
 import { normal, groupCode, groupStream, memberActor, MAX_TITLE_CHARS, MAX_NICK_CHARS } from './group.js';
 
 /** A remark code: the account of a WeChat conversation (channel declaration `account`). */
@@ -24,8 +23,10 @@ export const FACTS = Object.freeze({
   stickerShown: '[对方发了一个表情]',
   voice: seconds => Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? `[对方发了一条 ${seconds} 秒语音，未转写]` : '[对方发了一条语音，未转写]',
   card: '[对方发了一张卡片（链接、名片或小程序），未读取]',
-  // A voice with a transcript, a card or file whose own words were read: what is observed (the words are not).
-  voiceShown: seconds => Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? `[对方发了一条 ${seconds} 秒语音]` : '[对方发了一条语音]',
+  // A voice with a transcript (one line, without brackets of ours): observed and shown to her as it stands here, so the
+  // words never go without what they are.
+  voiceSaid: (seconds, words) => `[对方发了一条${Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? ` ${seconds} 秒` : ''}语音（微信自动转写，可能听错）：${words}]`,
+  // A card or file whose own words were read: what is observed (the words are not).
   cardShown: { link: '[对方发了一张链接卡片]', miniprogram: '[对方发了一张小程序卡片]', file: '[对方发了一个文件]', other: '[对方发了一张卡片]' },
   sticker: '[对方发了一个表情，未读取]',
   recall: '[渠道事实：对方撤回了一条消息。]',
@@ -52,6 +53,9 @@ function transcriptOf(value) {
   if (!value || typeof value !== 'object' || typeof value.text !== 'string' || value.text.length > MAX_TEXT_CHARS || !isConfidence(value.ocrConfidence)) return null;
   return plain(value.text) || null;
 }
+
+/** The words in a `voiceSaid` line (or its cut beginning), '' for any other line. */
+export const wordsOfVoice = line => /^\[对方发了一条(?: \d+ 秒)?语音（微信自动转写，可能听错）：([^\]]*)/.exec(line)?.[1].trim() ?? '';
 
 /** Longest title, description or source of a card taken from the driver (its own limit). */
 export const CARD_CHARS = 200;
@@ -101,8 +105,9 @@ export function wechatRequestId({ streamId, eventId }) {
  *   { seq, account, kind, at, fact: line }                                          a channel fact only
  *   { seq, account: '*', kind: 'gap', at, fact: line, channelWide: true }           a gap of the whole channel
  * `observation` is what Authority keeps: a text as OCR read it (origin screen-ocr, with its confidence), anything else
- * as its fixed line (origin attachment, like a platform placeholder). `line` is what her input says for it; `lookup`
- * what her memory may be looked up by when nobody typed anything (a transcript, a card's title), never evidence;
+ * as its fixed line (origin attachment, like a platform placeholder); a voice's line holds its transcript and says so
+ * (`transcript: true`: the one derived text that may be a source of memory, marked; authority/src/policies.js). `line` is what her input says for it; `lookup`
+ * what her memory may be looked up by when nobody typed anything (a transcript, a card's title);
  * `quote` the quote's line alone, when the text has one. */
 export function eventFromDriver(event, { now = Date.now() } = {}) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
@@ -126,8 +131,12 @@ export function eventFromDriver(event, { now = Date.now() } = {}) {
   }
   const attachment = (shown, line, lookup, chars) => ({ ...head, message: { observation: { ...base, text: shown, origin: 'attachment' }, line, queryText: '', lookup, chars, low: false } });
   if (kind === 'voice') {
-    const transcript = transcriptOf(event.transcript), shown = FACTS.voiceShown(event.voiceSeconds);
-    if (transcript) return attachment(shown, shown + derivedBlock([`这条语音${TRANSCRIBED}：\n${transcript}`], []), transcript, [...transcript].length);
+    const words = transcriptOf(event.transcript);
+    if (words) {
+      const line = FACTS.voiceSaid(event.voiceSeconds, words), said = attachment(line, line, words, [...words].length);
+      said.message.observation.transcript = true;
+      return said;
+    }
   }
   if (kind === 'card') {
     const card = cardOfEvent(event.card);

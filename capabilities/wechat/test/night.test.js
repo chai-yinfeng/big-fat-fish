@@ -48,16 +48,19 @@ test('a night of text, voice, card, quote and picture: only the content is kept,
   const f = await setup(t);
   const [text, voice, card, quote, image, fixed] = await night(f);
   assert.deepEqual([f.requests.length, f.observations.length, f.records().map(record => record.status)], [0, 0, Array(6).fill('night')]);
-  // Nothing but fixed lines and typed words went to Authority; what is kept is the rest, without the typed words.
-  assert.ok(!JSON.stringify(f.authority.kept).match(/MOCK-(VOICE|CARD|QUOTE|PICTURE)/));
-  assert.deepEqual(Object.keys(f.stored()).sort(), [voice, card, quote, image].map(event => wechatRequestId({ streamId: STREAM, eventId: event.eventId })).sort());
+  // Fixed lines, typed words and the voice's transcript went to Authority; what is kept is the rest.
+  assert.ok(!JSON.stringify(f.authority.kept).match(/MOCK-(CARD|QUOTE|PICTURE)/));
+  assert.deepEqual([f.authority.kept[1].text, f.authority.kept[1].transcript], [lineOf(voice), true]);
+  assert.deepEqual(Object.keys(f.stored()).sort(), [card, quote, image].map(event => wechatRequestId({ streamId: STREAM, eventId: event.eventId })).sort());
   const raw = fs.readFileSync(f.file, 'utf8');
-  assert.ok(!raw.includes('MOCK 睡了吗') && !raw.includes('MOCK 六点'));
+  assert.ok(!raw.includes('MOCK 睡了吗') && !raw.includes('MOCK 六点') && !raw.includes('MOCK-VOICE'));
   assert.equal(fs.statSync(f.file).mode & 0o777, 0o600);
   await f.wakeUp('m1');
   const { input, timeoutMs } = f.requests[0], seen = picture(1).exec(input.text)[0];
   assert.equal(input.text, renderMorning({ lines: [text.text, lineOf(voice), lineOf(card), lineOf(quote), seen, FACTS.voice(3)] }));
   assert.ok(lineOf(quote).startsWith('[引用：对方：MOCK-QUOTE 几点]\n'));
+  // The transcript is there once, and does not look memory up beside typed words.
+  assert.deepEqual([input.text.split('MOCK-VOICE').length, input.queryText.includes('MOCK-VOICE')], [2, false]);
   assert.deepEqual([input.morning, input.evidence.length, input.mediaRefs.map(ref => ref.kind), timeoutMs, Object.hasOwn(input, 'night')], [true, 6, ['image', 'description'], 420000, false]);
   assert.deepEqual([f.requests.length, f.stored(), f.acks], [1, {}, [{ id: 'm1', outcome: 'sent' }]]);
   assert.ok(!f.logs.some(line => /MOCK/.test(line)), f.logs.join('\n'));
@@ -84,7 +87,7 @@ test('a restart in the night: the content is still there and no turn is run for 
   const again = f.make(); await again.refreshState();
   f.authority.asleep = false;
   await f.poll(again); await again.recover(); await f.advance(60000);
-  assert.deepEqual([f.requests.length, f.driver.sent.length, Object.keys(f.stored()).length], [0, 0, 4]);
+  assert.deepEqual([f.requests.length, f.driver.sent.length, Object.keys(f.stored()).length], [0, 0, 3]);
   await f.wakeUp('m1', {}, again);
   assert.ok(f.requests[0].input.text.includes(lineOf(voice)) && picture(1).test(f.requests[0].input.text));
   assert.deepEqual([f.requests.length, f.stored()], [1, {}]);
@@ -92,11 +95,11 @@ test('a restart in the night: the content is still there and no turn is run for 
 
 test('forgetting one message of the night, online and offline: its content goes, the others stay', async t => {
   const f = await setup(t);
-  const [, voice, card, quote] = await night(f);
+  const [, voice, card, quote, image] = await night(f);
   const source = event => ({ streamId: STREAM, eventId: event.eventId });
-  f.bridge.forgetDispatch({ sourceEvents: [source(voice)] });
-  assert.ok(!fs.readFileSync(f.file, 'utf8').includes('MOCK-VOICE'));
-  assert.equal(Object.keys(f.stored()).length, 3);
+  f.bridge.forgetDispatch({ sourceEvents: [source(image)] });
+  assert.ok(!fs.readFileSync(f.file, 'utf8').includes('MOCK-PICTURE'));
+  assert.equal(Object.keys(f.stored()).length, 2);
   // Offline, over the files of a stopped bridge.
   const base = path.join(f.dir, 'base'), inside = (root, file) => file;
   fs.mkdirSync(path.join(base, 'wechat-data'), { recursive: true });
@@ -128,9 +131,9 @@ test('pictures do not hold up what comes after them; one that cannot be looked a
   const f = await setup(t, { describe: (input, n) => n === 1 ? new Promise(resolve => { release = resolve; }) : n === 2 ? restricted() : (() => { throw Object.assign(new Error('CONTENT_BROKEN'), { code: 'CONTENT_BROKEN' }); })() });
   f.authority.asleep = true;
   for (const n of [1, 2, 3, 4]) { f.send('Z01', 'image', { mediaId: ID(n) }); if (n === 4) f.driver.media.delete(ID(4)); }
-  const voice = f.send('Z01', 'voice', VOICE);
+  const card = f.send('Z01', 'card', CARD);
   await f.exchange(); while (!release) await f.settle();
-  // The first picture is still being looked at: every later message is taken and the voice is kept.
+  // The first picture is still being looked at: every later message is taken and the card is kept.
   assert.deepEqual([f.authority.kept.length, Object.keys(f.stored()).length, f.bridge.turns.busy()], [5, 1, false]);
   // She is woken now: her turn waits for the looks under way.
   f.authority.asleep = false; f.authority.initiations.push(f.handOut('m1'));
@@ -140,7 +143,7 @@ test('pictures do not hold up what comes after them; one that cannot be looked a
   const { text } = f.requests[0].input;
   assert.match(text, picture(1));
   assert.match(text, /图片 media:MOCK-2：这次没能看图，你没有看到它的内容。不要编造它的内容。/);
-  assert.ok(text.endsWith(`\n${FACTS.imageShown}\n${FACTS.imageShown}\n${lineOf(voice)}`), text);
+  assert.ok(text.endsWith(`\n${FACTS.imageShown}\n${FACTS.imageShown}\n${lineOf(card)}`), text);
   assert.deepEqual([f.stored(), f.logs.filter(line => line.startsWith('wechat picture'))], [{}, ['wechat picture: no longer held by the driver', 'wechat picture: not looked at - CONTENT_BROKEN']]);
 });
 
@@ -157,18 +160,16 @@ test('voices only: memory is looked up by what they say; nothing readable: no qu
 });
 
 test('the earlier messages Authority only sums up: their content stands before the first shown one; too much together: the newest is kept, and the ceiling record counts the rest', async t => {
-  const f = await setup(t);
+  const f = await setup(t, { describe: (input, n) => ({ description: `MOCK-LONG-${n} ` + '长'.repeat(3900), ref: `media:desc-${n}` }) });
   f.authority.ceilings = []; f.authority.ceilingHit = async value => { f.authority.ceilings.push(value.name); };
   f.authority.asleep = true;
-  const long = n => ({ voiceSeconds: 60, transcript: { text: `MOCK-LONG-${n} ` + '长'.repeat(3900), ocrConfidence: 0.95 } });
-  const events = [];
-  for (let n = 0; n < 8; n++) { events.push(f.send('Z01', 'voice', long(n))); await f.exchange(); }
+  for (let n = 1; n <= 8; n++) { f.send('Z01', 'image', { mediaId: ID(n) }); await f.exchange(); await f.settle(); }
   const said = f.say('Z01', 'MOCK 晚安'); await f.exchange();
   await f.wakeUp('m1', { shown: 3 });
   const { text, evidence } = f.requests[0].input;
   assert.ok(text.length <= MAX_TURN_CHARS);
-  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(n => text.includes(`MOCK-LONG-${n} `)), [false, false, false, true, true, true, true, true]);
-  assert.equal(text.slice(text.indexOf(EARLIER_HEAD)), [EARLIER_HEAD, ...events.slice(3).map(lineOf), said.text].join('\n'));
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(n => text.includes(`MOCK-LONG-${n} `)), [false, false, false, true, true, true, true, true]);
+  assert.ok(text.slice(text.indexOf(EARLIER_HEAD)).startsWith(EARLIER_HEAD + '\n' + FACTS.imageShown) && text.endsWith('\n' + said.text));
   assert.deepEqual([evidence.length, f.authority.ceilings, f.stored()], [3, ['wechat.night_content'], {}]);
   assert.ok(f.logs.includes(`ceiling reached: wechat.night_content left=3 max=${MAX_TURN_CHARS}`));
 });
@@ -197,13 +198,13 @@ test('a morning that does not go out (paused, expired, another epoch, a failed r
   ];
   for (const [index, [outcome, arrange]] of cases.entries()) {
     f.world.paused = false; f.authority.asleep = true; f.authority.kept = [];
-    f.send('Z01', 'voice', VOICE); await f.exchange();
+    f.send('Z01', 'card', CARD); await f.exchange();
     assert.equal(Object.keys(f.stored()).length, 1);
     await f.wakeUp('m' + index, arrange());
     assert.deepEqual([f.acks.at(-1).outcome, f.stored()], [outcome, {}]);
   }
   f.authority.asleep = true;
-  f.send('Z01', 'voice', VOICE); await f.exchange();
+  f.send('Z01', 'card', CARD); await f.exchange();
   f.tick(NIGHT_KEEP_MS - 60000); await f.bridge.pollInitiations();
   assert.equal(Object.keys(f.stored()).length, 1);
   f.tick(60000); await f.bridge.pollInitiations();

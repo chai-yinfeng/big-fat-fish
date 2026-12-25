@@ -25,7 +25,7 @@
 import { SENSITIVE } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
-import { outsideMark } from './context.js';
+import { heardNote, outsideMark } from './context.js';
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
 import { renderReads } from './work.js';
 import { parseAt } from './intents.js';
@@ -233,7 +233,7 @@ const REPEAT_WORDS = { once: '', daily: '，每天这个时候', weekly: '，每
 export const timedWhen = (at, repeat = 'once') => `${beijingClock(at)}${REPEAT_WORDS[repeat] ?? ''}`;
 // A timed one (intents.js TIMED) says its next time (or the one it had) and how it repeats. `ref`: its number on a card.
 const refMark = ref => ref ? `[${ref}] ` : '';
-const intentLine = intent => `- ${refMark(intent.ref)}${intent.at !== undefined ? `（定在 ${timedWhen(intent.nextAt ?? parseAt(intent.at), intent.repeat)}）` : intent.dueDate ? `（到 ${intent.dueDate}）` : '（没定日子）'}${JSON.stringify(clip(intent.text, REACH.intentChars))}`;
+const intentLine = intent => `- ${refMark(intent.ref)}${intent.at !== undefined ? `（定在 ${timedWhen(intent.nextAt ?? parseAt(intent.at), intent.repeat)}）` : intent.dueDate ? `（到 ${intent.dueDate}）` : '（没定日子）'}${JSON.stringify(clip(intent.text, REACH.intentChars))}${heardNote(intent)}`;
 /** Has her last message to this person had no answer yet (`stats` of initiations.js #personStats)? Then since when,
  * and whether it was her reach-out (her reach-out record is the newest thing she did there). Null otherwise. */
 export function waitingOn(stats) {
@@ -302,10 +302,11 @@ export function renderWatchedBriefing({ now, title, note, chosenAt }) {
 }
 /** What stands where a message would be in a timed turn (initiations.js, kind `timed`): what she promised to do at this
  * time, in that person's own conversation only. `late` (ms, 0 when on time): handed out that much after its time (a
- * bridge was down); then she may say nothing, otherwise she says it. `at`: the time it was set for (ms). */
-export function renderTimedEvent({ text, at, repeat = 'once', late = 0, now }) {
+ * bridge was down); then she may say nothing, otherwise she says it. `at`: the time it was set for (ms). `heard`: it was
+ * taken from a voice's transcript. */
+export function renderTimedEvent({ text, at, repeat = 'once', late = 0, now, heard = false }) {
   return [
-    `到点了：这是你答应在这个时间（${timedWhen(at, repeat)}）做的事：${JSON.stringify(text)}`,
+    `到点了：这是你答应在这个时间（${timedWhen(at, repeat)}）做的事：${JSON.stringify(text)}${heardNote({ heard })}`,
     late > 0 ? `现在是 ${beijingClock(now)}，已经晚了 ${ago(late)}（那时没能发出去）。现在还要不要说、怎么说，由你决定。` : '现在就跟对方说，照你平时的样子，简短一点。',
   ].join('\n');
 }

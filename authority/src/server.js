@@ -8,8 +8,8 @@ import { EMBED_MODEL } from '../../capabilities/media/embed.js';
 import { SEMANTIC, embedText } from './semantic.js';
 
 const SCHEMAS = {
-  '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
-  '/v1/sleep/observe': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'],
+  '/v1/observations': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence', 'transcript'],
+  '/v1/sleep/observe': ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence', 'transcript'],
   '/v1/sleep/state': [],
   '/v1/proposals': ['proposalId', 'observationId', 'type', 'payload'],
   '/v1/context': ['streamId', 'query', 'recent', 'budgetChars', 'exclude', 'profile', 'selfDoc', 'windowFromAt'],

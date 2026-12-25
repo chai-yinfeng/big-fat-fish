@@ -24,18 +24,20 @@ export class AuthorityClient {
   }
   health() { return this.#request('GET', '/v1/health'); }
   async observe(value) {
-    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
+    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence', 'transcript'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
     if (value.origin !== undefined && !['attachment', 'screen-ocr'].includes(value.origin)) throw fail('INVALID_REQUEST');
     if (value.confidence !== undefined && (value.origin !== 'screen-ocr' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1))) throw fail('INVALID_REQUEST');
+    if (value.transcript !== undefined && (value.transcript !== true || value.origin !== 'attachment' || value.role !== 'user')) throw fail('INVALID_REQUEST');
     if (![value.eventId, value.streamId, value.actorId].every(v => text(v)) || !['user', 'assistant', 'external'].includes(value.role) || !text(value.text, 16000) || !Number.isSafeInteger(value.at) || value.at < 0) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/observations', value);
   }
   /** A conversation channel's credential, for a private message of the person: kept for her morning while she is
    * asleep (`{asleep:true, observationId, ...}`, as `observe` answers), or nothing written (`{asleep:false}`). */
   async asleepObserve(value) {
-    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
+    closed(value, ['eventId', 'streamId', 'actorId', 'role', 'text', 'at', 'origin', 'confidence', 'transcript'], ['eventId', 'streamId', 'actorId', 'role', 'text', 'at']);
     if (value.origin !== undefined && !['attachment', 'screen-ocr'].includes(value.origin)) throw fail('INVALID_REQUEST');
     if (value.confidence !== undefined && (value.origin !== 'screen-ocr' || typeof value.confidence !== 'number' || !(value.confidence >= 0 && value.confidence <= 1))) throw fail('INVALID_REQUEST');
+    if (value.transcript !== undefined && (value.transcript !== true || value.origin !== 'attachment' || value.role !== 'user')) throw fail('INVALID_REQUEST');
     if (![value.eventId, value.streamId, value.actorId].every(v => text(v)) || value.role !== 'user' || !text(value.text, 16000) || !Number.isSafeInteger(value.at) || value.at < 0) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/sleep/observe', value);
   }

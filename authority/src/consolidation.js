@@ -18,7 +18,8 @@
 // an answer out of shape is unusable as a whole.
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, contextScope, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
-import { MemoryDomain, valueFrom } from './memory.js';
+import { MemoryDomain } from './memory.js';
+import { valueFrom } from './util.js';
 import { SENSITIVE, review } from './policies.js';
 import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { renderPersona } from './persona.js';
@@ -170,10 +171,10 @@ export class ConsolidationDomain extends MemoryDomain {
   #offeredItems(e, personId, now) {
     const refs = {}, factIds = new Set(), intentIds = new Set(), fit = (rows, budget, shape) => { const kept = []; let used = 0; for (const row of rows) { const size = JSON.stringify(shape(row, 'x00')).length + 1; if (used + size > budget) continue; used += size; kept.push(row); } return kept; };
     const factRows = this.store.db.prepare("SELECT id,body FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active' ORDER BY pinned DESC,revision DESC,id LIMIT ?").all(e.id, personId, ITEMS.facts).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
-    const factShape = (row, ref) => ({ id: ref, key: String(row.body.key ?? ''), value: String(row.body.value ?? ''), ...(row.body.faded ? { faded: true } : {}) });
+    const factShape = (row, ref) => ({ id: ref, key: String(row.body.key ?? ''), value: String(row.body.value ?? ''), ...(row.body.faded ? { faded: true } : {}), ...(this.store.heard(row.body) ? { heard: true } : {}) });
     const facts = fit(factRows, ITEMS.factChars, factShape).map((row, index) => { const ref = 'f' + (index + 1); refs[ref] = row.id; factIds.add(row.id); return factShape(row, ref); });
     const intentRows = this.store.db.prepare(`SELECT m.id,m.body FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC,m.id`).all(e.id, personId, now).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
-    const intentShape = (row, ref) => ({ id: ref, text: String(row.body.text ?? ''), ...(row.body.dueDate ? { due: row.body.dueDate } : {}) });
+    const intentShape = (row, ref) => ({ id: ref, text: String(row.body.text ?? ''), ...(row.body.dueDate ? { due: row.body.dueDate } : {}), ...(this.store.heard(row.body) ? { heard: true } : {}) });
     const intents = fit(intentRows, ITEMS.intentChars, intentShape).map((row, index) => { const ref = 'i' + (index + 1); refs[ref] = row.id; intentIds.add(row.id); return intentShape(row, ref); });
     const total = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active'").get(e.id, personId).n;
     const left = { facts: total - facts.length, intents: intentRows.length - intents.length };
@@ -379,7 +380,7 @@ export class ConsolidationDomain extends MemoryDomain {
     });
   }
   /** The source an operation cites: the observation `ref` names in this batch, held to the same review() as a fact a
-   * batch proposes (this person's own words in their private conversation from a confirmed account, not an attachment
+   * batch proposes (this person's own words in their private conversation from a confirmed account, not an attachment other than a voice's transcript,
    * or a screen line read below the confidence floor, nothing SENSITIVE in it or in `payload`). `{evidence}` (without
    * a quote when none was given), or `{reason}`. `secretOnly`: about a timed intent, held to the guard of one (policies.js
    * SECRET) instead of the whole lexicon. */

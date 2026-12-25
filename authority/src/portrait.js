@@ -23,7 +23,7 @@ import { SELF_PERSON, closed, fail } from './identity.js';
 import { RelationsDomain, relationMaterial } from './relations.js';
 import { UNSAFE_DIGEST, beijingDay } from './consolidation.js';
 import { SENSITIVE } from './policies.js';
-import { beijingDated, opaquePerson } from './context.js';
+import { beijingDated, heardNote, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 
 const OWNER = 'person:owner';
@@ -75,7 +75,7 @@ export class PortraitDomain extends RelationsDomain {
     const current = this.currentPortrait(entityId, personId);
     if (!current) return null;
     const citable = this.#citable(entityId, personId), sentences = (current.sentences ?? []).filter(sentence => Array.isArray(sentence.from) && sentence.from.length && sentence.from.every(citable));
-    return sentences.length ? { id: current.id, sentences: sentences.map(sentence => ({ text: sentence.text })) } : null;
+    return sentences.length ? { id: current.id, sentences: sentences.map(sentence => ({ text: sentence.text + heardNote({ heard: this.store.heardAny(sentence.from) }) })) } : null;
   }
   /** What a private consolidation batch offers of this person's portrait (consolidation.js), or null while the owner
    * has it locked (then it carries none and no portrait operation is taken). `rows`: the sentences shown now,
@@ -86,10 +86,10 @@ export class PortraitDomain extends RelationsDomain {
     const current = this.currentPortrait(entityId, personId), citable = this.#citable(entityId, personId), refs = {}, rows = [];
     (current?.sentences ?? []).forEach((sentence, index) => {
       if (!(Array.isArray(sentence.from) && sentence.from.length && sentence.from.every(citable))) return;
-      const ref = 'p' + (rows.length + 1); refs[ref] = index; rows.push({ id: ref, text: sentence.text });
+      const ref = 'p' + (rows.length + 1); refs[ref] = index; rows.push({ id: ref, text: sentence.text, ...(this.store.heardAny(sentence.from) ? { heard: true } : {}) });
     });
     // This person's relations (relations.js) as material a sentence may cite (r…), worded by Authority: no name.
-    const relationRefs = {}, relations = this.relationRows(entityId, personId).slice(0, PORTRAIT.relations).map((item, index) => { const ref = 'r' + (index + 1); relationRefs[ref] = item.id; return { id: ref, text: relationMaterial(item, '对方') }; });
+    const relationRefs = {}, relations = this.relationRows(entityId, personId).slice(0, PORTRAIT.relations).map((item, index) => { const ref = 'r' + (index + 1); relationRefs[ref] = item.id; return { id: ref, text: relationMaterial(item, '对方') + heardNote(item) }; });
     return { currentId: current?.id ?? null, refs, rows, relations, relationRefs };
   }
   /** Inside the consolidation commit: the batch's portrait operations (update{id,text,from},

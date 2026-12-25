@@ -32,7 +32,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
 import { ConsolidationDomain, CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
 import { SENSITIVE } from './policies.js';
-import { opaquePerson } from './context.js';
+import { heardNote, opaquePerson } from './context.js';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { indexDiary } from './self-records.js';
@@ -82,7 +82,7 @@ export class DiaryDomain extends ConsolidationDomain {
       .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(`${memory.summary}\n${memory.feeling ?? ''}`));
     const digests = within(found.sort((a, b) => b.pinned - a.pinned || b.toAt - a.toAt), DIARY.digestChars, digestRow).sort((a, b) => a.toAt - b.toAt)
       .map((memory, index) => { const ref = 'd' + (index + 1); refs[ref] = memory.id; return { ref, ...digestRow(memory) }; });
-    const noteRow = memory => ({ kind: memory.kind, text: String(memory.text ?? '') });
+    const noteRow = memory => ({ kind: memory.kind, text: String(memory.text ?? '') + heardNote(memory) });
     // Her notes of that day written under this card only (cards.js); one without a card id is the default card's.
     const written = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection='notes' AND kind IN ('outer','inner') AND status='active' AND json_extract(body,'$.at')>=? AND json_extract(body,'$.at')<? AND COALESCE(json_extract(body,'$.cardId'),?)=?").all(e.id, from, to, DEFAULT_CARD_ID, cardId)
       .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(String(memory.text ?? '')));

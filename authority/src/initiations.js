@@ -692,7 +692,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    * not among them), in order: `shown`, the newest that fit one turn (MORNING.lines, MORNING.chars; at least one),
    * and `earlier`, the rest. */
   #nightLines(item) {
-    const rows = this.store.db.prepare(`SELECT id,event_id AS eventId,json_extract(body,'$.text') AS text,json_extract(body,'$.origin') AS origin FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND rowid<=? AND forgotten=0 AND json_extract(body,'$.role')='user' ORDER BY rowid`)
+    const rows = this.store.db.prepare(`SELECT id,event_id AS eventId,json_extract(body,'$.text') AS text,json_extract(body,'$.origin') AS origin,json_extract(body,'$.transcript') AS transcript FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND rowid<=? AND forgotten=0 AND json_extract(body,'$.role')='user' ORDER BY rowid`)
       .all(item.capabilityId, item.streamId, item.fromRow, item.toRow).map(row => ({ ...row, text: String(row.text ?? '') }));
     let chars = 0, cut = rows.length;
     while (cut > 0 && rows.length - cut < MORNING.lines) {
@@ -728,7 +728,9 @@ export class InitiationDomain extends OpenDiaryDomain {
     const summary = item.summary?.state === 'done' && typeof item.summary.text === 'string' ? item.summary : null;
     if (item.summary && !summary) { item.summary.state = 'failed'; delete item.summary.issuedAt; }
     Object.assign(item, { status: 'issued', issuedAt: now, personId: stream.personId, entityId: stream.entityId, memoryEpoch: this.streamEpoch(this.entity(stream.entityId), item.capabilityId, item.streamId), ...(carried ? { carried: true } : {}) });
-    const lines = shown.map(row => clip(row.text, MORNING.chars)), queryText = lines.join('\n').trim().slice(-512);
+    const lines = shown.map(row => clip(row.text, MORNING.chars)), typed = shown.some(row => row.origin !== 'attachment');
+    // A voice's transcript asks memory only when nobody typed anything, as by day.
+    const queryText = lines.filter((_, index) => !(typed && shown[index].transcript)).join('\n').trim().slice(-512);
     const long = shown.filter(row => [...row.text].length > MORNING.chars).length;
     if (long) this.ceilingHit('morning.line', { lines: long, max: MORNING.chars });
     const before = { earlier: earlier.length, covered: summary?.covered ?? earlier.length, summary: summary?.text ?? null };
@@ -1039,7 +1041,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     const text = String(body.text ?? '');
     return {
       id: item.id, kind: 'timed', streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: now + INITIATION.ttlMs,
-      event: renderTimedEvent({ text, at: item.fireAt, repeat: item.repeat, late: onTime ? 0 : late, now }), remind: text,
+      event: renderTimedEvent({ text, at: item.fireAt, repeat: item.repeat, late: onTime ? 0 : late, now, heard: this.store.heard(body) }), remind: text,
       ...(onTime ? { mustSpeak: true } : {}),
     };
   }

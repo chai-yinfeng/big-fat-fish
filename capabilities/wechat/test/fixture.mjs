@@ -98,6 +98,6 @@ export function morningHandOut(f, streamId, id, { shown = f.authority.kept.lengt
   const { kept } = f.authority, newest = kept.slice(-shown), before = { earlier: kept.length - newest.length }, lines = newest.map(row => row.text);
   let at = renderMorning({ lines: [], ...before }).length + 1;
   const places = newest.map(row => { const place = { at, length: row.text.length, typed: row.origin !== 'attachment' }; at += row.text.length + 1; return place; });
-  return { id, kind: 'morning', streamId, memoryEpoch: 0, expiresAt: f.now + 600000, ...(carried ? { carried: true } : {}), text: renderMorning({ lines, ...before, carried }), queryText: lines.join('\n').slice(-512),
+  return { id, kind: 'morning', streamId, memoryEpoch: 0, expiresAt: f.now + 600000, ...(carried ? { carried: true } : {}), text: renderMorning({ lines, ...before, carried }), queryText: newest.filter(row => !(row.transcript && newest.some(other => other.origin !== 'attachment'))).map(row => row.text).join('\n').slice(-512),
     evidence: newest.map((row, index) => ({ ref: 'obs-' + index, eventId: row.eventId, role: 'user' })), night: { shown: places, earlier: kept.slice(0, -shown).map(row => row.eventId) }, ...extra };
 }

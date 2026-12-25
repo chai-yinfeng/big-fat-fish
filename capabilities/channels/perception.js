@@ -10,8 +10,8 @@
  * anything else reaches a channel as a plain unavailable operation. Such a picture does not stop the turn. */
 export const NOT_LOOKED = new Set(['CONTENT_SPEND_RESTRICTED', 'CONTENT_BUDGET_EXHAUSTED', 'CONTENT_OPERATION_UNAVAILABLE']);
 
-/** What a voice's transcript is, wherever one is written into her input (QQ: ours; WeChat: the client's own). */
-export const TRANSCRIBED = '的机器转写（可能误识别，不是已核对的真人逐字原话；说话者身份未知）';
+/** What a voice's transcript is, where one is written into her input. */
+const TRANSCRIBED = '的机器转写（可能误识别，不是已核对的真人逐字原话；说话者身份未知）';
 
 /** The parts of one message, in order. A part: `{ kind: 'audio' | 'image' | 'sticker', sticker?, stickerName?, collect?,
  * native? }`; `bytes(part)` -> its content as base64 (called once per part, in order, right before it is filed).

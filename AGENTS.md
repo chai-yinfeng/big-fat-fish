@@ -17,6 +17,9 @@ docs/DEV_WORKFLOW.md.
 - Platform-given text, and screen OCR read at high confidence, count as the person's
   own words. Other machine output (transcripts, captions, low-confidence OCR) is
   derived content: label it as such and never present it as the person's own words.
+  One class of it may be a source of long-term memory: WeChat's own transcript of a voice the person sent in their
+  private chat (`transcript: true` on the observation). It and every memory resting on it stay marked as a voice
+  transcript that may be misheard, never as verbatim words. Nothing else derived is memory evidence.
 - NapCat upstream is gone; never rebuild, re-pull or prune the NapCat container or
   image on home-agent; keep the frozen 4.18.42 image until it fails.
 

@@ -300,13 +300,14 @@ export class WeChatBridge {
     item.status = kept.forgotten ? 'forgotten' : 'night'; this.save();
     return true;
   }
-  /** What a message of her night says beyond its observation is kept for her morning turn (night.js). A picture or
-   * sticker is fetched and looked at now, beside everything else (the driver holds it for 10 minutes only): no turn, no
-   * lease, and no later message waits for it. One that cannot be looked at keeps its observation's line. */
+  /** What a message of her night says beyond its observation is kept for her morning turn (night.js; a voice's
+   * transcript is in its observation). A picture or sticker is fetched and looked at now, beside everything else (the
+   * driver holds it for 10 minutes only): no turn, no lease, and no later message waits for it. One that cannot be
+   * looked at keeps its observation's line. */
   keepOvernight(message, requestId) {
     const { streamId } = message.observation;
     if (message.quote || message.low) this.night.keep(requestId, streamId, { ...(message.quote ? { quote: message.quote } : {}), ...(message.low ? { low: true } : {}) });
-    else if (message.lookup !== undefined) this.night.keep(requestId, streamId, { line: message.line, lookup: message.lookup });
+    else if (message.lookup !== undefined && !message.observation.transcript) this.night.keep(requestId, streamId, { line: message.line, lookup: message.lookup });
     else if (message.mediaId && this.content) {
       const fetched = this.fetchPicture(message);
       this.night.look(requestId, streamId, async () => {
