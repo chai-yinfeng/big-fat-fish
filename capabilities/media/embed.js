@@ -1,7 +1,7 @@
 // Local text embeddings for Authority's semantic recall (memory step 5). A resident llama.cpp `llama-server` child of
 // the content service, CPU only, bound to a private Unix socket; the text never leaves the host. Authority asks through
 // the content service's `/embed` (its control credential); nothing else talks to the child. Its operator file sits
-// beside content.json (operator/embed.json, written by ops/prepare-embed.mjs; absent: no embeddings, every `/embed`
+// beside content.json (operator/embed.json, written by ops/install-embed.mjs; absent: no embeddings, every `/embed`
 // is unavailable and Authority keeps to lexical retrieval). No new key in content.json: the previous release reads the
 // same content.json and never reads this file.
 import fs from 'node:fs';
