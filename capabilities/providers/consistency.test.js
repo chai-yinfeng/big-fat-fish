@@ -283,7 +283,7 @@ test('console (view.js, locale): the spend card lists the categories the gateway
 });
 
 test('configuration and forgetting: each declared loader exists, and the owners are the processes the purge knows', async () => {
-  assert.deepEqual(CONFIGS.map(row => [row.file, row.capabilities]), [['operator/speech.json', ['speech-tts', 'speech-asr']], ['operator/providers/video.json', ['video']], ['operator/providers/video-feeds.json', ['video-self']]]);
+  assert.deepEqual(CONFIGS.map(row => [row.file, row.capabilities]), [['operator/speech.json', ['speech-tts', 'speech-asr']], ['operator/providers/video.json', ['video']], ['operator/providers/video-feeds.json', ['video-self']], ['operator/workshop.json', ['workshop']]]);
   for (const row of CONFIGS) assert.equal(typeof (await import(new URL(`../../${row.module}`, import.meta.url)))[row.load], 'function', row.file);
   // Every declaration says who forgets for it, or that nothing is kept.
   assert.deepEqual(DECLARATIONS.filter(item => item.forget === null).map(item => item.id), []);

@@ -101,9 +101,11 @@ export const convertArgs = ({ input, pieceSeconds }) => ['-nostdin', '-v', 'erro
  * environment is empty but for HOME, PATH and LANG. `network` false also takes the network away (ffmpeg needs none).
  * Without a sandbox (a development machine, or a host where bubblewrap cannot keep the network) the child is an
  * ordinary process of this service with the same environment: it could read what this service can.
+ * `mounts` (further bubblewrap arguments, after the listed directories) and `env` (further variables) are the workshop's
+ * (../../workshop/sandbox.js).
  */
-export function childCommand(config, { workDir, network }, argv, { exists = fs.existsSync, realpath = fs.realpathSync } = {}) {
-  const environment = home => ({ HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8' });
+export function childCommand(config, { workDir, network, mounts = [], env = {} }, argv, { exists = fs.existsSync, realpath = fs.realpathSync } = {}) {
+  const environment = home => ({ HOME: home, PATH: '/usr/bin:/bin', LANG: 'C.UTF-8', ...env });
   if (config.sandbox.kind === 'none') return { command: argv[0], args: argv.slice(1), cwd: workDir, env: environment(workDir) };
   const args = ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-uts', ...(network ? [] : ['--unshare-net']), '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--clearenv',
     '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin', '--symlink', 'usr/lib', '/lib', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--tmpfs', '/run'];
@@ -113,7 +115,7 @@ export function childCommand(config, { workDir, network }, argv, { exists = fs.e
   // Name resolution and certificates, nothing else of /etc. resolv.conf is often a link into /run: its target is bound.
   if (network) for (const file of ['/etc/resolv.conf', '/etc/hosts', '/etc/nsswitch.conf', '/etc/ssl', '/etc/ca-certificates']) if (exists(file)) args.push('--ro-bind', realpath(file), file);
   for (const directory of config.sandbox.readOnly) args.push('--ro-bind', directory, directory);
-  args.push('--bind', workDir, '/work', '--chdir', '/work');
+  args.push(...mounts, '--bind', workDir, '/work', '--chdir', '/work');
   for (const [key, value] of Object.entries(environment('/work'))) args.push('--setenv', key, value);
   return { command: config.sandbox.bwrap, args: [...args, '--', ...argv], cwd: workDir, env: {} };
 }
@@ -121,17 +123,21 @@ export function childCommand(config, { workDir, network }, argv, { exists = fs.e
 /**
  * Runs one child to its end. -> `{ code, stdout, stderr }` (stdout whole, at most `stdoutBytes`, else `too_much_output`;
  * `stdoutBytes: 0` reads and drops it, for a child whose stdout is only progress; stderr only its last LIMITS.stderrBytes). The whole process group is killed when `signal` aborts, and the
- * rejection is then the signal's reason.
+ * rejection is then the signal's reason. `input`: what the child reads on its stdin (without it, stdin is closed).
+ * `onData`: gets stdout and stderr as they come, together at most `stdoutBytes`, and neither is returned.
  */
-export function runChild({ command, args, cwd, env }, { signal, stdoutBytes = 65536, spawn = nodeSpawn } = {}) {
+export function runChild({ command, args, cwd, env }, { signal, stdoutBytes = 65536, input, onData, spawn = nodeSpawn } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) { reject(signal.reason); return; }
     let child;
-    try { child = spawn(command, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true }); } catch { reject(fail('not_configured')); return; }
+    try { child = spawn(command, args, { cwd, env, stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'], detached: true }); } catch { reject(fail('not_configured')); return; }
     const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch { try { child.kill('SIGKILL'); } catch {} } };
     const chunks = []; let size = 0, overflow = false, stderr = Buffer.alloc(0);
-    child.stdout.on('data', chunk => { if (!stdoutBytes) return; size += chunk.length; if (size > stdoutBytes) { overflow = true; chunks.length = 0; kill(); } else chunks.push(chunk); });
-    child.stderr.on('data', chunk => { stderr = Buffer.concat([stderr, chunk]).subarray(-LIMITS.stderrBytes); });
+    // A child that ends without reading all of its input says so by its exit code.
+    if (input !== undefined) { child.stdin.on('error', () => {}); child.stdin.end(input); }
+    const take = chunk => { if (!stdoutBytes) return; size += chunk.length; if (size > stdoutBytes) { overflow = true; chunks.length = 0; kill(); } else if (onData) onData(chunk); else chunks.push(chunk); };
+    child.stdout.on('data', take);
+    child.stderr.on('data', onData ? take : chunk => { stderr = Buffer.concat([stderr, chunk]).subarray(-LIMITS.stderrBytes); });
     const onAbort = () => kill();
     signal?.addEventListener('abort', onAbort, { once: true });
     child.on('error', () => { signal?.removeEventListener('abort', onAbort); reject(fail('not_configured')); });

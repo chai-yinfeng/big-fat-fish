@@ -36,6 +36,8 @@ export const CEILINGS = Object.freeze({
   channel: Object.freeze([
     'qq.group_line', 'qq.stream_queue', 'qq.inbound_text', 'qq.inbound_segments', 'qq.inbound_voice', 'qq.inbound_unreadable', 'qq.newer_retries',
     'wechat.group_line', 'wechat.ocr_text', 'wechat.stream_queue', 'wechat.newer_retries', 'wechat.night_content', 'workspace.state', 'conversation.tool_results', 'conversation.window',
+    // The workshop (capabilities/workshop/limits.js): pieces a day, what is handed in, one piece's time and work directory, what is taken back.
+    'workshop.per_day', 'workshop.input', 'workshop.run_time', 'workshop.work_size', 'workshop.product',
   ]),
 });
 export const CEILING_NAMES = Object.freeze([...CEILINGS.authority, ...CEILINGS.maintenance, ...CEILINGS.channel]);

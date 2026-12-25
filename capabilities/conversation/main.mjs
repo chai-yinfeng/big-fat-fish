@@ -6,7 +6,9 @@ import { pathToFileURL } from 'node:url';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
-import { ContentClient } from '../media/client.js';
+import { ContentClient, capabilityGateway } from '../media/client.js';
+import { WorkshopClient } from '../workshop/client.js';
+import { loadClientConfig } from '../workshop/config.js';
 import { SessionStore } from './sessions.js';
 import { createGatewayStream } from './model.js';
 import { createConversationExecutor } from './agent.js';
@@ -53,10 +55,13 @@ export async function main(args = process.argv.slice(2)) {
   // file, read by every executor of the deployment (one work time is out at a time, on one channel). Without it her work
   // time still runs, and every file action is refused.
   const workspaceConfig = loadWorkspaceConfig(path.join(path.dirname(args[1]), 'workspace.json'));
+  // The workshop she may hand things to in her work time (../workshop): operator/workshop.json beside it. Without it
+  // there is none, and her tool is the one it always was.
+  const workshopConfig = loadClientConfig(path.join(path.dirname(args[1]), 'workshop.json')), workshop = workshopConfig ? new WorkshopClient(workshopConfig) : null;
   const authority = new AuthorityClient(config.authority), log = line => process.stderr.write(line + '\n');
   const workspace = workspaceConfig ? new Workspace(workspaceConfig, { onCeiling: (name, numbers) => reportCeiling(authority, log, name, numbers) }) : null;
   const { model, streamFn } = createGatewayStream(config.gateway);
-  const executor = createConversationExecutor({ authority, content: new ContentClient(config.authority), store: new SessionStore(config.sessionsDir), model, streamFn, workspace });
+  const executor = createConversationExecutor({ authority, content: new ContentClient(config.authority), store: new SessionStore(config.sessionsDir), model, streamFn, workspace, workshop, recordUsage: capabilityGateway(config.gateway).recordUsage });
   // Forgetting while this service stays up: its part of a cleanup job is the session files of the retired epochs. It
   // asks with the credential it already holds (its channel's), before every run and on a timer; `startedAt` in the
   // confirmation says which process forgot.

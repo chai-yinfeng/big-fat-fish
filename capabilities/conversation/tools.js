@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import { ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, ACTIVITY_TOOL_DEFINITION, MODEL_ACTIONS } from '../providers/index.js';
 import { TOOL_RULES } from './tool-rules.js';
-import { WORKSPACE } from './workspace.js';
+import { WORKSPACE, segments } from './workspace.js';
+import { reportCeiling } from '../../authority/src/ceilings.js';
+import { WORKSHOP, CEILING_OF } from '../workshop/limits.js';
 
 // Model-facing tools. Scope (stream, memory epoch, request) is bound by the
 // trusted execution request; no parameter selects an entity, person, stream,
@@ -24,7 +26,7 @@ function closed(value, keys, required = keys, what = '参数', at = '') {
   if (extra.length) throw invalid(`${what} 有多余字段 ${extra.join('、')}；只接受 ${keys.join('、')}`, at + (OWN_FIELDS.has(extra[0]) ? extra[0] : '?'), 'not_here');
 }
 /** The field names of her own two tools: one that is none of these is the model's word and stays out of the log. */
-const OWN_FIELDS = new Set(['mood', 'note', 'reach', 'activity', 'work', 'timer', 'label', 'reason', 'about', 'action', 'query', 'url', 'pick', 'ref', 'text', 'at', 'repeat', 'night', 'cancel', 'path', 'from', 'mode', 'old', 'new']);
+const OWN_FIELDS = new Set(['mood', 'note', 'reach', 'activity', 'work', 'timer', 'label', 'reason', 'about', 'action', 'query', 'url', 'pick', 'ref', 'text', 'at', 'repeat', 'night', 'cancel', 'path', 'from', 'mode', 'old', 'new', 'name', 'task', 'files']);
 /** What is left of an object once the fields that say nothing are gone: null, or a blank text. */
 const filled = value => isObject(value) ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== null && item !== undefined && !(typeof item === 'string' && !item.trim()))) : value;
 /** The stderr line of a failed call of one of her own tools: the code and, for a call out of shape, which field and why. */
@@ -702,6 +704,28 @@ export const WORK_TOOL_SCHEMA = {
     },
   },
 };
+/** The same tool where a workshop is configured (../workshop): one more action, `make`, and its fields. Without one she is
+ * offered WORK_TOOL_SCHEMA itself, byte for byte. */
+const { action: ACTION_FIELD, about: ABOUT_FIELD, ...WORK_FIELDS } = WORK_TOOL_SCHEMA.parameters.properties;
+export const WORKSHOP_TOOL_SCHEMA = {
+  ...WORK_TOOL_SCHEMA,
+  description: `${WORK_TOOL_SCHEMA.description} make: hand one thing you would like to have made (a small program, a page, a tidy-up of notes; text and code only, no pictures) to a workshop that works on it by itself for up to half an hour. It knows only what you write in task and the files you name, not you and not your notes. What it made is in projects/ the next time you are here, so do not wait for it.`,
+  parameters: {
+    ...WORK_TOOL_SCHEMA.parameters,
+    properties: {
+      action: { ...ACTION_FIELD, enum: [...ACTION_FIELD.enum, 'make'] }, ...WORK_FIELDS,
+      about: { ...ABOUT_FIELD, description: ABOUT_FIELD.description.replace('search/web_read', 'search/web_read/make') },
+      name: { type: 'string', maxLength: WORKSHOP.nameChars, description: `make only: a short name for the thing, which becomes its folder under projects/; the same characters as a path, no "/", at most ${WORKSHOP.nameChars}.` },
+      task: { type: 'string', maxLength: WORKSHOP.taskChars, description: `make only: what to make and what it should be like, complete in itself, at most ${WORKSHOP.taskChars} characters. Nothing about any person, and nothing anybody said.` },
+      files: { type: 'array', maxItems: WORKSHOP.inputFiles, items: { type: 'string', maxLength: WORKSPACE.pathChars }, description: `make only, optional: paths of your own files it needs, at most ${WORKSHOP.inputFiles}. Files with anybody's private matters are not for it.` },
+    },
+  },
+};
+/** What a piece the workshop did not take is told (../workshop/limits.js REFUSALS). */
+export const WORKSHOP_REFUSALS = Object.freeze({
+  busy: '没有交成：工坊手上还有一件没做完，一次只做一件。下次再交，不要重试。', daily_limit: `没有交成：今天已经交了 ${WORKSHOP.perDay} 件，到上限了。明天再说，不要重试。`,
+  task_too_long: `没有交成：task 太长了，最多 ${WORKSHOP.taskChars} 个字，写短一点可以再试。`, too_many_files: `没有交成：files 最多 ${WORKSHOP.inputFiles} 个。`, files_too_big: `没有交成：这些文件加起来超过 ${WORKSHOP.inputBytes / 1024 ** 2} MiB，少带几个可以再试。`,
+});
 /** What a refused file action is told (workspace.js refusals), so she can correct it or leave it. */
 export const WORKSPACE_REFUSALS = Object.freeze({
   path: 'path 要写成工作区里的相对路径，比如 笔记/星光.md。', absolute: '不能用绝对路径或反斜杠，只写工作区里的相对路径。', dots: '路径里不能有 . 或 ..：只能在你自己的工作区里。',
@@ -725,20 +749,47 @@ export function windowHoldsOutside(messages) {
 }
 /** The tool of her work time.
  * @param workspace Workspace (workspace.js), or null when the executor has none: every file action is then refused
+ * @param workshop  WorkshopClient (../workshop/client.js), or null: the action `make` is then neither offered nor taken
  * @param tainted   something from outside is already in this run's window (`windowHoldsOutside`)
  * Other parameters as `createSelfTools` (`recall` here reaches what she read or watched, and none of her moods, essays
  * or diaries: Authority's rule for her work time). */
-export function createWorkTools({ authority, content, scope, guard, workspace, tainted = false, neutralize = text => text, log = line => process.stderr.write(line + '\n') }) {
+export function createWorkTools({ authority, content, scope, guard, workspace, workshop = null, tainted = false, neutralize = text => text, log = line => process.stderr.write(line + '\n') }) {
+  const schema = workshop ? WORKSHOP_TOOL_SCHEMA : WORK_TOOL_SCHEMA;
   let outside = tainted;
   const { activity } = webActivity({ authority, content, scope, guard, neutralize, onOutside: () => { outside = true; } });
-  const keysOf = { list: ['path'], read: ['path', 'from'], write: ['path', 'text', 'mode'], edit: ['path', 'old', 'new'], delete: ['path'], search: ['query', 'about'], web_read: ['url', 'about'] };
-  const requiredOf = { list: [], read: ['path'], write: ['path', 'text'], edit: ['path', 'old', 'new'], delete: ['path'], search: ['query'], web_read: ['url'] };
+  const keysOf = { list: ['path'], read: ['path', 'from'], write: ['path', 'text', 'mode'], edit: ['path', 'old', 'new'], delete: ['path'], search: ['query', 'about'], web_read: ['url', 'about'], ...(workshop ? { make: ['name', 'task', 'files', 'about'] } : {}) };
+  const requiredOf = { list: [], read: ['path'], write: ['path', 'text'], edit: ['path', 'old', 'new'], delete: ['path'], search: ['query'], web_read: ['url'], make: ['name', 'task'] };
   async function report() {
     try { await authority.selfRecord({ streamId: scope.streamId, workspace: summaryOf(workspace) }); }
     catch (error) { try { log(`conversation workspace summary not reported - ${typeof error?.code === 'string' ? error.code : 'ERROR'}`); } catch {} }
   }
+  /** Hands one thing to the workshop: asked of Authority first (which says whether this is her work time, and keeps it as
+   * something she did), then given what she wrote and the files she named, nothing else. */
+  async function make({ name, task, files = [], about }, signal) {
+    if (typeof name !== 'string' || [...name].length > WORKSHOP.nameChars || name.includes('/')) throw invalid(`name 是一个短名字，最多 ${WORKSHOP.nameChars} 个字，不带 /`, 'name', 'value');
+    if (typeof task !== 'string') throw invalid('task 必须是文字', 'task', 'value');
+    if (!Array.isArray(files) || files.some(file => typeof file !== 'string') || new Set(files).size !== files.length) throw invalid('files 是你工作区里文件的路径，写成数组，不重复', 'files', 'value');
+    if (about !== undefined && typeof about !== 'string') throw invalid('about 是简报里方括号里的编号，比如 i1', 'about', 'value');
+    segments(name);
+    const refusal = code => { reportCeiling(authority, log, CEILING_OF[code], {}); return { refused: WORKSHOP_REFUSALS[code] }; };
+    if ([...task].length > WORKSHOP.taskChars) return refusal('task_too_long');
+    if (files.length > WORKSHOP.inputFiles) return refusal('too_many_files');
+    const handed = files.map(file => ({ path: segments(file).join('/'), text: workspace.whole(file) }));
+    await guard();
+    const reserved = await authority.selfRecord({ streamId: scope.streamId, activity: { action: 'make', ...(about === undefined ? {} : { about: about.replace(/^\[|\]$/g, '') }) } });
+    if (!isObject(reserved) || typeof reserved.activity !== 'string') throw fail('SELF_RESPONSE_INVALID');
+    if (reserved.activity !== 'accepted') return { refused: activityTold(reserved.activity) };
+    if (typeof reserved.activityId !== 'string') throw fail('SELF_RESPONSE_INVALID');
+    let answer;
+    try { answer = await workshop.call({ action: 'submit', id: reserved.activityId, name, task, files: handed }, { signal }); }
+    catch { answer = null; }
+    if (answer?.job) return { started: true, note: '交出去了。工坊自己慢慢做，这次不用等；做好的东西下次工作区时间会在 projects/ 里。' };
+    await authority.selfRecord({ streamId: scope.streamId, activityResult: { id: reserved.activityId, outcome: 'refused' } });
+    if (!Object.hasOwn(WORKSHOP_REFUSALS, answer?.refused ?? '')) return { refused: '没有交成：工坊现在用不了。不要重试。' };
+    return CEILING_OF[answer.refused] ? refusal(answer.refused) : { refused: WORKSHOP_REFUSALS[answer.refused] };
+  }
   async function run(given, signal) {
-    if (!isObject(given) || !Object.hasOwn(keysOf, given.action)) throw invalid('action 必须是 list、read、write、edit、delete、search、web_read 之一', 'action', 'value');
+    if (!isObject(given) || !Object.hasOwn(keysOf, given.action)) throw invalid(`action 必须是 ${Object.keys(keysOf).join('、')} 之一`, 'action', 'value');
     // A field of another action that says nothing (blank, or its own default) is left out; the text of a file or of an
     // edit may well be empty.
     const said = filled(given), texts = { write: ['text'], edit: ['old', 'new'] }[given.action] ?? [], usual = { from: 0, mode: 'create' };
@@ -750,6 +801,7 @@ export function createWorkTools({ authority, content, scope, guard, workspace, t
     }
     if (!workspace) return { refused: WORKSPACE_REFUSALS.unavailable };
     try {
+      if (args.action === 'make') { const { action: _action, ...piece } = args; return await make(piece, signal); }
       if (args.action === 'list') {
         // The same bound as every tool's output: the oldest entries past it are left out and counted in `more`.
         const value = { ...workspace.list(args.path), usage: workspace.usage() };
@@ -771,7 +823,7 @@ export function createWorkTools({ authority, content, scope, guard, workspace, t
       return { refused: WORKSPACE_REFUSALS[error.refusal] ?? '没有做成。' };
     }
   }
-  return [{ ...WORK_TOOL_SCHEMA, label: 'Companion workspace', executionMode: 'sequential', execute: async (_id, params, signal) => {
+  return [{ ...schema, label: 'Companion workspace', executionMode: 'sequential', execute: async (_id, params, signal) => {
     try {
       const value = await run(params, signal);
       // `details.outside`: this result put something from outside before her; it is kept with the session, so a later

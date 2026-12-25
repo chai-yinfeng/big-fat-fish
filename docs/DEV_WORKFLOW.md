@@ -34,6 +34,7 @@ release 中执行器是 esbuild 打包的单文件，不含 node_modules：
 pnpm --dir console install --frozen-lockfile --ignore-workspace --ignore-scripts
 npm --prefix capabilities/conversation ci --ignore-scripts
 npm --prefix deploy/authority/file-reader ci --ignore-scripts --omit=optional   # 读 PDF、Office 文件的测试；没装时这些测试跳过
+npm --prefix deploy/authority/workshop-runtime ci --ignore-scripts   # 工坊执行器的测试（假模型）；没装时跳过
 node --run test:authority
 node --run test:conversation
 node --run test:qq

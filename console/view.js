@@ -1381,7 +1381,7 @@ export function WorldConsole({ t, standalone = false }) {
     const did = entry => entry.outcome !== 'done' ? ended(entry.outcome)
       : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : [])
         // What she did on her own (counts): searches, reads, and how many were not allowed.
-        .concat(['search', 'read', 'videos', 'watch', 'activityRefused', 'wrote'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`))
+        .concat(['search', 'read', 'videos', 'watch', 'make', 'activityRefused', 'wrote'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`))
         // She asked for her work time (accepted, or why not).
         .concat(typeof entry.did?.work === 'string' ? [`${t('wake.did.work')}${entry.did.work === 'accepted' ? '' : `（${named(`wake.workRefused.${tail(entry.did.work)}`, tail(entry.did.work))}）`}`] : []).join('、') || '—';
     // (In her own time there are no cards to count.)
@@ -1854,10 +1854,10 @@ export function WorldConsole({ t, standalone = false }) {
             h('thead', null, h('tr', null, ...['time', 'host', 'kept', 'status', 'action'].map(key => h('th', { key, scope: 'col' }, t(`selfPanel.activityColumns.${key}`))))),
             h('tbody', null, ...activities.map(row => h('tr', { key: row.id },
               h('td', { style: { whiteSpace: 'nowrap' } }, time(row.at)),
-              h('td', { className: 'bff-mono' }, row.kind === 'video' ? t('selfPanel.activityStatus.video') : String(row.host ?? '—')),
+              h('td', { className: 'bff-mono' }, ['video', 'workshop'].includes(row.kind) ? t(`selfPanel.activityStatus.${row.kind}`) : String(row.host ?? '—')),
               h('td', { style: { whiteSpace: 'pre-wrap' } }, row.title || row.excerpt ? h(React.Fragment, null, h('strong', null, row.title || ''), row.excerpt ? ` ${row.excerpt}` : '') : t('selfPanel.nothingKept')),
-              h('td', null, badge(row.kind === 'video' ? t(`selfPanel.activityStatus.${{ done: 'watched', started: 'watching' }[row.status] ?? 'failed'}`) : named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn'), row.code ? h('span', { className: 'bff-small bff-muted' }, ` ${named(`videoPanel.code.${row.code}`, row.code)}`) : null),
-              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [row.kind === 'video' ? t('selfPanel.activityStatus.video') : row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))))))),
+              h('td', null, badge(row.kind === 'video' ? t(`selfPanel.activityStatus.${{ done: 'watched', started: 'watching' }[row.status] ?? 'failed'}`) : row.kind === 'workshop' ? t(`selfPanel.activityStatus.${{ done: 'made', started: 'making' }[row.status] ?? 'unmade'}`) : named(`selfPanel.activityStatus.${row.status}`, row.status), row.status === 'done' ? 'ok' : 'warn'), row.code ? h('span', { className: 'bff-small bff-muted' }, ` ${named(row.kind === 'workshop' ? `selfPanel.workshopCode.${row.code}` : `videoPanel.code.${row.code}`, row.code)}`) : null),
+              h('td', null, button('selfPanel.delete', () => setSelfConfirm({ type: 'activity', id: row.id, text: [['video', 'workshop'].includes(row.kind) ? t(`selfPanel.activityStatus.${row.kind}`) : row.host, row.title].filter(Boolean).join(' · ') }), { className: 'bff-danger-ghost bff-sm', icon: 'trash' }))))))),
           (olderActivities?.more ?? selfView.activitiesMore) === true ? button('selfPanel.olderActivities', () => run(loadOlderActivities), { className: 'bff-ghost bff-sm' }) : null) : null));
     // Her essays: the moods and notes she wrote when she woke, one list newest first (stored apart, shown together),
     // each with the persona card it was written under. Read from GET /initiative a page at a time; each is removed by
