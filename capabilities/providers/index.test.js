@@ -6,7 +6,7 @@ import { DECLARATIONS, CAPABILITIES, ACTIVITIES } from './index.js';
 import { CATEGORIES } from '../../model-gateway/spend.mjs';
 
 test('the registry lists every declared capability once, as frozen dependency-free data', () => {
-  assert.deepEqual(CAPABILITIES.map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']);
+  assert.deepEqual(CAPABILITIES.map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file']);
   // One directory per capability, and none that the index forgot.
   const directories = fs.readdirSync(fileURLToPath(new URL('./', import.meta.url)), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
   // The declarations without a meter (content actions that are not counted) have a directory and no ledger row.
@@ -46,6 +46,8 @@ test('metering as it is today: vision and web on the legacy counters, local spee
   assert.deepEqual([meter.vision.legacyCounter, meter.web.legacyCounter], ['visionCalls', 'webCalls']);
   assert.deepEqual([meter.chat.spendCategory, meter.consolidation.spendCategory], ['conversation', 'maintenance']);
   assert.deepEqual([meter['speech-tts'].source, meter['speech-tts'].units, meter['speech-asr'].source, meter['speech-asr'].units], ['reported', ['chars', 'audioSeconds'], 'reported', ['audioSeconds']]);
+  // Reading a file: local and free, counted by the characters found.
+  assert.deepEqual([meter.file.kind, meter.file.source, meter.file.units, meter.file.spendCategory], ['local', 'reported', ['chars'], null]);
   assert.deepEqual(CAPABILITIES.filter(item => item.meter.source === 'gateway').map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'proactive', 'group-chat', 'video-note', 'video-frame', 'video-self-note', 'video-self-frame']);
   // Her own web searches and page reads: a paid gateway row of their own, reached by web's `purpose: 'self'`, the money in
   // web's category; nothing the model calls by that name.

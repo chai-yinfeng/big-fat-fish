@@ -102,7 +102,9 @@ const FROZEN_TOOLS = Object.freeze({
   remember: Object.freeze({ actions: ['confirm', 'update', 'fade', 'merge', 'settle'], types: ['fact.report', 'experience.remember', 'appraisal.record', 'self.note', 'intent.note'], declared: [] }),
   // `read` gained the optional field `page` (a long page read in pages) with the owner's approval of 11-24 (主人 11-24 批准);
   // the tool definition changed and the prompt cache is lost once.
-  companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'media.attach'] }),
+  // `readfile` (the text of a file somebody sent, in pages) was added for the owner's request of 12-25 for reading files
+  // (主人 12-25 要求补上文件内容); the tool definition changed and the prompt cache is lost once.
+  companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach', 'readfile'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'file.readfile', 'media.attach'] }),
 });
 
 test('frozen tools: recall, remember and companion_content offer the written-out actions, and no declaration adds one', () => {

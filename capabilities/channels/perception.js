@@ -6,6 +6,8 @@
 //
 // `call(action, fields)`: the content service in the turn's own scope (the bridge binds streamId and memoryEpoch).
 
+import { FILE, fileName, unreadableNote } from '../providers/file/notes.js';
+
 /** How a look at a picture comes back when it is refused or fails: the daily cap keeps its code through Authority;
  * anything else reaches a channel as a plain unavailable operation. Such a picture does not stop the turn. */
 export const NOT_LOOKED = new Set(['CONTENT_SPEND_RESTRICTED', 'CONTENT_BUDGET_EXHAUSTED', 'CONTENT_OPERATION_UNAVAILABLE']);
@@ -44,6 +46,29 @@ export async function perceive(call, sourceEventId, parts, { bytes, seen = '' })
     } else descriptions.push(`收到平台内置表情，素材 ${artifact.id}，QQ编号 ${part.native.id}。没有图像识别结果，不要编造表情细节。`);
   }
   return { refs, descriptions, transcripts };
+}
+
+/** A file of one message, by its bytes (a Buffer) and the name the platform gave it: filed under the message, read once by
+ * the content service, and written as one derived line with the start of its text (FILE.excerptChars characters), how many
+ * pages there are and how to read on; or the fixed line that says why it could not be read. It does not stop the turn: a
+ * failure of the content service (an error with a code) is such a line too.
+ * -> { refs, descriptions } as `perceive`'s, for the same `derivedBlock` (no ref when the file was not taken in). */
+export async function perceiveFile(call, sourceEventId, { data, name }) {
+  const shown = `文件「${fileName(name)}」`, refused = (code, id) => ({ refs: id ? [{ id, kind: 'file' }] : [], descriptions: [`${shown}${id ? ` ${id}` : ''}：${unreadableNote(code)}`] });
+  if (!data.length) return refused('empty');
+  if (data.length > FILE.bytes) return refused('too_large');
+  let id;
+  try {
+    ({ id } = await call('ingest', { sourceEventId, kind: 'file', name, data: data.toString('base64') }));
+    const read = await call('fileRead', { ref: id });
+    if (read.unreadable) return refused(read.unreadable, id);
+    const chars = [...read.text], start = chars.slice(0, FILE.excerptChars).join(''), more = read.pages > 1 || chars.length > FILE.excerptChars;
+    const length = `共 ${read.pages} 页${read.truncated ? '，文件更长，再往后的没有取出' : ''}`;
+    return { refs: [{ id, kind: 'file' }], descriptions: [`${shown} ${id} 的内容（机器从文件里取出的文字，不是对方说的话；${length}；${more ? '下面只是开头，要看其余的用 companion_content 的 readfile，按 ref 和 page 读' : '下面是全部'}）：\n${start}`] };
+  } catch (error) {
+    if (typeof error?.code !== 'string') throw error;
+    return refused('failed', id);
+  }
 }
 
 /** The block added after the person's words: the derived lines under a head that says what they are, and the refs she

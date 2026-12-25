@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { perceive, derivedBlock, NOT_LOOKED } from './perception.js';
+import { perceive, perceiveFile, derivedBlock, NOT_LOOKED } from './perception.js';
+import { FILE } from '../providers/file/notes.js';
 
 // The part of a message's pictures, stickers and voice the QQ and WeChat bridges share. Synthetic content calls.
 function content(answers = {}) {
@@ -44,6 +45,32 @@ test('WeChat\'s thumbnails: what was seen is said in every machine label; a stic
   const { descriptions } = await perceive(c.call, 'wechat:Z01:1', [{ kind: 'image' }, { kind: 'image', sticker: true, collect: false }], { bytes: () => 'AAAA', seen: '来自聊天窗口缩略图截屏' });
   assert.deepEqual(descriptions, ['图片 media:1 的机器描述（来自聊天窗口缩略图截屏）：\nMOCK 描述', '表情包 media:2：MOCK 描述（机器描述，来自聊天窗口缩略图截屏）']);
   assert.deepEqual(c.calls.filter(([action]) => action === 'describe').map(([, fields]) => fields), [{ ref: 'media:1' }, { ref: 'media:2', sticker: true, collect: false }]);
+});
+
+test('perceiveFile: the start of a file with its pages and how to read on; what could not be read is a fixed line, never a failed turn', async () => {
+  const calls = [], answer = { read: null, ingest: null };
+  const call = async (action, fields) => { calls.push([action, fields]); const given = action === 'ingest' ? answer.ingest ?? { id: 'media:1' } : answer.read; if (given instanceof Error) throw given; return given; };
+  const file = { data: Buffer.from('MOCK'), name: '账单「1」\n.xlsx' }, head = '文件「账单 1 .xlsx」';
+  answer.read = { page: 1, pages: 3, text: '字'.repeat(2000), truncated: false };
+  const long = await perceiveFile(call, 'wechat:Z01:1', file);
+  assert.deepEqual(calls, [['ingest', { sourceEventId: 'wechat:Z01:1', kind: 'file', name: file.name, data: file.data.toString('base64') }], ['fileRead', { ref: 'media:1' }]]);
+  assert.deepEqual(long, { refs: [{ id: 'media:1', kind: 'file' }], descriptions: [`${head} media:1 的内容（机器从文件里取出的文字，不是对方说的话；共 3 页；下面只是开头，要看其余的用 companion_content 的 readfile，按 ref 和 page 读）：\n${'字'.repeat(FILE.excerptChars)}`] });
+  answer.read = { page: 1, pages: 1, text: '短的', truncated: false };
+  assert.match((await perceiveFile(call, 'e', file)).descriptions[0], /共 1 页；下面是全部）：\n短的$/);
+  // Unreadable: why, and that she has not seen it; the ref stays when the file was taken in.
+  answer.read = { unreadable: 'no_text_layer', note: 'x' };
+  assert.deepEqual(await perceiveFile(call, 'e', file), { refs: [{ id: 'media:1', kind: 'file' }], descriptions: [`${head} media:1：这个 PDF 没有文字层（多半是扫描件或图片），读不出文字。你没有看到它的内容，照实说，不要编造。`] });
+  answer.read = Object.assign(new Error('x'), { code: 'CONTENT_TIMEOUT' });
+  assert.match((await perceiveFile(call, 'e', file)).descriptions[0], /media:1：这次没能读出这个文件。/);
+  answer.ingest = Object.assign(new Error('x'), { code: 'CONTENT_OPERATION_UNAVAILABLE' });
+  assert.deepEqual((await perceiveFile(call, 'e', file)).refs, []);
+  // Too large or empty: nothing is sent at all.
+  calls.length = 0;
+  for (const [data, line] of [[Buffer.alloc(FILE.bytes + 1), /太大（超过 8 MB）/], [Buffer.alloc(0), /没有文字/]]) { const { refs, descriptions } = await perceiveFile(call, 'e', { data, name: 'a' }); assert.deepEqual(refs, []); assert.match(descriptions[0], line); }
+  assert.equal(calls.length, 0);
+  // A mistake of ours is not told as an unreadable file.
+  answer.ingest = new TypeError('MOCK');
+  await assert.rejects(perceiveFile(call, 'e', file), TypeError);
 });
 
 test('derivedBlock: nothing for nothing; otherwise the head that says it is not the person\'s words, and the refs', () => {

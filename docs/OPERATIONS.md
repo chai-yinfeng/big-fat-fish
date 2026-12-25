@@ -31,6 +31,16 @@ sudo systemctl --user -M companion@ restart companion-content.service        # �
 ```
 重启后不用再开什么：Authority 每秒补 16 条旧条目的向量（几千条几分钟内补完），新写入的条目随后就有；注入追踪里每条带 `semantic.state`
 （`ok`/`timeout`/`unavailable`）和耗时。没装模型、模型没起来或超时时只按词联想，追踪里是 `unavailable` 或 `timeout`，别的都不受影响。
+读 PDF、docx、xlsx、pptx 用的解析库也是主人的一次性安装步骤（没装时纯文本照样能读，其余如实说“没装”；内容服务和预检都不受影响）。
+装进媒体运行时下独立的 `speech-node/file-reader`，不碰语音和看图的依赖；版本和完整性哈希由发行包里的 `package-lock.json` 固定，
+约 38MB，不跑安装脚本，不装可选的原生包。重跑同样几行就是重装或升级：
+```sh
+sudo -u companion -H bash -c 'cd ~ && N=$(readlink -f ~/.local/opt/companion/bin/node) D=~/.local/opt/companion/speech-node/file-reader \
+  && mkdir -p -m 700 $D && cp ~/src/companion/current/ops/file-reader/package.json ~/src/companion/current/ops/file-reader/package-lock.json $D/ \
+  && cd $D && HTTPS_PROXY=http://127.0.0.1:7890 $N $(dirname $N)/../lib/node_modules/npm/bin/npm-cli.js ci --ignore-scripts --omit=optional --no-audit --no-fund && ls node_modules'
+# 期望最后列出 pdfjs-dist、pend、sax、yauzl。不用重启：下一个文件就会用上。
+```
+`/usr/bin/bwrap` 在时读文件的子进程一律在沙盒里跑；日志每个文件一行 `file read: <代码> … sandbox=bwrap`，只有代码、大小和计数。
 `--models all` 默认以 Vulkan 编译 llama-tts（iGPU，需主机已装 glslc、libvulkan-dev、spirv-headers，缺少时报
 `SPEECH_VULKAN_BUILD_DEPS` 且不下载任何东西；`--cpu-only` 编译旧的纯 CPU 版），重跑会在原 build 目录重新配置编译（-j2 约 3.5 分钟）。
 运行时 `auto` 需要 content 服务进程在 render 组里（能读写 /dev/dri/renderD*）；companion 加入 render 组后须重启它的
