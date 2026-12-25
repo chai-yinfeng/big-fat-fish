@@ -22,19 +22,25 @@ export async function clearSocket(socketPath) {
     });
   });
 }
-/** Listens on a private socket (0600, in a directory of 0700). */
-export async function listen(server, socketPath) {
-  fs.mkdirSync(path.dirname(socketPath), { recursive: true, mode: 0o700 });
+/** Listens on a private socket (0600, in a directory of 0700). `shared`: the companion's account reaches it too, through
+ * the group of a directory that is made beforehand (deploy/workshop): this account's own, 2750 and nothing wider, so the
+ * socket gets that group and is 0660. */
+export async function listen(server, socketPath, { shared = false } = {}) {
+  const dir = path.dirname(socketPath);
+  if (shared) {
+    const stat = fs.lstatSync(dir, { throwIfNoEntry: false });
+    if (!stat?.isDirectory() || stat.uid !== process.getuid() || (stat.mode & 0o7777) !== 0o2750) throw failure('WORKSHOP_SOCKET_DIRECTORY');
+  } else fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   await clearSocket(socketPath);
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(socketPath, () => { server.off('error', reject); resolve(); }); });
-  fs.chmodSync(socketPath, 0o600);
+  fs.chmodSync(socketPath, shared ? 0o660 : 0o600);
 }
 async function bodyOf(req) {
   let size = 0; const chunks = [];
   for await (const chunk of req) { size += chunk.length; if (size > BODY_BYTES) throw failure('WORKSHOP_REQUEST'); chunks.push(chunk); }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw failure('WORKSHOP_REQUEST'); }
 }
-export function createWorkshopServer({ socketPath, tokenFile, service }) {
+export function createWorkshopServer({ socketPath, tokenFile, service, shared = false }) {
   const digest = value => createHash('sha256').update(value).digest();
   const token = fs.readFileSync(tokenFile, 'utf8').trim();
   if (!/^[A-Za-z0-9_-]{32,256}$/.test(token)) throw failure('WORKSHOP_CONFIG');
@@ -53,7 +59,7 @@ export function createWorkshopServer({ socketPath, tokenFile, service }) {
   });
   server.requestTimeout = 15000; server.headersTimeout = 5000; server.keepAliveTimeout = 1000; server.maxConnections = 8;
   return {
-    start: () => listen(server, socketPath),
+    start: () => listen(server, socketPath, { shared }),
     async close() { server.closeIdleConnections(); await new Promise(resolve => server.close(resolve)); },
   };
 }

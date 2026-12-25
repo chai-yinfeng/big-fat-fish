@@ -1,5 +1,5 @@
 // The workshop's two configuration files, each a private regular file (0600) of the account that reads it, not a link.
-// - the service's own (`main.mjs --config <file>`): `{ socketPath, tokenFile, root, executor, egress? }`.
+// - the service's own (`main.mjs --config <file>`): `{ socketPath, tokenFile, root, executor, egress?, shared? }`.
 // - the conversation executor's (operator/workshop.json beside its own file): `{ socketPath, tokenFile }`. Absent: there
 //   is no workshop, and nothing of it is offered to her.
 import fs from 'node:fs';
@@ -30,10 +30,11 @@ export function loadClientConfig(file) { const config = read(file); return confi
 /** A local proxy: `{ host, port }`. */
 const proxy = value => closed(value, ['host', 'port']) && typeof value.host === 'string' && /^[A-Za-z0-9.-]{1,253}$/.test(value.host) && Number.isInteger(value.port) && value.port > 0 && value.port < 65536;
 /** `executor`: which one (executors/index.js) and its own settings, which it checks itself. `egress.upstream`: the proxy
- * the sandbox's requests to the hosts under `egress.suffixes` go through; all others go straight out. */
+ * the sandbox's requests to the hosts under `egress.suffixes` go through; all others go straight out. `shared`: the socket
+ * is for the group of its directory too (server.js listen). */
 export function validServiceConfig(config) {
-  if (!closed(config, ['socketPath', 'tokenFile', 'root', 'executor', 'egress'], ['socketPath', 'tokenFile', 'root', 'executor']) || !['socketPath', 'tokenFile', 'root'].every(key => absolute(config[key]))) throw fail();
-  if (config.executor === null || typeof config.executor !== 'object' || Array.isArray(config.executor) || !word(config.executor.kind)) throw fail();
+  if (!closed(config, ['socketPath', 'tokenFile', 'root', 'executor', 'egress', 'shared'], ['socketPath', 'tokenFile', 'root', 'executor']) || !['socketPath', 'tokenFile', 'root'].every(key => absolute(config[key]))) throw fail();
+  if (config.executor === null || typeof config.executor !== 'object' || Array.isArray(config.executor) || !word(config.executor.kind) || config.shared !== undefined && typeof config.shared !== 'boolean') throw fail();
   if (config.egress !== undefined && !(closed(config.egress, ['upstream', 'suffixes']) && proxy(config.egress.upstream) && Array.isArray(config.egress.suffixes) && config.egress.suffixes.length <= 200 && config.egress.suffixes.every(item => typeof item === 'string' && /^[a-z0-9-]+(\.[a-z0-9-]+)*$/.test(item)))) throw fail();
   return config;
 }

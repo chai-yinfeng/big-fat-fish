@@ -1,7 +1,7 @@
 # 工坊
 
 她在自己的工作区时间里，把一件想做的东西（小程序、网页、整理资料）交给这里；工坊在后台、在沙箱里做，她下次工作区时间开始时由对话执行器收回，
-放进她工作区的 `projects/<名字>/`。只做文字和代码，不做图。**尚未部署**：单元、账号、安装步骤还没有定，本文末尾写它需要什么。
+放进她工作区的 `projects/<名字>/`。只做文字和代码，不做图。**尚未部署**：安装办法已写好（文末），还没有在主机上装过。
 
 ## 边界
 
@@ -15,7 +15,7 @@
 | 文件 | 做什么 |
 |---|---|
 | `main.mjs`、`config.js` | 服务入口（`--config <绝对路径>`）和两份配置的检查 |
-| `server.js`、`client.js` | 私有 Unix 套接字（0600）加自己的 bearer token；`POST /workshop` |
+| `server.js`、`client.js` | 私有 Unix 套接字（0600；`shared` 时 0660，给所在目录的组）加自己的 bearer token；`POST /workshop` |
 | `service.js`、`harvest.js` | 收活、保险丝、状态落盘、从工作目录取成品 |
 | `limits.js` | 全部上限、固定代码、对应的触顶记录名 |
 | `executors/` | 执行器：`index.js` 按 `executor.kind` 选；`pi.js` 是第一个，`pi-runner.mjs` 是它每件一个的外层进程 |
@@ -58,16 +58,15 @@ bubblewrap，与看视频共用 `childCommand`。始终是独立的网络命名�
   "egress": { "upstream": { "host": "127.0.0.1", "port": 7890 }, "suffixes": ["github.com"] } }
 ```
 
+`shared: true` 让另一个账号也能连：套接字所在目录必须事先建好、属于本账号、权限恰好 2750，否则拒绝启动；不写就是 0600，目录 0700。
 `executor.proxy` 是外层进程连模型用的，与沙箱的出口无关；`proxy`、`thinking`、`egress` 可以不写。`root` 路径要短：出口套接字在 `root/run/…/` 下，整条路径约 100 字节以内。
 
 对话执行器读自己配置旁边的 `operator/workshop.json`：`{ "socketPath": "…", "tokenFile": "…" }`。没有这个文件就没有工坊。
 
-## 部署需要什么（待定）
+## 部署
 
-- 依赖：Node ≥24、bubblewrap ≥0.8、util-linux 的 `prlimit`、bash；Pi 用发行包 `ops/workshop-runtime/` 里的 `package.json` 和锁文件，`npm ci --ignore-scripts` 单独安装。
-- 凭据：一个随机 token（32–256 个 `A-Za-z0-9_-`），服务和对话执行器各能读到；模型的登录放在 `agentDir`，由主人以该账号用 Pi 登录一次，之后自动续期，所以目录要可写。
-- 账号：最好用独立账号，这样工坊进程本身也读不到伴侣系统的数据。套接字现在是 0600、所在目录 0700，两个账号之间要能连上得先定目录和组的权限。
-- 单元：`KillMode=control-group`，并设 `MemoryMax`、`TasksMax`；要能上网（出口代理和模型请求都在外层）。
+安装脚本、系统单元、独立账号和主人的操作步骤见 [deploy/workshop/README.md](../../deploy/workshop/README.md)（发行包里是 `ops/workshop/`）。
+`probe.mjs` 在当前账号和限制下把沙箱跑一次，不碰模型和登录，安装时切换之前用它。
 
 ## 测试
 

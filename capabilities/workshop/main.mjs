@@ -11,9 +11,9 @@ process.umask(0o077);
 let timer;
 try {
   if (process.argv.length !== 4 || process.argv[2] !== '--config') throw Error('CONFIG');
-  const { socketPath, tokenFile, root, executor, egress } = loadServiceConfig(process.argv[3]);
+  const { socketPath, tokenFile, root, executor, egress, shared } = loadServiceConfig(process.argv[3]);
   const service = createWorkshop({ root, executor: createExecutor(executor, { egress, runRoot: path.join(root, 'run') }) });
-  const server = createWorkshopServer({ socketPath, tokenFile, service });
+  const server = createWorkshopServer({ socketPath, tokenFile, service, shared });
   await server.start();
   timer = setInterval(() => { try { service.sweep(); } catch { process.stderr.write('Workshop retention requires operator inspection.\n'); } }, 3600000);
   let stopping = false;

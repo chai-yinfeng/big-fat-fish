@@ -1,0 +1,67 @@
+# The workshop (capabilities/workshop), a system unit with an account of its own. Installed by companion-workshop
+# (README.md here), which also runs the sandbox once under exactly these settings before it switches to a new version.
+[Unit]
+Description=Companion workshop (makes small things in a sandbox; none of the companion's credentials)
+Wants=network-online.target
+After=network-online.target systemd-tmpfiles-setup.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=exec
+User=companion-workshop
+Group=companion-workshop
+ExecStart=/opt/companion-workshop/node-v24.22.2-linux-x64/bin/node /opt/companion-workshop/current/capabilities/workshop/main.mjs --config /etc/companion-workshop/service.json
+WorkingDirectory=/var/lib/companion-workshop
+Restart=on-failure
+RestartSec=10s
+KillMode=control-group
+TimeoutStopSec=20s
+
+# Bounds of the whole: the service, the agent's process and every sandbox together (memory disks count too). What a
+# single sandbox may take is set apart (capabilities/workshop/sandbox.js). A process that is killed for memory does not
+# take the service with it.
+MemoryHigh=3G
+MemoryMax=4G
+MemorySwapMax=0
+TasksMax=1024
+CPUQuota=200%
+OOMPolicy=continue
+LimitCORE=0
+
+# What it sees and may write: its own state and its socket's directory. /home is where all of the companion, QQ and WeChat
+# lies (data, sockets, code); /run/user has the companion's user manager.
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=/var/lib/companion-workshop /run/companion-workshop
+ProtectHome=yes
+InaccessiblePaths=-/srv -/mnt -/media -/var/log -/var/lib/docker -/var/lib/containerd -/var/lib/companion-deploy -/var/snap -/run/docker.sock -/run/containerd
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+
+# What it may do.
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@clock @cpu-emulation @debug @module @obsolete @raw-io @reboot @swap
+SystemCallErrorNumber=EPERM
+# AF_NETLINK: bubblewrap brings up the loopback of the sandbox's network with it.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+# Left out on purpose. Do not add these without running `companion-workshop probe` again:
+# - RestrictNamespaces, PrivateUsers, and @mount or @privileged in the filter: bubblewrap makes its namespaces and mounts
+#   itself, without privileges, in a user namespace.
+# - ProtectKernelTunables, ProtectKernelLogs, ProtectHostname, ProtectProc, ProcSubset: they cover parts of /proc, and the
+#   kernel lets a user namespace mount a /proc of its own (the sandbox has one) only while the one outside is uncovered.
+# - MemoryDenyWriteExecute: Node compiles while it runs.
+# - PrivateNetwork, IPAddressDeny: the way out and the requests to the model start here. What the sandbox may reach is
+#   decided by the egress proxy (capabilities/workshop/egress.js).
+
+[Install]
+WantedBy=multi-user.target

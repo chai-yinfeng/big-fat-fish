@@ -243,7 +243,7 @@ companion-conversation QQ delivery adapter → 实际回执
 - **工坊**（代码已有，**尚未部署**）：配置了 `operator/workshop.json` 时，工作区时间的 `companion_workspace` 多一个动作 `make`，把一件想做的东西（只有文字和代码）交给
   独立的工坊服务在沙箱里做；交进去的只有任务说明和她点名的自己的文件。下一次工作区时间开始时执行器收回成品，放进 `projects/<名字>/`（同名另起名、全部标成外部内容），
   简报末尾用固定的话说哪件在哪、哪件没做成。Authority 把它记成她自己的一次活动（`workshop`），做成的进夜间自省的 `seen`；忘记时还没收回的记为中断。
-  边界、上限和沙箱见 [capabilities/workshop/README.md](capabilities/workshop/README.md)。
+  边界、上限和沙箱见 [capabilities/workshop/README.md](capabilities/workshop/README.md)；它用自己的系统账号和系统单元，不归 companion-deploy 管，见 [deploy/workshop/README.md](deploy/workshop/README.md)。
 - 任何一次忘记都连带退役 `<渠道>:self` 的会话代（工作区时间那份会话历史一起退役）；**她工作区里的文件不随忘记删除**（工作区时间看不到任何人
   的材料，被忘记的话进不去；她自己的条目被忘记时，据它写下的文件仍留着）。要删用控制台“她的工作区”卡上的清空：在她下次醒来（或下一段工作区
   时间）开始前由执行器执行。
@@ -345,7 +345,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 | 语音 | 本地 ASR/TTS、长音频、CPU 与资源 | [capabilities/speech/README.md](capabilities/speech/README.md) |
 | 看视频 | yt-dlp、笔记、静帧、Cookie、沙盒 | [capabilities/providers/video/README.md](capabilities/providers/video/README.md) |
 | 读文件 | 支持的格式、说明码、沙盒与上限、给渠道的函数 | [capabilities/providers/file/README.md](capabilities/providers/file/README.md) |
-| 工坊 | 她交活和收活、执行器接口、沙箱与出口、配置、部署需要什么 | [capabilities/workshop/README.md](capabilities/workshop/README.md) |
+| 工坊 | 她交活和收活、执行器接口、沙箱与出口、配置；安装和日常操作 | [capabilities/workshop/README.md](capabilities/workshop/README.md)，[deploy/workshop/README.md](deploy/workshop/README.md) |
 | 控制台 | 三区页面、参数面板、授权与敏感数据 | [console/README.md](console/README.md) |
 | 房间 | 静态页、room 凭据、日记口令 | [room/README.md](room/README.md) |
 | 开发与部署 | 日常开发（含文档目录）、staging、发布与回退、生产运维、微信驱动容器 | [docs/DEV_WORKFLOW.md](docs/DEV_WORKFLOW.md)、[STAGING](docs/STAGING.md)、[RELEASE](docs/RELEASE.md)、[OPERATIONS](docs/OPERATIONS.md)、[WECHAT_DRIVER](docs/WECHAT_DRIVER.md) |

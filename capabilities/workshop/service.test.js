@@ -144,6 +144,19 @@ test('the socket: its own token and nothing else opens it; private; a second ser
   assert.deepEqual([await status({}), await status({ authorization: 'Bearer ' + 'x'.repeat(40) }), await status(good), await status(good, '[]'), await status(good, 'x'), await status(good, '{"action":"run"}'), await status(good, undefined, '/content')], [401, 401, 200, 400, 400, 400, 400]);
 });
 
+test('shared with the companion\'s account: only through a directory made for it, 2750 and nothing wider; the token is asked for all the same', async t => {
+  const f = setup(t), dir = path.join(f.root, 'run'), socketPath = path.join(dir, 's.sock'), tokenFile = path.join(f.root, 'token');
+  fs.writeFileSync(tokenFile, 'mock_'.repeat(8), { mode: 0o600 });
+  const server = createWorkshopServer({ socketPath, tokenFile, service: f.service, shared: true });
+  await assert.rejects(server.start(), { code: 'WORKSHOP_SOCKET_DIRECTORY' }); assert.equal(fs.existsSync(dir), false);
+  fs.mkdirSync(dir);
+  for (const mode of [0o700, 0o750, 0o2755, 0o2770]) { fs.chmodSync(dir, mode); await assert.rejects(server.start(), { code: 'WORKSHOP_SOCKET_DIRECTORY' }, mode.toString(8)); }
+  fs.chmodSync(dir, 0o2750); await server.start(); t.after(() => server.close());
+  assert.equal(fs.statSync(socketPath).mode & 0o777, 0o660); assert.equal(fs.statSync(socketPath).gid, fs.statSync(dir).gid);
+  assert.equal((await new WorkshopClient({ socketPath, tokenFile }).call({ action: 'health' })).running, false);
+  fs.writeFileSync(tokenFile, 'other'.repeat(8)); await assert.rejects(new WorkshopClient({ socketPath, tokenFile }).call({ action: 'health' }));
+});
+
 test('configuration: private files, closed shapes; no client file is no workshop; a real executor is refused without the sandbox', t => {
   const root = tempRoot(t), file = path.join(root, 'workshop.json'), put = (value, mode = 0o600) => { fs.rmSync(file, { force: true }); fs.writeFileSync(file, JSON.stringify(value), { mode }); };
   assert.equal(loadClientConfig(file), null);
@@ -152,8 +165,8 @@ test('configuration: private files, closed shapes; no client file is no workshop
   put({ socketPath: 'a', tokenFile: '/a/t' }); assert.throws(() => loadClientConfig(file), { code: 'WORKSHOP_CONFIG' });
   const base = { socketPath: '/a/s', tokenFile: '/a/t', root: '/a/r', executor: { kind: 'pi', modules: '/m', agentDir: '/g', provider: 'mock', model: 'mock-1' } };
   put(base); assert.deepEqual(loadServiceConfig(file), base);
-  validServiceConfig({ ...base, egress: { upstream: { host: '127.0.0.1', port: 7890 }, suffixes: ['github.com'] } });
-  for (const bad of [{ ...base, extra: 1 }, { ...base, root: 'r' }, { ...base, executor: 'pi' }, { ...base, egress: { suffixes: [] } }, { ...base, egress: { upstream: { host: 'a b', port: 1 }, suffixes: [] } }, { ...base, egress: { upstream: { host: 'a', port: 1 }, suffixes: ['*.x'] } }]) assert.throws(() => validServiceConfig(bad), { code: 'WORKSHOP_CONFIG' }, JSON.stringify(bad));
+  validServiceConfig({ ...base, egress: { upstream: { host: '127.0.0.1', port: 7890 }, suffixes: ['github.com'] }, shared: true });
+  for (const bad of [{ ...base, extra: 1 }, { ...base, shared: 1 }, { ...base, root: 'r' }, { ...base, executor: 'pi' }, { ...base, egress: { suffixes: [] } }, { ...base, egress: { upstream: { host: 'a b', port: 1 }, suffixes: [] } }, { ...base, egress: { upstream: { host: 'a', port: 1 }, suffixes: ['*.x'] } }]) assert.throws(() => validServiceConfig(bad), { code: 'WORKSHOP_CONFIG' }, JSON.stringify(bad));
   assert.throws(() => createExecutor({ kind: 'fake' }, { runRoot: root }), { code: 'WORKSHOP_CONFIG' });
   if (!fs.existsSync('/usr/bin/bwrap')) assert.throws(() => createExecutor(base.executor, { runRoot: path.join(root, 'run') }), { code: 'WORKSHOP_SANDBOX_REQUIRED' });
 });
