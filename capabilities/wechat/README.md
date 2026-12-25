@@ -188,8 +188,7 @@ console's channels page show its version beside the one this release expects (`d
 
 ## What runs now
 
-The bridge and the container run in production, on the image of 2026-12-12: driver 0.1.0, without thumbnails, quotes,
-transcripts and what cards and files show. So those reach her as the fixed "未读取" / "未转写" lines, although the bridge
-here and the driver source (0.3.0) do all of it. They work once the image is replaced (docs/WECHAT_DRIVER.md "换镜像"), which needs the phone of her
+The bridge and the container run in production since 2026-12-12, since 2026-12-25 on driver 0.3.0: thumbnails, quotes,
+transcripts and what cards and files show. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
 account at hand. A link's page, a file's content, original pictures and a group's pictures, voices and cards are not read
 at all.
