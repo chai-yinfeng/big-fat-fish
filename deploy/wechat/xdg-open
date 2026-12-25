@@ -1,0 +1,14 @@
+#!/bin/bash
+# What WeChat runs to open a web page in the system's browser (in the image as /usr/bin/xdg-open; there is no browser).
+# Writes one http(s) address down for the screen driver (capabilities/wechat/screen/links.py) and ends. Anything else
+# (a file, another scheme, a control character, more than one argument) is thrown away. Opens nothing, starts nothing,
+# never uses the network, says nothing.
+exec 2>/dev/null
+LC_ALL=C
+umask 077
+dir=${WX_LINK_DIR:-/run/wx/links}      # the driver's, 0700, on a tmpfs (wx-entrypoint)
+web='^[Hh][Tt][Tt][Pp][Ss]?://[!-~]+$'
+[ "$#" -eq 1 ] && [ "${#1}" -le 2048 ] && [[ $1 =~ $web ]] || exit 0
+new=$(mktemp "$dir/new.XXXXXXXX") || exit 0
+printf '%s' "$1" >"$new" && mv "$new" "$dir/url.${new##*.}"
+exit 0

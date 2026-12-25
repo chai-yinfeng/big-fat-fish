@@ -8,7 +8,7 @@ import json
 # bridge can tell a driver that is not the one its release was made with. 0.1.0: no thumbnails, no quotes.
 # 0.2.0: no transcripts, nothing of what a card or file shows, quotes not recognised on the real screen.
 # 0.3.0: takes a typed line ending in 27" for a voice, a light gray picture for a text, "语音未能转换" for a
-# transcript; no files' bytes.
+# transcript; no files' bytes, no links' addresses.
 VERSION = '0.4.0'
 
 DEFAULTS = {
@@ -26,6 +26,7 @@ DEFAULTS = {
     'emoji_dir': None,                       # emoji templates; None: emoji/ next to the code
     'self_nicknames': [],                    # our nicknames in groups, for mentionsSelf
     'files_root': '/home/wx/xwechat_files',  # WeChat's own; files.py reads msg/file in it and nothing else
+    'link_dir': '/run/wx/links',             # where the image's xdg-open writes the addresses it is given (links.py)
     # thumbnails of the peer's images and stickers, and the peer's files, for GET /media (memory only):
     # each is taken once or dropped after media_ttl seconds; past either cap a new
     # one is not kept (the event still goes out, without mediaId, and is counted)

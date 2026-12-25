@@ -73,6 +73,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 ### 换镜像（驱动或 Dockerfile 有改动的版本）
 
 **小号的手机要在手边才能做**：容器会重建、微信会重启，PoC 上两次启动都停在扫码页；没有手机就登录不回去。手机不在就先不换，旧驱动和新桥照常配合，只是新驱动的功能不生效。
+0.4.0 取链接网址还要求微信设置里“使用系统默认浏览器打开第三方网页”是打开的（2026-12-25 主人已打开）；读文件和取网址都没有在真机上试过，换完先各发一个试。
 
 新版本的 `deploy/wechat/prepare.mjs` 里 `IMAGE` 换了标签。版本按“发布与回退”部署后：Agent 照“上线或换镜像前 Agent 做的”第 2、3 步给出新值；主人做第 3 步（载入新镜像），然后
 以 companion 身份 `…/deploy/wechat/prepare.mjs --upgrade`（期望 `"upgraded":true`，`composeSha256` 等于新的期望值；只改 compose.yaml 和标记，不动密钥和数据），

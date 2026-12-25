@@ -9,9 +9,10 @@ Each tick:
      find unread badges; for each: open the row, check the title code,
      read the visible messages, align with the tail, emit events, park
   4. look again at a private chat where a voice has no transcript yet, a
-     picture is still loading or a file is not saved yet (Wait): its messages from that one on are held,
-     in order, until it is ready or its time is up; sends and other chats'
-     badges go on between the looks
+     picture is still loading, a file is not saved yet or a link's address
+     has not been asked for (Wait): its messages from that one on are held, in
+     order, until it is ready or its time is up; sends and other chats' badges
+     go on between the looks
   5. heartbeat every 5 minutes (state, since, last receive/send time)
 
 The HTTP server runs in its own threads and only touches the event store,
@@ -28,6 +29,8 @@ import threading
 import time
 from dataclasses import replace
 
+import numpy as np
+
 import attribution
 import badges as bd
 import bubbles
@@ -40,6 +43,7 @@ import store
 from calibration import CALIBRATION
 from events import EventStore, iso
 from files import MAX_BYTES, ReceivedFiles, size_range
+from links import OpenedLinks
 from log import Log
 from media import MediaStore
 from nav import Navigator
@@ -49,6 +53,7 @@ from sender import SendLedger, Sender, own_digest, result_of
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
 NEWER = EMIT_LEFT                 # what makes a checkNewer send wait (newer_messages)
 SEND_WAIT = 90.0
+LINK_TRIES = 3                    # looks at a link card that was not where it had been, or whose menu did not come
 
 
 class _Job:
@@ -69,6 +74,8 @@ class Held:
         self.read = False          # card: its lines have been read
         self.card = None           # ... and say this
         self.file = None           # file card: its bytes
+        self.tries = 0             # link card: how often its address was asked for
+        self.url = None            # ... and what came
         self.clicked = False       # file card: clicked once to have it downloaded
 
 
@@ -118,6 +125,7 @@ class Driver:
         self.inflight_lock = threading.Lock()
         self.last_scan = None
         self.looks = {}               # account -> the looks of its tail (in memory only: dedup.alike)
+        self.links = OpenedLinks(cfg['link_dir'])
         self.files = ReceivedFiles(cfg['files_root'])
         self.opened = None            # (when, the windows there were) of the last click on a card
         self.last_chat = None         # chat area of the frame read last (for _reread)
@@ -339,8 +347,9 @@ class Driver:
     def _hold(self, account, new):
         """-> (how many of the new [(entry, item)] can be reported now, what to
         do on the screen meanwhile: None, 'ask' (transcripts), ('again',
-        item) or ('download', item)). The first one that is not ready and was first seen less than
-        its time ago holds itself and all after it back."""
+        item), ('download', item, its Held) or ('link', item, its Held)). The
+        first one that is not ready and was first seen less than its time ago
+        holds itself and all after it back."""
         now = self.mono()
         wait = self.waits.get(account) or Wait()
         held, count, settling, do = [], None, False, None
@@ -389,6 +398,8 @@ class Driver:
             h.card, h.read = bubbles.read_card(item, self.ocr, self.cal), True
         if item.kind == 'card' and h.card and h.card.get('type') == 'file':
             return self._file_pending(h, item)
+        if item.kind == 'card' and h.card and h.card.get('type') == 'link' and h.tries < LINK_TRIES and self.links.there():
+            return t['link_wait'], True, ('link', item, h)
         return 0, False, None
 
     def _file_pending(self, h, item):
@@ -408,24 +419,100 @@ class Driver:
             return False
         if do[0] == 'again':
             return self._ask_transcripts(account, do[1].box)
+        if do[0] == 'link':
+            return self._ask_link(account, do[1], do[2])
         do[2].clicked = self._click_card(account, do[1])
         return do[2].clicked
 
-    def _click_card(self, account, item):
-        """One left click on a card of the open chat, found again in a fresh
-        frame of that very chat with nothing over it. -> whether it was. What
-        it may open is closed again (_close_opened)."""
+    def _find_card(self, account, item):
+        """A card of the open chat, found again in a fresh frame of that very
+        chat with nothing over it. -> (frame, windows, where to click) or None."""
         img, wins = self.x.capture(), self.x.windows()
         box = bubbles.find_card(img, item, self.cal)
         if (box is None or health.classify(True, wins, img, self.cal) != health.LOGGED_IN
                 or not self.nav.attribution(img, expect=account).ok):
-            return False
+            return None
         dx, dy = self.cal['card']['click']
+        return img, wins, (box[0] + dx, box[1] + dy)
+
+    def _click_card(self, account, item):
+        """One left click on a card. -> whether it was. What it may open is
+        closed again (_close_opened)."""
+        found = self._find_card(account, item)
+        if found is None:
+            return False
+        _, wins, at = found
         self.opened = (self.mono(), wins)
-        self.x.click(box[0] + dx, box[1] + dy)
+        self.x.click(*at)
         self.log('card_click')
         self.nav.pause()
         return True
+
+    def _ask_link(self, account, item, h):
+        """The address behind a link card (h.url), if WeChat hands it to the
+        system's browser: its menu says so (_opens_outside), then the card is
+        clicked once, and the one address written down after that is it; none
+        or several is none. -> whether the card was found."""
+        h.tries += 1
+        found = self._find_card(account, item)
+        if found is None:
+            return False
+        outside = self._opens_outside(*found)
+        if outside is None:
+            return True             # not a clean look: again, at most LINK_TRIES times
+        h.tries, t, got = LINK_TRIES, self.cal['timing'], []
+        self.links.take()           # whatever was there is not of this click
+        if outside and self._click_card(account, item):
+            until = self.mono() + t['link_open']
+            while self.mono() < until and not self.links.count():
+                self.sleep(0.25)
+            if self.links.count():
+                self.sleep(t['link_more'])
+            self._close_opened()
+            got = self.links.take()
+        self.log('link', status='outside' if outside else 'inside', count=len(got))
+        h.url = got[0] if len(got) == 1 else None
+        return True
+
+    def _opens_outside(self, img, wins, at):
+        """Right-click a card, read the menu, close it with Escape. Nothing in
+        it is ever clicked (it can delete and forward). -> whether it offers to
+        open the card in WeChat, which only what opens outside it does; None
+        when there was no such menu, or when what it covered does not look as
+        before (`img`, `wins`) once it is closed."""
+        mc = self.cal['menu']
+        until, box, lines = self.mono() + self.cal['timing']['menu_wait'], None, None
+        self.x.right_click(*at)
+        while lines is None and self.mono() < until:
+            self.nav.pause()
+            box, lines = self._menu(img)
+        if box is not None:
+            self.x.key('Escape')
+            self.nav.pause()
+            if self._menu(img)[1] is not None:       # still there
+                self.x.key('Escape')
+                self.nav.pause()
+        now = self.x.capture()
+        if box is None or not (fr.crop(now, box) == fr.crop(img, box)).all() or self.x.windows() != wins:
+            self.log('menu', status='not_closed' if box else 'none')
+            return None
+        return None if lines is None else any(bubbles.same_words(line, mc['opens_outside']) >= mc['min_similarity'] for line in lines)
+
+    def _menu(self, img):
+        """(the box of what changed since `img`, or None; the lines of the
+        card's menu in it, or None when it is not that)."""
+        now = self.x.capture()
+        changed = (now != img).any(axis=2)
+        if not changed.any():
+            return None, None
+        ys, xs = np.nonzero(changed.any(axis=1))[0], np.nonzero(changed.any(axis=0))[0]
+        box = (int(xs[0]), int(ys[0]), int(xs[-1]) + 1, int(ys[-1]) + 1)
+        try:
+            lines = [''.join(line.text.split()) for line in self.ocr.lines(now, box)]
+        except Exception:        # whatever became of OCR: what has opened is still to be closed
+            self.log('menu', status='ocr_failed')
+            lines = []
+        return box, lines if all(word in lines for word in self.cal['menu']['always']) else None
 
     def _close_opened(self):
         """A click on a card may open a window (a viewer, WeChat's own browser),
@@ -581,7 +668,7 @@ class Driver:
         if item.side == bubbles.LEFT and item.kind == 'voice':
             return replace(item, transcript=bubbles.read_transcript(item, self.ocr, self.cal))
         if item.side == bubbles.LEFT and item.kind == 'card':
-            return replace(item, card=h.card, file=h.file)
+            return replace(item, card=dict(h.card, url=h.url) if h.url else h.card, file=h.file)
         return item
 
     def _saw_group(self, account):

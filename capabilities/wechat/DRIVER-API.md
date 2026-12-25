@@ -134,7 +134,8 @@ Liveness of the driver process only; says nothing about the login (that is `/sta
 the driver's image is released apart. A bridge or driver that is older or newer than the other works: every field
 added since is optional. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
 `0.2.0` no `transcript` and no `card`; `0.3.0` has the same fields and takes some messages for another kind (a typed
-line ending in `27"` for a voice, a light gray picture for a text), and no `mediaId` on a file.
+line ending in `27"` for a voice, a light gray picture for a text), no `mediaId` on a file and no
+`url` on a link.
 
 ## Small emoji in a text
 
@@ -193,10 +194,15 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
   (`transcript_wait`), when there was no button, when it read below 0.85, or when WeChat wrote under the voice that it
   could not transcribe it (gray, 语音未能转换: not waited for; asked for once more when the button is back). With
   WeChat's own automatic transcription on there is no button and nothing is clicked.
-- **`card`** on a `card` event: `{ type?, title?, description?, source?, size?, ocrConfidence }`, every text at most 200
-  characters. `type`: `link` (an article, a video), `miniprogram` or `file`; left out when the driver cannot tell. `source`
+- **`card`** on a `card` event: `{ type?, title?, description?, source?, size?, url?, ocrConfidence }`, every text at most
+  200 characters. `type`: `link` (an article, a video), `miniprogram` or `file`; left out when the driver cannot tell. `source`
   is the account or app name; of a file `title` is its name and `size` as shown (`12.5K`). `ocrConfidence` is the lowest
-  of the parts. Its page is not opened. What changes on a card later (its thumbnail, a file's
+  of the parts. `url`, of a `link` only: the address WeChat itself gave to the system's browser (not OCR; http or https,
+  printable ASCII, at most 2048 characters). The image has no browser, only an `xdg-open` that writes the address down.
+  The driver right-clicks the card and reads the menu, closes it with Escape and never clicks anything in it; only when
+  the menu has 在微信中打开 is the card itself clicked, once, and exactly one address must come of it. No `url`: the
+  menu has no such entry (an official account's article), none or several came, or the look was not clean. What the
+  click opened is closed again. A mini-program and a group's card are never clicked. What changes on a card later (its thumbnail, a file's
   download state) is not a new message.
 - **`mediaId`** on a `card` event of type `file`: the driver has the file's bytes, and `GET /media/<mediaId>` answers them
   once, as for a picture (same caps, same 10 minutes; `content-type: application/octet-stream`, or `image/png` when they
@@ -204,8 +210,8 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
   nothing else is read, no link followed), found by name (OCR's, small mistakes allowed), size and time. When it is not
   there after 5 s the card is clicked once, so that WeChat downloads it, and it is waited for 30 s in all
   (`file_click`, `file_wait`). Without `mediaId`: not found, more than one that fits, above 8 MiB, or a cap.
-- **Held messages**: while the driver waits for a transcript, a picture or a file, that message and those after it in the chat are held
-  and reported in order once it is there or its time is up. Sends and other chats go on meanwhile.
+- **Held messages**: while the driver waits for a transcript, a picture, a file or a link's address, that
+  message and those after it in the chat are held and reported in order once it is there or its time is up. Sends and other chats go on meanwhile.
 
 ```json
 { "seq": 46, "eventId": "wechat:Z01:46", "account": "Z01", "kind": "voice", "voiceSeconds": 3,

@@ -105,6 +105,7 @@ class Msg:
         # a left voice of status 'new': what 转文字 makes of it (None: it never ends), and
         # what hangs under it now: None, 'spinning', 'done' or 'failed' (`fails` times first)
         self.transcript, self.result, self.fails, self.spun = transcript, None, 0, 0
+        self.opens = None            # a left card WeChat opens outside itself: the address
         # a left card: {type: link|miniprogram|file, title, description, source, size}
         self.card = card or {'type': 'link', 'title': text or 'card', 'source': 'src'}
         self.conf = conf       # what the OCR reports for this bubble's text
@@ -184,6 +185,10 @@ class FakeWeChat(XBackend):
         self.cards = []              # [(box, message)] of the peer's cards on the last frame
         self.card_clicks = []        # the messages whose card was left-clicked
         self.on_card = None          # called with the message then
+        self.menu = None             # ((x, y), message) of the open menu of a card
+        self.menu_after = 0          # a menu shows only from this many captures after the right click on
+        self.menu_opened = self.menu_clicks = 0
+        self.escape_works = True
         self.closed = []             # windows closed
         self.other_chat_clicks = 0   # clicks in the chat area on anything else
         self.button_after_failure = False
@@ -217,7 +222,32 @@ class FakeWeChat(XBackend):
     def set_clipboard(self, text):
         self.clipboard = text
 
+    MENU_ROW, MENU_W = 28, 130
+
+    def menu_items(self, m):
+        return (['转发…', '多选', '引用', '在微信中打开', '删除'] if m.opens else ['转发…', '收藏', '多选', '提醒', '引用', '删除'])
+
+    def right_click(self, x, y):
+        for b, m in self.cards:
+            if b[0] <= x < b[2] and b[1] <= y < b[3]:
+                self.menu, self.menu_opened = ((x, y), m), self.menu_opened + 1
+
+    def _render_menu(self, img, reg):
+        (x, y), m = self.menu
+        items = self.menu_items(m)
+        fill(img, (x, y, x + self.MENU_W, y + self.MENU_ROW * len(items)), (255, 255, 255))
+        for i, text in enumerate(items):
+            box = (x + 12, y + 8 + self.MENU_ROW * i, x + 12 + 14 * len(text), y + 20 + self.MENU_ROW * i)
+            self._text(img, reg, box, text)
+            self.lines.setdefault(id(img), []).append((box, text, 0.97))
+
     def click(self, x, y):
+        if self.menu:
+            (mx, my), m = self.menu
+            self.menu = None
+            if mx <= x < mx + self.MENU_W and my <= y < my + self.MENU_ROW * len(self.menu_items(m)):
+                self.menu_clicks += 1
+            return
         popup = self._popup_layout()
         if popup:
             win, rows = popup
@@ -253,6 +283,7 @@ class FakeWeChat(XBackend):
         self.keys.append(combo)
         if combo == 'Escape':
             self.search = None
+            self.menu = self.menu if self.menu and not self.escape_works else None
         elif combo == 'ctrl+f':
             self.search = ''
         elif combo == 'ctrl+v':
@@ -353,6 +384,9 @@ class FakeWeChat(XBackend):
         else:
             self._render_main(img, reg)
             self._render_popup(img, reg)
+            if self.menu and self.menu_after <= 0:
+                self._render_menu(img, reg)
+            self.menu_after -= bool(self.menu)
         for m in self.chats.get(self.current, []):
             if m.status == 'auto' and m.result is None:       # 自动转文字 is on: no button, it starts by itself
                 m.result = 'spinning'
@@ -737,7 +771,8 @@ def make_config(tmp, state_dir=None):
                shot_dir=os.path.join(tmp, 'shots'),
                hmac_key_path=make_key_file(tmp),
                socket_path=os.path.join(tmp, 's.sock'),
-               files_root=os.path.join(tmp, 'xwechat_files'))
+               files_root=os.path.join(tmp, 'xwechat_files'),
+               link_dir=os.path.join(tmp, 'links'))
     return cfg
 
 

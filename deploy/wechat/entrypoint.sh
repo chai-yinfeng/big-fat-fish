@@ -28,7 +28,7 @@ chmod 0700 "$HOME"
 
 export DISPLAY=":$DISPLAY_NUM" XDG_RUNTIME_DIR="$RUN/xdg" QT_QPA_PLATFORM=xcb
 # QT_QPA_PLATFORM=xcb: WeChat 4.1.13 is a Qt program; without it Qt picks a Wayland stub and aborts (PoC, strace).
-install -d -m 0700 "$XDG_RUNTIME_DIR" "$RUN/shots" /dev/shm/fb
+install -d -m 0700 "$XDG_RUNTIME_DIR" "$RUN/shots" "$RUN/links" /dev/shm/fb
 
 pids=()
 cleanup() {

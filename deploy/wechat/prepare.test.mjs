@@ -109,12 +109,23 @@ function imageContent() {
 
 test('what goes into the image does not change under the same tag', () => {
   const { names, sha256 } = imageContent();
-  for (const name of ['Dockerfile', 'entrypoint.sh', 'wx-vnc', 'wx-netcheck', 'wxscreen.json', 'requirements.lock', 'vendor/SHA256SUMS', 'screen/main.py', 'screen/loop.py', 'screen/calibration.py']) assert.ok(names.includes(name), name);
+  for (const name of ['Dockerfile', 'entrypoint.sh', 'wx-vnc', 'wx-netcheck', 'xdg-open', 'wx-link.desktop', 'wxscreen.json', 'requirements.lock', 'vendor/SHA256SUMS', 'screen/main.py', 'screen/loop.py', 'screen/calibration.py']) assert.ok(names.includes(name), name);
   assert.equal(sha256, IMAGE_CONTENT_SHA256, 'the image content changed: raise VERSION (capabilities/wechat/screen/config.py), DRIVER_VERSION (capabilities/wechat/driver-client.js) and the tag IMAGE (deploy/wechat/prepare.mjs), then set IMAGE_CONTENT_SHA256 to the actual value here');
   // The tag carries the driver's version, and the bridge expects that one.
   const version = /^VERSION = '([^']+)'$/m.exec(fs.readFileSync(path.join(here, '../../capabilities/wechat/screen/config.py'), 'utf8'))[1];
   assert.equal(DRIVER_VERSION, version);
   assert.ok(IMAGE.startsWith(`companion-wechat-driver:${version}-wechat`), IMAGE);
+});
+
+test('xdg-open writes down one web address and nothing else, starts nothing, says nothing', t => {
+  const dir = temp(t), script = path.join(here, 'xdg-open');
+  const run = (...args) => {
+    const { status, stdout, stderr } = spawnSync('bash', [script, ...args], { env: { PATH: process.env.PATH, WX_LINK_DIR: dir }, encoding: 'utf8' });
+    assert.deepEqual([status, stdout, stderr], [0, '', '']);
+    return fs.readdirSync(dir).map(name => { const file = path.join(dir, name), text = fs.readFileSync(file, 'utf8'); assert.match(name, /^url\.\w+$/); assert.equal(fs.statSync(file).mode & 0o777, 0o600); fs.unlinkSync(file); return text; });
+  };
+  for (const url of ['https://a.mock.example/v?x=1&y=$(touch%20z)`id`;*', 'HTTP://a.mock.example/']) assert.deepEqual(run(url), [url]);
+  for (const args of [[], [''], ['/etc/passwd'], ['file:///etc/passwd'], ['weixin://x'], ['javascript:alert(1)'], ['https://'], ['https://a b'], ['https://a\nhttps://b'], ['https://合成.example'], ['--help'], ['https://a.example', 'https://b.example'], ['https://' + 'x'.repeat(2050)]]) assert.deepEqual(run(...args), [], JSON.stringify(args));
 });
 
 test('prepare writes 0700/0600, confirms on a rerun without rewriting, refuses a changed compose file, upgrades only on request', t => {

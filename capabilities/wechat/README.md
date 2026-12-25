@@ -60,7 +60,9 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   misheard (authority/PROTOCOL.md). Without one: `[对方发了一条 N 秒语音，未转写]`, no evidence.
 - What a card or file shows (`card` on a `card` event, private conversations): one bracketed line with title,
   description and source, or a file's name and size, saying that it was not opened and that these are not the
-  person's words; observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. All of it is checked for type and length and made one line without square brackets of its own; anything
+  person's words; a link's address when the driver has it (`card.url`) stands after the line, so that the page or video
+  can be read as any address a person sends; without one the line says that only the card was seen, and that she may
+  search by its title and source and say so when she finds nothing (nothing is searched for her). Observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. All of it is checked for type and length and made one line without square brackets of its own; anything
   out of shape is the fixed "未读取" / "未转写" line. A turn without typed words looks her memory up by the
   transcript or the title.
 - A file whose bytes the driver has (`mediaId` on its `card` event): taken once like a thumbnail, in memory only, then
@@ -194,6 +196,9 @@ console's channels page show its version beside the one this release expects (`d
 ## What runs now
 
 The bridge and the container run in production since 2026-12-12, since 2026-12-25 on driver 0.3.0: thumbnails, quotes,
-transcripts and what cards and files show. Driver 0.4.0 (two kinds of misread bubbles fixed) is in the repository, its image is not built. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
-account at hand. A link's page, a file's content, original pictures and a group's pictures, voices and cards are not read
+transcripts and what cards and files show. Driver 0.4.0 (misread bubbles and failed
+transcriptions fixed, files read, links' addresses) is in the repository, its image is not built and none of it has been
+tried on the real client. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
+account at hand. Until then a file's content and a link's
+address are not there; original pictures, mini-programs and a group's pictures, voices and cards are not read
 at all.

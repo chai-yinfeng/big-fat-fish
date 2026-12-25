@@ -27,6 +27,9 @@ class XBackend:
     def click(self, x, y):
         raise NotImplementedError
 
+    def right_click(self, x, y):
+        raise NotImplementedError
+
     def key(self, combo):
         """xdotool key names: 'ctrl+v', 'ctrl+a', 'ctrl+f', 'Delete', 'Return', 'Escape', 'End'."""
         raise NotImplementedError
@@ -90,8 +93,11 @@ class XdotoolBackend(XBackend):
                 continue
         return wins
 
-    def click(self, x, y):
-        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', '1'] + self.rest)
+    def click(self, x, y, button='1'):
+        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', button] + self.rest)
+
+    def right_click(self, x, y):
+        self.click(x, y, '3')
 
     def key(self, combo):
         self._run(['xdotool', 'key', '--clearmodifiers', combo])

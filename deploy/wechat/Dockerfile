@@ -73,9 +73,15 @@ COPY entrypoint.sh /usr/local/bin/wx-entrypoint
 COPY wx-vnc /usr/local/bin/wx-vnc
 COPY wx-netcheck /usr/local/bin/wx-netcheck
 COPY wxscreen.json /etc/wxscreen.json
+# WeChat opens a web page through this; it only writes the address down (the .desktop file: for a program that asks GIO
+# for the default browser instead).
+COPY xdg-open /usr/bin/xdg-open
+COPY wx-link.desktop /usr/share/applications/wx-link.desktop
 RUN find /opt/wxscreen -name __pycache__ -prune -exec rm -rf {} + \
  && chmod -R a+rX,go-w /opt/wxscreen /etc/wxscreen.json \
- && chmod 0755 /usr/local/bin/wx-entrypoint /usr/local/bin/wx-vnc /usr/local/bin/wx-netcheck
+ && chmod 0755 /usr/local/bin/wx-entrypoint /usr/local/bin/wx-vnc /usr/local/bin/wx-netcheck /usr/bin/xdg-open \
+ && chmod 0644 /usr/share/applications/wx-link.desktop \
+ && printf '[Default Applications]\nx-scheme-handler/http=wx-link.desktop\nx-scheme-handler/https=wx-link.desktop\n' >/usr/share/applications/mimeapps.list
 
 ENV WX_UID=${WX_UID} WX_GID=${WX_GID} HOME=/home/wx
 USER ${WX_UID}:${WX_GID}

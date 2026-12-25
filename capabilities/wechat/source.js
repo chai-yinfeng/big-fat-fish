@@ -60,11 +60,16 @@ export const wordsOfVoice = line => /^\[对方发了一条(?: \d+ 秒)?语音（
 
 /** Longest title, description or source of a card taken from the driver (its own limit). */
 export const CARD_CHARS = 200;
+/** The address of a link card (`card.url`: what WeChat gave to the system's browser), or null when it is none. */
+const LINK_CHARS = 2048;
+const linkOf = value => typeof value === 'string' && value.length <= LINK_CHARS && /^https?:\/\/[\x21-\x7e]+$/i.test(value) && URL.canParse(value)
+  ? value.replaceAll('[', '%5B').replaceAll(']', '%5D') : null;
 /** Is a size as a file card shows it ("12.5K", rounded, units of 1024) above what a file may have to be read? */
 const tooLarge = size => /[BKMG]$/.test(size ?? '') && parseFloat(size) * 1024 ** 'BKMG'.indexOf(size.at(-1)) > FILE.bytes;
 /** What a card event shows of itself: { shown, line, lookup, file? }, or null when it carries nothing usable (one field out
- * of shape: none of it is taken). `file` of a file card: { name, line }, the line that stands before its content. The words on a card are its maker's, a file's name whoever named it: said so, never
- * the person's words, never observed. */
+ * of shape: none of it is taken; an address out of shape: only that is not). `file` of a file card: { name, line }, the
+ * line that stands before its content. A link's address stands after the line, as on QQ (capabilities/qq/source.js). The
+ * words on a card are its maker's, a file's name whoever named it: said so, never the person's words, never observed. */
 function cardOfEvent(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !isConfidence(value.ocrConfidence)) return null;
   const { type = 'other', size } = value, read = {};
@@ -78,10 +83,12 @@ function cardOfEvent(value) {
   const parts = [[file ? '文件名' : '标题', read.title], ['简介', read.description], ['来源', read.source], ['大小', size]].filter(([, text]) => text).map(([name, text]) => `${name}：${text}`);
   if (!parts.length) return null;
   const unsure = value.ocrConfidence < LOW_CONFIDENCE ? '，可能识别有误' : '';
+  const link = type === 'link' ? linkOf(value.url) : null;
   const seen = `下面是屏幕识别读出的文件信息，不是对方说的话${unsure}`;
-  const what = file ? `文件内容没有读取${tooLarge(size) ? `：${UNREADABLE.too_large}` : '，'}${seen}` : `没有点开，下面是屏幕识别读出的卡片内容，不是对方说的话${unsure}`;
+  const what = file ? `文件内容没有读取${tooLarge(size) ? `：${UNREADABLE.too_large}` : '，'}${seen}` : type === 'link' && !link ? `没有拿到网址，点不开，只有下面屏幕识别读出的标题和来源，不是对方说的话${unsure}；想知道内容可以用标题和来源搜索，找不到就照实说`
+    : `没有点开，下面是屏幕识别读出的卡片内容，不是对方说的话${unsure}`;
   const lineOf = note => `${shown.slice(0, -1)}（${note}）${parts.join('；')}]`;
-  return { shown, line: lineOf(what), ...(file ? { file: { name: read.title || '', line: lineOf(seen) } } : {}), lookup: [read.title, read.description].filter(Boolean).join(' ') };
+  return { shown, line: lineOf(what) + (link ? ' ' + link : ''), ...(file ? { file: { name: read.title || '', line: lineOf(seen) } } : {}), lookup: [read.title, read.description].filter(Boolean).join(' ') };
 }
 
 /** The line put before a message whose bubble shows a quote block (`quote` of a text event): as QQ's quote line
