@@ -156,6 +156,7 @@ CALIBRATION = {
         'app_dx': 38,                  # a mini-program's name starts right of its icon
         'min_conf': 0.5,               # a line read below this is left out
         'max_chars': 200,              # per field
+        'click': (60, 24),             # where a card is clicked, from its box: on the title
     },
 
     # --- quote block under a peer's text bubble (bubbles.py) ---
@@ -250,6 +251,11 @@ CALIBRATION = {
         'transcript_wait': 30.0,       # at most this long after the voice was first seen, then without
         'picture_wait': 20.0,          # the same for a picture (one took 11 s)
         'wait_look': 1.0,              # seconds between two looks at that chat
+        # A file WeChat has not saved yet (files.py): so long until its card is clicked, once, to have it downloaded,
+        # and so long in all.
+        'file_click': 5.0,
+        'file_wait': 30.0,
+        'opened_watch': 60.0,          # so long after a click a new window is taken for what it opened, and closed
         'button_again': 3.0,           # the button is not clicked again sooner
         'scroll_clicks': 5,
     },

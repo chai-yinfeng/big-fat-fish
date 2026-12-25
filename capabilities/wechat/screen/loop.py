@@ -8,8 +8,8 @@ Each tick:
   3. when the list fingerprint changed (or every force_rescan seconds):
      find unread badges; for each: open the row, check the title code,
      read the visible messages, align with the tail, emit events, park
-  4. look again at a private chat where a voice has no transcript yet or a
-     picture is still loading (Wait): its messages from that one on are held,
+  4. look again at a private chat where a voice has no transcript yet, a
+     picture is still loading or a file is not saved yet (Wait): its messages from that one on are held,
      in order, until it is ready or its time is up; sends and other chats'
      badges go on between the looks
   5. heartbeat every 5 minutes (state, since, last receive/send time)
@@ -39,6 +39,7 @@ import health
 import store
 from calibration import CALIBRATION
 from events import EventStore, iso
+from files import MAX_BYTES, ReceivedFiles, size_range
 from log import Log
 from media import MediaStore
 from nav import Navigator
@@ -61,10 +62,14 @@ class _Job:
 class Held:
     """A message not reported yet, and what is known of it so far."""
 
-    def __init__(self, seen):
-        self.seen = seen           # first seen (mono)
+    def __init__(self, seen, at):
+        self.seen, self.at = seen, at      # first seen (mono, and by the clock)
         self.digest = None         # voice: of its transcript's pixels at the last look
         self.again = False         # voice: it failed and was asked for once more
+        self.read = False          # card: its lines have been read
+        self.card = None           # ... and say this
+        self.file = None           # file card: its bytes
+        self.clicked = False       # file card: clicked once to have it downloaded
 
 
 class Wait:
@@ -113,6 +118,8 @@ class Driver:
         self.inflight_lock = threading.Lock()
         self.last_scan = None
         self.looks = {}               # account -> the looks of its tail (in memory only: dedup.alike)
+        self.files = ReceivedFiles(cfg['files_root'])
+        self.opened = None            # (when, the windows there were) of the last click on a card
         self.last_chat = None         # chat area of the frame read last (for _reread)
         self.last_fill = None
         self.last_heartbeat = None
@@ -212,6 +219,7 @@ class Driver:
 
     def tick(self):
         self.media.prune()
+        self._close_opened()
         state, img = self._classify()
         if self._run_sends(state):
             # The screen moved on while sending (chats opened, read, parked): a
@@ -330,14 +338,14 @@ class Driver:
 
     def _hold(self, account, new):
         """-> (how many of the new [(entry, item)] can be reported now, what to
-        do on the screen meanwhile: None, 'ask' (transcripts) or ('again',
-        item)). The first one that is not ready and was first seen less than
+        do on the screen meanwhile: None, 'ask' (transcripts), ('again',
+        item) or ('download', item)). The first one that is not ready and was first seen less than
         its time ago holds itself and all after it back."""
         now = self.mono()
         wait = self.waits.get(account) or Wait()
         held, count, settling, do = [], None, False, None
         for j, (_, item) in enumerate(new):
-            h = wait.held[j] if j < len(wait.held) else Held(now)
+            h = wait.held[j] if j < len(wait.held) else Held(now, self.clock())
             limit, settles, act = self._pending(h, item, wait) if item.side == bubbles.LEFT else (0, False, None)
             if now - h.seen < limit:
                 count = j if count is None else count
@@ -347,12 +355,12 @@ class Driver:
         if count is None:
             if self.waits.pop(account, None) is not None:
                 self._save_waits()
-            return len(new), None
+            return len(new), None, held
         wait.held, wait.settling, wait.failed = held[count:], settling, 0
         wait.lefts = sum(1 for _, item in new[count:] if item.side == bubbles.LEFT)
         self.waits.setdefault(account, wait)
         self._save_waits()
-        return count, do
+        return count, do, held
 
     def _pending(self, h, item, wait):
         """A message of the peer's -> (how long after it was first seen it is
@@ -377,13 +385,66 @@ class Driver:
             return t['transcript_wait'], True, ('again', item)
         if item.loading:
             return t['picture_wait'], False, None
+        if item.kind == 'card' and not h.read:
+            h.card, h.read = bubbles.read_card(item, self.ocr, self.cal), True
+        if item.kind == 'card' and h.card and h.card.get('type') == 'file':
+            return self._file_pending(h, item)
+        return 0, False, None
+
+    def _file_pending(self, h, item):
+        t, size = self.cal['timing'], size_range(h.card.get('size'))
+        if h.file is None and h.card.get('title') and size and size[0] <= MAX_BYTES and self.files.there():
+            h.file = self.files.find(h.card['title'], h.card['size'], h.at, self.clock())
+            if h.file is None:
+                due = not h.clicked and self.mono() - h.seen >= t['file_click']
+                return t['file_wait'], True, ('download', item, h) if due else None
         return 0, False, None
 
     def _do(self, account, do):
         """What _hold asked for. -> whether it was done."""
         if do == 'ask':
             return self._ask_transcripts(account)
-        return do is not None and self._ask_transcripts(account, do[1].box)
+        if do is None:
+            return False
+        if do[0] == 'again':
+            return self._ask_transcripts(account, do[1].box)
+        do[2].clicked = self._click_card(account, do[1])
+        return do[2].clicked
+
+    def _click_card(self, account, item):
+        """One left click on a card of the open chat, found again in a fresh
+        frame of that very chat with nothing over it. -> whether it was. What
+        it may open is closed again (_close_opened)."""
+        img, wins = self.x.capture(), self.x.windows()
+        box = bubbles.find_card(img, item, self.cal)
+        if (box is None or health.classify(True, wins, img, self.cal) != health.LOGGED_IN
+                or not self.nav.attribution(img, expect=account).ok):
+            return False
+        dx, dy = self.cal['card']['click']
+        self.opened = (self.mono(), wins)
+        self.x.click(box[0] + dx, box[1] + dy)
+        self.log('card_click')
+        self.nav.pause()
+        return True
+
+    def _close_opened(self):
+        """A click on a card may open a window (a viewer, WeChat's own browser),
+        and with one open nothing more would be read: a window that was not
+        there before the click is closed. Not when the main window itself has
+        changed (a login window is not ours to close)."""
+        if self.opened is None:
+            return
+        at, before = self.opened
+        wins = self.x.windows()
+        if self.mono() - at > self.cal['timing']['opened_watch'] or any(w not in wins for w in health.mains(before, self.cal)):
+            self.opened = None
+            return
+        known = {w.wid for w in before}
+        for w in wins:
+            if (w.wid not in known if w.wid is not None else w not in before) and min(w.w, w.h) >= self.cal['windows']['min_side']:
+                self.x.close_window(w)
+                self.log('window_closed')
+                self.nav.pause()
 
     def _ask_transcripts(self, account, voice=None):
         """Click 转文字 beside the topmost voice without a transcript: WeChat
@@ -480,7 +541,7 @@ class Driver:
                     self.nav.scroll_chat('down')
                 return []
         # Groups are read as they are: nothing is waited for or clicked there.
-        count, do = (len(pairs) - a.start, None) if group else self._hold(account, pairs[a.start:])
+        count, do, facts = (len(pairs) - a.start, None, {}) if group else self._hold(account, pairs[a.start:])
         done = self._do(account, do)
         for _ in range(pages + 1 if pages else 0):
             self.nav.scroll_chat('down')     # back to the newest messages
@@ -488,7 +549,7 @@ class Driver:
             self._do(account, do)
         end = a.start + count
         # Read before anything is reported: a failing OCR then leaves all of it for the next look.
-        new = [(entry, item if group else self._read_more(item)) for entry, item in pairs[a.start:end]]
+        new = [(entry, item if group else self._read_more(item, facts[i])) for i, (entry, item) in enumerate(pairs[a.start:end])]
         if a.baseline:
             self.log('baseline', count=len(pairs))
         kinds = []
@@ -514,13 +575,13 @@ class Driver:
         self.tails.set(account, entries)
         self.looks[account] = looks[-len(self.tails.get(account)):] if entries else []
 
-    def _read_more(self, item):
+    def _read_more(self, item, h):
         """A new message of the peer's with what is read only once: a voice's
-        transcript, a card's lines."""
+        transcript, a card's lines and a file's bytes."""
         if item.side == bubbles.LEFT and item.kind == 'voice':
             return replace(item, transcript=bubbles.read_transcript(item, self.ocr, self.cal))
         if item.side == bubbles.LEFT and item.kind == 'card':
-            return replace(item, card=bubbles.read_card(item, self.ocr, self.cal))
+            return replace(item, card=h.card, file=h.file)
         return item
 
     def _saw_group(self, account):
@@ -580,6 +641,8 @@ class Driver:
                 fields['transcript'] = item.transcript
             elif item.kind == 'card':
                 fields = {'card': item.card}
+                if item.file is not None:
+                    fields['mediaId'] = self._keep(item.kind, item.file)
             self.events.append(account, item.kind, **fields, **self._group(account, item))
             return item.kind
         else:
@@ -591,9 +654,12 @@ class Driver:
         (no crop, or the store is full: counted and logged, never the picture)."""
         if item.crop is None:
             return None
-        mid = self.media.put(fr.png_bytes(item.crop))
+        return self._keep(item.kind, fr.png_bytes(item.crop))
+
+    def _keep(self, kind, data):
+        mid = self.media.put(data)
         if mid is None:
-            self.log('media_full', kind=item.kind, count=self.media.stats()['refused'])
+            self.log('media_full', kind=kind, count=self.media.stats()['refused'])
         return mid
 
     def _heartbeat(self, state):

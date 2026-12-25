@@ -131,9 +131,10 @@ only on `sent`, and never sends again what is `unknown`.
 
 Liveness of the driver process only; says nothing about the login (that is `/state`). `version` is `screen/config.py`
 `VERSION`; the bridge shows it beside the version its release was made with (`driver-client.js` `DRIVER_VERSION`), since
-the driver's image is released apart. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
+the driver's image is released apart. A bridge or driver that is older or newer than the other works: every field
+added since is optional. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
 `0.2.0` no `transcript` and no `card`; `0.3.0` has the same fields and takes some messages for another kind (a typed
-line ending in `27"` for a voice, a light gray picture for a text).
+line ending in `27"` for a voice, a light gray picture for a text), and no `mediaId` on a file.
 
 ## Small emoji in a text
 
@@ -195,9 +196,15 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
 - **`card`** on a `card` event: `{ type?, title?, description?, source?, size?, ocrConfidence }`, every text at most 200
   characters. `type`: `link` (an article, a video), `miniprogram` or `file`; left out when the driver cannot tell. `source`
   is the account or app name; of a file `title` is its name and `size` as shown (`12.5K`). `ocrConfidence` is the lowest
-  of the parts. Nothing is opened: not the page, not the file. What changes on a card later (its thumbnail, a file's
+  of the parts. Its page is not opened. What changes on a card later (its thumbnail, a file's
   download state) is not a new message.
-- **Held messages**: while the driver waits for a transcript or a picture, that message and those after it in the chat are held
+- **`mediaId`** on a `card` event of type `file`: the driver has the file's bytes, and `GET /media/<mediaId>` answers them
+  once, as for a picture (same caps, same 10 minutes; `content-type: application/octet-stream`, or `image/png` when they
+  are a PNG's). They come from where WeChat saves received files (`msg/file/<YYYY-MM>`, this month and last; read only,
+  nothing else is read, no link followed), found by name (OCR's, small mistakes allowed), size and time. When it is not
+  there after 5 s the card is clicked once, so that WeChat downloads it, and it is waited for 30 s in all
+  (`file_click`, `file_wait`). Without `mediaId`: not found, more than one that fits, above 8 MiB, or a cap.
+- **Held messages**: while the driver waits for a transcript, a picture or a file, that message and those after it in the chat are held
   and reported in order once it is there or its time is up. Sends and other chats go on meanwhile.
 
 ```json

@@ -3,10 +3,11 @@
 // fixed line, a voice's line with its transcript, or the person's typed words); this content is derived, never observed,
 // no evidence.
 // A file of the bridge's own beside its state (0600, written whole), by the message's request id:
-//   { streamId, at, line, lookup? , refs? }   a card, file, picture or sticker: its whole line, as by day
+//   { streamId, at, line, lookup? , refs? }   a card, file, picture or sticker: its whole line, as by day (a file's with
+//                                             the start of its text)
 //   { streamId, at, quote?, low? }            a text with a quote (the line before it) or read with low confidence (the
 //                                             mark after it); the words are the observation's
-// Never a typed text, never a picture's bytes. Nothing here starts a turn: a restart only reads it back.
+// Never a typed text, never a picture's or file's bytes. Nothing here starts a turn: a restart only reads it back.
 import fs from 'node:fs';
 import path from 'node:path';
 import { FACTS, wordsOfVoice } from './source.js';

@@ -181,6 +181,10 @@ class FakeWeChat(XBackend):
         self._frames = []
         self.button = None           # (box, message) of the 转文字 button on the last frame
         self.button_clicks = 0
+        self.cards = []              # [(box, message)] of the peer's cards on the last frame
+        self.card_clicks = []        # the messages whose card was left-clicked
+        self.on_card = None          # called with the message then
+        self.closed = []             # windows closed
         self.other_chat_clicks = 0   # clicks in the chat area on anything else
         self.button_after_failure = False
         self.spin_captures = 2       # frames a transcript spins for before it is there
@@ -238,6 +242,10 @@ class FakeWeChat(XBackend):
             for m in msgs[msgs.index(self.button[1]):]:
                 if m.status == 'new' and m.result in (None, 'failed'):
                     m.result, m.spun = 'spinning', 0
+        elif any(b[0] <= x < b[2] and b[1] <= y < b[3] for b, _ in self.cards):
+            self.card_clicks.append(next(m for b, m in self.cards if b[0] <= x < b[2] and b[1] <= y < b[3]))
+            if self.on_card:
+                self.on_card(self.card_clicks[-1])
         else:
             self.other_chat_clicks += 1
 
@@ -276,6 +284,10 @@ class FakeWeChat(XBackend):
                 if self.on_enter:
                     self.on_enter(self)
         self.select_all = False
+
+    def close_window(self, win):
+        self.closed.append(win)
+        self.wins = [w for w in self.wins if w != win]
 
     def move_resize(self, win, x, y, w, h):
         self.moves.append((x, y, w, h))
@@ -429,7 +441,7 @@ class FakeWeChat(XBackend):
         sub_reg = []
         y = chat.shape[0] - 10
         centre = (cx1 - cx0) // 2
-        self.button, offered = None, []
+        self.button, offered, self.cards = None, [], []
         for m in reversed(msgs):
             h, w = self._size(m)
             extra = SPEAKER_H + self.speaker_gap if (m.speaker and m.side == 'left') else 0
@@ -453,6 +465,8 @@ class FakeWeChat(XBackend):
                 self._text(chat, sub_reg, (x0, y0, x0 + 12 * len(m.speaker), y0 + SPEAKER_H),
                            m.speaker, GRAY_TEXT)
             self._draw_msg(chat, sub_reg, m, x0, y0 + extra, w, h)
+            if m.kind == 'card' and m.side == 'left':
+                self.cards.append(((x0 + cx0, y0 + extra + cy0, x0 + w + cx0, y0 + extra + h + cy0), m))
             if m.kind == 'voice' and m.status == 'new' and (m.result is None or m.result == 'failed' and self.button_after_failure):
                 offered.append((m, x0 + w, y0 + extra, h))
             if m.result:
@@ -722,7 +736,8 @@ def make_config(tmp, state_dir=None):
     cfg.update(state_dir=state_dir or os.path.join(tmp, 'state'),
                shot_dir=os.path.join(tmp, 'shots'),
                hmac_key_path=make_key_file(tmp),
-               socket_path=os.path.join(tmp, 's.sock'))
+               socket_path=os.path.join(tmp, 's.sock'),
+               files_root=os.path.join(tmp, 'xwechat_files'))
     return cfg
 
 

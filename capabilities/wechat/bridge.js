@@ -16,7 +16,7 @@ import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
 import { JOB_REF, MAX_TURN_CHARS, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
-import { perceive, derivedBlock } from '../channels/perception.js';
+import { perceive, perceiveFile, derivedBlock } from '../channels/perception.js';
 import { timedFallback, timedInput } from '../channels/timed.js';
 // Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
 // between them, and how her reply is cleaned of markers this channel cannot carry.
@@ -253,34 +253,40 @@ export class WeChatBridge {
       const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
-      await this.fetchPicture(message);
+      await this.fetchMedia(message);
       done = this.turns.gather(streamId, { cfg, message, account, requestId, item, arrival, receivedAt, ...(recovered ? { recovered: true } : {}) }, { run: entries => this.process(entries) }).finally(() => this.turns.forget(requestId));
       return { done };
     } finally { if (!done) this.turns.forget(requestId); }
   }
-  /** A picture or sticker of the person with a thumbnail (`mediaId`): its PNG, fetched once from the driver (each id is
-   * answered once, for 10 minutes), kept on the message in memory only until its turn looks at it. Not fetched (no
-   * content service, the driver no longer has it, or it did not answer): the message keeps its fixed line. */
-  async fetchPicture(message) {
+  /** A picture or sticker of the person with a thumbnail, or a file whose bytes the driver has (`mediaId`): fetched once
+   * from the driver (each id is answered once, for 10 minutes), kept on the message in memory only until its turn looks
+   * at it. Not fetched (no content service, the driver no longer has it, or it did not answer): the message keeps its
+   * line. */
+  async fetchMedia(message) {
     if (!message.mediaId || !this.content) return;
-    try { const png = await this.driver.media(message.mediaId); if (png) message.picture = png; else this.log('wechat picture: no longer held by the driver'); }
-    catch (error) { this.log(`wechat picture: not fetched - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`); }
+    const what = message.file ? 'file' : 'picture';
+    try { const data = await (message.file ? this.driver.file(message.mediaId) : this.driver.media(message.mediaId)); if (data) message.media = data; else this.log(`wechat ${what}: no longer held by the driver`); }
+    catch (error) { this.log(`wechat ${what}: not fetched - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`); }
   }
-  /** The line of a picture or sticker message whose PNG was fetched, once its observation is filed: the fixed line and
+  /** The line of a picture, sticker or file message that was fetched, once its observation is filed: its own line and
    * what the content service made of it (shared with QQ: capabilities/channels/perception.js), each description
    * labelled machine-made, from a thumbnail cut from a screenshot. A sticker is only recognised, never collected into
-   * her library (`collect: false`). Anything that goes wrong: the fixed "not read" line, as without a thumbnail. The
+   * her library (`collect: false`); a file is read as its text or the reason it could not be. Anything that goes wrong: the "not read" line, as without the bytes. The
    * bytes leave the message here, whatever happens. -> { line, refs } */
-  async seePicture(scope, entry) {
-    const { message } = entry, picture = message.picture; delete message.picture;
-    if (!picture) return { line: message.line, refs: [] };
+  async seeMedia(scope, entry) {
+    const { message } = entry, { media, file } = message; delete message.media;
+    if (!media) return { line: message.line, refs: [] };
     const sticker = message.sticker === true;
     try {
       const call = (action, fields) => this.content.call({ streamId: scope.streamId, memoryEpoch: scope.memoryEpoch, action, ...fields });
-      const { refs, descriptions } = await perceive(call, message.observation.eventId, [{ kind: 'image', ...(sticker ? { sticker: true, collect: false } : {}) }], { bytes: () => picture.toString('base64'), seen: THUMBNAIL_SEEN });
+      if (file) {
+        const { refs, descriptions } = await perceiveFile(call, message.observation.eventId, { data: media, name: file.name });
+        return { line: file.line + derivedBlock(descriptions, refs), refs };
+      }
+      const { refs, descriptions } = await perceive(call, message.observation.eventId, [{ kind: 'image', ...(sticker ? { sticker: true, collect: false } : {}) }], { bytes: () => media.toString('base64'), seen: THUMBNAIL_SEEN });
       return { line: FACTS[sticker ? 'stickerShown' : 'imageShown'] + derivedBlock(descriptions, refs), refs };
     } catch (error) {
-      this.log(`wechat picture: not looked at - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`);
+      this.log(`wechat ${file ? 'file: not read' : 'picture: not looked at'} - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`);
       return { line: message.line, refs: [] };
     }
   }
@@ -301,20 +307,20 @@ export class WeChatBridge {
     return true;
   }
   /** What a message of her night says beyond its observation is kept for her morning turn (night.js; a voice's
-   * transcript is in its observation). A picture or sticker is fetched and looked at now, beside everything else (the
+   * transcript is in its observation). A picture, sticker or file is fetched and looked at now, beside everything else (the
    * driver holds it for 10 minutes only): no turn, no lease, and no later message waits for it. One that cannot be
-   * looked at keeps its observation's line. */
+   * looked at keeps its observation's line (a file: its card's). */
   keepOvernight(message, requestId) {
     const { streamId } = message.observation;
     if (message.quote || message.low) this.night.keep(requestId, streamId, { ...(message.quote ? { quote: message.quote } : {}), ...(message.low ? { low: true } : {}) });
     else if (message.lookup !== undefined && !message.observation.transcript) this.night.keep(requestId, streamId, { line: message.line, lookup: message.lookup });
-    else if (message.mediaId && this.content) {
-      const fetched = this.fetchPicture(message);
+    if (message.mediaId && this.content) {
+      const fetched = this.fetchMedia(message);
       this.night.look(requestId, streamId, async () => {
         await fetched;
-        if (!message.picture) return null;
-        const { memoryEpoch } = await this.authority.context({ streamId, query: '', budgetChars: 1 }), { line, refs } = await this.seePicture({ streamId, memoryEpoch }, { message });
-        return refs.length ? { line, refs } : null;
+        if (!message.media) return null;
+        const { memoryEpoch } = await this.authority.context({ streamId, query: '', budgetChars: 1 }), { line, refs } = await this.seeMedia({ streamId, memoryEpoch }, { message });
+        return refs.length || line !== message.line ? { line, refs, ...(message.lookup === undefined ? {} : { lookup: message.lookup }) } : null;
       });
     }
   }
@@ -488,10 +494,10 @@ export class WeChatBridge {
       }
       if (!turn.length) return;
       const last = turn.at(-1); ({ item } = last);
-      // Pictures and stickers whose thumbnail was fetched are looked at now (their message is filed: the content service
+      // Pictures, stickers and files that were fetched are looked at now (their message is filed: the content service
       // keeps what it makes under it, and forgetting the message takes it).
       const seen = [];
-      for (const entry of turn) seen.push(await this.seePicture(scope, entry));
+      for (const entry of turn) seen.push(await this.seeMedia(scope, entry));
       // The executor takes at most MAX_MEDIA_REFS refs (capabilities/conversation/agent.js): past them she still has the
       // descriptions, only not the refs to look again.
       const mediaRefs = seen.flatMap(one => one.refs).slice(0, MAX_MEDIA_REFS);

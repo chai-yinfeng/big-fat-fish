@@ -11,7 +11,7 @@ export const DRIVER_VERSION = '0.4.0';
 /** Longest long poll the driver takes (seconds). */
 export const MAX_WAIT_S = 30;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
-/** Largest thumbnail GET /media may answer (a crop of the chat area is far smaller). */
+/** Largest thumbnail or file GET /media may answer (a crop of the chat area is far smaller, a file at most 8 MiB). */
 export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 const MEDIA_ID = /^[A-Za-z0-9_-]{8,64}$/;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -20,14 +20,15 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
 export const SEND_TIMEOUT_MS = 120000;
 
 /** The bridge's side of the screen driver (DRIVER-API.md): HTTP/1.1 + JSON on a Unix socket. Only these calls; any
- * answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE), except GET /media (a PNG, or 404). */
+ * answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE), except GET /media (a PNG, a file's bytes, or
+ * 404). */
 export class DriverClient {
   #socketPath;
   constructor({ socketPath }) {
     if (typeof socketPath !== 'string' || !path.isAbsolute(socketPath)) throw fail('WECHAT_DRIVER_CONFIG');
     this.#socketPath = socketPath;
   }
-  #request(method, route, body, timeoutMs, { media = false, signal } = {}) {
+  #request(method, route, body, timeoutMs, { media = null, signal } = {}) {
     const limit = media ? MAX_MEDIA_BYTES : MAX_RESPONSE_BYTES;
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     return new Promise((resolve, reject) => {
@@ -43,7 +44,7 @@ export class DriverClient {
             if (res.statusCode === 404) return finish(null, null);
             const data = Buffer.concat(chunks);
             if (res.statusCode !== 200) return finish(fail('DRIVER_UNAVAILABLE'));
-            if (!String(res.headers['content-type'] ?? '').startsWith('image/png') || !data.subarray(0, 8).equals(PNG_SIGNATURE)) return finish(fail('DRIVER_RESPONSE_INVALID'));
+            if (media === 'png' && (!String(res.headers['content-type'] ?? '').startsWith('image/png') || !data.subarray(0, 8).equals(PNG_SIGNATURE))) return finish(fail('DRIVER_RESPONSE_INVALID'));
             return finish(null, data);
           }
           if (res.statusCode !== 200) return finish(fail('DRIVER_UNAVAILABLE'));
@@ -82,9 +83,12 @@ export class DriverClient {
   }
   /** -> the PNG (Buffer) of an `image` or `sticker` event's `mediaId`, or null when the driver no longer has it (taken
    * already: each is answered once; older than 10 minutes; or never known). */
-  async media(mediaId) {
+  async media(mediaId) { return this.#media(mediaId, 'png'); }
+  /** -> the bytes (Buffer) of a file card's `mediaId`, whatever they are, or null as above. */
+  async file(mediaId) { return this.#media(mediaId, 'file'); }
+  async #media(mediaId, media) {
     if (typeof mediaId !== 'string' || !MEDIA_ID.test(mediaId)) throw fail('DRIVER_REQUEST_INVALID');
-    return this.#request('GET', `/media/${mediaId}`, undefined, 10000, { media: true });
+    return this.#request('GET', `/media/${mediaId}`, undefined, 10000, { media });
   }
   /** -> { ok, version }. */
   async health() {

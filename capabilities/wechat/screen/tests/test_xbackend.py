@@ -26,6 +26,16 @@ class XdotoolCommandsTest(unittest.TestCase):
         x.move_resize(WindowInfo(180, 70, 917, 667), 0, 0, 1280, 800)
         self.assertEqual(x.calls, [])
 
+    def test_a_window_is_closed_only_when_it_is_the_active_one(self):
+        for active, keys in ((b'42\n', 1), (b'7\n', 0), (b'', 0)):
+            x = Recording()
+            x._run = lambda args: (x.calls.append(args), (0, active))[1]
+            x.close_window(WindowInfo(1, 1, 200, 200, wid='42'))
+            self.assertEqual(sum('alt+F4' in c for c in x.calls), keys)
+        x = Recording()
+        x.close_window(WindowInfo(1, 1, 200, 200))
+        self.assertEqual(x.calls, [])
+
     def test_pointer_rests_after_click_and_scroll(self):
         x = Recording(rest=(1100, 20))
         x.click(795, 705)

@@ -6,7 +6,8 @@
   POST /send {account, text, sendId, checkNewer?} -> {sendId, status, reason?}
                                    (account 'Z01' or 'group:<name>')
   GET  /health                     -> {ok: true, version}
-  GET  /media/<mediaId>            -> image/png, once (then 404); 404 when
+  GET  /media/<mediaId>            -> image/png (a file: application/octet-stream),
+                                   once (then 404); 404 when
                                    unknown or expired
 
 The api object (loop.Driver) does the work; this module only parses,
@@ -60,7 +61,7 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self._reply(404, {'error': 'not_found'})
             self.send_response(200)
-            self.send_header('Content-Type', 'image/png')
+            self.send_header('Content-Type', 'image/png' if data.startswith(b'\x89PNG\r\n\x1a\n') else 'application/octet-stream')
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()

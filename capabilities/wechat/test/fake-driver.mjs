@@ -17,7 +17,7 @@
 //   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
 //   driver.calls      every POST /send it was asked (a repeated sendId too)
 //   driver.polls      how many GET /events are waiting now
-//   driver.media      mediaId -> PNG Buffer that GET /media/<mediaId> answers once (then 404). inject() of an `image` or
+//   driver.media      mediaId -> Buffer (a PNG; a file card's: any bytes, put there by putMedia) that GET /media/<mediaId> answers once (then 404). inject() of an `image` or
 //                    `sticker` with a `mediaId` stores MOCK_PNG under it unless driver.putMedia(mediaId, png) did already;
 //                    a text event may carry quote: { text, ocrConfidence } (passed through like any other field)
 //   await driver.close()
@@ -76,7 +76,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         const png = media.get(mediaRoute[1]);
         if (!png) return answer(res, 404, { error: 'not_found' });
         media.delete(mediaRoute[1]);
-        res.writeHead(200, { 'content-type': 'image/png', 'content-length': png.length }); return res.end(png);
+        res.writeHead(200, { 'content-type': png.subarray(0, 8).equals(MOCK_PNG.subarray(0, 8)) ? 'image/png' : 'application/octet-stream', 'content-length': png.length }); return res.end(png);
       }
       if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq, groups });
       if (req.method === 'GET' && url.pathname === '/events') {

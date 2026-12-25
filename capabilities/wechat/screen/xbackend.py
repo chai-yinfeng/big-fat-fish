@@ -38,6 +38,10 @@ class XBackend:
         """Mouse wheel at (x, y); direction 'up' or 'down'."""
         raise NotImplementedError
 
+    def close_window(self, win):
+        """Close one window (a WindowInfo from windows()) as its close button would."""
+        raise NotImplementedError
+
     def move_resize(self, win, x, y, w, h):
         """Move the window `win` (a WindowInfo from windows()) to (x, y) and
         resize it to w x h."""
@@ -108,6 +112,14 @@ class XdotoolBackend(XBackend):
         button = '4' if direction == 'up' else '5'
         self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)),
                    'click', '--repeat', str(int(clicks)), button] + self.rest)
+
+    def close_window(self, win):
+        if win.wid is None:
+            return
+        wid = str(win.wid)
+        rc, out = self._run(['xdotool', 'windowactivate', wid, 'sleep', '0.3', 'getactivewindow'])
+        if rc == 0 and out.decode().split()[-1:] == [wid]:      # openbox closes the active window: this one or none
+            self._run(['xdotool', 'key', '--clearmodifiers', 'alt+F4'])
 
     def move_resize(self, win, x, y, w, h):
         if win.wid is None:

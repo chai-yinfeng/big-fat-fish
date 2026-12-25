@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { channel } from '../channels/index.js';
+import { FILE, UNREADABLE } from '../providers/file/notes.js';
 import { normal, groupCode, groupStream, memberActor, MAX_TITLE_CHARS, MAX_NICK_CHARS } from './group.js';
 
 /** A remark code: the account of a WeChat conversation (channel declaration `account`). */
@@ -37,7 +38,7 @@ export const FACTS = Object.freeze({
   lowConfidence: '[渠道事实：上面这条是屏幕识别读出的，把握不大，可能识别错。]',
 });
 
-/** The driver's id of a picture or sticker thumbnail (DRIVER-API.md "Pictures, stickers and quotes"). */
+/** The driver's id of a picture's or sticker's thumbnail or of a file (DRIVER-API.md). */
 export const MEDIA_ID = /^[a-f0-9]{32}$/;
 /** What the machine description of a WeChat picture is, added to its label: never the original picture. */
 export const THUMBNAIL_SEEN = '来自聊天窗口缩略图截屏';
@@ -59,8 +60,10 @@ export const wordsOfVoice = line => /^\[对方发了一条(?: \d+ 秒)?语音（
 
 /** Longest title, description or source of a card taken from the driver (its own limit). */
 export const CARD_CHARS = 200;
-/** What a card event shows of itself: { shown, line, lookup }, or null when it carries nothing usable (one field out
- * of shape: none of it is taken). The words on a card are its maker's, a file's name whoever named it: said so, never
+/** Is a size as a file card shows it ("12.5K", rounded, units of 1024) above what a file may have to be read? */
+const tooLarge = size => /[BKMG]$/.test(size ?? '') && parseFloat(size) * 1024 ** 'BKMG'.indexOf(size.at(-1)) > FILE.bytes;
+/** What a card event shows of itself: { shown, line, lookup, file? }, or null when it carries nothing usable (one field out
+ * of shape: none of it is taken). `file` of a file card: { name, line }, the line that stands before its content. The words on a card are its maker's, a file's name whoever named it: said so, never
  * the person's words, never observed. */
 function cardOfEvent(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || !isConfidence(value.ocrConfidence)) return null;
@@ -75,8 +78,10 @@ function cardOfEvent(value) {
   const parts = [[file ? '文件名' : '标题', read.title], ['简介', read.description], ['来源', read.source], ['大小', size]].filter(([, text]) => text).map(([name, text]) => `${name}：${text}`);
   if (!parts.length) return null;
   const unsure = value.ocrConfidence < LOW_CONFIDENCE ? '，可能识别有误' : '';
-  const what = file ? `文件内容没有读取，下面是屏幕识别读出的文件信息，不是对方说的话${unsure}` : `没有点开，下面是屏幕识别读出的卡片内容，不是对方说的话${unsure}`;
-  return { shown, line: `${shown.slice(0, -1)}（${what}）${parts.join('；')}]`, lookup: [read.title, read.description].filter(Boolean).join(' ') };
+  const seen = `下面是屏幕识别读出的文件信息，不是对方说的话${unsure}`;
+  const what = file ? `文件内容没有读取${tooLarge(size) ? `：${UNREADABLE.too_large}` : '，'}${seen}` : `没有点开，下面是屏幕识别读出的卡片内容，不是对方说的话${unsure}`;
+  const lineOf = note => `${shown.slice(0, -1)}（${note}）${parts.join('；')}]`;
+  return { shown, line: lineOf(what), ...(file ? { file: { name: read.title || '', line: lineOf(seen) } } : {}), lookup: [read.title, read.description].filter(Boolean).join(' ') };
 }
 
 /** The line put before a message whose bubble shows a quote block (`quote` of a text event): as QQ's quote line
@@ -140,7 +145,12 @@ export function eventFromDriver(event, { now = Date.now() } = {}) {
   }
   if (kind === 'card') {
     const card = cardOfEvent(event.card);
-    if (card) return attachment(card.shown, card.line, card.lookup, 0);
+    if (card) {
+      const shown = attachment(card.shown, card.line, card.lookup, 0);
+      // A file whose bytes the driver holds: the bridge fetches and reads it; the line stays "not read" until it has.
+      if (card.file && typeof event.mediaId === 'string' && MEDIA_ID.test(event.mediaId)) Object.assign(shown.message, { mediaId: event.mediaId, file: card.file });
+      return shown;
+    }
   }
   // A picture or sticker with a thumbnail: the bridge fetches it once (`mediaId`) and looks at it; the line stays the
   // fixed "not read" one until it has.

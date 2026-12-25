@@ -49,6 +49,10 @@ def unfilled_mains(windows, cal):
             and _is_main(w, wc) and (w.x, w.y, w.w, w.h) != full]
 
 
+def mains(windows, cal):
+    return [w for w in windows if _is_main(w, cal['windows'])]
+
+
 def _is_login(win, wc):
     return win.w < wc['login_max_w'] and win.h < wc['login_max_h']
 
@@ -103,8 +107,7 @@ def classify(proc_alive, windows, img, cal):
     wins = [w for w in windows if w.w >= wc['min_side'] and w.h >= wc['min_side']]
     if not proc_alive or not wins:
         return NO_WINDOW
-    mains = [w for w in wins if _is_main(w, wc)]
-    if mains:
+    if mains(wins, cal):
         others = [w for w in wins if not _is_main(w, wc)]
         if others:
             return POPUP

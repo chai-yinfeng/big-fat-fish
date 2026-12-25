@@ -1,8 +1,9 @@
-"""Thumbnails of the peer's images and stickers, held in memory for GET /media.
+"""Thumbnails of the peer's images and stickers, and the peer's files, held in
+memory for GET /media.
 
-Each PNG (the bubble's box only, see bubbles.media_box) is kept under a random
+Each PNG (the bubble's box only, see bubbles.media_box) or file (files.py) is kept under a random
 mediaId until the bridge takes it once, or until it is ttl seconds old. Nothing
-is written to disk and nothing of a picture reaches the log. When holding a new
+is written to disk and nothing of a picture or file reaches the log. When holding a new
 one would pass max_items or max_bytes it is not kept: put() returns None (the
 event goes out without mediaId) and the refusal is counted, so hitting the cap
 shows in /state and the log instead of silently pushing out pictures the bridge
@@ -46,7 +47,7 @@ class MediaStore:
             return mid
 
     def take(self, mid):
-        """-> the PNG bytes once, then never again; None when unknown or expired."""
+        """-> the bytes once, then never again; None when unknown or expired."""
         with self.lock:
             self._prune(self.clock())
             got = self.items.pop(mid, None)

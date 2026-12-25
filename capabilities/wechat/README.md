@@ -60,10 +60,13 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   misheard (authority/PROTOCOL.md). Without one: `[对方发了一条 N 秒语音，未转写]`, no evidence.
 - What a card or file shows (`card` on a `card` event, private conversations): one bracketed line with title,
   description and source, or a file's name and size, saying that it was not opened and that these are not the
-  person's words; observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. Nothing is opened or
-  downloaded. All of it is checked for type and length and made one line without square brackets of its own; anything
+  person's words; observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. All of it is checked for type and length and made one line without square brackets of its own; anything
   out of shape is the fixed "未读取" / "未转写" line. A turn without typed words looks her memory up by the
   transcript or the title.
+- A file whose bytes the driver has (`mediaId` on its `card` event): taken once like a thumbnail, in memory only, then
+  filed and read through the content service (`perceiveFile`, capabilities/providers/file/): her input has the card's
+  line and the start of its text, or why it could not be read, and the ref for `readfile`. No bytes: the line with the
+  name and size; above 8 MiB by the size on the card, the line says so.
 - A quote (`quote` on a `text` event, private conversations): a line before the person's words of that message,
   as QQ's quote line, as the screen read it (`[引用：名字：内容]`; whose words is not decided, only the person's own
   remark code reads `对方`; a quoted picture's content is `[图片]`). At an
@@ -73,8 +76,8 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
 - While she sleeps Authority keeps a message's observation (a fixed line, a voice's line with its transcript, or the
   typed words); what else it says is kept
   by the bridge (`night.js`, `dispatch.night.json` beside the state file, 0600, written whole, by the message's opaque
-  request id): a card's or file's line, a quote, what was seen in a picture or sticker, and that
-  a text was read with low confidence (the mark, as by day). No typed text, no picture bytes, no evidence. A picture is
+  request id): a card's or file's line, a quote, what was seen in a picture or sticker or read of a file, and that
+  a text was read with low confidence (the mark, as by day). No typed text, no picture or file bytes, no evidence. A picture or file is
   fetched and looked at when it comes (the driver holds it for 10 minutes), under the same cap, with no turn or lease, and nothing waits for it; one that cannot be looked at keeps its
   observation's line, and one a restart interrupts is not looked at again. Her morning turn, or the turn it rides on,
   reads every message as it would read by day, in its place (Authority says where each stands: `night` of the

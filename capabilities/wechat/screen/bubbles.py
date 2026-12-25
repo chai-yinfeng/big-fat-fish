@@ -65,6 +65,7 @@ class Item:
     # set by loop.py just before the event (read_transcript, read_card):
     transcript: object = None    # voice: {text, ocrConfidence}
     card: object = None          # card: {type?, title?, description?, source?, size?, ocrConfidence}
+    file: object = field(default=None, compare=False, repr=False)    # a file card: the file's bytes (files.py)
     # a peer's image or sticker: the pixels of its box (in memory only, never
     # compared or hashed; loop.py turns it into a PNG for /media)
     crop: object = field(default=None, compare=False, repr=False)
@@ -603,6 +604,14 @@ def read_card(item, ocr, cal):
         out['source'] = source
     out = {k: v for k, v in out.items() if v}
     return dict(out, ocrConfidence=min(confs)) if confs else None
+
+
+def find_card(img, item, cal):
+    """The box of a peer's card in another frame, by its title's pixels, or
+    None: not there, or there twice and neither at its old place."""
+    boxes = [b.box for b in segment(img, cal)
+             if b.side == LEFT and b.kind == 'card' and item.look is not None and _look(img, b, cal) == item.look]
+    return boxes[0] if len(boxes) == 1 else item.box if item.box in boxes else None
 
 
 def media_box(box, cal):
