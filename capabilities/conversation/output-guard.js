@@ -19,6 +19,10 @@ export const ASIDE_MAX_CHARS = 12;
 const ASIDE = new RegExp(`[（(]([^（）()\\n]{1,${ASIDE_MAX_CHARS}})[）)]`, 'gu');
 const KEPT = /```[\s\S]*?(?:```|$)|`[^`\n]+`|https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+|[\[［][^\[\]［］\n]*[\]］]/gu;
 
+// A citation mark a model leaves behind ([citation:3], 【citation:1,2】), with the link after it if it has one and the
+// spaces before it. No other square-bracket span is touched.
+const CITATION = /[ \t\u3000]*[\[［【][ \t]*citations?[ \t]*[:：][^\[\]［］【】\n]{0,80}[\]］】](?:\([^()\s]*\))?/giu;
+
 // Markdown a chat shows as it is. Code blocks and URLs are left alone (a URL's own trailing `*` is not part of it).
 const FENCE = /```[\s\S]*?(?:```|$)/g, URL = /https?:\/\/[^\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+?(?=\**(?:[\s\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]|$))/giu;
 const HOLD = /\ue000(\d+)\ue001/g;
@@ -76,6 +80,7 @@ function withoutNotes(text) {
  * Executor exit guard, the same for every channel: what of her reply may go out as her words.
  * - A memory-hub note (or any piece of one) and a paragraph imitating an event block are the executor's own input,
  *   never words for the chat: taken out.
+ * - A model's citation marks ([citation:3]) are taken out.
  * - Markdown a chat would show as it is (bold, a heading or list mark at a line start, inline-code backticks): the
  *   marks taken out, the words kept; code blocks and URLs untouched.
  * - In a run she starts herself (`initiated`), a reply of bracketed asides only (（想了想还是没打扰）) is not speaking.
@@ -92,6 +97,8 @@ export function guardOutput(text, { initiated = false } = {}) {
   EVENT.lastIndex = 0;
   if (EVENT.test(out)) { EVENT.lastIndex = 0; out = out.replace(EVENT, '$1'); kinds.push('event'); }
   if (kinds.length) out = out.replace(/\n[ \t　]*(?:\n[ \t　]*)+/g, '\n\n').trim();
+  const uncited = out.replace(CITATION, '');
+  if (uncited !== out) { out = uncited; kinds.push('citation'); }
   // Before markdown: inline code still has its backticks, so an aside inside it is recognized as code.
   const asides = withoutAsides(out);
   if (asides !== null && asides.trim()) { out = asides; kinds.push('paren'); }

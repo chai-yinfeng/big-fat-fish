@@ -118,3 +118,17 @@ test('a full stop at the very end goes; ？ ！ …… and a full stop inside st
   // A reply of nothing but a full stop keeps it: no empty message.
   assert.equal(guardOutput(`${note}\n。`).text, '。');
 });
+
+test('a citation mark is taken out, whatever its brackets; every other square-bracket span stays', () => {
+  for (const [reply, said] of [
+    ['明天降温[citation:3]，多穿点', '明天降温，多穿点'],
+    ['明天降温 [citation:1][citation:2]', '明天降温'],
+    ['听说是真的【citation：1, 2】！', '听说是真的！'],
+    ['在这［Citation: web_4］看到的', '在这看到的'],
+    ['在这[citation:1](https://example.com/a)看到的', '在这看到的'],
+  ]) assert.deepEqual(guardOutput(reply), { text: said, kinds: ['citation'] }, reply);
+  for (const text of ['好呀[表情:笑]', '[微笑]早', '[引用]是什么意思', '[citation]这个词', 'citation:3 是啥', '【今日份】开心']) assert.deepEqual(guardOutput(text), { text, kinds: [] }, text);
+  // Beside a sticker marker only the mark goes; a reply of nothing else is nothing to say.
+  assert.equal(guardOutput('晚安[citation:1][表情:晚安]').text, '晚安[表情:晚安]');
+  assert.deepEqual(guardOutput('[citation:1]'), { text: DECLINE_MARK, kinds: ['citation', 'silent'] });
+});
