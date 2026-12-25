@@ -768,7 +768,7 @@ test('carried event: a background result rides on a real message of the person, 
 const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
 const PINNED_SYSTEM_SHA256 = '0fd2c03468b42430f78d846db89472a105a9510bcf41adf4534e52db475d3e7f';
 // The four tool definitions together, to be changed only on purpose.
-const PINNED_ALL_TOOLS_SHA256 = '282364b2b082ab02483697bd039fc7d06ec09587b58b2c6c40dda890e463e7aa';
+const PINNED_ALL_TOOLS_SHA256 = '428e25cedfe851a3b19da1229d9ec760157ab02ec0203d0d9bd5736040aa2ab9';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('一'), reply('二'), reply('三'), reply('四'));

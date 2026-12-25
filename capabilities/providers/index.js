@@ -28,7 +28,7 @@
 // 她的记忆→recall、remember；要花时间或有副作用→companion_activity):
 // - recall, remember: her own memory, which Authority owns: looking it up, and keeping or changing something in it.
 // - companion_content: read-only looking-up and looking again at material, answered within the same turn (the web,
-//   an image, a transcript, queueing a sticker for this reply).
+//   an image, a transcript, the text of a file, queueing a sticker for this reply).
 // - companion_activity: anything that takes time or has an effect, whose result a background job reports later.
 // The first three are written out in a frozen list (consistency.test.js FROZEN_TOOLS). The list is an approval gate, not
 // a ban: 往前三个工具加动作需要更新冻结名单（经主人批准，会让提示缓存失效一次）. An action that belongs in one of
@@ -52,10 +52,11 @@ import videoSelfFrame from './video-self-frame/manifest.js';
 import media from './media/manifest.js';
 import stickerLibrary from './sticker-library/manifest.js';
 import job from './job/manifest.js';
+import file from './file/manifest.js';
 
 const frozen = value => { if (value && typeof value === 'object') { Object.values(value).forEach(frozen); Object.freeze(value); } return value; };
 /** Every declaration, metered or not. */
-export const DECLARATIONS = frozen([chat, consolidation, vision, sticker, web, webSelf, speechTts, speechAsr, proactive, groupChat, video, videoNote, videoFrame, videoSelf, videoSelfNote, videoSelfFrame, media, stickerLibrary, job]);
+export const DECLARATIONS = frozen([chat, consolidation, vision, sticker, web, webSelf, speechTts, speechAsr, proactive, groupChat, video, videoNote, videoFrame, videoSelf, videoSelfNote, videoSelfFrame, file, media, stickerLibrary, job]);
 /** Every metered capability (one ledger row each), in the order the quota page lists them. A declaration without a
  * `meter` has no row and is not in this list. */
 export const CAPABILITIES = frozen(DECLARATIONS.filter(item => item.meter));

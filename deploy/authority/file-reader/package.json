@@ -1,0 +1,11 @@
+{
+  "name": "@companion/private-file-reader",
+  "version": "0.10.0",
+  "private": true,
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "pdfjs-dist": "6.5.438",
+    "sax": "1.6.1",
+    "yauzl": "3.4.0"
+  }
+}

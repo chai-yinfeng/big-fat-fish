@@ -12,6 +12,7 @@ import { createJobs } from './jobs.js';
 import { forgetLive } from './forget.js';
 import { createNormalizeImage } from './normalize.js';
 import { createVideoProvider } from '../providers/video/provider.js';
+import { createFileReader, fileModules } from '../providers/file/reader.js';
 import { load as loadConfig } from './config.js';
 import { loadEmbedConfig, createLocalEmbedder } from './embed.js';
 
@@ -43,7 +44,10 @@ try {
   video.sweep({ start: true });
   jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner, 'video-self': video.own.runner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
   const { summarize: _summarize, describeFrame: _describeFrame, ...ports } = gateway;
-  const media = new MediaService({ store, speech, ...ports, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video, 'video-self': video.own } });
+  // The text of files people send (capabilities/providers/file). Its libraries sit beside the image runtime (absent: only
+  // plain text is read); a file is copied into `file-work` while its child reads it.
+  const files = createFileReader({ modules: fileModules(cfg.sharpModule), workRoot: path.join(store.root, 'file-work'), record: gateway.recordUsage });
+  const media = new MediaService({ store, speech, ...ports, readFile: files.read, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video, 'video-self': video.own } });
   // Every request somebody is waiting for goes through the gate, so a yielding background job lets it go first.
   const service = { call: (scope, input) => jobs.gate.timely(() => media.call(scope, input)) };
   const operator = createContentOperator({ speechConfigFile: cfg.speechConfigFile, worldStatus, speechFactory: () => speech, videoStatus: () => video.status() });

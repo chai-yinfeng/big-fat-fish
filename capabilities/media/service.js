@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { speechText } from '../speech/text.js';
 import { createStickers, splitTags, STICKER_QUESTION } from './stickers.js';
+import { FILE, fileName, unreadableNote } from '../providers/file/notes.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 export function imageMime(data) {
@@ -92,6 +93,27 @@ async function webRead(scope, input) {
   }
   return webAnswer(entry, page, { usage });
 }
+// The text of a file somebody sent (capabilities/providers/file): read once by a child of its own, then kept beside the
+// file as a derived artifact, so it expires and is forgotten with it, and answered a page at a time like a web page. A
+// file that cannot be read answers why (`unreadable`, a fixed code, and its line in `note`), never an error: she says so.
+const FILE_TEXT_MIME = 'application/vnd.companion.file-text+json';
+async function fileRead(scope, input) {
+  const page = input.page ?? 1;
+  if (!Number.isSafeInteger(page) || page < 1 || page > WEB_PAGE.maxPage) throw fail('MEDIA_INPUT_INVALID');
+  const { meta, data } = this.store.read(input.ref, scope);
+  if (meta.kind !== 'file') throw fail('MEDIA_KIND_REQUIRED');
+  const told = { ref: meta.id, name: meta.name, external: true, derived: true, isNewEvidence: false, isVerbatimUserText: false };
+  const known = this.store.list(scope, 'file-text').find(item => item.parents.includes(meta.id));
+  let kept = known && JSON.parse(this.store.read(known.id, scope).data.toString('utf8'));
+  if (!kept) {
+    const result = await this.readFile(data, { signal: input.signal });
+    if (result.code !== 'ok') return { ...told, unreadable: result.code, note: unreadableNote(result.code) };
+    const pages = webPages(result.text);
+    kept = { format: result.format, truncated: result.truncated || pages.length > WEB_PAGE.maxPage, pages: pages.slice(0, WEB_PAGE.maxPage) };
+    this.store.put({ scope, sourceEventId: meta.sourceEventId, kind: 'file-text', mime: FILE_TEXT_MIME, data: Buffer.from(JSON.stringify(kept)), parents: [meta.id] });
+  }
+  return { ...told, format: kept.format, page, pages: kept.pages.length, text: kept.pages[page - 1] ?? '', truncated: kept.truncated, ...(page > kept.pages.length ? { noSuchPage: true } : {}) };
+}
 function replies(scope, input, action) {
   if (!source(input.requestId)) throw fail('MEDIA_REPLY_REQUIRED');
   const key = JSON.stringify([scope.entityId, scope.streamId, scope.memoryEpoch, input.requestId]);
@@ -119,8 +141,12 @@ function jobs(scope, input, action) {
  * against the declarations before it starts (checkContentActions). */
 export const CONTENT_SERVICE_ACTIONS = Object.freeze({
   ingest: { run(scope, input) {
-    if (!['audio', 'image', 'sticker'].includes(input.kind) || !source(input.sourceEventId) || typeof input.data !== 'string' || input.data.length > 12 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.data)) throw fail('MEDIA_INPUT_INVALID');
+    // A file over the limit has a code of its own; the rest of the shape is checked like any other's.
+    if (input.kind === 'file' && typeof input.data === 'string' && input.data.length > Math.ceil(Math.min(FILE.bytes, this.store.maxBytes) / 3) * 4) throw fail('MEDIA_FILE_TOO_LARGE');
+    if (!['audio', 'image', 'sticker', 'file'].includes(input.kind) || (input.kind === 'file') !== (typeof input.name === 'string') || !source(input.sourceEventId) || typeof input.data !== 'string' || input.data.length > 12 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(input.data)) throw fail('MEDIA_INPUT_INVALID');
     const data = Buffer.from(input.data, 'base64');
+    // Nothing is looked at here: what the file is, `fileRead` finds out by its content.
+    if (input.kind === 'file') return this.store.put({ scope, sourceEventId: input.sourceEventId, kind: 'file', mime: 'application/octet-stream', data, name: fileName(input.name) });
     if (input.kind === 'sticker') {
       if (data.length > 2048) throw fail('MEDIA_INPUT_INVALID');
       const descriptor = JSON.parse(data.toString('utf8'));
@@ -236,6 +262,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
   } },
   search: { run(scope, input) { return this.search({ query: input.query, count: 3, ...webPurpose(scope) }, scope.spendTag); } },
   fetch: { run: webRead },
+  fileRead: { run: fileRead },
 });
 /** Declared but not implemented, or implemented but neither declared nor operator only: refuse to start, naming them. */
 export function checkContentActions(declared, actions = CONTENT_SERVICE_ACTIONS) {
@@ -249,8 +276,8 @@ export function checkContentActions(declared, actions = CONTENT_SERVICE_ACTIONS)
 /** Platform-neutral file perception and expression. A generated artifact or an
  * attached reply part is not a delivery receipt and never records an experience. */
 export class MediaService {
-  constructor({ store, speech, vision, search, fetchPage, normalizeImage, workRoot, jobs, activities = {}, stickers = createStickers({ root: store.root }) }) {
-    Object.assign(this, { store, speech, vision, search, fetchPage, normalizeImage, jobs, activities, stickers });
+  constructor({ store, speech, vision, search, fetchPage, readFile, normalizeImage, workRoot, jobs, activities = {}, stickers = createStickers({ root: store.root }) }) {
+    Object.assign(this, { store, speech, vision, search, fetchPage, readFile, normalizeImage, jobs, activities, stickers });
     if (!path.isAbsolute(workRoot)) throw fail('MEDIA_WORK_ROOT');
     fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
     if (fs.lstatSync(workRoot).isSymbolicLink()) throw fail('MEDIA_WORK_ROOT');

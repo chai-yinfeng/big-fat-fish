@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 const fail = code => Object.assign(new Error(code), { code });
-const kinds = new Set(['audio', 'image', 'sticker', 'transcript', 'description', 'web', 'note']);
+const kinds = new Set(['audio', 'image', 'sticker', 'transcript', 'description', 'web', 'note', 'file', 'file-text']);
 const idPattern = /^media:([a-f0-9-]{36})$/;
 const sameScope = (a, b) => a.entityId === b.entityId && a.streamId === b.streamId && a.personId === b.personId && a.audience === b.audience;
 function scopeOf(value) {
@@ -44,18 +44,20 @@ export class ArtifactStore {
     return { id: value.id, kind: value.kind, mime: value.mime, bytes: value.bytes, expiresAt: value.expiresAt,
       ...(value.durationMs === undefined ? {} : { durationMs: value.durationMs }),
       ...(value.width === undefined ? {} : { width: value.width, height: value.height }),
+      ...(value.name === undefined ? {} : { name: value.name }),
       derived: value.parents.length > 0 };
   }
-  put({ scope, sourceEventId, kind, mime, data, parents = [], durationMs, width, height, ttlMs = this.ttlMs }) {
+  put({ scope, sourceEventId, kind, mime, data, parents = [], durationMs, width, height, name, ttlMs = this.ttlMs }) {
     const owner = scopeOf(scope);
     if (!kinds.has(kind) || typeof mime !== 'string' || mime.length > 80 || !Buffer.isBuffer(data) || !data.length || data.length > this.maxBytes || !Array.isArray(parents) || parents.length > 8 || typeof sourceEventId !== 'string' || !sourceEventId.length || sourceEventId.length > 256 || !Number.isSafeInteger(ttlMs) || ttlMs < 60000 || ttlMs > this.ttlMs) throw fail('MEDIA_INPUT_INVALID');
     if (durationMs !== undefined && (!Number.isFinite(durationMs) || durationMs <= 0 || durationMs > 600000)) throw fail('MEDIA_INPUT_INVALID');
     if (width !== undefined && (!Number.isSafeInteger(width) || !Number.isSafeInteger(height) || width < 1 || height < 1)) throw fail('MEDIA_INPUT_INVALID');
+    if (name !== undefined && (typeof name !== 'string' || !name.length || name.length > 256)) throw fail('MEDIA_INPUT_INVALID');
     let expiresAt = this.clock() + ttlMs;
     for (const id of parents) { const p = this.read(id, owner); expiresAt = Math.min(expiresAt, p.meta.expiresAt); }
     const id = 'media:' + randomUUID(), directory = this.directory(id);
     fs.mkdirSync(directory, { mode: 0o700 });
-    const meta = { version: 1, id, ...owner, sourceEventId, kind, mime, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), parents: [...new Set(parents)], createdAt: this.clock(), expiresAt, state: 'pending', ...(durationMs === undefined ? {} : { durationMs }), ...(width === undefined ? {} : { width, height }) };
+    const meta = { version: 1, id, ...owner, sourceEventId, kind, mime, bytes: data.length, sha256: createHash('sha256').update(data).digest('hex'), parents: [...new Set(parents)], createdAt: this.clock(), expiresAt, state: 'pending', ...(durationMs === undefined ? {} : { durationMs }), ...(width === undefined ? {} : { width, height }), ...(name === undefined ? {} : { name }) };
     // Save lineage before bytes: even an interrupted write remains attributable
     // and can be removed by an explicit source-forgetting operation.
     this.save(meta);
@@ -91,7 +93,8 @@ export class ArtifactStore {
     for (const meta of this.records()) if (meta.expiresAt <= this.clock() && meta.state !== 'expired') {
       const file = path.join(this.directory(meta.id), 'content');
       if (fs.existsSync(file)) { if (fs.lstatSync(file).isSymbolicLink()) throw fail('MEDIA_STORAGE_ROOT'); fs.unlinkSync(file); }
-      meta.state = 'expired'; this.save(meta); removed++;
+      // A file's own name goes with its content.
+      delete meta.name; meta.state = 'expired'; this.save(meta); removed++;
     }
     return { removed };
   }

@@ -51,7 +51,7 @@ test('operator proxies the gateway usage ledger: today and history, like /spend;
   const call = (route, body, bearer = token) => send('op.sock', route, body, bearer);
   const usage = await call('/usage');
   assert.equal(usage.status, 200);
-  assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
+  assert.deepEqual([usage.value.day, usage.value.rows.map(row => row.id)], ['2026-11-12', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file']]);
   // Each row's provider comes through as the gateway gave it.
   assert.deepEqual([...new Set(usage.value.rows.map(row => row.provider))], ['deepseek', 'local']);
   assert.equal((await call('/usage', undefined, 'x'.repeat(48))).status, 401);

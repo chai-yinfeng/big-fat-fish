@@ -26,7 +26,7 @@ test('ledger: one row per declared capability; outcomes, denials by reason, unit
   const open = async () => { const ledger = createUsageLedger({ directory, capabilities: CAPABILITIES, external: () => counters, clock: () => Date.parse('2026-11-12T04:00:00Z') }); await ledger.start(); return ledger; };
   let ledger = await open();
   let status = await ledger.status();
-  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame']]);
+  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file']]);
   assert.deepEqual(rowsOf(status).chat, { id: 'chat', title: '聊天', kind: 'paid', unit: 'requests', used: 0, calls: 0, ok: 0, failed: 0, denied: {}, units: {}, busyMs: 0, costYuan: 0, spendCategory: 'conversation' });
   await ledger.record('chat', { outcome: 'ok', busyMs: 1200, costMicros: 2500 });
   await ledger.record('chat', { outcome: 'failed', busyMs: 300 });
@@ -188,6 +188,7 @@ test('gateway: every exit lands in its row, and the rows add up to what the spen
     chat: [2, 2, 2, 0, {}], consolidation: [1, 1, 1, 0, {}], vision: [1, 1, 1, 0, {}], sticker: [0, 0, 0, 0, {}], web: [1, 1, 1, 0, {}], 'web-self': [0, 0, 0, 0, {}], 'speech-tts': [0, 0, 0, 0, {}], 'speech-asr': [0, 0, 0, 0, {}], proactive: [0, 0, 0, 0, {}], 'group-chat': [0, 0, 0, 0, {}],
     // Watching a video: the local row has a daily count and no money; the summary's request is the paid row.
     video: [0, 0, 0, 0, {}], 'video-note': [1, 1, 1, 0, {}], 'video-frame': [0, 0, 0, 0, {}], 'video-self': [0, 0, 0, 0, {}], 'video-self-note': [0, 0, 0, 0, {}], 'video-self-frame': [0, 0, 0, 0, {}],
+    file: [0, 0, 0, 0, {}],
   });
   // No row carries a limit or a stop tier any more.
   assert.ok(Object.values(rows).every(row => !('limit' in row) && !('limitDefault' in row) && !('stopTier' in row)));

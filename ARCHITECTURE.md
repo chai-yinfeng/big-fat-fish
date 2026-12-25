@@ -52,7 +52,7 @@ companion-conversation QQ delivery adapter → 实际回执
   只按 Authority 给的作用域办事；这样模型能做的事被限制在一个小盒子里。
 - **渠道桥**（`capabilities/qq/`，`capabilities/wechat/`）：把 QQ、微信上的消息翻译成 Authority 能懂的观察，再把她的回复发出去、
   拿回执。渠道只是入口，人和记忆不属于任何渠道。
-- **内容服务**（`capabilities/media/`、`capabilities/speech/`、`capabilities/providers/`）：看图、听语音、合成语音、联网、
+- **内容服务**（`capabilities/media/`、`capabilities/speech/`、`capabilities/providers/`）：看图、听语音、合成语音、联网、读文件、
   看视频、她的表情库、后台任务。它们只产出“机器派生内容”，不直接写记忆。
 - **记忆 worker**（`capabilities/memory/`）：在后台做五件需要模型的事：夜里消息的摘要、后台整理（顺带改写画像）、写日记（私密日记和明面日记）、夜间自省、找两个人之间的关系。它只搬运文字，判断和写入都在
   Authority。
@@ -282,6 +282,7 @@ video.watch(link) -> background job -> machine-made note (title, timed machine t
 speech.synthesize({text, outputFile, voiceProfile, audience}) -> WAV metadata
 vision.inspect(imageRef) -> attributed description
 web.search(query) / web.read(url) -> bounded external content
+file.read(ref, page) -> bounded text of a file somebody sent, external content
 channel.deliver(parts) -> sent / failed / unknown receipts
 ```
 
@@ -334,6 +335,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 | 模型网关 | 推理与控制 socket、花费计量、能力用量账本、供应商适配 | [model-gateway/README.md](model-gateway/README.md) |
 | 语音 | 本地 ASR/TTS、长音频、CPU 与资源 | [capabilities/speech/README.md](capabilities/speech/README.md) |
 | 看视频 | yt-dlp、笔记、静帧、Cookie、沙盒 | [capabilities/providers/video/README.md](capabilities/providers/video/README.md) |
+| 读文件 | 支持的格式、说明码、沙盒与上限、给渠道的函数 | [capabilities/providers/file/README.md](capabilities/providers/file/README.md) |
 | 控制台 | 三区页面、参数面板、授权与敏感数据 | [console/README.md](console/README.md) |
 | 房间 | 静态页、room 凭据、日记口令 | [room/README.md](room/README.md) |
 | 开发与部署 | 日常开发（含文档目录）、staging、发布与回退、生产运维、微信驱动容器 | [docs/DEV_WORKFLOW.md](docs/DEV_WORKFLOW.md)、[STAGING](docs/STAGING.md)、[RELEASE](docs/RELEASE.md)、[OPERATIONS](docs/OPERATIONS.md)、[WECHAT_DRIVER](docs/WECHAT_DRIVER.md) |
