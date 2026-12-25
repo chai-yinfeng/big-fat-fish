@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/python3 %h/.local/lib/home-agent-proxy/releases/v1.19.33-2/helper.py update
+ExecStart=/usr/bin/python3 %h/.local/lib/home-agent-proxy/releases/v1.19.33-3/helper.py update
 TimeoutStartSec=4min
 UMask=0077
 NoNewPrivileges=true
