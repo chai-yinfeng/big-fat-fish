@@ -56,9 +56,15 @@ test('inside: this host\'s files, processes, environment and network are not the
 });
 
 test('the way out: through the proxy to what it lets through, and to nothing else', real, async t => {
-  const f = await setup(t), get = url => f.run(`node -e "const u=new URL(process.env.HTTP_PROXY);require('http').get({host:u.hostname,port:u.port,path:'${url}'},r=>{process.stdout.write(r.statusCode+' ');r.pipe(process.stdout)})"`);
+  const f = await setup(t), get = url => f.run(`node -e "require('http').get('${url}',r=>{process.stdout.write(r.statusCode+' ');r.pipe(process.stdout)})"`);
+  // Nothing about the proxy is said to node: the environment is enough.
   assert.equal((await get('http://ok.example/')).out, '200 MOCK-PAGE');
   assert.match((await get(`http://127.0.0.1:${f.port}/`)).out, /^403/); assert.match((await get('http://169.254.169.254/')).out, /^403/);
+  await t.test('python too', fs.existsSync('/usr/bin/python3') ? {} : { skip: 'needs python3' }, async () => {
+    const python = url => f.run(`python3 -c "import urllib.request as u;print(u.urlopen('${url}').read().decode())"`);
+    assert.deepEqual(await python('http://ok.example/'), { code: 0, out: 'MOCK-PAGE\n' });
+    const refused = await python(`http://127.0.0.1:${f.port}/`); assert.notEqual(refused.code, 0); assert.match(refused.out, /HTTP Error 403/);
+  });
 });
 
 test('the file tools are inside too: a link in the work directory leads to nothing of this host', real, async t => {
@@ -75,7 +81,10 @@ test('the file tools are inside too: a link in the work directory leads to nothi
 test('bounds: processes, memory of one process, size of one file, what is printed; a stopped command leaves nothing running', real, async t => {
   const f = await setup(t, { ...SANDBOX, processes: 40, dataBytes: 512 * 1024 ** 2, fileBytes: 1024 ** 2, outputBytes: 100000 });
   // (Kernels before 5.14 count processes per account, over all sandboxes; there this starts fewer still.)
-  assert.ok(Number((await f.run('for i in $(seq 100); do sleep 2 & done 2>/dev/null; ls -d /proc/[0-9]* | wc -l')).out.trim().split('\n').at(-1) || 0) <= 45);
+  // Counted by the shell itself (a glob), after every start: at the bound nothing can be forked, not even an `ls`, and
+  // bash waits and tries again until some of the first have ended. Threads count too, so fewer than 40 processes fit.
+  const most = /most=(\d+)\n$/.exec((await f.run('most=0; for i in {1..60}; do sleep 3 & seen=(/proc/[0-9]*); if ((${#seen[@]} > most)); then most=${#seen[@]}; fi; done 2>/dev/null; echo "most=$most"')).out)?.[1];
+  assert.ok(Number(most) > 10 && Number(most) <= 45, `most=${most}`);
   assert.notEqual((await f.run('head -c 900000000 /dev/zero | tail -c 900000000 | wc -c | grep -q 900000000')).code, 0);
   await f.run('head -c 5000000 /dev/zero > big'); assert.ok(fs.statSync(path.join(f.workDir, 'big')).size <= 1024 ** 2);
   await assert.rejects(f.run('yes'), { code: 'too_much_output' });
