@@ -68,7 +68,8 @@ CALIBRATION = {
         'white': (238, 238, 240),      # the peer's bubble (light gray on 4.1, the name is historical)
         'green': (157, 242, 159),
         'color_tolerance': 10,
-        'fill_tolerance': 1,           # a bubble is filled flat with its colour; a light gray picture only comes near it
+        'fill_tolerance': 1,           # (measured: 0.89 of a bubble and more)
+                                       # a bubble is filled flat with its colour; a light gray picture only comes near it
         'fill_min_share': 0.3,         # share of the near-colour pixels that are the fill itself (a card's cover may be near too)
         'bubble_min_fraction': 0.45,   # share of a block in bubble colour to call it a bubble
         'avatar_left': (333, 372),     # x range of the peer's avatar column (excluded)
@@ -91,8 +92,13 @@ CALIBRATION = {
         'run_gap': 4,                  # columns without bubble colour that end a bubble (voice: 11 to its dot)
         'voice_beside_min_px': 20,     # foreground right of a peer bubble: a voice (dot 30 px, button 140 px)
         'text_min_conf': 0.85,         # a peer text read below this is reported as a gap, never as their words
-        'voice_icon_w': 38,            # wave icon at a voice's start: dx 21-33 from the bubble's box, the digits from 41
-        'voice_icon_dx': (19, 36),     # ... so its ink before the digits lies in here; a typed line's starts further left (about 17)
+        # Measured offline (2026-12-25), columns from the bubble's box: 0-4 hold the tip and page background, a voice's
+        # wave icon is at 21-33 and 16 rows high, then nothing until its digits at 41-42; a typed line starts at 18-21
+        # and runs on.
+        'voice_edge_w': 8,
+        'voice_icon_dx': (20, 35),
+        'voice_icon_h': (14, 18),
+        'voice_icon_w': 38,            # the seconds are read from here on
         'system_pad': 4,               # margin around a centred line before OCR (none: often read as empty)
     },
 

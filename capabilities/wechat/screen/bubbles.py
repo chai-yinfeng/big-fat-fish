@@ -8,10 +8,10 @@ by colour and position:
                                 not filled with it); one of a card's exact width with
                                 gray lines in it -> card (link, mini-program,
                                 file: read_card);
-                                with something beside it on its right (4.1:
-                                the unplayed dot, the 转文字 button) -> voice,
-                                never text; so is one with the wave icon and
-                                "N″" in it
+                                with a voice's wave icon and something beside
+                                it on its right (4.1: the unplayed dot, the
+                                转文字 button) or "N″" in it -> voice, never
+                                text
   no bubble colour, gray,
   centred                    -> center system line (time / recall / other)
   no bubble colour, at a side -> image, or sticker (small, square-ish, square
@@ -289,7 +289,8 @@ def _bubble(band, fgband, x_off, y_off, cal):
         beside = int(fgband[:, x1 + bc['run_gap']:].sum())
         if _is_card(band[y0:y1, x0:x1], cal):
             return Block(side, 'card', box)
-        if side == LEFT and beside >= bc['voice_beside_min_px']:
+        # Beside a typed line it is the mouse pointer.
+        if side == LEFT and beside >= bc['voice_beside_min_px'] and _voice_icon(band[y0:y1, x0:x1], cal):
             return Block(LEFT, 'voice', box)
         return Block(side, 'text', box)
     return None
@@ -360,15 +361,15 @@ def _voice_seconds(img, b, ocr, cal):
     return (int(m.group(1)) if m else None), res.confidence
 
 
-def _voice_icon(img, b, cal):
-    """Is the ink at the start of a peer's bubble a voice's wave icon: at its
-    place, nothing on either side of it? A typed line starts further left and
-    runs on through that place."""
+def _voice_icon(bubble, cal):
+    """Is the first ink in a peer's bubble (its box's pixels) a voice's wave
+    icon: of its height, at its place, with nothing between it and the digits?"""
     bc = cal['bubbles']
-    ink = ~fr.near(fr.crop(img, inner(b.box, bc['text_pad'])), bc['white'], bc['color_tolerance'])
-    dx = np.nonzero(ink.any(axis=0))[0] + bc['text_pad']
-    dx = dx[dx < bc['voice_icon_w']]
-    return bool(len(dx)) and dx[0] >= bc['voice_icon_dx'][0] and dx[-1] < bc['voice_icon_dx'][1]
+    a, b = bc['voice_edge_w'], bc['voice_icon_w']
+    ink = ~fr.near(bubble[bc['text_pad']:-bc['text_pad'], a:b], bc['white'], bc['color_tolerance'])
+    dx, dy = np.nonzero(ink.any(axis=0))[0] + a, np.nonzero(ink.any(axis=1))[0]
+    return (len(dx) > 0 and dx[0] >= bc['voice_icon_dx'][0] and dx[-1] < bc['voice_icon_dx'][1]
+            and bc['voice_icon_h'][0] <= dy[-1] + 1 - dy[0] <= bc['voice_icon_h'][1])
 
 
 def inner(box, pad):
@@ -624,7 +625,7 @@ def _read_bubble(img, b, ocr, cal, templates):
             return Item(b.side, 'text', b.box, text, conf)
         res = ocr.read(img, box)
         text = res.text.strip()
-        if b.side == LEFT and _VOICE_END.search(text) and _voice_icon(img, b, cal):
+        if b.side == LEFT and _VOICE_END.search(text) and _voice_icon(fr.crop(img, b.box), cal):
             # A voice; its icon may have been read as characters (a digit too): read again without it.
             seconds, conf = _voice_seconds(img, b, ocr, cal)
             if seconds is not None:

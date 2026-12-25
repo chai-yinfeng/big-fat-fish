@@ -1,7 +1,7 @@
 import unittest
 
 import bubbles
-from tests.synth import FakeOcr, FakeWeChat, Msg, cal_copy, left, right, system
+from tests.synth import FakeOcr, FakeWeChat, Msg, cal_copy, fill, left, right, system
 
 
 class BubbleTest(unittest.TestCase):
@@ -62,6 +62,26 @@ class BubbleTest(unittest.TestCase):
             for show in (left, right):
                 item, = bubbles.read_items(self.show(show(text)), PastTheIcon(self.s), self.cal)
                 self.assertEqual((item.kind, item.text, item.voice_seconds), ('text', text, None))
+
+    def test_a_voice_is_one_with_or_without_something_beside_it(self):
+        for status in ('new', 'unplayed', 'played', 'bare'):
+            for result in (None, 'spinning', 'done'):
+                m = Msg('left', 'voice', seconds=5, status=status, transcript='合成转写')
+                m.result, m.spun = result, 0
+                item, = bubbles.read_items(self.show(m), FakeOcr(self.s), self.cal)
+                self.assertEqual((item.kind, item.voice_seconds, item.result_box is not None), ('voice', 5, result == 'done'),
+                                 (status, result))
+
+    def test_the_pointer_beside_a_typed_line_makes_it_no_voice(self):
+        img = self.show(left('合成一句话'))
+        block, = bubbles.segment(img, self.cal)
+        x, y = block.box[2] + 45, block.box[1] + 10
+        fill(img, (x + 4, y, x + 5, y + 17), (0, 0, 0))          # an I-beam, 9 px wide
+        fill(img, (x, y, x + 9, y + 1), (0, 0, 0))
+        fill(img, (x, y + 16, x + 9, y + 17), (0, 0, 0))
+        self.assertEqual(bubbles.segment(img, self.cal), [block])       # and it is not in the box that is read
+        item, = bubbles.read_items(img, FakeOcr(self.s), self.cal)
+        self.assertEqual((item.kind, item.text), ('text', '合成一句话'))
 
     def test_a_light_gray_picture_is_no_text_bubble(self):
         for status in ('flat', 'light'):

@@ -58,7 +58,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 等转写或图片时（`loop.py` `Wait`）：那条和它后面的消息先扣住，保持顺序；会话留着开，每秒看一眼，发送和别的会话的角标优先。扣住的条数写在 `state_dir/waits.json`（只有账号和条数），重启后接着读。`checkNewer` 遇到扣住的消息也算有新消息。
 - 引用：对方文字气泡正下方、左边有一条浅灰细线、没有头像、字是灰色的块，归为这条消息的引用，不单独报消息；OCR 读出的“名字：内容”放进 `quote`，不判断是谁（备注名只留码，称呼不出驱动）。引用的是图片时内容写 `[图片]`。读数低于 `quote.min_conf`、不是“名字 + 冒号 + 内容”或超过 `quote.max_chars` 时不带 `quote`，消息照报。形状不符的块照旧按普通气泡处理。
 - `text` 是机器 OCR 的结果，属于派生内容，要附带 `ocrConfidence`；桥必须把它标注为屏幕识别，不能当成原话。
-- 对方气泡读出的置信度低于 `bubbles.text_min_conf`（0.85）时不报 `text`，改报 `gap`（日志 `low_conf`）：拿不准的字不当成对方的话。4.1 的语音气泡右边有红点或“转文字”按钮，按语音报，不按文字读；旁边什么都没有时，要起头处有声波图标、后面读出 `N″` 才算语音，所以打出来的 `27"` 仍是文字。
+- 对方气泡读出的置信度低于 `bubbles.text_min_conf`（0.85）时不报 `text`，改报 `gap`（日志 `low_conf`）：拿不准的字不当成对方的话。起头处有声波图标的才可能是语音：右边另有红点或“转文字”按钮，或后面读出 `N″`，就按语音报。所以打出来的 `27"`、旁边停着鼠标指针的文字仍是文字。
 - 对方的图片只是接近气泡的浅灰色、不是用那个颜色平涂的，不当成文字气泡（`bubbles.fill_*`）。
 - 对方撤回尾巴里的一条时，屏幕上那条换成撤回行；只有一种对法时报 `recall`，否则报 `gap`。回停车会话前再看一眼聊天区，有变化就补读一次。
 - `/send` 的 `reason` 取值：`not_logged_in`、`ocr_unavailable`、`attribution`、`input_not_empty`、`readback_mismatch`、`exclamation`、`rejected`、`timeout`、`state_lost`、`interrupted_before_enter`、`in_progress`（等待超过 90 s 时返回 unknown，之后再用同一个 sendId 调用，会得到最终结果）、`error_<类型>`。
@@ -80,7 +80,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `badge.*` 里的红色阈值、面积、宽高比、填充率（查找位置量过）。
 - `bubbles.band_gap`、`min_block_h`、`center_*`、`gray_*`：气泡分块和居中灰字的参数。
 - `bubbles.image_min_fill`、`sticker_*`：图片、表情的形状特征（表情量过一张，137×137、直角）。
-- `bubbles.fill_*`、`voice_icon_dx`：平涂底色的容差和占比、声波图标位置的余量（图标位置本身量过），0.4.0 加的，只在合成画面上试过。
+- `bubbles.fill_min_share`：平涂底色的占比下限（真机气泡最低 0.89；没有真机的浅灰图片可比）。
 - `login.*`：二维码方阵特征、"进入微信"按钮的绿色和面积。
 - `windows.*`：主窗口和登录窗的尺寸阈值。
 - `timing.*`：节奏、观察时长、翻页参数（`scroll_clicks` 表示滚轮一次翻过多少）。

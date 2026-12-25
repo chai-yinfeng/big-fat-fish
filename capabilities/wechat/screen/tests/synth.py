@@ -478,7 +478,7 @@ class FakeWeChat(XBackend):
     def _size(self, m):
         if m.kind == 'text' and m.emoji:
             w = sum(EMOJI_SIDE + 4 if e else 14 * len(t) for e, t in m.tokens())
-            return 36, 24 + w
+            return 36, (30 if m.side == 'left' else 24) + w
         if m.kind in ('text', 'voice'):
             text = m.text if m.kind == 'text' else '%d″' % m.seconds
             lines = max(1, math.ceil(len(text) / 18))
@@ -533,6 +533,7 @@ class FakeWeChat(XBackend):
         """A card as measured on 4.1 (calibration 'card')."""
         c, bc = m.card, self.cal['bubbles']
         fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
+        self._tip(chat, x0, y0, h)
 
         def line(dy, text, color, dx=15, max_w=178):
             if text:
@@ -561,11 +562,21 @@ class FakeWeChat(XBackend):
                 self._noise(chat, box, c['title'])
             line(126, c.get('source'), GRAY_TEXT)
 
+    def _tip(self, chat, x0, y0, h):
+        """The left edge of a peer's bubble as measured: its first 5 columns are page background but for the tip."""
+        bc = self.cal['bubbles']
+        fill(chat, (x0, y0, x0 + 5, y0 + h), bc['background'])
+        for i, rows in enumerate((4, 4, 6, 8, 10)):
+            fill(chat, (x0 + i, y0 + 18 - rows // 2, x0 + i + 1, y0 + 18 + rows // 2), bc['white'])
+
     def _draw_msg(self, chat, reg, m, x0, y0, w, h):
         bc = self.cal['bubbles']
+        pad = 18 if m.side == 'left' else 12      # to the first character
         if m.kind == 'text' and m.emoji:
             fill(chat, (x0, y0, x0 + w, y0 + h), bc['green'] if m.side == 'right' else bc['white'])
-            x = x0 + 12
+            if m.side == 'left':
+                self._tip(chat, x0, y0, h)
+            x = x0 + pad
             for is_emoji, t in m.tokens():
                 if is_emoji:
                     chat[y0 + 4:y0 + 4 + EMOJI_SIDE, x + 2:x + 2 + EMOJI_SIDE] = emoji_pattern(t)
@@ -578,7 +589,8 @@ class FakeWeChat(XBackend):
             # the 转文字 button beside the bubble (other statuses: neither). OCR over
             # the whole bubble reads the icon as characters.
             fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
-            fill(chat, (x0 + 21, y0 + 10, x0 + 33, y0 + h - 10), (122, 122, 123))
+            self._tip(chat, x0, y0, h)
+            fill(chat, (x0 + 21, y0 + 10, x0 + 34, y0 + h - 10), (122, 122, 123))
             reg.append((x0 + 27, y0 + h / 2.0, '))', 0.7))
             self._text(chat, [], (x0 + 41, y0 + 12, x0 + 55, y0 + h - 12), '%d″' % m.seconds)
             reg.append((x0 + 48, y0 + h / 2.0, '%d″' % m.seconds, 0.99))
@@ -589,11 +601,13 @@ class FakeWeChat(XBackend):
         elif m.kind in ('text', 'voice'):
             colour = bc['green'] if m.side == 'right' else bc['white']
             fill(chat, (x0, y0, x0 + w, y0 + h), colour)
+            if m.side == 'left':
+                self._tip(chat, x0, y0, h)
             text = m.text if m.kind == 'text' else '%d″' % m.seconds
             lines = max(1, math.ceil(len(text) / 18))
             for i in range(lines):
                 part = text[i * 18:(i + 1) * 18]
-                self._text(chat, [], (x0 + 12, y0 + 10 + 20 * i, x0 + 12 + 14 * len(part), y0 + 18 + 20 * i), part)
+                self._text(chat, [], (x0 + pad, y0 + 10 + 20 * i, x0 + pad + 14 * len(part), y0 + 18 + 20 * i), part)
             reg.append((x0 + w / 2.0, y0 + h / 2.0, text, m.conf))
             if m.side == 'right' and m.status in ('spinner', 'error'):
                 mx = x0 - self.cal['marker']['gap'] - 16
