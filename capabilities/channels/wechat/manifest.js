@@ -12,7 +12,7 @@ export default {
   receipts: 'unreliable',
   // The bridge keeps only opaque hashes of message ids (and its send records) and forgets its own (capabilities/wechat/
   // bridge.js `forgetDispatch` while it runs, dispatch-forget.js `forget` in the offline purge, which stops it).
-  forget: { owner: 'companion-wechat', what: 'the dedupe record of the forgotten message (an opaque hash), left as a tombstone' },
+  forget: { owner: 'companion-wechat', what: 'the dedupe record of the forgotten message (an opaque hash), left as a tombstone; what is kept of it until her morning turn goes' },
   faceNames: [],
   prompt: '这段私聊在微信里。这里只能发文字：没有语音、图片、表情包和小表情。对方的消息是从屏幕上识别出来的，个别字可能认错；意思读不通时可以自然地问一句，不要装作看懂了。对方发来的图片和表情，你看到的是聊天窗口里缩略图的机器描述，不是原图；对方引用了哪句话，那条消息前会有一行引用，名字和内容也是屏幕识别的。对方的语音你听不到，有时会附上微信自动转出的文字，可能听错，不是对方的逐字原话；没附上就只知道对方发了一条语音。对方发来的链接、小程序和文件，你最多看到卡片上的标题、简介和来源，或者文件名和大小，点不开，也没看过里面的内容，不要装作看过。',
   // Group conversations: she listens only in the groups the operator enabled (Authority's `enableGroup`); the bridge

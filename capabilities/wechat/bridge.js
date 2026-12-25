@@ -7,6 +7,7 @@ import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardO
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
 import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
 import { opaqueMember } from '../../authority/src/context.js';
+import { NIGHT_LOOK_WAIT_MS, NightContent, nightFileOf, nightOf, withNight } from './night.js';
 import { forgetRecords, forgetPending } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
@@ -100,6 +101,8 @@ export class WeChatBridge {
     // with the first round of events); any other queued one did not run; what was being sent is unknown, and stays so
     // (never sent again).
     this.turns.restart(this.state.records);
+    // What messages of her night say beyond their observation, until her morning turn (night.js). Never a new turn.
+    this.night = new NightContent({ file: nightFileOf(stateFile), clock: this.clock, log: line => this.log(line) });
     this.arrivals = 0;
     // Channel facts (recall, gap, sent from the phone) by conversation, until its next turn. Memory only. Facts of the
     // whole channel (a gap with account '*') go to the next turn of every conversation: `wide` holds the latest few, and
@@ -246,7 +249,7 @@ export class WeChatBridge {
         item.status = 'paused'; this.save(); return null;
       }
       // Asleep: Authority keeps the message for her morning turn and nothing else happens (as on QQ).
-      if (await this.keptForMorning(observation, item)) return null;
+      if (await this.keptForMorning(message, requestId, item)) return null;
       const scope = await this.authority.context({ streamId, query: message.queryText.slice(0, 512), budgetChars: 1 });
       if (!Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0 || typeof scope.entityId !== 'string') { item.status = 'failed'; this.save(); return null; }
       item.memoryEpoch = scope.memoryEpoch; item.entityId = scope.entityId;
@@ -288,12 +291,52 @@ export class WeChatBridge {
   }
   /** A person's private message while she may be asleep (as on QQ): kept by Authority for her morning turn (the record
    * says `night`, or `forgotten`; no turn, no lease, no model), or she is awake and nothing is kept. */
-  async keptForMorning(observation, item) {
+  async keptForMorning(message, requestId, item) {
+    const { observation } = message;
     if (typeof this.authority.asleepObserve !== 'function') return false;
     let kept; try { kept = await this.authority.asleepObserve(observation); } catch { return false; }
     if (kept?.asleep !== true) return false;
+    if (!kept.forgotten) this.keepOvernight(message, requestId);
     item.status = kept.forgotten ? 'forgotten' : 'night'; this.save();
     return true;
+  }
+  /** What a message of her night says beyond its observation is kept for her morning turn (night.js). A picture or
+   * sticker is fetched and looked at now, beside everything else (the driver holds it for 10 minutes only): no turn, no
+   * lease, and no later message waits for it. One that cannot be looked at keeps its observation's line. */
+  keepOvernight(message, requestId) {
+    const { streamId } = message.observation;
+    if (message.quote) this.night.keep(requestId, streamId, { quote: message.quote, ...(message.low ? { low: true } : {}) });
+    else if (message.lookup !== undefined) this.night.keep(requestId, streamId, { line: message.line, lookup: message.lookup });
+    else if (message.mediaId && this.content) {
+      const fetched = this.fetchPicture(message);
+      this.night.look(requestId, streamId, async () => {
+        await fetched;
+        if (!message.picture) return null;
+        const { memoryEpoch } = await this.authority.context({ streamId, query: '', budgetChars: 1 }), { line, refs } = await this.seePicture({ streamId, memoryEpoch }, { message });
+        return refs.length ? { line, refs } : null;
+      });
+    }
+  }
+  /** Her morning (`night`: nightOf) with what is kept of its messages, within `room` characters more; pictures still
+   * being looked at are waited for, at most NIGHT_LOOK_WAIT_MS. -> { morning, refs } */
+  async nightContent(streamId, morning, night, room) {
+    if (!night) return { morning, refs: [] };
+    const looks = this.night.looks(streamId);
+    if (looks.length) {
+      let timer;
+      await Promise.race([Promise.all(looks), new Promise(resolve => { timer = this.setTimer(resolve, NIGHT_LOOK_WAIT_MS); })]);
+      this.clearTimer(timer);
+    }
+    const { left, ...value } = withNight(morning, night, eventId => this.night.entries[wechatRequestId({ streamId, eventId })], room);
+    if (left) reportCeiling(this.authority, this.log, 'wechat.night_content', { left, max: MAX_TURN_CHARS });
+    return value;
+  }
+  /** Her morning turn, or the turn it rode on, is over, however it ended: Authority hands that night out once, so what
+   * was kept of it goes. */
+  nightOver(streamId, night) {
+    if (!night) return;
+    try { this.night.remove([...night.earlier, ...night.shown.map(row => row.eventId)].map(eventId => wechatRequestId({ streamId, eventId }))); }
+    catch { this.log('wechat night content: not written'); }
   }
   /** After a restart: the messages it found unanswered go through `receive` again, once the enabled groups are read
    * (turns.js `resume`). Once: -> the same promise, which resolves when their turns have ended. */
@@ -432,7 +475,7 @@ export class WeChatBridge {
     let { item } = turn.at(-1);
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { for (const entry of turn) entry.item.status = status; this.save(); };
-    let report = null, stopped = false, carry = null;
+    let report = null, stopped = false, carry = null, night = null;
     const meant = new Map();
     try {
       end('processing');
@@ -464,11 +507,16 @@ export class WeChatBridge {
       // A turn taken up again after a restart takes nothing along: if the executor had already run it, its stored reply
       // is replayed and what was handed out now would be counted as told without reaching her.
       carry = turn.some(entry => entry.recovered) ? null : await this.carry(scope);
-      let input;
-      ({ input, carry } = withCarried(this, carry, { text, ...(queryText ? { queryText } : {}), evidence, ...(mediaRefs.length ? { mediaRefs } : {}) }));
+      let input, refs = mediaRefs;
+      if (carry?.morning) {
+        night = nightOf(carry.morning, carry.night);
+        const kept = await this.nightContent(streamId, carry.morning, night, MAX_TURN_CHARS - carry.morning.text.length - 1 - text.length);
+        carry.morning = kept.morning; refs = [...kept.refs, ...mediaRefs].slice(-MAX_MEDIA_REFS);
+      }
+      ({ input, carry } = withCarried(this, carry, { text, ...(queryText ? { queryText } : {}), evidence, ...(refs.length ? { mediaRefs: refs } : {}) }));
       await this.turns.renew(streamId);
       // With a picture she may look at it again in the turn (as on QQ): the executor gets longer.
-      const reply = await executeConversation(this.executor, { scope, requestId, input, ...(mediaRefs.length ? { timeoutMs: 420000 } : {}) });
+      const reply = await executeConversation(this.executor, { scope, requestId, input, ...(refs.length ? { timeoutMs: 420000 } : {}) });
       // The night's messages were in a stored turn: she has read them, whether or not she answers.
       if (carry?.morning) carried(this, carry);
       const said = this.sayable(reply);
@@ -494,6 +542,7 @@ export class WeChatBridge {
       // Turns stopped for newer messages are counted per conversation (NEWER_RETRIES); any other end starts over.
       this.turns.newerEnded(streamId, stopped);
       if (report?.parts.length) { await this.tellDelivery(scope, report.requestId, report.parts); await this.undelivered(cfg, stream, item, report.requestId, report.parts, meant); }
+      this.nightOver(streamId, night);
       await carryEnded(this, carry);
       this.turnEnded(item);
     }
@@ -520,6 +569,8 @@ export class WeChatBridge {
     const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents);
     if (dispatchForgotten) this.save();
     if (forgetPending(this.turns.pending, job.sourceEvents)) this.turns.savePending();
+    // What is kept of a night's message, and the result of a look at its picture still under way.
+    this.night.remove(job.sourceEvents.map(wechatRequestId));
     this.facts.clear(); this.wide = [];
     // The group lines kept in memory go as well (one of them may be what was forgotten).
     for (const group of this.groups.values()) { group.buffer = new GroupBuffer(this.groupSettings); group.pending = 0; }
@@ -788,6 +839,7 @@ export class WeChatBridge {
   /** One round of initiated runs (as on QQ): report earlier ones, ask Authority for the next, run it. Nothing happens
    * before the owner's conversation is configured or while the driver is unreachable. */
   async pollInitiations() {
+    this.night.prune();
     const cfg = this.settings;
     if (this.initiating || !cfg?.ownerAccount || !this.connected) return;
     this.initiating = true;
@@ -863,12 +915,15 @@ export class WeChatBridge {
   async morning({ cfg, initiation, requestId, item, end, target }) {
     const { streamId, memoryEpoch, expiresAt } = initiation, morning = morningInput(initiation);
     if (!morning || !target || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) return end('dropped:target');
-    if (!(this.clock() < expiresAt)) return end('dropped:expired');
-    const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
-    if (world.paused) return end('dropped:paused');
-    if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
-    Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
-    await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind: 'morning', requestId, item, streamId, account: target[1], morning }), undefined, { requestId });
+    const night = nightOf(morning, initiation.night);
+    try {
+      if (!(this.clock() < expiresAt)) return end('dropped:expired');
+      const world = (await this.authority.health()).world, scope = await this.authority.context({ streamId, query: '', budgetChars: 1 });
+      if (world.paused) return end('dropped:paused');
+      if (scope.memoryEpoch !== memoryEpoch || typeof scope.entityId !== 'string') return end('dropped:epoch');
+      Object.assign(item, { memoryEpoch, entityId: scope.entityId, worldRevision: world.revision }); this.save();
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind: 'morning', requestId, item, streamId, account: target[1], morning, night }), undefined, { requestId });
+    } finally { this.nightOver(streamId, night); }
   }
   /** The daily cap stopped a turn in `streamId`: Authority is told (`kind`); it alone decides whether the owner hears
    * of it. Once a Beijing day per kind and conversation from here; a failed report is made again. */
@@ -906,7 +961,7 @@ export class WeChatBridge {
   }
   /** The initiated run: a turn with no message of the person, its reply sent like any reply. A finished job's result
    * (`jobRef`) is read first: one that cannot be read (or is not a finished job) runs nothing (`failed`). */
-  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, morning = null, timed = null }) {
+  async initiated({ cfg, kind, requestId, item, streamId, account, jobRef, event: given, light = false, morning = null, night = null, timed = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId };
     const end = status => { item.status = status; this.save(); };
     // A timed turn she may not let pass ends with the fixed line instead (`reminded`; capabilities/channels/timed.js):
@@ -925,8 +980,9 @@ export class WeChatBridge {
       item.status = 'processing'; this.save();
       const event = morning ? null : given ?? (jobRef ? completionEvent(await this.jobResult(scope, jobRef)) : INITIATION_EVENTS[kind]);
       await this.turns.renew(streamId);
-      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(timed?.mustSpeak ? { timed: true } : {}) };
-      const reply = await executeConversation(this.executor, { scope, requestId, input });
+      const kept = morning ? await this.nightContent(streamId, morning, night, MAX_TURN_CHARS - morning.text.length) : null, refs = kept?.refs.slice(-MAX_MEDIA_REFS) ?? [];
+      const input = kept ? { ...kept.morning, ...(refs.length ? { mediaRefs: refs } : {}), morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(timed?.mustSpeak ? { timed: true } : {}) };
+      const reply = await executeConversation(this.executor, { scope, requestId, input, ...(refs.length ? { timeoutMs: 420000 } : {}) });
       const text = this.sayable(reply);
       if (DECLINED.test(text)) return timed?.mustSpeak ? await remind() : end('declined');
       const pieces = splitReply(text).filter(piece => piece.trim());

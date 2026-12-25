@@ -22,7 +22,8 @@ export function completionEvent(result) {
 }
 /** As an ordinary turn of `scope` begins: what Authority hands out to ride on it (her morning request of this
  * conversation, else a finished job of it the person was not told about yet), recorded under `prefix` + its id so it is
- * reported once (`reportInitiations`). `read(ref)`: the job's result in this conversation's scope. -> `{ item, morning }`,
+ * reported once (`reportInitiations`). `read(ref)`: the job's result in this conversation's scope. -> `{ item, morning, night }`
+ * (`night`: where each message stands in its text, as Authority sent it),
  * `{ item, event }`, or null. Whatever goes wrong here, the turn itself goes on without it: a hand-out for another
  * conversation or epoch is `dropped:target`, a result that cannot be read `failed`. */
 export async function takeCarried(host, scope, { prefix, read }) {
@@ -37,7 +38,7 @@ export async function takeCarried(host, scope, { prefix, read }) {
       if (initiation.kind === 'morning') {
         const morning = initiation.carried === true && initiation.streamId === scope.streamId && initiation.memoryEpoch === scope.memoryEpoch ? morningInput(initiation) : null;
         if (!morning) { item.status = 'dropped:target'; host.save(); return null; }
-        return { item, morning };
+        return { item, morning, night: initiation.night };
       }
       if (initiation.kind !== 'completion' || initiation.streamId !== scope.streamId || initiation.memoryEpoch !== scope.memoryEpoch || typeof initiation.jobRef !== 'string' || !JOB_REF.test(initiation.jobRef)) { item.status = 'dropped:target'; host.save(); return null; }
       return { item, event: completionEvent(await read(initiation.jobRef)) };

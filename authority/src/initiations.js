@@ -692,7 +692,7 @@ export class InitiationDomain extends OpenDiaryDomain {
    * not among them), in order: `shown`, the newest that fit one turn (MORNING.lines, MORNING.chars; at least one),
    * and `earlier`, the rest. */
   #nightLines(item) {
-    const rows = this.store.db.prepare(`SELECT id,event_id AS eventId,json_extract(body,'$.text') AS text FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND rowid<=? AND forgotten=0 AND json_extract(body,'$.role')='user' ORDER BY rowid`)
+    const rows = this.store.db.prepare(`SELECT id,event_id AS eventId,json_extract(body,'$.text') AS text,json_extract(body,'$.origin') AS origin FROM observations WHERE capability_id=? AND stream_id=? AND rowid>? AND rowid<=? AND forgotten=0 AND json_extract(body,'$.role')='user' ORDER BY rowid`)
       .all(item.capabilityId, item.streamId, item.fromRow, item.toRow).map(row => ({ ...row, text: String(row.text ?? '') }));
     let chars = 0, cut = rows.length;
     while (cut > 0 && rows.length - cut < MORNING.lines) {
@@ -731,9 +731,13 @@ export class InitiationDomain extends OpenDiaryDomain {
     const lines = shown.map(row => clip(row.text, MORNING.chars)), queryText = lines.join('\n').trim().slice(-512);
     const long = shown.filter(row => [...row.text].length > MORNING.chars).length;
     if (long) this.ceilingHit('morning.line', { lines: long, max: MORNING.chars });
+    const before = { earlier: earlier.length, covered: summary?.covered ?? earlier.length, summary: summary?.text ?? null };
+    // Where each shown message stands in `text`, for a bridge that kept what a message said beyond its observation.
+    let at = renderMorning({ lines: [], ...before }).length + 1;
+    const places = lines.map((line, index) => { const place = { at, length: line.length, typed: shown[index].origin !== 'attachment' }; at += line.length + 1; return place; });
     return {
       id: item.id, kind: 'morning', streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: now + INITIATION.ttlMs, ...(carried ? { carried: true } : {}),
-      text: renderMorning({ lines, earlier: earlier.length, covered: summary?.covered ?? earlier.length, summary: summary?.text ?? null, carried }),
+      text: renderMorning({ lines, ...before, carried }), night: { shown: places, earlier: earlier.slice(-MORNING.summaryLines).map(row => row.eventId) },
       ...(queryText ? { queryText } : {}), evidence: shown.map(row => ({ ref: row.id, eventId: row.eventId, role: 'user' })),
     };
   }

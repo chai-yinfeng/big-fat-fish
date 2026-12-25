@@ -13,6 +13,7 @@ WeChat is read off the screen of the official Linux client. Two processes:
 |---|---|
 | `bridge.js` | `WeChatBridge`: driver events → admission, bursts (QQ's pacing), one executor turn, split reply, sends with records |
 | `source.js` | a driver event → an observation and her input line; the fixed channel-fact lines |
+| `night.js` | what messages of her night say beyond their observation, kept until her morning turn |
 | `group.js` | groups: opaque group and member codes, the default numbers (`group` in the config), when a heartbeat is due |
 | `driver-client.js` | the bridge's client of DRIVER-API.md |
 | `dispatch-forget.js` | forgetting the bridge's records (in process and offline) |
@@ -30,7 +31,9 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   On her client the remark may be the code alone or the code, a space and a name for the eye (`Z01 张三`); only the
   code counts, and the name never leaves the screen driver. A code must be unique among her contacts: this is an
   operating rule the code does not check, and two people with the same code are mixed into one account.
-- It keeps no conversation text: per message an opaque hash with a status; per send its id, status, time and length.
+- Its lasting records hold no conversation text: per message an opaque hash with a status; per send its id, status,
+  time and length. Text is on disk only while it waits: a message not answered yet (`dispatch.pending.json`) and what
+  came with the messages of her night (`dispatch.night.json`, below).
 - A text is observed with `origin: 'screen-ocr'` and its `confidence`. Below 0.9 (`source.js` `LOW_CONFIDENCE`) her
   input marks it "可能识别错", and it is no memory evidence: Authority (`policies.js` `SCREEN_OCR_MIN_CONFIDENCE`, kept
   equal) takes a screen read as the person's own words only at 0.9 or above; below that, or without a confidence,
@@ -59,13 +62,25 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   person's words; observed only as `[对方发了一张链接卡片]`, `[对方发了一个文件]` and the like. Nothing is opened or
   downloaded. All of it is checked for type and length and made one line without square brackets of its own; anything
   out of shape is the fixed "未读取" / "未转写" line. A turn without typed words looks her memory up by the
-  transcript or the title. A message kept while she sleeps is only its observation, as for pictures.
+  transcript or the title.
 - A quote (`quote` on a `text` event, private conversations): a line before the person's words of that message,
   as QQ's quote line, as the screen read it (`[引用：名字：内容]`; whose words is not decided, only the person's own
   remark code reads `对方`; a quoted picture's content is `[图片]`). At an
   `ocrConfidence` of 0.9 or more (the same threshold as a text) it is the platform's text; below,
   `[引用（屏幕识别，可能识别有误）：…]`. It is never observed and never evidence. The log has neither a description
   nor a quote.
+- While she sleeps Authority keeps a message's observation (a fixed line, or the typed words); what else it says is kept
+  by the bridge (`night.js`, `dispatch.night.json` beside the state file, 0600, written whole, by the message's opaque
+  request id): a voice's transcript, a card's or file's line, a quote, what was seen in a picture or sticker. No typed
+  text, no picture bytes, no evidence. A picture is fetched and looked at when it comes (the driver holds it for 10
+  minutes), under the same cap, with no turn or lease, and nothing waits for it; one that cannot be looked at keeps its
+  observation's line, and one a restart interrupts is not looked at again. Her morning turn, or the turn it rides on,
+  reads every message as it would read by day, in its place (Authority says where each stands: `night` of the
+  hand-out); the content of the earlier ones Authority only sums up stands before the first shown one. Without typed
+  words among the shown ones her memory is looked up by transcripts, titles and what was seen. Over the turn's 24000
+  characters the newest content is kept and `wechat.night_content` counts the rest. It goes when that turn has ended,
+  however it ended (Authority hands a night out once), when the message is forgotten (online and offline, a look under
+  way included), and after 36 hours in any case (`NIGHT_KEEP_MS`). A restart only reads it back: no turn comes of it.
 - A recall, a gap and a message sent
   from the phone are channel facts in her next turn: never observed, never anybody's words. A gap of the whole channel
   (account `*`, after a driver restart) goes to the next turn of each conversation within ten minutes.
@@ -151,7 +166,7 @@ screen shows no ids, only the title and nicknames, so:
   (bootstrap does not), then restart. The preflight checks both configuration files only once `wechat-bridge.json`
   exists.
 - Forgetting: the manifest's `forget.owner` is `companion-wechat`. Online, the bridge confirms its part (the forgotten
-  message's dedupe record becomes a tombstone); offline, `deploy/authority/purge-execution.mjs` stops both units, calls
+  message's dedupe record becomes a tombstone, its kept event and night content go); offline, `deploy/authority/purge-execution.mjs` stops both units, calls
   `dispatch-forget.js` `forget` and clears the WeChat executor's retired sessions.
 - The console's channels page has a card for the owner's remark code and the driver's version (`GET/POST /wechat`).
 - Staging replays WX1–WX9 with `test/fake-driver.mjs` as the driver.

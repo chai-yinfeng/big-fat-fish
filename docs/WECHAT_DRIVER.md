@@ -83,6 +83,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 ### 回退
 
 - 只回退 release（`sudo companion-deploy rollback`）不动容器：驱动接口只增不改，旧桥照常用它。回退到没有微信单元的版本时，桥随单元快照删除，驱动空转；要停就用上面的 `stop`。
+- 回退到不认识 `wechat-data/dispatch.night.json`（夜里消息的附带内容）的版本后，旧桥不读、不清理它，忘记也够不着它；再升级时，过了 36 小时的在桥启动时删掉。
 - 镜像也要回到旧的（同样重启微信，要小号手机在手边）：回退 release 后以 companion 身份运行回退后版本的 `deploy/wechat/prepare.mjs --upgrade`（写回旧 `IMAGE`；旧镜像还在，因为从不 prune），
   Agent 按旧版本算出 `<COMPOSE_SHA256>`，主人做第 4 步。
 - 整个撤掉：核对哈希后 `sudo docker compose --env-file /dev/null -p companion-world-wechat -f "$C" down`（删容器和项目网络；`wechat-runtime/` 里的登录数据、密钥都留着）。

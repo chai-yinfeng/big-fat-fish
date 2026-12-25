@@ -102,7 +102,8 @@ export function wechatRequestId({ streamId, eventId }) {
  *   { seq, account: '*', kind: 'gap', at, fact: line, channelWide: true }           a gap of the whole channel
  * `observation` is what Authority keeps: a text as OCR read it (origin screen-ocr, with its confidence), anything else
  * as its fixed line (origin attachment, like a platform placeholder). `line` is what her input says for it; `lookup`
- * what her memory may be looked up by when nobody typed anything (a transcript, a card's title), never evidence. */
+ * what her memory may be looked up by when nobody typed anything (a transcript, a card's title), never evidence;
+ * `quote` the quote's line alone, when the text has one. */
 export function eventFromDriver(event, { now = Date.now() } = {}) {
   if (!event || typeof event !== 'object' || Array.isArray(event)) return null;
   if (typeof event.account === 'string' && event.account.startsWith(GROUP_ACCOUNT)) return groupEventFromDriver(event, now);
@@ -121,7 +122,7 @@ export function eventFromDriver(event, { now = Date.now() } = {}) {
     const low = confidence === null || confidence < LOW_CONFIDENCE;
     // A quote block under the bubble: its line goes before the person's words (her input only).
     const quoted = quoteLine(event.quote, account), said = low ? `${text}\n${FACTS.lowConfidence}` : text;
-    return { ...head, message: { observation: { ...base, text, origin: 'screen-ocr', ...(confidence === null ? {} : { confidence }) }, line: quoted ? `${quoted}\n${said}` : said, queryText: text, chars: [...text].length, low } };
+    return { ...head, message: { observation: { ...base, text, origin: 'screen-ocr', ...(confidence === null ? {} : { confidence }) }, line: quoted ? `${quoted}\n${said}` : said, ...(quoted ? { quote: quoted } : {}), queryText: text, chars: [...text].length, low } };
   }
   const attachment = (shown, line, lookup, chars) => ({ ...head, message: { observation: { ...base, text: shown, origin: 'attachment' }, line, queryText: '', lookup, chars, low: false } });
   if (kind === 'voice') {

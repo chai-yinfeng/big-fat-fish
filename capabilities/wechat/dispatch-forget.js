@@ -18,7 +18,8 @@ export function forgetRecords(records, sourceEvents) {
 }
 
 /** The kept event of each forgotten message that has not been answered yet (capabilities/channels/turns.js `pending`:
- * by request id; its text is the message itself) goes. -> how many went. */
+ * by request id; its text is the message itself) goes; the same for what is kept of the night (night.js `entries`).
+ * -> how many went. */
 export function forgetPending(pending, sourceEvents) {
   let changed = 0;
   for (const source of sourceEvents) {
@@ -44,9 +45,11 @@ export function forget(plan, { base, inside, dryRun = false }) {
     fs.writeFileSync(file + '.purge-tmp', JSON.stringify(state) + '\n', { mode: 0o600 });
     fs.renameSync(file + '.purge-tmp', file);
   }
-  // The kept events of messages not answered yet (dispatch.pending.json) lose the forgotten ones too.
-  const kept = inside(base, path.join(base, 'wechat-data/dispatch.pending.json'));
-  if (fs.existsSync(kept)) {
+  // The kept events of messages not answered yet (dispatch.pending.json) lose the forgotten ones too, and so does what
+  // is kept of the night's messages until her morning turn (dispatch.night.json).
+  for (const name of ['dispatch.pending.json', 'dispatch.night.json']) {
+    const kept = inside(base, path.join(base, 'wechat-data', name));
+    if (!fs.existsSync(kept)) continue;
     let pending;
     try { pending = JSON.parse(fs.readFileSync(kept, 'utf8')); } catch { throw fail('EXECUTION_LOCAL_FORMAT_INVALID'); }
     if (!pending || typeof pending !== 'object' || Array.isArray(pending)) throw fail('EXECUTION_LOCAL_FORMAT_INVALID');

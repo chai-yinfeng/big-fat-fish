@@ -117,6 +117,7 @@ test('WeChat, once prepared: its executor\'s retired sessions go from its own ro
   const forgotten = wechatRequestId({ streamId: stream, eventId });
   fs.writeFileSync(path.join(f.base, 'wechat-data/dispatch.json'), JSON.stringify({ cursor: 4, records: { [forgotten]: { status: 'answered' }, keep: { status: 'answered' } } }));
   fs.writeFileSync(path.join(f.base, 'wechat-data/dispatch.pending.json'), JSON.stringify({ [forgotten]: { event: { text: 'fixture' } }, keep: {} }));
+  fs.writeFileSync(path.join(f.base, 'wechat-data/dispatch.night.json'), JSON.stringify({ [forgotten]: { streamId: stream, at: 1, line: 'fixture' }, keep: { streamId: stream, at: 1, line: 'fixture' } }));
   const result = await purgeExecution({ base: f.base, plan, checkStopped: () => {} });
   assert.equal(result.executionSessionsRemoved, 1);
   assert.deepEqual([fs.existsSync(old), fs.existsSync(current)], [false, true]);
@@ -124,6 +125,7 @@ test('WeChat, once prepared: its executor\'s retired sessions go from its own ro
   assert.deepEqual([fs.existsSync(f.sessions.old), fs.existsSync(f.sessions.keep)], [true, true]);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(f.base, 'wechat-data/dispatch.json'), 'utf8')).records, { [forgotten]: { status: 'forgotten' }, keep: { status: 'answered' } });
   assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(f.base, 'wechat-data/dispatch.pending.json'), 'utf8'))), ['keep']);
+  assert.deepEqual(Object.keys(JSON.parse(fs.readFileSync(path.join(f.base, 'wechat-data/dispatch.night.json'), 'utf8'))), ['keep']);
   // A symlinked WeChat sessions root is refused before anything is erased.
   fs.rmSync(path.join(f.base, 'conversation-wechat-data/sessions'), { recursive: true }); fs.symlinkSync(path.join(f.base, 'conversation-data/sessions'), path.join(f.base, 'conversation-wechat-data/sessions'));
   await assert.rejects(purgeExecution({ base: f.base, plan: f.plan, checkStopped: () => {} }), /SYMLINK_REFUSED/);

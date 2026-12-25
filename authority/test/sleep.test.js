@@ -31,7 +31,7 @@ function fixture(t) {
   a.bindActor({ capabilityId: 'wx', externalActorId: 'wx:user:MOCK-A', personId: person(A) });
   a.bindStream({ capabilityId: 'wx', streamId: 'wx:private:MOCK-A', personId: person(A), audience: 'private' });
   let seq = 0;
-  const line = (uid, text, { she = false, cap = 'qq' } = {}) => ({ eventId: `e-${++seq}`, streamId: cap === 'wx' ? 'wx:private:MOCK-A' : stream(uid), actorId: she ? 'qq:model' : cap === 'wx' ? 'wx:user:MOCK-A' : `qq:${SELF}:user:${uid}`, role: she ? 'assistant' : 'user', text, at: clock.now });
+  const line = (uid, text, { she = false, cap = 'qq', origin } = {}) => ({ eventId: `e-${++seq}`, streamId: cap === 'wx' ? 'wx:private:MOCK-A' : stream(uid), actorId: she ? 'qq:model' : cap === 'wx' ? 'wx:user:MOCK-A' : `qq:${SELF}:user:${uid}`, role: she ? 'assistant' : 'user', text, at: clock.now, ...(origin ? { origin } : {}) });
   const say = (uid, text, options = {}) => a.observe(options.cap ?? 'qq', line(uid, text, options)).observationId;
   /** A private message as a bridge hands it while she may be asleep. */
   const night = (uid, text, options = {}) => a.observe(options.cap ?? 'qq', line(uid, text, options), true);
@@ -155,6 +155,9 @@ test('waking: one morning request per private conversation the person wrote in w
   assert.equal(morning.text, renderMorning({ lines: lines.slice(2), earlier: 2, summary: 'MOCK 对方 说了 两件事' }));
   assert.ok(morning.text.includes('[更早还有 2 条，下面是机器整理的摘要，不是对方的原话：MOCK 对方 说了 两件事]'));
   assert.equal(morning.evidence.length, MORNING.lines);
+  // Where each shown message stands in the text, and which the earlier ones are (a bridge may know more of them).
+  assert.deepEqual(morning.night.shown.map(({ at, length }) => morning.text.slice(at, at + length)), lines.slice(2));
+  assert.deepEqual([morning.night.shown.every(row => row.typed), morning.night.earlier.length, morning.night.earlier.some(id => morning.evidence.some(row => row.eventId === id))], [true, 2, false]);
   a.initiationAck('qq', { id: morning.id, outcome: 'declined' });
   // Closed, it keeps no summary text.
   assert.ok(!JSON.stringify(stored()).includes('两件事'));
@@ -181,7 +184,7 @@ test('the operator wakes her: this night only; the person writing before it went
   assert.deepEqual(a.sleepWake(), { ended: false, woke: false, morning: 0 });
   clock.now = beijing(1, 2);
   const ids = Array.from({ length: 9 }, (_, index) => night(A, `MOCK 甲${index + 1}`).observationId);
-  night(B, 'MOCK 乙');
+  night(B, 'MOCK 乙'); night(B, '[MOCK 一条语音]', { origin: 'attachment' });
   clock.now = beijing(1, 3);
   assert.deepEqual(a.sleepWake(), { ended: true, woke: true, morning: 2 });
   assert.equal(a.sleepState('qq').asleep, false);
@@ -206,6 +209,7 @@ test('the operator wakes her: this night only; the person writing before it went
   assert.deepEqual([carried.kind, carried.carried, carried.memoryEpoch > 0, carried.evidence.length], ['morning', true, true, 8]);
   assert.equal(carried.text, renderMorning({ lines: ids.slice(1).map((_, index) => `MOCK 甲${index + 2}`), carried: true }));
   assert.ok(!carried.text.includes('MOCK 甲1\n'));
+  assert.deepEqual([carried.night.shown.map(({ at, length }) => carried.text.slice(at, at + length)), carried.night.earlier], [ids.slice(1).map((_, index) => `MOCK 甲${index + 2}`), []]);
   // A bridge that does not say it can is not given it.
   assert.deepEqual(a.initiationCarry('qq', { streamId: stream(B) }), { initiation: null });
   assert.deepEqual(a.initiationAck('qq', { id: carried.id, outcome: 'carried' }), { status: 'recorded' });
@@ -213,7 +217,8 @@ test('the operator wakes her: this night only; the person writing before it went
   a.mergePeople({ from: person(B), into: 'person:owner' });
   assert.ok(a.initiativeView().inbox.find(entry => entry.owner).items.some(item => item.kind === 'morning'));
   const merged = next().initiation;
-  assert.deepEqual([merged.kind, merged.streamId, merged.text], ['morning', stream(B), renderMorning({ lines: ['MOCK 乙'] })]);
+  assert.deepEqual([merged.kind, merged.streamId, merged.text], ['morning', stream(B), renderMorning({ lines: ['MOCK 乙', '[MOCK 一条语音]'] })]);
+  assert.deepEqual(merged.night.shown.map(({ at, length, typed }) => [merged.text.slice(at, at + length), typed]), [['MOCK 乙', true], ['[MOCK 一条语音]', false]]);
   assert.equal(stored().items.find(item => item.id === merged.id).personId, 'person:owner');
 });
 

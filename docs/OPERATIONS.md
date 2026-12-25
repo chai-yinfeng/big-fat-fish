@@ -231,7 +231,8 @@ ssh -t home-agent "sudo -u companion -H bash -c 'cd ~ && ~/.local/opt/companion/
 
 Agent 的规则见 AGENTS.md Permissions：只在主人说明“为某个问题导出好了”之后读，诊断完不在本机留副本。
 
-不导出桥的待处理暂存（`*-data/dispatch.pending.json`：还没回复的消息的原始事件，含正文，回合结束即删）。
+不导出桥的待处理暂存（`*-data/dispatch.pending.json`：还没回复的消息的原始事件，含正文，回合结束即删；`wechat-data/dispatch.night.json`：
+她睡着时收到的语音转写、卡片、引用和图片描述，早上那一轮结束即删，最长 36 小时）。
 
 ## 语气数字（tone-metrics）
 
