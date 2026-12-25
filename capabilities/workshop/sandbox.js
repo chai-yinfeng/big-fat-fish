@@ -4,8 +4,8 @@
 // its own network namespace with nothing in it but the egress proxy's socket. The executor's own process, and with it
 // its login, is outside and is not mounted anywhere in here.
 // Bounds per child, by prlimit: `processes` (RLIMIT_NPROC; counted per user namespace, so for this child alone, from
-// kernel 5.14 on), `dataBytes` (RLIMIT_DATA, each process) and `fileBytes` (RLIMIT_FSIZE, one file). They do not add up
-// to a bound of the whole: that is MemoryMax and TasksMax of the service's unit (README.md).
+// kernel 5.14 on), `dataBytes` (RLIMIT_DATA, each process; at 512 MiB node, and with it forward.mjs, does not start) and
+// `fileBytes` (RLIMIT_FSIZE, one file). They do not add up to a bound of the whole: that is MemoryMax and TasksMax of the service's unit (README.md).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

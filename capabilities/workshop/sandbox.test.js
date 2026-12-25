@@ -79,14 +79,27 @@ test('the file tools are inside too: a link in the work directory leads to nothi
 });
 
 test('bounds: processes, memory of one process, size of one file, what is printed; a stopped command leaves nothing running', real, async t => {
-  const f = await setup(t, { ...SANDBOX, processes: 40, dataBytes: 512 * 1024 ** 2, fileBytes: 1024 ** 2, outputBytes: 100000 });
+  const f = await setup(t, { ...SANDBOX, processes: 40, fileBytes: 1024 ** 2, outputBytes: 100000 });
+  // Under these bounds a command does run; without this, everything below could pass because nothing started.
+  assert.deepEqual(await f.run('echo hi'), { code: 0, out: 'hi\n' });
   // (Kernels before 5.14 count processes per account, over all sandboxes; there this starts fewer still.)
   // Counted by the shell itself (a glob), after every start: at the bound nothing can be forked, not even an `ls`, and
-  // bash waits and tries again until some of the first have ended. Threads count too, so fewer than 40 processes fit.
-  const most = /most=(\d+)\n$/.exec((await f.run('most=0; for i in {1..60}; do sleep 3 & seen=(/proc/[0-9]*); if ((${#seen[@]} > most)); then most=${#seen[@]}; fi; done 2>/dev/null; echo "most=$most"')).out)?.[1];
-  assert.ok(Number(most) > 10 && Number(most) <= 45, `most=${most}`);
-  assert.notEqual((await f.run('head -c 900000000 /dev/zero | tail -c 900000000 | wc -c | grep -q 900000000')).code, 0);
-  await f.run('head -c 5000000 /dev/zero > big'); assert.ok(fs.statSync(path.join(f.workDir, 'big')).size <= 1024 ** 2);
+  // bash gives up, so the loop has a shell of its own. Threads count too, so fewer than 40 processes fit.
+  const counted = (await f.run('(for i in {1..60}; do sleep 3 & seen=(/proc/[0-9]*); echo ${#seen[@]}; done) 2>/dev/null; echo end')).out;
+  const most = Math.max(...(counted.match(/^\d+$/gm) ?? []).map(Number));
+  assert.match(counted, /^end$/m); assert.ok(most > 10 && most <= 45, `most=${most}`);
+  await t.test('memory of one process', fs.existsSync('/usr/bin/python3') ? {} : { skip: 'needs python3' }, async () => {
+    // Refused when it is asked for, so the host's memory is never taken.
+    const take = bytes => f.run(`python3 -c "
+try:
+    bytearray(${bytes}); print('got it')
+except MemoryError:
+    print('refused')"`);
+    assert.deepEqual(await take(16 * 1024 ** 2), { code: 0, out: 'got it\n' });
+    assert.deepEqual(await take(SANDBOX.dataBytes + 1024 ** 3), { code: 0, out: 'refused\n' });
+  });
+  await f.run('head -c 5000000 /dev/zero > big');
+  const { size } = fs.statSync(path.join(f.workDir, 'big')); assert.ok(size > 0.9 * 1024 ** 2 && size <= 1024 ** 2, `size=${size}`);
   await assert.rejects(f.run('yes'), { code: 'too_much_output' });
   const mark = `4${process.pid}`, stop = AbortSignal.timeout(500);
   await assert.rejects(f.run(`sleep ${mark}`, stop));
