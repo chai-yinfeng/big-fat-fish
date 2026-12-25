@@ -293,18 +293,14 @@ export class MemoryDomain {
     if(missing.length)for(const row of this.store.db.prepare(`SELECT m.*,0 AS hits FROM memory_items m WHERE m.id IN (${placeholders(missing)})`).all(...missing))byId.set(row.id,row);
     return fuse([ranked.map(({row})=>row.id),near.map(row=>row.id)]).slice(0,limit).map(id=>toEntry(byId.get(id)));
   }
-  /** Whether semantic recall is on: the operator's switch (memory settings `semanticRecall`) and the vectors' table. */
-  semanticWanted(){
-    return this.store.vectors&&this.memorySettings().semanticRecall===true;
-  }
   /** Internal, for the background pass (server.js): up to `limit` active items retrieval reads that have no vector of
    * `model` made from their current revision, newest first, each `{id, revision, text}` (semantic.js `embedText`).
-   * Vectors of items that are no longer active go first (superseded: retrieval never reads them). None while the switch
-   * is off or the world is paused (forgetting happens then). */
+   * Vectors of items that are no longer active go first (superseded: retrieval never reads them). None while
+   * the world is paused (forgetting happens then). */
   semanticPending(model,limit){
     text(model,128);
     integer(limit,1,SEMANTIC.batch);
-    if(!this.semanticWanted()||this.worldStatus().paused)return[];
+    if(!this.store.vectors||this.worldStatus().paused)return[];
     this.store.db.prepare("DELETE FROM memory_vectors WHERE memory_id IN (SELECT id FROM memory_items WHERE status<>'active')").run();
     return this.store.db.prepare(`SELECT m.id,m.revision,m.body FROM memory_items m LEFT JOIN memory_vectors v ON v.memory_id=m.id
       WHERE m.status='active' AND m.collection IN ${EMBEDDED_COLLECTIONS_SQL} AND (v.memory_id IS NULL OR v.model<>? OR v.item_revision<>m.revision)

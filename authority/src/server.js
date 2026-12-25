@@ -153,13 +153,12 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
       }
     } catch {} finally { forgetting = false; }
   }
-  // Semantic recall (semantic.js), while the operator's switch is on and the content service embeds: the query's
+  // Semantic recall (semantic.js), where there is a content service to ask (without a model it refuses at once): the query's
   // vector for a context() or a recall, waited for SEMANTIC.queryTimeoutMs at most (otherwise, or when anything fails,
   // the token match alone); and a background pass that embeds what has no vector yet, SEMANTIC.batch items a call, one
   // call at a time, soon after a write and every SEMANTIC.idleMs otherwise. Nothing waits for it and nothing fails by it.
-  const semanticWanted = () => { try { return Boolean(contentEmbed) && !closed && authority.semanticWanted(); } catch { return false; } };
   async function semanticQuery(query) {
-    if (typeof query !== 'string' || !query.trim() || !semanticWanted()) return undefined;
+    if (typeof query !== 'string' || !query.trim() || !contentEmbed || closed) return undefined;
     const started = Date.now();
     try {
       const value = await contentEmbed([embedText(query)], { timeoutMs: SEMANTIC.queryTimeoutMs });

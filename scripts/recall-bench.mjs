@@ -179,7 +179,6 @@ export function runConfig(config, { cases = CASES, noise = 0, unigrams = false, 
       authority.bindStream({ capabilityId: 'qq', streamId: stream(person.key), personId: personId(person.key), audience: 'private' });
     }
     const items = allItems(noise), owners = new Map(items.map(item => [item.id, item.owner]));
-    if (config.semantic) authority.setMemorySettings({ semanticRecall: true });
     // Semantic configs: what has no vector yet is stored as the server's background pass would.
     const embedPending = () => {
       for (let pending; (pending = authority.semanticPending(embedded.model, SEMANTIC.batch)).length;) {

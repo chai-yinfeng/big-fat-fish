@@ -132,11 +132,5 @@ test('the everyday-chat thinking switch: off by default, changed only by the ope
   assert.deepEqual((await call('POST', '/conversation/settings', { chatThinking: false })).body.value, { chatThinking: false });
   assert.deepEqual((await call('GET', '/world')).body.value.conversation, { chatThinking: false });
   assert.equal(authority.context('source', { streamId: 'private', query: 'x' }).chatThinking, false);
-  // Semantic recall (off by default): turned on and off again, nothing else changes.
-  assert.deepEqual((await call('GET', '/world')).body.value.memory, { semanticRecall: false });
-  for (const body of [{}, { semanticRecall: 'yes' }, { maintainById: true }]) assert.equal((await call('POST', '/memory/settings', body)).status, 400);
-  assert.deepEqual((await call('POST', '/memory/settings', { semanticRecall: true })).body.value, { semanticRecall: true });
-  assert.deepEqual((await call('GET', '/world')).body.value.memory, { semanticRecall: true });
-  assert.deepEqual((await call('POST', '/memory/settings', { semanticRecall: false })).body.value, { semanticRecall: false });
   assert.equal(authority.worldStatus().revision, revision);
 });

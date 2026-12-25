@@ -468,7 +468,6 @@ test('from a real reflection to a forget: a thought made from a person\'s digest
   a.store.db.prepare("UPDATE memory_items SET status='superseded' WHERE id=?").run(first);
   keep('selfdoc', 'MOCK 我好像总想往更高处看看', { previousId: first });
   const vectors = () => a.store.db.prepare('SELECT memory_id AS id FROM memory_vectors').all().map(row => row.id);
-  a.setMemorySettings({ semanticRecall: true });
   const pending = a.semanticPending(EMBED_MODEL.id, SEMANTIC.batch), { model, vectors: made } = fakeEmbed(pending.map(item => item.text));
   a.semanticStore({ model, items: pending.map((item, index) => ({ id: item.id, revision: item.revision, vector: made[index] })) });
   assert.ok(vectors().includes(wonder.id) && vectors().includes(want.id));

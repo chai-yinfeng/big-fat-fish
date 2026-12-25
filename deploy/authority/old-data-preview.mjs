@@ -22,7 +22,8 @@ import { pathToFileURL } from 'node:url';
 
 export const DEFAULT_BASE = path.join(os.homedir(), '.local/share/companion-world-v1');
 const BEIJING = 8 * 3600_000;
-/** Metadata keys the current release reads or writes (authority/src). Anything else is not read by anyone. */
+/** Metadata keys the current release reads or writes (authority/src). Anything else is not read by anyone.
+ * `memory.settings` is no longer read either, but a rollback to 1fd34d7 still goes by it: not to be reported as unknown. */
 export const KNOWN_METADATA_KEYS = Object.freeze(['state', 'revision', 'streamEpochs', 'reflection', 'initiative', 'initiative.log', 'initiations',
   'consolidation', 'cleanupAcks', 'personaCards', 'openDiary', 'spend.tagKey', 'conversation.settings', 'groups.settings', 'personaInbox.imported', 'memory.settings']);
 const OLD_SPEND_SETTINGS = Object.freeze(['reducedPercent', 'restrictedPercent', 'personPercent']);

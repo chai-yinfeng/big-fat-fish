@@ -819,7 +819,7 @@ export class Authority extends PortraitDomain {
     }
   }
   /** `options.semantic`: the query's vector and how getting it went (`state`: 'ok', 'timeout' or 'unavailable'), from
-   * the server while semantic recall is on (memory.js candidates). Absent: the token match alone, as before. */
+   * the server when it has a content service to ask (memory.js candidates). Absent: the token match alone, as before. */
   context(capabilityId,input,{semantic}={}){
     closed(input,['streamId','query','recent','budgetChars','exclude','profile','selfDoc','windowFromAt'],['streamId']);
     // `recent`: the conversation's earlier lines before the query, oldest first (both sides, as the executor has them).
@@ -939,7 +939,7 @@ export class Authority extends PortraitDomain {
         sections,profile:profile.ids,continuation:continuation.ids,self:selfDoc.id?[selfDoc.id]:[],
         // How well each injected entry matched: the distinct query tokens, and how many of them each entry holds.
         queryTokens:Math.min(64,new Set(tokenize(query)).size),hits:Object.fromEntries(shown.filter(row=>injected.has(row.id)).map(row=>[row.id,row.hits])),
-        // While semantic recall is on: how getting the query's vector went, and how long it took (no vector, no text).
+        // Where the server asked for it: how getting the query's vector went, and how long it took (no vector, no text).
         ...(semantic?.state?{semantic:{state:semantic.state,ms:semantic.ms??null}}:{})
       });
       if(this.traces.length>TRACE_LIMIT)this.traces.shift();
