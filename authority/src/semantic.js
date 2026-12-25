@@ -4,9 +4,8 @@
 // embed.js, `/embed`), never anywhere off the host. Authority stays the only writer and does no model work: it stores
 // what comes back, and ranks by a dot product in memory. Which rows a channel may rank is decided by the same
 // visibility() filter as the token match (memory.js candidates), so neither channel ever sees an invisible row.
-// The operator's switch (`memory.settings.semanticRecall`, off unless turned on): off, nothing is embedded, nothing is
-// asked of the content service, and retrieval is byte for byte the token match alone. The switch goes in the second
-// release that carries it: by then it is either always on, or this file, the vectors' code and embed.js go.
+// Always on: where there is no model, or it does not answer in time, retrieval is the token match alone. The metadata
+// row `memory.settings` of earlier releases is neither read nor deleted: a rollback to 1fd34d7 still goes by it.
 
 /** The bounds, all in one place. No word list and no heuristic on what a message says.
  * `rrfK`: the constant of reciprocal rank fusion (score = sum over channels of 1 / (rrfK + rank)), the usual 60.

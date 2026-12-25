@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Installs the local embedding model of semantic recall (memory step 5; capabilities/media/embed.js) and writes the
 // content service's operator/embed.json. An explicit operator step, like install-speech and install-video: nothing
-// here runs at deploy time, starts or restarts a service, or turns semantic recall on (that is the operator's switch,
-// POST /memory/settings {semanticRecall:true}, after a restart of companion-content).
+// here runs at deploy time or starts or restarts a service. Semantic recall uses the model once companion-content has
+// been restarted; until then retrieval goes by the token match alone.
 //   node ops/install-embed.mjs [--plan | --apply] [--base <dir>] [--runtime <dir>] [--hf-endpoint <url>] [--proxy <url>] [--threads N]
 // --plan (the default) prints what --apply would do and writes nothing.
 // It needs the pinned llama.cpp source and portable CMake that `install-speech.mjs --apply --models all` left in the
@@ -54,7 +54,7 @@ export function embedInstallPlan({ base = defaultBase(), runtime = defaultRuntim
       [cmakeBin, '--build', build, '--target', 'llama-server', '-j2'],
     ],
     config: { file: path.join(base, 'operator/embed.json'), value: { schemaVersion: 1, executable, model, modelId: EMBED_MODEL.id, socketPath: path.join(base, 'embed-data/embed.sock'), threads } },
-    next: ['restart companion-content', 'POST /memory/settings {"semanticRecall":true} on the operator socket'],
+    next: ['restart companion-content'],
     writesPerformed: false, networkRequestsPerformed: false, servicesChanged: false,
   };
 }

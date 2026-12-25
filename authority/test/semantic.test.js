@@ -1,6 +1,6 @@
 // Semantic recall (memory step 5, semantic.js): vectors are derived content kept beside the items, a second retrieval
-// channel fused with the token match by reciprocal rank, under the same visibility filter; off by default, and off it
-// changes nothing. The embedding model is the deterministic fake (fake-embedder.js).
+// channel fused with the token match by reciprocal rank, under the same visibility filter; without a model the token
+// match alone. The embedding model is the deterministic fake (fake-embedder.js).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,10 +10,12 @@ import { createHash, randomBytes } from 'node:crypto';
 import { Authority, DEFAULT_ENTITY_ID } from '../src/engine.js';
 import { createAuthorityServer } from '../src/server.js';
 import { AuthorityClient } from '../src/client.js';
+import { createContentEmbedClient } from '../src/content-control.js';
 import { SELF_PERSON } from '../src/identity.js';
 import { SEMANTIC, fuse, encodeVector, decodeVector } from '../src/semantic.js';
 import { MIGRATIONS } from '../src/migrations.js';
 import { EMBED_MODEL } from '../../capabilities/media/embed.js';
+import { createContentServer } from '../../capabilities/media/server.mjs';
 import { fakeEmbed, fakeVector } from './fake-embedder.js';
 
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012', OWN = 'qq:self';
@@ -68,7 +70,6 @@ test('migration 4 adds an empty vectors table and touches nothing else; a releas
   const { a, root, tell, embedAll, vectors } = fixture(t);
   assert.equal(a.store.vectors, true);
   assert.deepEqual(vectors(), []);
-  a.setMemorySettings({ semanticRecall: true });
   const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
   embedAll();
   assert.deepEqual(vectors(), [cat]);
@@ -83,21 +84,19 @@ test('migration 4 adds an empty vectors table and touches nothing else; a releas
   } finally { old.close(); }
 });
 
-test('off by default: nothing is handed out to embed, and a query vector given anyway changes nothing while there are no vectors', t => {
-  const { a, tell, semantic } = fixture(t);
-  assert.deepEqual(a.memorySettings(), { semanticRecall: false });
-  tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
-  assert.equal(a.semanticWanted(), false);
-  assert.deepEqual(a.semanticPending(EMBED_MODEL.id, SEMANTIC.batch), []);
-  const plain = a.context('qq', { streamId: stream(A), query: CAT_QUERY });
-  assert.deepEqual(plain.memoryIds, [], 'the token match alone finds nothing for a question that shares no word');
+test('no vectors yet: a query vector changes nothing; the `memory.settings` row of an earlier release is neither read nor changed', t => {
+  const { a, tell, semantic } = fixture(t), stored = JSON.stringify({ semanticRecall: false });
+  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('memory.settings',?)").run(stored);
+  const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
+  assert.deepEqual(a.context('qq', { streamId: stream(A), query: CAT_QUERY }).memoryIds, [], 'the token match alone finds nothing for a question that shares no word');
   assert.deepEqual(a.context('qq', { streamId: stream(A), query: CAT_QUERY }, { semantic: semantic(CAT_QUERY) }).memoryIds, []);
   assert.deepEqual(a.context('qq', { streamId: stream(A), query: '猫' }, { semantic: semantic('猫') }).memoryText, a.context('qq', { streamId: stream(A), query: '猫' }).memoryText);
+  assert.deepEqual(a.semanticPending(EMBED_MODEL.id, SEMANTIC.batch).map(item => item.id), [cat]);
+  assert.equal(a.store.db.prepare("SELECT value FROM metadata WHERE key='memory.settings'").get().value, stored);
 });
 
-test('on: the background pass embeds what retrieval reads; a question that shares no word with the item finds it by meaning, the token match alone does not', t => {
+test('the background pass embeds what retrieval reads; a question that shares no word with the item finds it by meaning, the token match alone does not', t => {
   const { a, tell, embedAll, semantic, vectors } = fixture(t);
-  a.setMemorySettings({ semanticRecall: true });
   const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
   const hotpot = tell(A, 'fact.report', { key: 'MOCK-口味', value: '爱吃火锅', quote: '我爱吃火锅' });
   assert.equal(embedAll(), 2);
@@ -119,7 +118,6 @@ test('on: the background pass embeds what retrieval reads; a question that share
 
 test('visibility: the semantic channel ranks only what the conversation may read (no other person, no group; of hers, a view in a private conversation alone)', t => {
   const { a, tell, embedAll, semantic } = fixture(t);
-  a.setMemorySettings({ semanticRecall: true });
   const mine = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
   const theirs = tell(B, 'fact.report', { key: '猫的名字', value: 'MOCK-乙猫', quote: '我家猫咪叫MOCK-乙猫' });
   // One of her own items (a view), as close to the question as can be.
@@ -140,7 +138,6 @@ test('visibility: the semantic channel ranks only what the conversation may read
 
 test('forget takes the vector with the item; a newer revision or another model is not ranked until embedded again; superseded vectors go', t => {
   const { a, clock, tell, embedAll, semantic, vectors } = fixture(t);
-  a.setMemorySettings({ semanticRecall: true });
   const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
   const sick = tell(A, 'fact.report', { key: 'MOCK-近况', value: '上周感冒了', quote: '我上周感冒了' });
   embedAll();
@@ -173,9 +170,8 @@ test('forget takes the vector with the item; a newer revision or another model i
   assert.equal(a.store.db.prepare('SELECT COUNT(*) AS n FROM memory_vectors WHERE memory_id=?').get(sick).n, 0);
 });
 
-test('her thoughts and old items by meaning: an item of two years ago is still found, a faded thought comes after one that is not; with the switch off the vectors change nothing; forgetting what a thought was made of takes the thought and its vector', t => {
+test('her thoughts and old items by meaning: an item of two years ago is still found, a faded thought comes after one that is not; without a query vector the stored ones change nothing; forgetting what a thought was made of takes the thought and its vector', t => {
   const { a, clock, tell, embedAll, semantic, vectors } = fixture(t);
-  a.setMemorySettings({ semanticRecall: true });
   const cat = tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
   const thought = (id, fields) => a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, 'notes', { id, kind: 'view', text: '喵星人 猫咪 主子 猫', personId: SELF_PERSON, visibility: 'private', cardId: 'card:default', origin: 'own', sourceType: 'self', taint: false, at: clock.now, refreshedAt: clock.now, state: 'active', revision: a.store.nextRevision(), ...fields }, a.worldStatus().worldNow, { importance: 0.5 }));
   thought('a-faded', { faded: true }); thought('b-made', { derivedFrom: { diaries: [], memories: [cat], initiative: [] } });
@@ -186,10 +182,8 @@ test('her thoughts and old items by meaning: an item of two years ago is still f
   const found = read({ semantic: semantic(CAT_QUERY) });
   assert.deepEqual(new Set(found), new Set([cat, 'a-faded', 'b-made']));
   assert.ok(found.indexOf('b-made') < found.indexOf('a-faded'), 'the same words, one of them faded');
-  // Off, the server asks for no vector: what was read before any existed, though every one is still stored.
-  a.setMemorySettings({ semanticRecall: false });
-  assert.deepEqual([a.semanticWanted(), read(), vectors().length], [false, before, 3]);
-  a.setMemorySettings({ semanticRecall: true });
+  // No query vector (no model, or too slow): what was read before any vector existed, though every one is still stored.
+  assert.deepEqual([read(), vectors().length], [before, 3]);
   a.setWorldPaused({ paused: true });
   const preview = a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [cat] });
   assert.deepEqual(preview.selfItemIds, ['b-made']);
@@ -209,34 +203,54 @@ async function serve(t, a, root, contentEmbed) {
   return new AuthorityClient({ socketPath, tokenFile, timeoutMs: 5000, maxResponseBytes: 65536 });
 }
 
-test('server: off, the content service is never asked and the answers are those of a server without it; on, a write is embedded soon and a context() asks by meaning', async t => {
+test('server: without a content service the answers are the token match alone and the trace says nothing of vectors', async t => {
+  const { a, root, tell } = fixture(t);
+  tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
+  const client = await serve(t, a, root);
+  assert.deepEqual(await client.context({ streamId: stream(A), query: CAT_QUERY }), a.context('qq', { streamId: stream(A), query: CAT_QUERY }));
+  assert.deepEqual((await client.memorySearch({ streamId: stream(A), query: CAT_QUERY })).items, []);
+  assert.equal(a.contextTrace({ limit: 1 }).traces[0]?.semantic, undefined);
+});
+
+test('server: what is stored is embedded soon, and a context() and a recall ask by meaning', async t => {
   const { a, root, tell } = fixture(t);
   const asked = [];
   const contentEmbed = async (texts, options) => { asked.push({ n: texts.length, timeoutMs: options.timeoutMs }); return fakeEmbed(texts); };
   tell(A, 'fact.report', { key: '猫的名字', value: 'MOCK-煤球', quote: '我家猫叫MOCK-煤球' });
   const client = await serve(t, a, root, contentEmbed);
-  const off = await client.context({ streamId: stream(A), query: CAT_QUERY });
-  const search = await client.memorySearch({ streamId: stream(A), query: CAT_QUERY });
-  assert.deepEqual(asked, []);
-  assert.deepEqual(off, a.context('qq', { streamId: stream(A), query: CAT_QUERY }), 'off: the very answer of Authority without the content service');
-  assert.deepEqual(off.memoryIds, []);
-  assert.deepEqual(search.items, []);
-  assert.equal(a.contextTrace({ limit: 1 }).traces[0]?.semantic, undefined);
-  a.setMemorySettings({ semanticRecall: true });
   // The pass runs SEMANTIC.busyMs after the start, and again soon after a write.
   await new Promise(resolve => setTimeout(resolve, SEMANTIC.busyMs + 300));
   assert.equal(a.store.db.prepare('SELECT COUNT(*) AS n FROM memory_vectors').get().n, 1);
   assert.ok(asked.some(call => call.timeoutMs === SEMANTIC.writeTimeoutMs));
-  const on = await client.context({ streamId: stream(A), query: CAT_QUERY });
-  assert.equal(on.memoryIds.length, 1);
+  const found = await client.context({ streamId: stream(A), query: CAT_QUERY });
+  assert.equal(found.memoryIds.length, 1);
   assert.ok(asked.some(call => call.n === 1 && call.timeoutMs === SEMANTIC.queryTimeoutMs));
   assert.equal(a.contextTrace({ limit: 1 }).traces[0].semantic.state, 'ok');
   assert.equal((await client.memorySearch({ streamId: stream(A), query: CAT_QUERY })).items.length, 1);
 });
 
+test('server: no model installed (the real content service without one): the token match answers at once, and the background pass asks once, not again until its idle pause is over', async t => {
+  const { a, root, tell } = fixture(t);
+  const hotpot = tell(A, 'fact.report', { key: 'MOCK-口味', value: '爱吃火锅', quote: '我爱吃火锅' });
+  const config = { socketPath: path.join(root, 'c.sock'), tokenFile: path.join(root, 'content-token') };
+  fs.writeFileSync(config.tokenFile, randomBytes(32).toString('base64url') + '\n', { mode: 0o600 });
+  const content = createContentServer({ ...config, service: {}, worldStatus: async () => ({ paused: false, revision: 1 }) });
+  await content.start(); t.after(() => content.close());
+  const ask = createContentEmbedClient(config), asked = [];
+  const client = await serve(t, a, root, (texts, options) => { asked.push(options.timeoutMs); return ask(texts, options); });
+  const answer = await client.context({ streamId: stream(A), query: '火锅' });
+  assert.deepEqual(answer.memoryIds, [hotpot]);
+  const { semantic } = a.contextTrace({ limit: 1 }).traces[0];
+  assert.equal(semantic.state, 'unavailable');
+  assert.deepEqual(answer, a.context('qq', { streamId: stream(A), query: '火锅' }));
+  assert.deepEqual((await client.memorySearch({ streamId: stream(A), query: '火锅' })).items.map(item => item.id), [hotpot]);
+  await new Promise(resolve => setTimeout(resolve, SEMANTIC.busyMs * 2 + 500));
+  assert.deepEqual(asked.filter(timeoutMs => timeoutMs === SEMANTIC.writeTimeoutMs).length, 1);
+  assert.equal(a.store.db.prepare('SELECT COUNT(*) AS n FROM memory_vectors').get().n, 0);
+});
+
 test('server: an embedder that is slow or failing costs at most the query timeout, and the token match still answers', async t => {
   const { a, root, tell } = fixture(t);
-  a.setMemorySettings({ semanticRecall: true });
   const hotpot = tell(A, 'fact.report', { key: 'MOCK-口味', value: '爱吃火锅', quote: '我爱吃火锅' });
   let mode = 'slow';
   const contentEmbed = (texts, { timeoutMs }) => new Promise((resolve, reject) => {

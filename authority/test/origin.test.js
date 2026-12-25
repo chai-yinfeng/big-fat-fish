@@ -32,7 +32,6 @@ function fixture(t) {
   for (const name of PEOPLE) a.admitPerson('qq', { uid: UID[name], actorId: actor(name), streamId: stream(name) });
   a.store.db.prepare('INSERT INTO streams(capability_id,stream_id,person_id,audience,entity_id) VALUES(?,?,?,?,?)').run('qq', OWN, SELF_PERSON, 'private', DEFAULT_ENTITY_ID);
   a.enableGroup({ capabilityId: 'qq', streamId: GROUP });
-  a.setMemorySettings({ semanticRecall: true });
   let seq = 0;
   const insert = (collection, row, extra) => { a.store.transaction(() => a.store.insertMemory(DEFAULT_ENTITY_ID, collection, { visibility: 'private', at: clock.now, revision: a.store.nextRevision(), ...row }, a.worldStatus().worldNow, { importance: 0.5, ...extra })); return row.id; };
   const fact = (name, key, value) => insert('facts', { id: `fact-${name}-${key}`, kind: 'fact', personId: person(name), key, value });

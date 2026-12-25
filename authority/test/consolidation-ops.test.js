@@ -54,15 +54,6 @@ function fixture(t) {
 }
 const catFact = ref => ({ facts: [{ key: '猫的名字', value: 'MOCK-煤球', quote: '我家的猫叫MOCK-煤球', ref }] });
 
-test('a stored `memory.settings` of an earlier release that had maintenance by id switched off is ignored', t => {
-  const { a, batch, active } = fixture(t);
-  a.store.db.prepare("INSERT INTO metadata(key,value) VALUES('memory.settings',?)").run(JSON.stringify({ maintainById: false }));
-  batch(A, ['我家的猫叫MOCK-煤球'], () => catFact('o1'));
-  const { task, result } = batch(A, ['我家的MOCK-煤球很胖'], () => ({ ops: [{ op: 'confirm', id: 'f1', ref: 'o1' }] }));
-  assert.deepEqual([task.items.facts, task.portrait, task.knownKeys], [[{ id: 'f1', key: '猫的名字', value: 'MOCK-煤球' }], [], []]);
-  assert.deepEqual([result.dropped, active(A).length], [[], 1]);
-});
-
 test('a batch offers this person\'s facts and open intents by short ref and their portrait; nothing of anyone else, no raw ID; a locked portrait is not offered', t => {
   const { a, batch, say, rollOut, next, commit } = fixture(t);
   batch(A, ['我家的猫叫MOCK-煤球', '我明天下午面试'], () => ({ ...catFact('o1'), intents: [{ text: 'MOCK-明天问问面试', quote: '我明天下午面试', ref: 'o2', due: '2027-01-16' }] }));

@@ -35,10 +35,10 @@
 //   - `--semantic on`: Authority's semantic recall (memory step 5) with the real local embedding model on this Mac (the
 //     same GGUF file and llama-server as recall-bench.mjs: `--embed-model`, default ~/.config/big-fat-fish-dev/models/
 //     <file>; without it the run is skipped with one line). It is wired as the content service's `/embed` would be
-//     (createAuthorityServer `contentEmbed`, the operator's `semanticRecall` switch on), so context() and the memory
+//     (createAuthorityServer `contentEmbed`), so context() and the memory
 //     tools ask by meaning exactly as in production. Items are written straight into the store, so before a case what
 //     has no vector yet is embedded through Authority's own semanticPending/semanticStore, as the server's background
-//     pass would have done by then. `off` (default): the token match alone, as before.
+//     pass would have done by then. `off` (default): no embedder, the token match alone.
 // `--noise N` (default 0): N invented everyday distractors a person besides the items, as recall-bench.mjs `--noise`.
 // Small talk (SMALL_TALK, 8 invented cases, tag `smalltalk`, nothing expected): they run with every sample (not with
 // `--only` unless named) and are kept out of the overall block. For them a second judgement in the same strict way
@@ -283,8 +283,8 @@ function observedClient(client, record, profileMode, afterContext = () => {}) {
 }
 
 /** One run over the chosen cases. Returns the result object (no key). `fetchImpl` is the upstream transport. `embed`
- * (semantic recall on): the embedding model, `(texts, { timeoutMs }) -> { model, vectors }`, as the content service's
- * `/embed`; absent, semantic recall stays off. */
+ * (`--semantic on`): the embedding model, `(texts, { timeoutMs }) -> { model, vectors }`, as the content service's
+ * `/embed`; absent, the token match alone. */
 export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'run', sample = DEFAULT_SAMPLE, only = null, model = MODELS[0], profile = 'none', embed = null, noise = 0, dryRun = false, fetchImpl = fetch, clock = Date.now, log = () => {} }) {
   const cases = only ? ALL_CASES.filter(item => only.includes(item.id)) : [...sampleCases(sample), ...SMALL_TALK];
   if (!MODELS.includes(model) || !['none', 'facts'].includes(profile) || embed !== null && typeof embed !== 'function' || !Number.isSafeInteger(noise) || noise < 0 || noise > 5000 || !cases.length || only && cases.length !== new Set(only).size) throw new Error('Invalid bench options');
@@ -323,7 +323,6 @@ export async function runE2E({ keyFile, stateDir = DEFAULT_STATE_DIR, label = 'r
     await gateway.start();
     authority = new Authority({ file: path.join(temp, 'authority.sqlite'), clock: () => now, persona: mockPersona('memory-e2e'), log: () => {} });
     authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-    if (embed) authority.setMemorySettings({ semanticRecall: true });
     for (const person of PEOPLE) {
       authority.bindActor({ capabilityId: 'qq', externalActorId: actor(person.key), personId: personId(person.key) });
       authority.bindStream({ capabilityId: 'qq', streamId: stream(person.key), personId: personId(person.key), audience: 'private' });
