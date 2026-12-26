@@ -7,7 +7,7 @@
 export const WORKSHOP = Object.freeze({
   runMs: 30 * 60000, perDay: 10,
   nameChars: 40, taskChars: 4000, inputFiles: 10, inputBytes: 2 * 1024 ** 2,
-  workBytes: 512 * 1024 ** 2, workEntries: 50000, watchMs: 2000,
+  workBytes: 1024 ** 3, workEntries: 50000, watchMs: 2000,
   productFiles: 100, productFileBytes: 1024 ** 2, productBytes: 8 * 1024 ** 2, noteChars: 2000, skippedNames: 30,
   keepDays: 14,
 });

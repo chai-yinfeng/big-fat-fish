@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { childCommand, runChild } from '../providers/video/source.js';
 import { hostSandbox } from '../providers/file/reader.js';
 
-export const SANDBOX = Object.freeze({ processes: 256, dataBytes: 2 * 1024 ** 3, fileBytes: 256 * 1024 ** 2, tmpBytes: 256 * 1024 ** 2, outputBytes: 16 * 1024 ** 2, readBytes: 4 * 1024 ** 2, port: 18080 });
+export const SANDBOX = Object.freeze({ processes: 256, dataBytes: 6 * 1024 ** 3, fileBytes: 512 * 1024 ** 2, tmpBytes: 1024 ** 3, outputBytes: 16 * 1024 ** 2, readBytes: 4 * 1024 ** 2, port: 18080 });
 const FORWARD = fileURLToPath(new URL('./forward.mjs', import.meta.url));
 /** Where things are inside. */
 const IN = { node: '/opt/node/bin/node', forward: '/opt/workshop/forward.mjs', socket: '/run/egress.sock' };

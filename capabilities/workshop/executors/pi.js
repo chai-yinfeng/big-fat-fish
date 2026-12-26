@@ -44,7 +44,7 @@ function runRunner({ env, cwd, input, signal }) {
 
 /** `given`: `{ egress, runRoot }` (./index.js); `sandbox` (tests only): `{ bwrap }` in place of the host's. */
 export function createPiExecutor(config, { egress = {}, runRoot, sandbox = null }) {
-  const { modules, agentDir, provider, model, thinking = 'medium', proxy } = validPiConfig(config);
+  const { modules, agentDir, provider, model, thinking = 'high', proxy } = validPiConfig(config);
   // Never without the sandbox, and never installed half.
   if (!sandbox && !sandboxReady()) throw Object.assign(new Error('WORKSHOP_SANDBOX_REQUIRED'), { code: 'WORKSHOP_SANDBOX_REQUIRED' });
   const entry = path.join(modules, PACKAGE, 'dist/index.js');

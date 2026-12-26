@@ -24,7 +24,7 @@
 服务动作：`submit {id,name,task,files}`、`list`、`collect {id}`（可重复取；带 `taken:true` 表示已放好，成品随即删除）、`cancel {id}`、`health`。
 `cancel` 没有接到她的工具或控制台，供主人在主机上用。重启后“正在做”的一律记 `interrupted`，不自动重跑；没收走的成品留 14 天。日志只有代码和数字。
 
-上限（`limits.js` 的 `WORKSHOP`）：一次一件；单件 30 分钟；每个北京日 10 件；任务 4000 字；输入 10 个文件、共 2 MiB；工作目录 512 MiB、5 万个条目；
+上限（`limits.js` 的 `WORKSHOP`）：一次一件；单件 30 分钟（从交活算起，模型思考的时间也在内；到时就停，没做完的不收）；每个北京日 10 件；任务 4000 字；输入 10 个文件、共 2 MiB；工作目录 1 GiB、5 万个条目；
 成品 100 个文本文件、每个 1 MiB、共 8 MiB。成品里链接、特殊文件、非 UTF-8 的不收并在说明里列名；隐藏名字、`node_modules`、`__pycache__` 不算成品。
 
 ## 执行器接口
@@ -39,8 +39,8 @@
 
 bubblewrap，与看视频共用 `childCommand`。始终是独立的网络命名空间；系统只读，磁盘上可写的只有这一件的工作目录（`/tmp` 是内存盘，每条命令之后清空），环境变量只有固定几个。
 
-- 每个子进程的上限由 `prlimit` 设：256 个进程或线程（按用户命名空间计，内核 5.14 起才是单个沙箱的数）、每个进程 2 GiB 数据段、单个文件 256 MiB。
-- **这些不是总量**：一件东西总共用多少内存、多少进程，只能由服务单元的 `MemoryMax`、`TasksMax` 管（内存盘也算在里面）。没有设就没有总量上限。
+- 每个子进程的上限由 `prlimit` 设：256 个进程或线程（按用户命名空间计，内核 5.14 起才是单个沙箱的数）、每个进程 6 GiB 数据段、单个文件 512 MiB；`/tmp` 1 GiB。
+- **这些不是总量**：一件东西总共用多少内存、多少进程，只能由服务单元的 `MemoryMax`、`TasksMax` 管（内存盘也算在里面）。没有设就没有总量上限；部署的单元设的是 8 GiB、1024 个。
 - 工作目录的大小每 2 秒看一次，超了才停，瞬间可能略微超过；硬上限要靠单独的文件系统或配额。
 - 没有 bubblewrap、`prlimit` 或没装 Pi 的主机上，真执行器拒绝启动；假执行器只在测试里。
 
@@ -54,12 +54,12 @@ bubblewrap，与看视频共用 `childCommand`。始终是独立的网络命名�
 
 ```json
 { "socketPath": "/…/workshop.sock", "tokenFile": "/…/workshop.token", "root": "/…/workshop-data",
-  "executor": { "kind": "pi", "modules": "/…/workshop-runtime/node_modules", "agentDir": "/…/agent", "provider": "…", "model": "…", "thinking": "medium", "proxy": { "host": "127.0.0.1", "port": 7890 } },
+  "executor": { "kind": "pi", "modules": "/…/workshop-runtime/node_modules", "agentDir": "/…/agent", "provider": "…", "model": "…", "thinking": "high", "proxy": { "host": "127.0.0.1", "port": 7890 } },
   "egress": { "upstream": { "host": "127.0.0.1", "port": 7890 }, "suffixes": ["github.com"] } }
 ```
 
 `shared: true` 让另一个账号也能连：套接字所在目录必须事先建好、属于本账号、权限恰好 2750，否则拒绝启动；不写就是 0600，目录 0700。
-`executor.proxy` 是外层进程连模型用的，与沙箱的出口无关；`proxy`、`thinking`、`egress` 可以不写。`root` 路径要短：出口套接字在 `root/run/…/` 下，整条路径约 100 字节以内。
+`executor.proxy` 是外层进程连模型用的，与沙箱的出口无关；`proxy`、`thinking`（默认 `high`）、`egress` 可以不写。`root` 路径要短：出口套接字在 `root/run/…/` 下，整条路径约 100 字节以内。
 
 对话执行器读自己配置旁边的 `operator/workshop.json`：`{ "socketPath": "…", "tokenFile": "…" }`。没有这个文件就没有工坊。
 

@@ -53,7 +53,7 @@
    ```
 
    它显示 `Digest`，与核对值二一致才输入 `y`。期望最后有 `sandbox ok, /home hidden` 和 `The workshop runs.`。
-   默认 `--provider openai --model gpt-6-luna --thinking medium --proxy 127.0.0.1:7890`，要改就加在这条命令上，以后也可以单独再跑一次来改。
+   默认 `--provider openai --model gpt-6-luna --thinking high --proxy 127.0.0.1:7890`，要改就加在这条命令上，以后也可以单独再跑一次来改。
 
 ## 登录、试做、交给她
 
@@ -109,7 +109,7 @@ ssh -t home-agent 'sudo companion-workshop uninstall --delete-data'
 | `quota` | 订阅额度用完，等 |
 | `login` | 登录失效或模型名不对，重新 `login` |
 | `unavailable` | 连不上模型，看 7890 |
-| `timeout`、`too_big` | 到了 30 分钟或 512 MiB |
+| `timeout`、`too_big` | 到了 30 分钟（含模型思考的时间；常碰到就把 `--thinking` 调低），或工作目录超过 1 GiB |
 | `the local proxy does not lead to …` | 7890 没放行 `openai.com` |
 
 ## 核对加固

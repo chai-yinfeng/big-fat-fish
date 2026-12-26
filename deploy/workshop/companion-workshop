@@ -49,7 +49,7 @@ PI = '@earendil-works/pi-coding-agent'
 # without openai.com, which is the agent process's own business and not the sandbox's.
 SUFFIXES = ('docker.io', 'docker.com', 'cloudflarestorage.com', 'github.com', 'githubusercontent.com', 'npmjs.org',
             'pypi.org', 'pythonhosted.org', 'nodejs.org')
-DEFAULTS = {'provider': 'openai', 'model': 'gpt-6-luna', 'thinking': 'medium', 'proxy': '127.0.0.1:7890'}
+DEFAULTS = {'provider': 'openai', 'model': 'gpt-6-luna', 'thinking': 'high', 'proxy': '127.0.0.1:7890'}
 WORD = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$')
 TOOLS = ('/usr/bin/bwrap', '/usr/bin/prlimit', '/usr/bin/bash', '/usr/bin/tar', '/usr/bin/systemd-run')
 # For what the account runs outside its unit (npm, the login): the same walls, without the unit's bounds.

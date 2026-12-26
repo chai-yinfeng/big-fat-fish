@@ -309,7 +309,7 @@ class Files(Fixture):
     def test_configuration_is_what_the_service_accepts(self):
         self.install()
         value = json.loads(self.config.service_json.read_text())
-        self.assertEqual((value['shared'], value['executor']['provider'], value['executor']['proxy']), (True, 'openai', {'host': '127.0.0.1', 'port': 7890}))
+        self.assertEqual((value['shared'], *(value['executor'][key] for key in ('provider', 'model', 'thinking', 'proxy'))), (True, 'openai', 'gpt-6-luna', 'high', {'host': '127.0.0.1', 'port': 7890}))
         node = shutil.which('node')
         if not node:
             self.skipTest('needs node')
@@ -342,8 +342,7 @@ class Files(Fixture):
         for key, value in {'KillMode': 'control-group', 'ProtectSystem': 'strict', 'ProtectHome': 'yes', 'NoNewPrivileges': 'yes', 'CapabilityBoundingSet': '', 'PrivateTmp': 'yes', 'OOMPolicy': 'continue',
                            'ReadWritePaths': '/var/lib/companion-workshop /run/companion-workshop'}.items():
             self.assertEqual(found.get(key), value, key)
-        for key in ('MemoryMax', 'TasksMax', 'CPUQuota'):
-            self.assertIn(key, found)
+        self.assertEqual([found[key] for key in ('MemoryHigh', 'MemoryMax', 'MemorySwapMax', 'TasksMax', 'CPUQuota')], ['7G', '8G', '0', '1024', '200%'])
         self.assertIn('AF_NETLINK', found['RestrictAddressFamilies'])
         # What bubblewrap cannot live with (the reasons are in the unit).
         for key in ('RestrictNamespaces', 'PrivateUsers', 'ProtectKernelTunables', 'ProtectKernelLogs', 'ProtectHostname', 'ProtectProc', 'ProcSubset', 'MemoryDenyWriteExecute', 'PrivateNetwork'):

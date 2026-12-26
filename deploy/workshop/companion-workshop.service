@@ -21,8 +21,8 @@ TimeoutStopSec=20s
 # Bounds of the whole: the service, the agent's process and every sandbox together (memory disks count too). What a
 # single sandbox may take is set apart (capabilities/workshop/sandbox.js). A process that is killed for memory does not
 # take the service with it.
-MemoryHigh=3G
-MemoryMax=4G
+MemoryHigh=7G
+MemoryMax=8G
 MemorySwapMax=0
 TasksMax=1024
 CPUQuota=200%
