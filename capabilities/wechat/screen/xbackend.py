@@ -81,7 +81,7 @@ class XdotoolBackend(XBackend):
     def windows(self):
         rc, out = self._run(['xdotool', 'search', '--onlyvisible', '--class', 'wechat|weixin'])
         ids = out.decode().split() if rc == 0 else []
-        # And the active one whatever its class: that of WeChat's own browser has not been seen, and nothing but WeChat
+        # And the active one whatever its class: a window of WeChat's own browser has not been seen, and nothing but WeChat
         # has windows on this display.
         rc, out = self._run(['xdotool', 'getactivewindow'])
         ids += out.decode().split() if rc == 0 else []

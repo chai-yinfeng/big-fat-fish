@@ -199,9 +199,10 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
   is the account or app name; of a file `title` is its name and `size` as shown (`12.5K`). `ocrConfidence` is the lowest
   of the parts. `url`, of a `link` only: the address WeChat itself gave to the system's browser (not OCR; http or https,
   printable ASCII, at most 2048 characters). The image has no browser, only an `xdg-open` that writes the address down.
-  The driver clicks the card once, and exactly one address must come of it within 6 s. No `url`: none or several came
-  (an official account's article is expected to open in a window of WeChat's own), or the card was not found again. What
-  the click opened is closed, also when it comes late. A mini-program and a group's card are never clicked. What changes
+  The driver clicks the card once, and one address must come of it within 6 s (the same one twice is one). No
+  `url`: none or different ones came, or the card was not found again. An official account's article gives its address
+  as a video site's card does (real client, 2026-12-26, with WeChat's setting to open pages in the system's browser
+  on). A window the click opened is closed, also when it comes late. A mini-program and a group's card are never clicked. What changes
   on a card later (its thumbnail, a file's download state) is not a new message.
 - **`mediaId`** on a `card` event of type `file`: the driver has the file's bytes, and `GET /media/<mediaId>` answers them
   once, as for a picture (same caps, same 10 minutes; `content-type: application/octet-stream`, or `image/png` when they

@@ -466,9 +466,10 @@ class Driver:
     def _ask_link(self, account, item, h):
         """The address behind a link card (h.url), if WeChat hands it to the
         system's browser: the card is clicked once, and the one address written
-        down after that is it; none or several is none. An official account's
-        article is taken to open in a window of WeChat's own instead, closed
-        again (_close_opened). -> whether the card was found."""
+        down after that is it (the same one twice is one); none or different
+        ones are none. Seen on the real client (2026-12-26): a video site's card
+        and an official account's article both go that way and open no window.
+        -> whether the card was found."""
         h.tries += 1
         t = self.cal['timing']
         self.links.take()           # whatever was there is not of this click
@@ -483,8 +484,8 @@ class Driver:
             self.sleep(t['link_more'])
         self._uncover()
         got = self.links.take()
-        h.url = got[0] if len(got) == 1 else None
-        self._link_done(h, 'address' if h.url else 'several' if len(got) > 1 else 'none', len(got))
+        h.url = got[0] if len(set(got)) == 1 else None
+        self._link_done(h, 'address' if h.url else 'several' if len(set(got)) > 1 else 'none', len(got))
         return True
 
     def _link_done(self, h, status, count):
@@ -515,8 +516,9 @@ class Driver:
             self.nav.park()
 
     def _close_opened(self):
-        """A click on a card may open a window (a viewer, WeChat's own browser),
-        at once or some seconds later, and under one nothing can be read: a
+        """A click on a card may open a window, at once or some seconds later (none
+        seen so far; other cards, or the system's browser turned off in WeChat's
+        settings, may), and under one nothing can be read: a
         window that was not there before the click is closed; one that does not
         close is put behind the main window and no longer counted. Nothing is
         closed while the main window of before is gone, nor a login window (they

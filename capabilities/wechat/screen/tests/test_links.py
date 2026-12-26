@@ -86,6 +86,15 @@ class LinkCardTest(Base):
         self.assertEqual(len(self.s.card_clicks), 2)
         self.assertEqual(self.link_log(), [('none', 0), ('several', 2)])
 
+    def test_the_same_address_twice_is_one(self):
+        self.s.on_card = lambda m: (self.write(URL), self.write(URL))
+        self.s.incoming(MOM, link('合成标题甲'))
+        self.assertEqual(self.ticks(3)[0]['card']['url'], URL)
+        self.s.on_card = lambda m: (self.write(URL), self.write('file:///etc/passwd'))      # one that is none
+        self.s.incoming(MOM, link('合成标题乙'))
+        self.assertNotIn('url', self.ticks(3)[0]['card'])
+        self.assertEqual(self.link_log(), [('address', 2), ('several', 2)])
+
     def test_several_cards_each_get_their_own_and_other_chats_go_on(self):
         cards = [link('合成标题' + n, 'https://mock.example/%d' % i) for i, n in enumerate('甲乙丙')]
         self.s.incoming(MOM, *cards)
