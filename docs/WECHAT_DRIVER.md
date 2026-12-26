@@ -5,7 +5,7 @@
 ## 微信驱动：构建、首次登录、日常、回退
 
 容器定义、隔离和风险见 [deploy/wechat/README.md](../deploy/wechat/README.md)。微信 2026-12-12 起在生产上运行，
-首次上线已做完；换镜像和镜像回退还没在生产上做过。项目名 `companion-world-wechat`、容器名
+首次上线和换镜像已做过；镜像回退还没在生产上做过。项目名 `companion-world-wechat`、容器名
 `companion-wechat-driver`，与 QQ 的 NapCat 完全分开：只按这两个名字操作，不 pull、不在主机上 build、不用任何 prune，不碰 NapCat。
 
 ### 上线或换镜像前 Agent 做的（无 sudo，不碰生产）
@@ -65,7 +65,8 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 - 微信或驱动崩溃：容器自己退出，`restart: unless-stopped` 拉起；主机重启后 Docker 自动拉起。
 - `<COMPOSE_SHA256>` 由主机上那份 `compose.yaml` 用的镜像标签和 companion 的 uid/gid 定，**不随发行包变**：部署了标签更新的版本而没有换镜像时，仍用原来那个值。
   忘了就在 Mac 上 `IMAGE` 还是那个标签的提交处 `node deploy/wechat/prepare.mjs --expected-sha256 <UID> <GID>` 重算；在新标签处算出来的值对不上，命令会在核对哈希时停下，不动容器。
-  现在在跑的是 0.4.0（`companion-wechat-driver:0.4.0-wechat4.1.13.29`），仓库里的 0.4.1 还没有构建。
+  现在在跑的是 0.4.1（`companion-wechat-driver:0.4.1-wechat4.1.13.29`，提交 a6b1f9a，compose sha256 `b58918161255b7754435a96aaa68d092f339e4792b4afdf3300f0d3d47c06aa3`）；
+  上一版 0.4.0（提交 b0794e7，compose sha256 `d517345500ba8591ee5307ac19af19bff127bd1ca693f3bde2bf77518c2b2c6f`）。
 - 没换镜像时不带 `--upgrade` 运行新版本的 `prepare.mjs` 会报 `EXISTING_RUNTIME_VERSION_MISMATCH`，什么都不改，属正常。
 - 渠道页显示正在跑的驱动版本和本版本期望的版本，不一致就是镜像还没换。
 - 校准用的真机截图：`node deploy/wechat/capture.mjs <备注码>`（只读，见 [deploy/wechat/README.md](../deploy/wechat/README.md)“真机截图”）。
@@ -73,7 +74,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 ### 换镜像（驱动或 Dockerfile 有改动的版本）
 
 **小号的手机要在手边才能做**：容器会重建、微信会重启，PoC 上两次启动都停在扫码页；没有手机就登录不回去。手机不在就先不换，旧驱动和新桥照常配合，只是新驱动的功能不生效。
-取链接网址还要求微信设置里“使用系统默认浏览器打开第三方网页”是打开的（2026-12-25 主人已打开）；0.4.0 在真机上（2026-12-26）重发过的 PDF 读不到（只看了 mtime），链接网址从来拿不到（右键菜单的字读不准，一次也没点过）。0.4.1 改了这两处，驱动本身没在真机上试过（手点视频站卡片和公众号文章，网址都交出来了）；换完先各发一个：以前发过的 PDF、视频站链接、公众号文章，再发一句文字，看后面的消息还读得到。
+取链接网址还要求微信设置里“使用系统默认浏览器打开第三方网页”是打开的（2026-12-25 主人已打开）；0.4.0 在真机上（2026-12-26）重发过的 PDF 读不到（只看了 mtime），链接网址从来拿不到（右键菜单的字读不准，一次也没点过）。0.4.1 改了这两处，换上后主人在真机上确认语音、PDF、视频站卡片、公众号文章都通。以后换完镜像先各发一个：以前发过的 PDF、视频站链接、公众号文章，再发一句文字，看后面的消息还读得到。
 
 新版本的 `deploy/wechat/prepare.mjs` 里 `IMAGE` 换了标签。版本按“发布与回退”部署后：Agent 照“上线或换镜像前 Agent 做的”第 2、3 步给出新值；主人做第 3 步（载入新镜像），然后
 以 companion 身份 `…/deploy/wechat/prepare.mjs --upgrade`（期望 `"upgraded":true`，`composeSha256` 等于新的期望值；只改 compose.yaml 和标记，不动密钥和数据），
