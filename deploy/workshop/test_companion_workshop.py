@@ -331,7 +331,7 @@ class Files(Fixture):
 
     def test_suffixes_are_the_proxys_download_list_without_the_model(self):
         text = (PROJECT / 'deploy/home-agent-proxy/manage.py').read_text()
-        listed = set(re.findall(r'"([a-z.]+)"', re.search(r'DOWNLOAD_DOMAINS = \(([^)]*)\)', text)[1]))
+        listed = set(re.findall(r'"([a-z.]+)"', re.search(r'ALLOWED_DOMAINS = \(([^)]*)\)', text)[1]))
         self.assertEqual(set(cw.SUFFIXES), listed - {'openai.com'})
         self.assertFalse(any('openai' in item or 'chatgpt' in item for item in cw.SUFFIXES))
 
