@@ -195,10 +195,9 @@ console's channels page show its version beside the one this release expects (`d
 
 ## What runs now
 
-The bridge and the container run in production since 2026-12-12, since 2026-12-25 on driver 0.3.0: thumbnails, quotes,
-transcripts and what cards and files show. Driver 0.4.0 (misread bubbles and failed
-transcriptions fixed, files read, links' addresses) is in the repository, its image is not built and none of it has been
-tried on the real client. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
-account at hand. Until then a file's content and a link's
-address are not there; original pictures, mini-programs and a group's pictures, voices and cards are not read
+The bridge and the container run in production since 2026-12-12, now on driver 0.4.0: thumbnails, quotes,
+transcripts, what cards and files show, and a file's content. Seen there on 2026-12-26: a file sent a second time is
+not found, and no link's address is ever got. Driver 0.4.1, which mends both, is in the repository; its image is not
+built and it has not been tried on the real client. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
+account at hand. Original pictures, mini-programs and a group's pictures, voices and cards are not read
 at all.

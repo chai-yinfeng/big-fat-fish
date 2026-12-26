@@ -159,16 +159,6 @@ CALIBRATION = {
         'click': (60, 24),             # where a card is clicked, from its box: on the title
     },
 
-    # --- the menu of a right click on a card: looked at only, nothing in it is ever clicked ---
-    # Seen in photos of the real screen (2026-12-25): a video site's card has 转发…, 多选, 引用, 在微信中打开, 删除; an
-    # official account's article 转发…, 收藏, 多选, 提醒, 引用, 删除. The first kind is taken to open in the system's
-    # browser on a left click (not verified).
-    'menu': {
-        'always': ('引用', '删除'),     # both there: this is that menu
-        'opens_outside': '在微信中打开',
-        'min_similarity': 0.8,
-    },
-
     # --- quote block under a peer's text bubble (bubbles.py) ---
     # Measured offline (2026-12-25): on the page background, a 2 px light-gray bar at the bubble's left edge, then
     # gray "名字: 内容", 19 rows high; a quoted picture is "名字:" and a small thumbnail, 41 rows.
@@ -265,11 +255,11 @@ CALIBRATION = {
         # and so long in all.
         'file_click': 5.0,
         'file_wait': 30.0,
-        'menu_wait': 2.0,              # for the menu of a right click
         'link_open': 6.0,              # for the address after the click
         'link_more': 1.0,              # ... and then for a second one, which would make both worthless
         'link_wait': 60.0,             # a link card's turn to be asked comes within this, or it goes without
         'opened_watch': 60.0,          # so long after a click a new window is taken for what it opened, and closed
+        'window_close': 2.0,           # for such a window to go once it was told to
         'button_again': 3.0,           # the button is not clicked again sooner
         'scroll_clicks': 5,
     },

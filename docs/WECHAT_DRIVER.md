@@ -65,7 +65,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 - 微信或驱动崩溃：容器自己退出，`restart: unless-stopped` 拉起；主机重启后 Docker 自动拉起。
 - `<COMPOSE_SHA256>` 由主机上那份 `compose.yaml` 用的镜像标签和 companion 的 uid/gid 定，**不随发行包变**：部署了标签更新的版本而没有换镜像时，仍用原来那个值。
   忘了就在 Mac 上 `IMAGE` 还是那个标签的提交处 `node deploy/wechat/prepare.mjs --expected-sha256 <UID> <GID>` 重算；在新标签处算出来的值对不上，命令会在核对哈希时停下，不动容器。
-  2026-12-25 起在跑的 `companion-wechat-driver:0.3.0-wechat4.1.13.29` 用提交 380c668 算；仓库里的 0.4.0 还没有构建。
+  现在在跑的是 0.4.0（`companion-wechat-driver:0.4.0-wechat4.1.13.29`），仓库里的 0.4.1 还没有构建。
 - 没换镜像时不带 `--upgrade` 运行新版本的 `prepare.mjs` 会报 `EXISTING_RUNTIME_VERSION_MISMATCH`，什么都不改，属正常。
 - 渠道页显示正在跑的驱动版本和本版本期望的版本，不一致就是镜像还没换。
 - 校准用的真机截图：`node deploy/wechat/capture.mjs <备注码>`（只读，见 [deploy/wechat/README.md](../deploy/wechat/README.md)“真机截图”）。
@@ -73,7 +73,7 @@ sudo docker logs --tail 50 companion-wechat-driver                              
 ### 换镜像（驱动或 Dockerfile 有改动的版本）
 
 **小号的手机要在手边才能做**：容器会重建、微信会重启，PoC 上两次启动都停在扫码页；没有手机就登录不回去。手机不在就先不换，旧驱动和新桥照常配合，只是新驱动的功能不生效。
-0.4.0 取链接网址还要求微信设置里“使用系统默认浏览器打开第三方网页”是打开的（2026-12-25 主人已打开）；读文件和取网址都没有在真机上试过，换完先各发一个试。
+取链接网址还要求微信设置里“使用系统默认浏览器打开第三方网页”是打开的（2026-12-25 主人已打开）；0.4.0 在真机上（2026-12-26）重发过的 PDF 读不到（只看了 mtime），链接网址从来拿不到（右键菜单的字读不准，一次也没点过）。0.4.1 改了这两处，没在真机上试过；换完先各发一个：以前发过的 PDF、视频站链接、公众号文章，再发一句文字，看后面的消息还读得到。
 
 新版本的 `deploy/wechat/prepare.mjs` 里 `IMAGE` 换了标签。版本按“发布与回退”部署后：Agent 照“上线或换镜像前 Agent 做的”第 2、3 步给出新值；主人做第 3 步（载入新镜像），然后
 以 companion 身份 `…/deploy/wechat/prepare.mjs --upgrade`（期望 `"upgraded":true`，`composeSha256` 等于新的期望值；只改 compose.yaml 和标记，不动密钥和数据），

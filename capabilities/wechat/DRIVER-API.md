@@ -126,7 +126,7 @@ only on `sent`, and never sends again what is `unknown`.
 ## `GET /health`
 
 ```json
-{ "ok": true, "version": "0.4.0" }
+{ "ok": true, "version": "0.4.1" }
 ```
 
 Liveness of the driver process only; says nothing about the login (that is `/state`). `version` is `screen/config.py`
@@ -135,7 +135,7 @@ the driver's image is released apart. A bridge or driver that is older or newer 
 added since is optional. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
 `0.2.0` no `transcript` and no `card`; `0.3.0` has the same fields and takes some messages for another kind (a typed
 line ending in `27"` for a voice, a light gray picture for a text), no `mediaId` on a file and no
-`url` on a link.
+`url` on a link; `0.4.0` never has a `url`, and no `mediaId` on a file that was sent before.
 
 ## Small emoji in a text
 
@@ -199,15 +199,15 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
   is the account or app name; of a file `title` is its name and `size` as shown (`12.5K`). `ocrConfidence` is the lowest
   of the parts. `url`, of a `link` only: the address WeChat itself gave to the system's browser (not OCR; http or https,
   printable ASCII, at most 2048 characters). The image has no browser, only an `xdg-open` that writes the address down.
-  The driver right-clicks the card and reads the menu, closes it with Escape and never clicks anything in it; only when
-  the menu has 在微信中打开 is the card itself clicked, once, and exactly one address must come of it. No `url`: the
-  menu has no such entry (an official account's article), none or several came, or the look was not clean. What the
-  click opened is closed again. A mini-program and a group's card are never clicked. What changes on a card later (its thumbnail, a file's
-  download state) is not a new message.
+  The driver clicks the card once, and exactly one address must come of it within 6 s. No `url`: none or several came
+  (an official account's article is expected to open in a window of WeChat's own), or the card was not found again. What
+  the click opened is closed, also when it comes late. A mini-program and a group's card are never clicked. What changes
+  on a card later (its thumbnail, a file's download state) is not a new message.
 - **`mediaId`** on a `card` event of type `file`: the driver has the file's bytes, and `GET /media/<mediaId>` answers them
   once, as for a picture (same caps, same 10 minutes; `content-type: application/octet-stream`, or `image/png` when they
   are a PNG's). They come from where WeChat saves received files (`msg/file/<YYYY-MM>`, this month and last; read only,
-  nothing else is read, no link followed), found by name (OCR's, small mistakes allowed), size and time. When it is not
+  nothing else is read, no link followed), found by name (OCR's, small mistakes allowed), size and the
+  time it came to that machine. When it is not
   there after 5 s the card is clicked once, so that WeChat downloads it, and it is waited for 30 s in all
   (`file_click`, `file_wait`). Without `mediaId`: not found, more than one that fits, above 8 MiB, or a cap.
 - **Held messages**: while the driver waits for a transcript, a picture, a file or a link's address, that

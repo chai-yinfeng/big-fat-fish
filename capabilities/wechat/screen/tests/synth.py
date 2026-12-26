@@ -185,10 +185,11 @@ class FakeWeChat(XBackend):
         self.cards = []              # [(box, message)] of the peer's cards on the last frame
         self.card_clicks = []        # the messages whose card was left-clicked
         self.on_card = None          # called with the message then
-        self.menu = None             # ((x, y), message) of the open menu of a card
-        self.menu_after = 0          # a menu shows only from this many captures after the right click on
-        self.menu_opened = self.menu_clicks = 0
-        self.escape_works = True
+        self.webs = []               # windows a card opened (open_web), the topmost last
+        self.behind = []             # those of them behind the main window
+        self.web_clicks = 0
+        self.later = None            # [n, fn]: fn is called at the n-th action or look from now on
+        self.close_works = True
         self.closed = []             # windows closed
         self.other_chat_clicks = 0   # clicks in the chat area on anything else
         self.button_after_failure = False
@@ -216,37 +217,18 @@ class FakeWeChat(XBackend):
         return self.alive
 
     def windows(self):
+        self._step()
         popup = self._popup_layout()
         return list(self.wins) + ([popup[0]] if popup else [])
 
     def set_clipboard(self, text):
         self.clipboard = text
 
-    MENU_ROW, MENU_W = 28, 130
-
-    def menu_items(self, m):
-        return (['转发…', '多选', '引用', '在微信中打开', '删除'] if m.opens else ['转发…', '收藏', '多选', '提醒', '引用', '删除'])
-
-    def right_click(self, x, y):
-        for b, m in self.cards:
-            if b[0] <= x < b[2] and b[1] <= y < b[3]:
-                self.menu, self.menu_opened = ((x, y), m), self.menu_opened + 1
-
-    def _render_menu(self, img, reg):
-        (x, y), m = self.menu
-        items = self.menu_items(m)
-        fill(img, (x, y, x + self.MENU_W, y + self.MENU_ROW * len(items)), (255, 255, 255))
-        for i, text in enumerate(items):
-            box = (x + 12, y + 8 + self.MENU_ROW * i, x + 12 + 14 * len(text), y + 20 + self.MENU_ROW * i)
-            self._text(img, reg, box, text)
-            self.lines.setdefault(id(img), []).append((box, text, 0.97))
-
     def click(self, x, y):
-        if self.menu:
-            (mx, my), m = self.menu
-            self.menu = None
-            if mx <= x < mx + self.MENU_W and my <= y < my + self.MENU_ROW * len(self.menu_items(m)):
-                self.menu_clicks += 1
+        self._step()
+        web = self._web()
+        if web and web.x <= x < web.x + web.w and web.y <= y < web.y + web.h:
+            self.web_clicks += 1
             return
         popup = self._popup_layout()
         if popup:
@@ -280,10 +262,12 @@ class FakeWeChat(XBackend):
             self.other_chat_clicks += 1
 
     def key(self, combo):
+        self._step()
         self.keys.append(combo)
+        if self._web():
+            return                   # the window on top has the keys
         if combo == 'Escape':
             self.search = None
-            self.menu = self.menu if self.menu and not self.escape_works else None
         elif combo == 'ctrl+f':
             self.search = ''
         elif combo == 'ctrl+v':
@@ -316,15 +300,39 @@ class FakeWeChat(XBackend):
                     self.on_enter(self)
         self.select_all = False
 
+    def _step(self):
+        if self.later:
+            self.later[0] -= 1
+            if self.later[0] <= 0:
+                fn, self.later = self.later[1], None
+                fn()
+
+    def open_web(self, win):
+        """A window of WeChat's own over the main one: it hides what is under it and takes clicks and keys."""
+        self.wins = self.wins + [win]
+        self.webs.append(win)
+
+    def _web(self):
+        on_top = [w for w in self.webs if w in self.wins and w not in self.behind]
+        return on_top[-1] if on_top else None
+
+    def activate(self, win):
+        self.behind = [w for w in self.webs if w != win]
+
     def close_window(self, win):
+        if not self.close_works:
+            return
         self.closed.append(win)
-        self.wins = [w for w in self.wins if w != win]
+        self.wins = [w for w in self.wins if w.wid != win.wid]
 
     def move_resize(self, win, x, y, w, h):
         self.moves.append((x, y, w, h))
-        self.wins = [WindowInfo(x, y, w, h) if v == win else v for v in self.wins]
+        self.wins = [WindowInfo(x, y, w, h, wid=v.wid) if v == win else v for v in self.wins]
 
     def scroll(self, x, y, direction, clicks):
+        self._step()
+        if self._web():
+            return
         n = len(self.chats.get(self.current, []))
         if direction == 'up':
             self.scroll_off = min(max(0, n - 1), self.scroll_off + clicks)
@@ -376,6 +384,7 @@ class FakeWeChat(XBackend):
 
     # ----- rendering -----
     def capture(self):
+        self._step()
         img = np.zeros((800, 1280, 3), dtype=np.uint8)
         img[:] = BG
         reg = []
@@ -384,9 +393,12 @@ class FakeWeChat(XBackend):
         else:
             self._render_main(img, reg)
             self._render_popup(img, reg)
-            if self.menu and self.menu_after <= 0:
-                self._render_menu(img, reg)
-            self.menu_after -= bool(self.menu)
+            web = self._web()
+            if web:
+                fill(img, (web.x, web.y, web.x + web.w, web.y + web.h), (255, 255, 255))
+                reg[:] = [r for r in reg if not (web.x <= r[0] < web.x + web.w and web.y <= r[1] < web.y + web.h)]
+                # An article's page: blocks that read as a peer's bubble would, were it taken for the chat.
+                fill(img, (web.x + 380, web.y + 200, web.x + 420, web.y + 240), (90, 120, 200))
         for m in self.chats.get(self.current, []):
             if m.status == 'auto' and m.result is None:       # 自动转文字 is on: no button, it starts by itself
                 m.result = 'spinning'

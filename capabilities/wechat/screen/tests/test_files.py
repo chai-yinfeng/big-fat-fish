@@ -1,22 +1,32 @@
 """The bytes of a file the peer sent (files.py), and its card in the loop.
 Synthetic names, bytes and screens only."""
 
+import json
 import os
 import time
 import unittest
+from unittest import mock
 
+import files
 from files import MAX_BYTES, ReceivedFiles, name_match, size_range
 from health import WindowInfo
 from tests.synth import Msg, left, temp_dir
 from tests.test_waiting import MOM, DAD, Base
 
+ARRIVED = files.arrived         # the real one; Store replaces it
 NOW = 1_800_000_000.0
 MONTH = time.strftime('%Y-%m', time.localtime(NOW))
 
 
 class Store:
-    def __init__(self, root, account='wxid_mock_1'):
-        self.root = root
+    """WeChat's directory. A ctime cannot be set, so files.arrived is replaced
+    by what save() was told."""
+
+    def __init__(self, test, root, account='wxid_mock_1'):
+        self.root, self.came = root, {}
+        patch = mock.patch.object(files, 'arrived', lambda st: self.came.get(st.st_ino, 0))
+        patch.start()
+        test.addCleanup(patch.stop)
         self.dir = os.path.join(root, account, 'msg', 'file', MONTH)
         os.makedirs(self.dir, exist_ok=True)
 
@@ -24,18 +34,55 @@ class Store:
         path = os.path.join(directory or self.dir, name)
         with open(path, 'wb') as f:
             f.write(data)
-        os.utime(path, (at, at))
+        os.utime(path, (0, 0))           # says nothing
+        self.came[os.stat(path).st_ino] = at
         return path
 
 
 class FindTest(unittest.TestCase):
     def setUp(self):
         self.root = os.path.join(temp_dir(self), 'xwechat_files')
-        self.store = Store(self.root)
+        self.store = Store(self, self.root)
         self.files = ReceivedFiles(self.root)
 
     def find(self, name, size, seen=NOW, now=NOW):
-        return self.files.find(name, size, seen, now)
+        self.why = self.files.find(name, size, seen, now)
+        return self.why[2]
+
+    def test_sent_again(self):
+        # WeChat keeps the first time's mtime on the second copy; only the ctime says which came now.
+        data = b'%PDF-mock'
+        self.store.save('合成行程表.pdf', data, at=NOW - 86400)
+        self.assertIsNone(self.find('合成行程表.pdf', '9B'))
+        self.assertEqual(self.why[:2], ('old', 1))
+        self.store.save('合成行程表(1).pdf', data, at=NOW)
+        self.assertEqual(self.find('合成行程表.pdf', '9B'), data)
+        self.assertEqual(self.why[:2], ('found', 1))
+
+    def test_the_file_systems_own_ctime(self):
+        path = os.path.join(self.root, 'wxid_mock_1', 'msg', 'file', time.strftime('%Y-%m'))
+        os.makedirs(path, exist_ok=True)
+        path = self.store.save('合成行程表.pdf', b'abc', directory=path)       # its mtime: 1970
+        now = time.time()
+        with mock.patch.object(files, 'arrived', ARRIVED):
+            self.assertEqual(self.find('合成行程表.pdf', '3B', seen=now, now=now), b'abc')
+            os.utime(path, (now + 7200, now + 7200))
+            self.assertIsNone(self.find('合成行程表.pdf', '3B', seen=now + 3600, now=now))
+        self.assertEqual(self.why[:2], ('old', 1))
+
+    def test_why_there_is_none(self):
+        self.assertIsNone(self.find('合成表.xlsx', '3B'))
+        self.assertEqual(self.why[:2], ('no_name', 0))
+        for n, name in enumerate(('合成表.xlsx', '合成表(1).xlsx', '别的.txt')):
+            self.store.save(name, b'aa%d' % n)
+        for args, why in ((('合成别的文件.pdf', '3B'), ('no_name', 3)), ((None, '3B'), ('no_name', 0)), (('合成表.xlsx', '9B'), ('size', 2)),
+                          (('合成表.xlsx', None), ('size', 0)), (('合成表.xlsx', '9.5M'), ('size', 0))):
+            self.assertIsNone(self.find(*args))
+            self.assertEqual(self.why[:2], why, args)
+        os.unlink(os.path.join(self.store.dir, '合成表.xlsx'))
+        self.store.save('合成表(2).xlsx', b'aa9')
+        self.assertIsNone(self.find('合成表.xlsx', '3B'))
+        self.assertEqual(self.why[:2], ('several', 2))
 
     def test_by_name_size_and_time(self):
         data = b'x' * 68365
@@ -102,7 +149,7 @@ class FindTest(unittest.TestCase):
         path = os.path.join(self.store.dir, '合成大.zip')
         with open(path, 'wb') as f:
             f.truncate(MAX_BYTES + 1)
-        os.utime(path, (NOW, NOW))
+        self.store.came[os.stat(path).st_ino] = NOW
         self.assertIsNone(self.find('合成大.zip', '8.0M'))
 
     def test_sizes(self):
@@ -115,13 +162,13 @@ class FindTest(unittest.TestCase):
     def test_no_directory_at_all(self):
         files = ReceivedFiles('/nonexistent/xwechat_files')
         self.assertFalse(files.there())
-        self.assertIsNone(files.find('合成表.xlsx', '3B', NOW, NOW))
+        self.assertEqual(files.find('合成表.xlsx', '3B', NOW, NOW), ('no_name', 0, None))
 
 
 class FileCardTest(Base):
     def setUp(self):
         super().setUp()
-        self.store = Store(self.d.cfg['files_root'])
+        self.store = Store(self, self.d.cfg['files_root'])
         self.data = b'%PDF-mock' * 20
         self.card = Msg('left', 'card', card={'type': 'file', 'title': '合成行程.pdf', 'size': '180B'})
 
@@ -159,6 +206,19 @@ class FileCardTest(Base):
         self.assertEqual(self.kinds(evs), [('Z01', 'card'), ('Z01', 'text')])
         self.assertNotIn('mediaId', evs[0])
         self.assertEqual(self.s.card_clicks, [self.card])
+
+    def file_log(self):
+        return [(r['status'], r['count']) for r in map(json.loads, self.logs.stream.getvalue().splitlines()) if r['evt'] == 'file']
+
+    def test_what_became_of_it_is_logged_once(self):
+        self.save()
+        other = Msg('left', 'card', card={'type': 'file', 'title': '合成另一份文件.docx', 'size': '20B'})
+        self.s.incoming(MOM, other, self.card, Msg('left', 'card', card={'type': 'file', 'title': '合成大.zip', 'size': '9.5M'}))
+        self.ticks(10)
+        self.assertEqual(self.file_log(), [('found', 1), ('size', 0)])        # held behind the first one, looked at often
+        self.assertEqual(self.kinds(self.ticks(30)), [('Z01', 'card')] * 3)
+        self.assertEqual(self.file_log(), [('found', 1), ('size', 0), ('no_name', 1)])
+        self.assertNotIn('合成', self.logs.stream.getvalue())
 
     def test_a_file_too_large_or_a_group_is_not_waited_for(self):
         self.card.card['size'] = '9.5M'

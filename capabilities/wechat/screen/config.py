@@ -8,8 +8,9 @@ import json
 # bridge can tell a driver that is not the one its release was made with. 0.1.0: no thumbnails, no quotes.
 # 0.2.0: no transcripts, nothing of what a card or file shows, quotes not recognised on the real screen.
 # 0.3.0: takes a typed line ending in 27" for a voice, a light gray picture for a text, "语音未能转换" for a
-# transcript; no files' bytes, no links' addresses.
-VERSION = '0.4.0'
+# transcript; no files' bytes, no links' addresses. 0.4.0: takes a file that was sent before for an old one, and never
+# gets as far as clicking a link card.
+VERSION = '0.4.1'
 
 DEFAULTS = {
     'socket_path': '/run/wxscreen/wxscreen.sock',

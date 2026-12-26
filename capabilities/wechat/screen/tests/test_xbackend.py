@@ -36,6 +36,27 @@ class XdotoolCommandsTest(unittest.TestCase):
         x.close_window(WindowInfo(1, 1, 200, 200))
         self.assertEqual(x.calls, [])
 
+    def test_the_active_window_counts_whatever_its_class(self):
+        x = Recording()
+
+        def run(args):
+            x.calls.append(args)
+            if args[1] == 'search':
+                return 0, b'42\n'
+            if args[1] == 'getactivewindow':
+                return 0, b'7\n'
+            return 0, b'WINDOW=%s\nX=1\nY=2\nWIDTH=300\nHEIGHT=400\nSCREEN=0\n' % args[-1].encode()
+        x._run = run
+        self.assertEqual([w.wid for w in x.windows()], ['42', '7'])
+        x._run = lambda args: (1, b'') if args[1] == 'getactivewindow' else run(args)
+        self.assertEqual([w.wid for w in x.windows()], ['42'])
+
+    def test_activate(self):
+        x = Recording()
+        x.activate(WindowInfo(1, 1, 200, 200, wid='42'))
+        x.activate(WindowInfo(1, 1, 200, 200))
+        self.assertEqual(x.calls, [['xdotool', 'windowactivate', '42']])
+
     def test_pointer_rests_after_click_and_scroll(self):
         x = Recording(rest=(1100, 20))
         x.click(795, 705)

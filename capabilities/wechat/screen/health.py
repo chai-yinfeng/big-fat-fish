@@ -57,6 +57,14 @@ def _is_login(win, wc):
     return win.w < wc['login_max_w'] and win.h < wc['login_max_h']
 
 
+def is_login(win, cal):
+    return _is_login(win, cal['windows'])
+
+
+def login_shown(img, win, cal):
+    return qr_shown(fr.crop(img, _window_box(img, win)), cal)
+
+
 def _window_box(img, win):
     h, w = img.shape[:2]
     return (max(0, win.x), max(0, win.y), min(w, win.x + win.w), min(h, win.y + win.h))

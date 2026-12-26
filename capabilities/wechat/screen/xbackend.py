@@ -27,9 +27,6 @@ class XBackend:
     def click(self, x, y):
         raise NotImplementedError
 
-    def right_click(self, x, y):
-        raise NotImplementedError
-
     def key(self, combo):
         """xdotool key names: 'ctrl+v', 'ctrl+a', 'ctrl+f', 'Delete', 'Return', 'Escape', 'End'."""
         raise NotImplementedError
@@ -43,6 +40,10 @@ class XBackend:
 
     def close_window(self, win):
         """Close one window (a WindowInfo from windows()) as its close button would."""
+        raise NotImplementedError
+
+    def activate(self, win):
+        """Put one window before the others."""
         raise NotImplementedError
 
     def move_resize(self, win, x, y, w, h):
@@ -80,6 +81,10 @@ class XdotoolBackend(XBackend):
     def windows(self):
         rc, out = self._run(['xdotool', 'search', '--onlyvisible', '--class', 'wechat|weixin'])
         ids = out.decode().split() if rc == 0 else []
+        # And the active one whatever its class: that of WeChat's own browser has not been seen, and nothing but WeChat
+        # has windows on this display.
+        rc, out = self._run(['xdotool', 'getactivewindow'])
+        ids += out.decode().split() if rc == 0 else []
         wins = []
         for wid in sorted(set(ids)):
             rc, out = self._run(['xdotool', 'getwindowgeometry', '--shell', wid])
@@ -93,11 +98,8 @@ class XdotoolBackend(XBackend):
                 continue
         return wins
 
-    def click(self, x, y, button='1'):
-        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', button] + self.rest)
-
-    def right_click(self, x, y):
-        self.click(x, y, '3')
+    def click(self, x, y):
+        self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)), 'click', '1'] + self.rest)
 
     def key(self, combo):
         self._run(['xdotool', 'key', '--clearmodifiers', combo])
@@ -126,6 +128,10 @@ class XdotoolBackend(XBackend):
         rc, out = self._run(['xdotool', 'windowactivate', wid, 'sleep', '0.3', 'getactivewindow'])
         if rc == 0 and out.decode().split()[-1:] == [wid]:      # openbox closes the active window: this one or none
             self._run(['xdotool', 'key', '--clearmodifiers', 'alt+F4'])
+
+    def activate(self, win):
+        if win.wid is not None:
+            self._run(['xdotool', 'windowactivate', str(win.wid)])
 
     def move_resize(self, win, x, y, w, h):
         if win.wid is None:
