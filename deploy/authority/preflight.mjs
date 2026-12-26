@@ -67,6 +67,9 @@ const CHECKS = [
     if (config.root !== path.join(base, 'workspace')) throw fail('WORKSPACE_ROOT');
     return config;
   } },
+  // The workshop as the executors reach it (capabilities/workshop/config.js loadClientConfig, read beside their own
+  // configuration). Absent: there is no workshop, and she is not offered one. The service's own file is not here.
+  { label: 'workshop.json', required: false, check: async file => (await load('capabilities/workshop/config.js')).loadClientConfig(file) },
   // capabilities/memory/config.js load, as capabilities/memory/main.mjs reads it (strict: unknown keys refused). Keys
   // the worker no longer reads (purgeModule, stateFile, ...) are a warning.
   { label: 'memory-worker.json', required: true, check: async (file, report) => (await load('capabilities/memory/config.js')).load(file, { strict: true, legacy: keys => keys.forEach(key => report.warn('memory-worker.json', 'IGNORED_LEGACY_FIELD', key)) }) },

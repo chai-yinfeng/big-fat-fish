@@ -53,7 +53,7 @@ export const SELF_ITEMS = Object.freeze({
 export const BRIEFING = Object.freeze({ essays: 2, essayChars: 600, itemChars: 600 });
 /** How an item is described to her. (`diary`: items of earlier releases, whose reflection read her diaries.) */
 export const SELF_KIND_WORDS = Object.freeze({ wonder: '好奇', want: '想做的事', view: '看法' });
-export const SELF_SOURCE_WORDS = Object.freeze({ chat: '来自聊天', diary: '来自日记', video: '来自看过的视频', web: '来自读过的网页', self: '来自你自己' });
+export const SELF_SOURCE_WORDS = Object.freeze({ chat: '来自聊天', diary: '来自日记', video: '来自看过的视频', web: '来自读过的网页', workshop: '来自交给工坊做的东西', self: '来自你自己' });
 /** The nightly reflection (reflection.js) that writes them. */
 export const REFLECTION = Object.freeze({
   /** Its input, of the persona card now current. Her own part: machine notes of what she read or watched in the last

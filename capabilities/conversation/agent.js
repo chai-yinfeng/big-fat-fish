@@ -3,6 +3,7 @@ import { conversationSessionId, retiredSessions, workSessionId } from './session
 import { fitActiveWindowFolding, activeDialogue, withFolded, ACTIVE_CONTEXT_CHARS } from './window.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
 import { createCompanionTools, createSelfTools, createWorkTools, summaryOf, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
+import { collectWorkshop } from './workshop.js';
 import { DECLINE_MARK, REST_MARK, GROUP_CALLED, validDelivery } from './executor.js';
 import { replayDelivered } from './delivery.js';
 import { GAP, guardOutput } from './output-guard.js';
@@ -238,8 +239,10 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
  * clear her workspace. It is emptied (workspace.js `clear`) before the run, and what was removed, or why it failed, is
  * reported to Authority with the workspace's summary (`companion_self` route, `workspaceCleared`). A failure or an
  * unreported clear does not stop the run; Authority keeps the request for the next one.
+ * `workshop` (../workshop/client.js, null without one): at the start of her work time what it finished goes into her
+ * workspace and her briefing says so (workshop.js); `recordUsage` counts it in the gateway's ledger.
  */
-export function createConversationExecutor({ authority, content, store, model, streamFn, workspace = null, limit = ACTIVE_CONTEXT_CHARS, workLimit = WORK_CONTEXT_CHARS, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
+export function createConversationExecutor({ authority, content, store, model, streamFn, workspace = null, workshop = null, recordUsage, limit = ACTIVE_CONTEXT_CHARS, workLimit = WORK_CONTEXT_CHARS, clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
   const tails = new Map();
   function serialize(sessionId, task) {
     const previous = tails.get(sessionId) || Promise.resolve();
@@ -308,6 +311,9 @@ export function createConversationExecutor({ authority, content, store, model, s
       return context;
     }
     const guard = async () => { await current(1, query); };
+    const collected = work && workshop && workspace ? await collectWorkshop({ workshop, workspace, authority, scope, guard, neutralize: neutralizeNoteMarkers, record: recordUsage, signal, log,
+      onStored: () => authority.selfRecord({ streamId: scope.streamId, workspace: summaryOf(workspace) }).catch(() => {}) }) : '';
+    signal.throwIfAborted();
     // One full context per run: the tool loop reuses its text, so the request prefix only grows.
     // `exclude`: memory the window already carries in an earlier note. `windowFromAt`: when the oldest
     // replayed run began; Authority may consolidate the dialogue before it. It does not change the context.
@@ -344,7 +350,7 @@ export function createConversationExecutor({ authority, content, store, model, s
     // A reply the channel reported on is replayed with what became of it (delivery.js). The report comes before the
     // next run of the conversation, so a request already sent is never rewritten.
     const history = persisted.messages.map(message => message.delivery === undefined ? message : replayDelivered(message, neutralizeNoteMarkers));
-    const typed = { type: 'text', text: (wake ? (work ? WORK_OPEN : WAKE_OPEN) : initiated ? EVENT_OPEN : '') + neutralizeNoteMarkers(input.text) + (carried ? `\n\n${EVENT_OPEN}${neutralizeNoteMarkers(input.event)}` : '') };
+    const typed = { type: 'text', text: (wake ? (work ? WORK_OPEN : WAKE_OPEN) : initiated ? EVENT_OPEN : '') + neutralizeNoteMarkers(input.text) + (collected ? `\n${neutralizeNoteMarkers(collected)}` : '') + (carried ? `\n\n${EVENT_OPEN}${neutralizeNoteMarkers(input.event)}` : '') };
     // The window is measured here without the new note and before the persona revision is known; if
     // the request then drops more old runs, a memory only they carried is retrieved again on a later
     // run, never twice in one window.
@@ -358,7 +364,7 @@ export function createConversationExecutor({ authority, content, store, model, s
         // Her private wake-up has its own tool; the tools of a conversation with a person are not offered in it.
         // A group run has no tool: nothing is proposed, looked up or started from a group.
         // `recall` comes after her own tool there, in her own scope.
-        tools: work ? createWorkTools({ authority, content, scope, guard, workspace, tainted: windowHoldsOutside(replayed), neutralize: neutralizeNoteMarkers, log }) : wake ? createSelfTools({ authority, content, scope, guard, neutralize: neutralizeNoteMarkers, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
+        tools: work ? createWorkTools({ authority, content, scope, guard, workspace, workshop, tainted: windowHoldsOutside(replayed), neutralize: neutralizeNoteMarkers, log }) : wake ? createSelfTools({ authority, content, scope, guard, neutralize: neutralizeNoteMarkers, log }) : group ? [] : createCompanionTools({ authority, content, scope, windowFromAt, requestId, evidence, guard, turn: { text: initiated ? '' : input.text, initiated }, neutralize: neutralizeNoteMarkers, log }) },
       // The gateway's fixed error code (e.g. BUDGET_EXHAUSTED) is a side channel; the model never sees it.
       streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },

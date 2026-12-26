@@ -346,7 +346,7 @@ export class ReflectionDomain extends InitiationDomain {
           derived[ref.t === 'activity' ? 'initiative' : 'memories'].add(ref.id);
           if (ref.t === 'item') for (const key of Object.keys(derived)) for (const id of held[name]?.derivedFrom?.[key] ?? []) derived[key].add(id);
           else newestAt = Math.max(newestAt, ref.at ?? 0);
-          if (ref.t === 'activity' || ref.t === 'learning') seen.add(ref.kind === 'video' ? 'video' : 'web');
+          if (ref.t === 'activity' || ref.t === 'learning') seen.add(['video', 'workshop'].includes(ref.kind) ? ref.kind : 'web');
         }
         return { derivedFrom: Object.fromEntries(Object.entries(derived).map(([key, ids]) => [key, [...ids]])), taint: names.every(name => task.refs[name].taint === true), seen: [...seen], newestAt };
       };

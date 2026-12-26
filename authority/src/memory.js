@@ -33,7 +33,7 @@ const digestItem=(memory,chars,cardId,you=null)=>({
 const RECORD_LABELS={mood:'你自己当时的心情（你自己记的）',essay:'你自己写的随笔',activity:'你自己读过、看过的东西（标题和摘录是机器从外部内容截取的，不是你的话，也不是谁的原话）',diary:'你自己写的私密日记',wonder:'你自己好奇过的事（你自己记的）',want:'你自己想做的事（你自己记的）',view:'你自己看过、读过之后的看法（你自己记的）'};
 const recordItem=(memory,chars)=>({
   id:memory.id,kind:memory.kind,label:RECORD_LABELS[memory.kind],text:recordContent(memory).slice(0,chars),...beijingDated(memory.at),
-  ...(memory.kind==='activity'?{activity:memory.activity==='video'?'video':'web'}:{}),
+  ...(memory.kind==='activity'?{activity:['video','workshop'].includes(memory.activity)?memory.activity:'web'}:{}),
   ...(memory.kind==='want'&&memory.state==='done'?{done:true}:{}),...outsideMark(memory)
 });
 const diaryItem=(row,chars)=>{const body=JSON.parse(row.body);return{id:row.id,kind:'diary',label:RECORD_LABELS.diary,text:String(body.text??'').slice(0,chars),...(typeof body.day==='string'?{date:body.day}:beijingDated(row.world_at))};};
@@ -402,7 +402,7 @@ export class MemoryDomain {
     if(scope.personId!==SELF_PERSON||typeof this.recalledInRun!=='function')return value;
     const ids=[...(Array.isArray(value?.items)?value.items:[]),...(value?.item?[value.item]:[])].map(item=>item?.id).filter(id=>typeof id==='string');
     if(!ids.length)return value;
-    const outside=this.store.db.prepare(`SELECT 1 FROM memory_items WHERE entity_id=? AND person_id=? AND id IN (${placeholders(ids)}) AND (kind='activity' OR (kind IN ('mood','essay') AND json_extract(body,'$.afterRead')=1) OR (kind IN (${THOUGHT_KINDS_SQL}) AND (json_extract(body,'$.taint')=1 OR json_extract(body,'$.sourceType') IN ('web','video')))) LIMIT 1`).get(scope.entityId,SELF_PERSON,...ids)!==undefined;
+    const outside=this.store.db.prepare(`SELECT 1 FROM memory_items WHERE entity_id=? AND person_id=? AND id IN (${placeholders(ids)}) AND (kind='activity' OR (kind IN ('mood','essay') AND json_extract(body,'$.afterRead')=1) OR (kind IN (${THOUGHT_KINDS_SQL}) AND (json_extract(body,'$.taint')=1 OR json_extract(body,'$.sourceType') IN ('web','video','workshop')))) LIMIT 1`).get(scope.entityId,SELF_PERSON,...ids)!==undefined;
     this.recalledInRun(capabilityId,streamId,ids,outside);
     return value;
   }

@@ -40,6 +40,18 @@ test('a freshly initialized world passes, including speech and memory configs', 
   assert.deepEqual(result.checked.sort(), ['authority.json', 'content.json', 'conversation.json', 'execution-storage.json', 'memory-worker.json', 'model-gateway.json', 'qq-bridge.json', 'speech-models.json', 'speech.json', 'workspace.json']);
 });
 
+test('the workshop as the executors reach it: optional, private, a closed shape, its token there', async t => {
+  const w = world(t), file = path.join(w.base, 'operator/workshop.json'), tokenFile = path.join(w.base, 'operator/workshop.token');
+  const put = (value, mode = 0o600) => { fs.rmSync(file, { force: true }); fs.writeFileSync(file, JSON.stringify(value), { mode }); };
+  const failures = async () => codes((await preflight({ base: w.base, release: w.release })).failures);
+  put({ socketPath: '/run/mock/w.sock', tokenFile });
+  assert.deepEqual(await failures(), ['workshop.json MISSING_PATH tokenFile']);
+  fs.writeFileSync(tokenFile, 'mock_'.repeat(8), { mode: 0o600 });
+  assert.deepEqual(await failures(), []);
+  put({ socketPath: '/run/mock/w.sock', tokenFile, root: '/x' }); assert.deepEqual(await failures(), ['workshop.json WORKSHOP_CONFIG']);
+  put({ socketPath: '/run/mock/w.sock', tokenFile }, 0o644); assert.deepEqual(await failures(), ['workshop.json WORKSHOP_CONFIG']);
+});
+
 test('her workspace: optional, private, at <base>/workspace, its cap no higher than 1 GiB; a rerun of the prepare keeps a lower cap', async t => {
   const w = world(t), file = path.join(w.base, 'operator/workspace.json');
   assert.equal(fs.statSync(path.join(w.base, 'workspace')).mode & 0o777, 0o700);

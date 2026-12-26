@@ -226,6 +226,23 @@ export class Workspace {
     if (mode === 'replace' && old === null) throw refused('not_found');
     return this.#put(parts, mode === 'append' && old !== null ? old + text : text, old, { outside });
   }
+  /** Is there anything at this path (a file, a folder, or something that is neither)? */
+  has(value) {
+    const parts = segments(value);
+    this.#checkRoot();
+    try { fs.lstatSync(path.join(this.#walk(parts.slice(0, -1)), parts.at(-1))); return true; }
+    catch (error) { if (error.code === 'ENOENT' || error.refusal === 'not_found') return false; throw error; }
+  }
+  /** The whole text of one file, for handing it to the workshop (workshop.js); `read` is what she reads by. */
+  whole(value) { const parts = segments(value); this.#checkRoot(); return this.#readWhole(parts); }
+  /** One file the workshop made: a new file only, with every check and limit of a write but the length of one call, and
+   * marked as holding outside content. */
+  takeIn(value, text) {
+    const parts = segments(value);
+    if (typeof text !== 'string' || text.includes('\0')) throw refused('text');
+    if (this.has(value)) throw refused('exists');
+    return this.#put(parts, text, null, { outside: true });
+  }
   /** `{ path, old, new }`: the one place `old` occurs in the file becomes `new` (refused when it occurs no time or more than once). */
   edit(value, before, after, { outside = false } = {}) {
     const parts = segments(value);

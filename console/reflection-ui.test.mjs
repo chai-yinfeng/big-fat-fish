@@ -203,7 +203,7 @@ test('strings of her page exist in both locales, for every kind, source, state a
   const view = await readFile(new URL('./view.js', import.meta.url), 'utf8');
   const keys = [...new Set([...view.matchAll(/'(selfPanel\.[A-Za-z.]+)'/g)].map(match => match[1]).filter(key => !key.endsWith('.')))];
   const codes = ['written', 'empty', 'too_long', 'sensitive', 'unsafe_text', 'source', 'no_new_material', 'not_live', 'doc_not_own', 'doc_locked', 'doc_not_recurring', 'doc_same', 'doc_too_much'];
-  const wanted = [...keys, 'memoryPanel.machine.reflection', ...['wonder', 'want', 'view'].map(kind => `selfPanel.kind.${kind}`), ...['chat', 'diary', 'video', 'web', 'self'].map(source => `selfPanel.source.${source}`), ...['active', 'open', 'done', 'faded'].map(state => `selfPanel.state.${state}`),
+  const wanted = [...keys, 'memoryPanel.machine.reflection', ...['wonder', 'want', 'view'].map(kind => `selfPanel.kind.${kind}`), ...['chat', 'diary', 'video', 'web', 'workshop', 'self'].map(source => `selfPanel.source.${source}`), ...['active', 'open', 'done', 'faded'].map(state => `selfPanel.state.${state}`),
     ...['record', 'item', 'doc'].flatMap(type => [`selfPanel.confirm.${type}`, `selfPanel.confirmWarning.${type}`]), ...['own', 'person', 'mixed'].map(origin => `selfPanel.origin.${origin}`), ...['source', 'origin', 'refreshed', 'freshened'].map(key => `selfPanel.columns.${key}`), ...codes.map(code => `selfPanel.rejected.${code}`)];
   assert.ok(keys.length > 20);
   for (const locale of ['zh', 'en']) {

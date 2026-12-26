@@ -1,0 +1,839 @@
+#!/usr/bin/python3
+"""Installs and looks after the workshop (capabilities/workshop) on the production host. Run by the owner, as root.
+
+  companion-workshop install [--check]   account, code, Node, Pi, configuration, unit; starts it and checks it
+  companion-workshop login               the owner signs the workshop's account in to the model, once
+  companion-workshop try                 has it make one small thing, with the real model
+  companion-workshop connect             offers the workshop to her; `disconnect` takes the offer back
+  companion-workshop probe               runs the sandbox once under the unit's settings
+  companion-workshop uninstall           keeps the login, the configuration and the account unless --delete-data
+  companion-workshop digest <release>    the number `install` shows before it asks (needs no root)
+
+README.md beside this file has the steps. Every step looks first and changes only what is not as it should be, so
+`install` can be repeated; --check only looks. Nothing is downloaded but the packages of the lock file, by `npm ci`
+under the workshop's own account and without their scripts. What belongs to another account is read and written as that
+account, never as root. Codes, names and numbers are all this prints: no token, no login.
+"""
+import argparse
+import fcntl
+import grp
+import hashlib
+import http.client
+import json
+import os
+from pathlib import Path
+import platform
+import pwd
+import re
+import secrets
+import shutil
+import socket
+import ssl
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+
+ACCOUNT, COMPANION, UNIT = 'companion-workshop', 'companion', 'companion-workshop.service'
+NOLOGIN = '/usr/sbin/nologin'
+NODE_NAME = 'node-v24.22.2-linux-x64'
+# https://nodejs.org/dist/v24.22.2/SHASUMS256.txt, the same archive as deploy/vm/install-runtime.sh.
+NODE_SHA256 = '48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75'
+RELEASE_NAME = re.compile(r'^authority-\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?-[0-9a-f]{12}$')
+# What of a release the workshop runs from: whole directories, because its few modules import each other across them.
+PARTS = ('package.json', 'authority/package.json', 'authority/src', 'capabilities/channels', 'capabilities/conversation',
+         'capabilities/providers', 'capabilities/workshop', 'ops/workshop', 'ops/workshop-runtime')
+PI = '@earendil-works/pi-coding-agent'
+# What the sandbox's requests go through the local proxy for: the download list of deploy/home-agent-proxy (manage.py),
+# without openai.com, which is the agent process's own business and not the sandbox's.
+SUFFIXES = ('docker.io', 'docker.com', 'cloudflarestorage.com', 'github.com', 'githubusercontent.com', 'npmjs.org',
+            'pypi.org', 'pythonhosted.org', 'nodejs.org')
+DEFAULTS = {'provider': 'openai', 'model': 'gpt-6-luna', 'thinking': 'high', 'proxy': '127.0.0.1:7890'}
+WORD = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._:/-]{0,95}$')
+TOOLS = ('/usr/bin/bwrap', '/usr/bin/prlimit', '/usr/bin/bash', '/usr/bin/tar', '/usr/bin/systemd-run')
+# For what the account runs outside its unit (npm, the login): the same walls, without the unit's bounds.
+ACCOUNT_PROPERTIES = ('ProtectSystem=strict', 'ProtectHome=yes', 'PrivateTmp=yes', 'NoNewPrivileges=yes', 'UMask=0077')
+# Lines of the unit that say how it is started, not what it may do.
+NOT_PROPERTIES = ('Type', 'User', 'Group', 'ExecStart', 'Restart', 'RestartSec')
+# What an unprivileged user manager can apply; the rest needs the system's (README.md "核对加固").
+USER_PROPERTIES = ('MemoryHigh', 'MemoryMax', 'MemorySwapMax', 'TasksMax', 'CPUQuota', 'OOMPolicy', 'LimitCORE', 'UMask',
+                   'KillMode', 'NoNewPrivileges', 'LockPersonality', 'RestrictRealtime', 'RestrictSUIDSGID',
+                   'SystemCallArchitectures', 'SystemCallFilter', 'SystemCallErrorNumber', 'RestrictAddressFamilies')
+
+# The companion's side, run as that account: one line of JSON in, one word out. `connect` first makes sure that this
+# account reaches the workshop with the token, and only then writes the two files she is offered it by.
+COMPANION_SIDE = r'''
+import json, os, socket, sys
+job = json.load(sys.stdin)
+try:
+    at = os.open(job['directory'], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+except OSError:
+    print('no_world'); sys.exit()
+if os.fstat(at).st_uid != os.geteuid():
+    print('not_its_own'); sys.exit()
+def read(name):
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=at)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd) as handle:
+        return handle.read(65536)
+files = {'workshop.token': job['token'] + '\n', 'workshop.json': json.dumps(job['config'], indent=2) + '\n'}
+if job['do'] == 'look':
+    found = {name: read(name) for name in files}
+    print('absent' if found['workshop.json'] is None else 'connected' if found == files else 'stale'); sys.exit()
+if job['do'] == 'disconnect':
+    for name in ('workshop.json', 'workshop.token'):
+        try:
+            os.unlink(name, dir_fd=at)
+        except FileNotFoundError:
+            pass
+    print('absent'); sys.exit()
+try:
+    body = b'{"action":"health"}'
+    link = socket.socket(socket.AF_UNIX); link.settimeout(10); link.connect(job['config']['socketPath'])
+    link.sendall(b'POST /workshop HTTP/1.1\r\nHost: w\r\nConnection: close\r\nContent-Type: application/json\r\nAuthorization: Bearer '
+                 + job['token'].encode() + b'\r\nContent-Length: %d\r\n\r\n' % len(body) + body)
+    answer = link.recv(64)
+except OSError:
+    answer = b''
+if not answer.startswith(b'HTTP/1.1 200'):
+    print('not_reached'); sys.exit()
+for name in ('workshop.token', 'workshop.json'):
+    temporary = '.' + name + '.tmp'
+    try:
+        os.unlink(temporary, dir_fd=at)
+    except FileNotFoundError:
+        pass
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=at), 'w') as handle:
+        handle.write(files[name])
+    os.rename(temporary, name, src_dir_fd=at, dst_dir_fd=at)
+print('connected')
+'''
+
+
+class WorkshopError(Exception):
+    pass
+
+
+class Config:
+    """All paths in one place; tests put them under a temporary `root`."""
+    def __init__(self, root='/'):
+        root = Path(root)
+        self.opt = root / 'opt/companion-workshop'
+        self.releases = self.opt / 'releases'
+        self.current = self.opt / 'current'
+        self.node_home = self.opt / NODE_NAME
+        self.node = self.node_home / 'bin/node'
+        self.etc = root / 'etc/companion-workshop'
+        self.service_json = self.etc / 'service.json'
+        self.token = self.etc / 'token'
+        self.state = root / 'var/lib/companion-workshop'
+        self.agent = self.state / 'agent'
+        self.run = root / 'run/companion-workshop'
+        self.socket = self.run / 'workshop.sock'
+        self.unit = root / 'etc/systemd/system' / UNIT
+        self.tmpfiles = root / 'etc/tmpfiles.d/companion-workshop.conf'
+        self.lock = root / 'run/companion-workshop.lock'
+        self.companion_home = root / 'home/companion'
+        self.source = self.companion_home / 'src/companion/current'
+        self.operator = self.companion_home / '.local/share/companion-world-v1/operator'
+
+
+class System:
+    """Everything outside plain files; replaced in tests."""
+    def __init__(self, config):
+        self.config = config
+
+    def run(self, argv, check=True, **options):
+        options.setdefault('stdin', subprocess.DEVNULL)
+        result = subprocess.run([str(item) for item in argv], **options)
+        if check and result.returncode:
+            raise WorkshopError('%s failed (exit %d)' % (Path(str(argv[0])).name + ' ' + str(argv[1] if len(argv) > 1 else ''), result.returncode))
+        return result
+
+    def as_user(self, user, argv, **options):
+        """As that account and no other group, with an empty environment."""
+        entry = pwd.getpwnam(user)
+        return self.run(argv, user=entry.pw_uid, group=entry.pw_gid, extra_groups=[], cwd='/',
+                        env={'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'COPYFILE_DISABLE': '1'}, **options)
+
+    def account(self, name):
+        """-> what is known of an account, or None."""
+        try:
+            entry = pwd.getpwnam(name)
+        except KeyError:
+            return None
+        group = grp.getgrgid(entry.pw_gid)
+        return {'uid': entry.pw_uid, 'gid': entry.pw_gid, 'home': entry.pw_dir, 'shell': entry.pw_shell, 'group': group.gr_name,
+                'members': [item for item in group.gr_mem if item != name], 'also_in': sorted(item.gr_name for item in grp.getgrall() if name in item.gr_mem and item.gr_gid != entry.pw_gid)}
+
+    def group(self, name):
+        try:
+            return grp.getgrnam(name).gr_gid
+        except KeyError:
+            return None
+
+    def chown(self, path, uid, gid):
+        os.chown(path, uid, gid, follow_symlinks=False)
+
+    def host(self):
+        """-> what this host lacks."""
+        missing = ['%s is not there' % tool for tool in TOOLS if not os.path.exists(tool)]
+        if platform.system() != 'Linux' or platform.machine() != 'x86_64' or not os.path.isdir('/run/systemd/system'):
+            return ['needs Linux x86_64 with systemd']
+        if tuple(int(part) for part in re.findall(r'\d+', platform.release())[:2]) < (5, 14):
+            missing.append('needs kernel 5.14 or later')
+        if os.path.exists(TOOLS[0]):
+            version = re.search(r'(\d+)\.(\d+)', subprocess.run([TOOLS[0], '--version'], capture_output=True, text=True).stdout)
+            if not version or (int(version[1]), int(version[2])) < (0, 8):
+                missing.append('needs bubblewrap 0.8 or later')
+        return missing
+
+    def call(self, socket_path, token, body, timeout=15):
+        """One request to the workshop -> its answer's value."""
+        connection = http.client.HTTPConnection('workshop', timeout=timeout)
+        connection.sock = socket.socket(socket.AF_UNIX)
+        try:
+            connection.sock.settimeout(timeout)
+            connection.sock.connect(str(socket_path))
+            connection.request('POST', '/workshop', json.dumps(body), {'Content-Type': 'application/json', 'Authorization': 'Bearer ' + token})
+            answer = json.loads(connection.getresponse().read(1 << 26))
+        except (OSError, ValueError, http.client.HTTPException):
+            raise WorkshopError('the workshop does not answer on its socket')
+        finally:
+            connection.close()
+        if answer.get('ok') is not True:
+            raise WorkshopError('the workshop refused: ' + re.sub(r'[^A-Z_]', '', str((answer.get('error') or {}).get('code')))[:60])
+        return answer['value']
+
+    def reaches(self, proxy, host):
+        """Does the local proxy let us through to this host? A TLS handshake, nothing sent."""
+        name, port = proxy
+        try:
+            with socket.create_connection((name, port), timeout=15) as link:
+                link.sendall(('CONNECT %s:443 HTTP/1.1\r\nHost: %s:443\r\n\r\n' % (host, host)).encode())
+                head = b''
+                while b'\r\n\r\n' not in head and len(head) < 8192:
+                    chunk = link.recv(1)
+                    if not chunk:
+                        return False
+                    head += chunk
+                if not re.match(rb'HTTP/1\.[01] 200\b', head):
+                    return False
+                with ssl.create_default_context().wrap_socket(link, server_hostname=host):
+                    return True
+        except OSError:
+            return False
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+    def ask(self, prompt):
+        if not (sys.stdin.isatty() and sys.stdout.isatty()):
+            raise WorkshopError('this asks a question and needs a terminal (ssh -t)')
+        return input(prompt).strip()
+
+    def say(self, text):
+        print(text, flush=True)
+
+
+# ---------------------------------------------------------------- files
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def digest_of(root):
+    """One number for all of PARTS below `root`: sha256 over the sorted lines `<sha256>  <path>`."""
+    root, lines = Path(root), []
+    for part in PARTS:
+        top = root / part
+        if not top.exists():
+            raise WorkshopError('this release has no ' + part)
+        files = [top] if top.is_file() else [Path(current) / name for current, _dirs, names in os.walk(top) for name in names]
+        for file in files:
+            if file.is_symlink() or not file.is_file():
+                raise WorkshopError('not a regular file in the release')
+            lines.append('%s  %s\n' % (sha256_file(file), file.relative_to(root).as_posix()))
+    return hashlib.sha256(''.join(sorted(lines, key=lambda line: line[66:])).encode()).hexdigest()
+
+
+def unpack(archive, destination):
+    """Regular files and directories only, below `destination`; owners and other modes of the archive are not taken."""
+    destination = Path(destination)
+    with tarfile.open(archive) as source:
+        for member in source:
+            parts = [part for part in member.name.split('/') if part not in ('', '.')]
+            if member.name.startswith('/') or '..' in parts or not (member.isfile() or member.isdir()):
+                raise WorkshopError('unexpected entry in an archive')
+            target = destination.joinpath(*parts)
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with os.fdopen(os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), 'wb') as writer:
+                shutil.copyfileobj(source.extractfile(member), writer)
+            os.chmod(target, 0o755 if member.mode & 0o100 else 0o644)
+    for current, _dirs, _files in os.walk(destination):
+        os.chmod(current, 0o755)
+
+
+def text_of(path):
+    try:
+        return Path(path).read_text()
+    except FileNotFoundError:
+        return None
+
+
+def replace(path, text, mode, owner=None):
+    """The whole file at once. `owner`: called with the new file before it takes its place."""
+    path = Path(path)
+    temporary = path.with_name('.%s.new' % path.name)
+    if os.path.lexists(temporary):
+        temporary.unlink()
+    with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode), 'w') as handle:
+        handle.write(text)
+        os.fchmod(handle.fileno(), mode)
+    if owner:
+        owner(temporary)
+    os.replace(temporary, path)
+
+
+def unit_properties(text, user=False):
+    """What the unit's [Service] section sets, for systemd-run, so that a trial run has the walls the service has."""
+    section, found = None, []
+    for line in text.splitlines():
+        line = line.strip()
+        if line.startswith('['):
+            section = line
+        elif section == '[Service]' and '=' in line and not line.startswith('#'):
+            key = line.split('=', 1)[0]
+            if key in USER_PROPERTIES if user else key not in NOT_PROPERTIES:
+                found.append(line)
+    return found
+
+
+# ---------------------------------------------------------------- the workshop
+
+class Workshop:
+    def __init__(self, config=None, system=None):
+        self.config = config or Config()
+        self.system = system or System(self.config)
+
+    # looking
+    def account_problem(self):
+        found = self.system.account(ACCOUNT)
+        if found is None:
+            return 'absent'
+        wrong = [name for name, bad in (('uid', found['uid'] == 0), ('shell', found['shell'] != NOLOGIN), ('home', found['home'] != str(self.config.state)),
+                                        ('group', found['group'] != ACCOUNT or bool(found['members'])), ('also in ' + ','.join(found['also_in']), bool(found['also_in']))) if bad]
+        return 'not as it should be: ' + '; '.join(wrong) if wrong else None
+
+    def own(self, path):
+        found = self.system.account(ACCOUNT)
+        self.system.chown(path, found['uid'], found['gid'])
+
+    def settings(self):
+        text = text_of(self.config.service_json)
+        try:
+            value = json.loads(text) if text is not None else None
+            if value is None or isinstance(value.get('executor'), dict):
+                return value
+        except (ValueError, AttributeError):
+            pass
+        raise WorkshopError('service.json is not readable JSON; look at it, or move it away and install again')
+
+    def wanted_settings(self, options):
+        """service.json: the paths are always ours; provider, model, thinking and proxies stay as the owner left them."""
+        config, known = self.config, self.settings() or {}
+        executor = known.get('executor') or {}
+        def choice(name):
+            value = getattr(options, name, None) or executor.get(name) or DEFAULTS[name]
+            if not WORD.match(value):
+                raise WorkshopError('bad value for --' + name)
+            return value
+        proxy, egress = executor.get('proxy'), known.get('egress')
+        if not known or options.proxy:
+            match = re.match(r'^([A-Za-z0-9.-]{1,253}):(\d{1,5})$', options.proxy or DEFAULTS['proxy'])
+            if not match or not 0 < int(match[2]) < 65536:
+                raise WorkshopError('--proxy is host:port')
+            proxy = {'host': match[1], 'port': int(match[2])}
+            egress = {'upstream': proxy, 'suffixes': (egress or {}).get('suffixes', list(SUFFIXES))}
+        value = {'socketPath': str(config.socket), 'tokenFile': str(config.token), 'root': str(config.state / 'data'), 'shared': True,
+                 'executor': {'kind': 'pi', 'modules': str(config.current / 'pi/node_modules'), 'agentDir': str(config.agent), 'provider': choice('provider'),
+                              'model': choice('model'), 'thinking': choice('thinking'), **({'proxy': proxy} if proxy else {})},
+                 **({'egress': egress} if egress else {})}
+        return json.dumps(value, indent=2) + '\n'
+
+    def token(self):
+        value = (text_of(self.config.token) or '').strip()
+        return value if re.fullmatch(r'[A-Za-z0-9_-]{32,256}', value) else None
+
+    def private(self, path, mode=0o600):
+        """Is this the account's own, and nobody else's?"""
+        stat, account = os.lstat(path), self.system.account(ACCOUNT)
+        return stat.st_uid == account['uid'] and stat.st_mode & 0o7777 == mode
+
+    def pi_name(self, release):
+        return 'pi-' + sha256_file(Path(release) / 'ops/workshop-runtime/package-lock.json')[:12]
+
+    def current_release(self):
+        link = self.config.current
+        return self.config.releases / Path(os.readlink(link)).name if link.is_symlink() else None
+
+    def health(self):
+        return self.system.call(self.config.socket, self.token() or '', {'action': 'health'})
+
+    def active(self):
+        return self.system.run(['systemctl', 'is-active', '--quiet', UNIT], check=False).returncode == 0
+
+    def companion_side(self, do):
+        config = self.config
+        if self.system.account(COMPANION) is None:
+            return 'no_world'
+        job = {'do': do, 'directory': str(config.operator), 'token': self.token() or '', 'config': {'socketPath': str(config.socket), 'tokenFile': str(config.operator / 'workshop.token')}}
+        result = self.system.as_user(COMPANION, ['/usr/bin/python3', '-I', '-c', COMPANION_SIDE], stdin=None, input=json.dumps(job), capture_output=True, text=True, check=False)
+        word = result.stdout.strip()
+        if result.returncode or not re.fullmatch(r'[a-z_]{2,20}', word):
+            raise WorkshopError('the companion\'s side could not be read or written')
+        return word
+
+    def look(self, options, release=None):
+        """Every part, and what is wrong with it (None: nothing). Changes nothing. `release`: the one to install, read."""
+        config, found = self.config, []
+        def part(name, judge):
+            try:
+                problem = judge()
+            except FileNotFoundError:
+                problem = 'absent'
+            except (OSError, WorkshopError) as error:
+                problem = str(error) if isinstance(error, WorkshopError) else 'not readable'
+            found.append((name, problem))
+            return problem is None
+        def judge_code():
+            now = self.current_release()
+            if now is None:
+                return 'absent'
+            if release and digest_of(now) != digest_of(release):
+                return 'another version: ' + now.name
+            return None if (now / 'pi').is_symlink() and os.readlink(now / 'pi') == '../../' + self.pi_name(now) else 'not linked to its packages'
+        def judge_pi():
+            now = release or self.current_release()
+            return 'absent' if now is None or not (config.opt / self.pi_name(now) / 'node_modules' / PI / 'package.json').is_file() else None
+        def judge_unit():
+            now = release or self.current_release()
+            if now is None:
+                return 'absent'
+            same = text_of(config.unit) == text_of(now / 'ops/workshop' / UNIT) and text_of(config.tmpfiles) == text_of(now / 'ops/workshop/companion-workshop.conf')
+            return None if same else 'absent or another version'
+        def judge_service():
+            if not self.active():
+                return 'not running'
+            self.health()
+        part('host', lambda: '; '.join(self.system.host()) or None)
+        if part('account', self.account_problem):
+            part('state', lambda: None if self.private(config.state, 0o700) and self.private(config.agent, 0o700) else 'wrong owner or mode')
+            part('token', lambda: None if self.token() and self.private(config.token) else 'absent, or wrong owner or mode')
+            part('configuration', lambda: 'absent' if text_of(config.service_json) is None else None if text_of(config.service_json) == self.wanted_settings(options) and self.private(config.service_json) else 'not as it should be')
+        part('node', lambda: None if os.access(config.node, os.X_OK) else 'absent')
+        part('packages', judge_pi)
+        part('code', judge_code)
+        part('unit', judge_unit)
+        part('service', judge_service)
+        return found
+
+    def look_further(self):
+        """What the owner does after the installation: not wrong when it is missing, only not done yet."""
+        try:
+            login = None if os.lstat(self.config.agent / 'auth.json').st_size > 2 else 'not signed in yet'
+        except FileNotFoundError:
+            login = 'not signed in yet'
+        side = self.companion_side('look')
+        return [('login', login), ('offered to her', None if side == 'connected' else {'absent': 'not yet', 'stale': 'an old token or path; run connect again', 'no_world': 'there is no world here'}.get(side, side))]
+
+    def report(self, found):
+        for name, problem in found:
+            self.system.say('  %-14s %s' % (name, 'ok' if problem is None else problem))
+        return all(problem is None for _name, problem in found)
+
+    # changing
+    def as_account(self, argv, env, properties=ACCOUNT_PROPERTIES, writable=(), pty=False, **options):
+        """A command of the workshop's account in a unit of its own that ends with it."""
+        command = ['systemd-run', '--quiet', '--wait', '--collect', '--pty' if pty else '--pipe', '--uid=' + ACCOUNT, '--gid=' + ACCOUNT,
+                   *('--property=' + item for item in properties), *(['--property=ReadWritePaths=' + ' '.join(map(str, writable))] if writable else []),
+                   *('--setenv=%s=%s' % item for item in env.items()), '--', *argv]
+        return self.system.run(command, **({'stdin': None} if pty else {}), **options)
+
+    def proxy_env(self, settings):
+        proxy = settings['executor'].get('proxy')
+        url = 'http://%s:%d' % (proxy['host'], proxy['port']) if proxy else None
+        return {'HTTP_PROXY': url, 'HTTPS_PROXY': url} if url else {}
+
+    def read_release(self, source, scratch):
+        """The parts of a release, read as the account that owns it, unpacked where only root writes."""
+        # Only its name is taken here; whatever the path leads to is opened with that account's rights.
+        real = Path(os.path.realpath(source))
+        if not RELEASE_NAME.match(real.name):
+            raise WorkshopError('not a release directory: ' + real.name[:80])
+        archive, tree = scratch / 'release.tar', scratch / real.name
+        tree.mkdir()
+        with open(archive, 'xb') as out:
+            self.system.as_user(COMPANION, ['tar', '-C', real, '-cf', '-', *PARTS], stdout=out)
+        unpack(archive, tree)
+        archive.unlink()
+        return tree
+
+    def ensure_account(self):
+        problem = self.account_problem()
+        if problem == 'absent':
+            self.system.run(['useradd', '--system', '--user-group', '--no-create-home', '--home-dir', self.config.state, '--shell', NOLOGIN, ACCOUNT])
+            problem = self.account_problem()
+        if problem:
+            raise WorkshopError('account %s: %s' % (ACCOUNT, problem))
+
+    def ensure_directories(self):
+        config, account = self.config, self.system.account(ACCOUNT)
+        for path, mode, uid, gid in ((config.opt, 0o755, 0, 0), (config.releases, 0o755, 0, 0), (config.etc, 0o750, 0, account['gid']),
+                                     (config.state, 0o700, account['uid'], account['gid']), (config.agent, 0o700, account['uid'], account['gid'])):
+            if path.is_symlink() or path.exists() and not path.is_dir():
+                raise WorkshopError('expected a real directory: ' + str(path))
+            path.mkdir(mode=mode, parents=True, exist_ok=True)
+            os.chmod(path, mode)
+            self.system.chown(path, uid, gid)
+
+    def ensure_node(self, archive, scratch):
+        """The official archive, checked against the number above and unpacked; never downloaded here."""
+        if self.config.node_home.exists():
+            return
+        if not archive:
+            raise WorkshopError('Node is not installed yet: give --node-archive <%s.tar.xz> (README.md)' % NODE_NAME)
+        local = scratch / 'node.tar.xz'
+        with open(archive, 'rb') as source, open(local, 'xb') as target:
+            shutil.copyfileobj(source, target)
+        if sha256_file(local) != NODE_SHA256:
+            raise WorkshopError('this is not the official archive of %s (sha256 differs)' % NODE_NAME)
+        with tarfile.open(local) as source:
+            source.extractall(scratch, filter='data')  # root's files, whatever owner the archive names
+        for current, _dirs, _files in os.walk(scratch / NODE_NAME):
+            os.chmod(current, 0o755)
+        os.rename(scratch / NODE_NAME, self.config.node_home)
+
+    def ensure_pi(self, release, settings, scratch):
+        """The packages of the lock file: fetched by the workshop's account without their scripts, then copied to root's."""
+        place = self.config.opt / self.pi_name(release)
+        if place.exists():
+            return
+        lockdir, build = release / 'ops/workshop-runtime', Path(tempfile.mkdtemp(prefix='.build-', dir=self.config.opt))
+        try:
+            for name in ('package.json', 'package-lock.json'):
+                shutil.copyfile(lockdir / name, build / name)
+                os.chmod(build / name, 0o644)
+            self.own(build)
+            env = {'HOME': build, 'npm_config_cache': build / '.npm', 'npm_config_update_notifier': 'false', **self.proxy_env(settings)}
+            self.system.say('Fetching the packages of the lock file as %s ...' % ACCOUNT)
+            self.as_account([self.config.node, self.config.node_home / 'lib/node_modules/npm/bin/npm-cli.js', '--prefix', build, 'ci', '--ignore-scripts', '--no-audit', '--no-fund'],
+                            env, writable=[build])
+            tree = scratch / 'pi'
+            tree.mkdir()
+            with open(scratch / 'pi.tar', 'xb') as out:
+                # Without .bin: links to commands, which nothing here uses.
+                self.system.as_user(ACCOUNT, ['tar', '-C', build, '--exclude=.bin', '-cf', '-', 'node_modules'], stdout=out)
+            unpack(scratch / 'pi.tar', tree)
+            (scratch / 'pi.tar').unlink()
+            wanted = json.loads((lockdir / 'package.json').read_text())['dependencies'][PI]
+            if json.loads((tree / 'node_modules' / PI / 'package.json').read_text()).get('version') != wanted:
+                raise WorkshopError('the installed agent is not version ' + wanted)
+            os.rename(tree, place)
+        finally:
+            shutil.rmtree(build, ignore_errors=True)
+
+    def ensure_private_files(self, wanted):
+        if not self.token():
+            replace(self.config.token, secrets.token_urlsafe(32) + '\n', 0o600, self.own)
+        elif not self.private(self.config.token):
+            replace(self.config.token, self.token() + '\n', 0o600, self.own)
+        if text_of(self.config.service_json) != wanted or not self.private(self.config.service_json):
+            replace(self.config.service_json, wanted, 0o600, self.own)
+
+    def ensure_code(self, tree):
+        place = self.config.releases / tree.name
+        if place.exists():
+            if digest_of(place) != digest_of(tree):
+                raise WorkshopError('%s is installed with other contents; look into it before anything else' % tree.name)
+        else:
+            os.symlink('../../' + self.pi_name(tree), tree / 'pi')
+            os.rename(tree, place)
+        return place
+
+    def ensure_run_directory(self, release):
+        """Its directory in /run, now and at every start of the host."""
+        text = text_of(release / 'ops/workshop/companion-workshop.conf')
+        if text_of(self.config.tmpfiles) != text:
+            replace(self.config.tmpfiles, text, 0o644)
+        self.system.run(['systemd-tmpfiles', '--create', self.config.tmpfiles])
+
+    def probe(self, release):
+        """The sandbox, once, under the walls of this release's unit; nothing of the running service is touched."""
+        result = self.as_account([self.config.node, release / 'capabilities/workshop/probe.mjs'], {}, properties=unit_properties(text_of(release / 'ops/workshop' / UNIT)),
+                                 check=False, stdout=subprocess.PIPE, text=True)
+        self.judge_probe(result.stdout, {'sandbox': 'ok', 'homes': False})
+
+    def judge_probe(self, printed, wanted):
+        try:
+            found = json.loads(printed)
+        except ValueError:
+            found = {}
+        self.system.say('  sandbox %s, /home %s' % (found.get('sandbox', 'did not run'), {True: 'visible', False: 'hidden'}.get(found.get('homes'), 'unknown')))
+        if any(found.get(key) != value for key, value in wanted.items()):
+            raise WorkshopError('the sandbox does not work under the unit\'s settings (README.md "出错怎么看")')
+
+    def healthy(self):
+        """Running, answering, and still so a little later."""
+        for _attempt in range(15):
+            self.system.sleep(1)
+            try:
+                self.health()
+                break
+            except WorkshopError:
+                continue
+        else:
+            return False
+        self.system.sleep(3)
+        try:
+            self.health()
+        except WorkshopError:
+            return False
+        return self.active()
+
+    def point(self, release):
+        temporary = self.config.current.with_name('.current.new')
+        if os.path.lexists(temporary):
+            temporary.unlink()
+        os.symlink('releases/' + release.name, temporary)
+        os.replace(temporary, self.config.current)
+
+    def switch(self, release, before):
+        """To this version; back to what ran before, or to a stopped service, when it is not healthy. `before`: the
+        configuration as it was."""
+        config, old, old_unit = self.config, self.current_release(), text_of(self.config.unit)
+        def start(target, unit):
+            self.point(target)
+            replace(config.unit, unit, 0o644)
+            self.system.run(['systemctl', 'daemon-reload'])
+            self.system.run(['systemctl', 'reset-failed', UNIT], check=False, capture_output=True)
+            self.system.run(['systemctl', 'restart', UNIT], check=False)
+            return self.healthy()
+        if start(release, text_of(release / 'ops/workshop' / UNIT)):
+            self.system.run(['systemctl', 'enable', '--quiet', UNIT])
+            return
+        if old and old_unit is not None and before is not None:
+            replace(config.service_json, before, 0o600, self.own)
+            if start(old, old_unit):
+                raise WorkshopError('%s did not become healthy; %s runs again as before (journalctl -u %s)' % (release.name, old.name, ACCOUNT))
+        self.system.run(['systemctl', 'disable', '--now', '--quiet', UNIT], check=False)
+        raise WorkshopError('%s did not become healthy; the workshop is stopped and stays so (journalctl -u %s)' % (release.name, ACCOUNT))
+
+    # commands
+    def install(self, options):
+        config = self.config
+        # Until the code is there, what is read lies in the ordinary temporary directory, so that --check leaves nothing.
+        with tempfile.TemporaryDirectory(prefix='companion-workshop-') as name:
+            problems = self.system.host()
+            if self.system.account(COMPANION) is None or self.system.group(COMPANION) is None:
+                problems.append('there is no account or group ' + COMPANION)
+            if problems and not options.check:
+                raise WorkshopError('; '.join(problems))
+            tree = self.read_release(options.release or config.source, Path(name)) if self.system.account(COMPANION) else None
+            digest = digest_of(tree) if tree else None
+            found = self.look(options, tree)
+            if options.check:
+                self.system.say('Release %s\nDigest  %s' % (tree.name if tree else 'none', digest))
+                return self.report(found + self.look_further())
+            if all(problem is None for _name, problem in found):
+                self.system.say('Everything is as it should be; nothing changed.')
+                return True
+            self.report(found)
+            self.system.say('Release %s\nDigest  %s' % (tree.name, digest))
+            if self.system.ask('Is this the digest you were given, and may the workshop be installed or updated? What it is making right now is lost. [y/N] ').lower() not in ('y', 'yes'):
+                raise WorkshopError('declined; nothing changed')
+            self.ensure_account()
+            self.ensure_directories()
+            before, wanted = text_of(config.service_json), self.wanted_settings(options)
+            scratch = Path(tempfile.mkdtemp(prefix='.new-', dir=config.opt))
+            try:
+                moved = scratch / tree.name
+                shutil.copytree(tree, moved)
+                self.ensure_node(options.node_archive, scratch)
+                self.ensure_pi(moved, json.loads(wanted), scratch)
+                release = self.ensure_code(moved)
+            finally:
+                shutil.rmtree(scratch, ignore_errors=True)
+            self.ensure_run_directory(release)
+            self.probe(release)
+            self.ensure_private_files(wanted)
+            self.switch(release, before)
+        self.system.say('The workshop runs. Next: login, try, connect (README.md).')
+        return True
+
+    def installed(self):
+        """-> the settings, once it is installed; everything after the installation starts here."""
+        settings = self.settings()
+        if self.account_problem() or settings is None or self.current_release() is None:
+            raise WorkshopError('not installed (companion-workshop install)')
+        return settings
+
+    def pi(self, settings, arguments, **options):
+        env = {'HOME': self.config.state, 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'TERM': 'xterm', 'PI_CODING_AGENT_DIR': self.config.agent, 'PI_SKIP_VERSION_CHECK': '1', 'PI_TELEMETRY': '0', 'NODE_USE_ENV_PROXY': '1', **self.proxy_env(settings)}
+        return self.as_account([self.config.node, self.config.current / 'pi/node_modules' / PI / 'dist/bundle/cli.js', 'auth', *arguments], env, properties=(*ACCOUNT_PROPERTIES, 'WorkingDirectory=%s' % self.config.state), writable=[self.config.state], **options)
+
+    def signed_in(self, settings):
+        # Its answer has no credential in it, and is not shown all the same.
+        return self.pi(settings, ['check', '--provider', settings['executor']['provider'], '--json'], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+    def login(self, _options):
+        settings = self.installed()
+        provider, proxy = settings['executor']['provider'], settings['executor'].get('proxy')
+        hosts = {'openai': ('auth.openai.com', 'api.openai.com'), 'openai-codex': ('auth.openai.com', 'chatgpt.com')}.get(provider, ())
+        closed = [host for host in hosts if proxy and not self.system.reaches((proxy['host'], proxy['port']), host)]
+        if closed:
+            raise WorkshopError('the local proxy does not lead to %s (deploy/home-agent-proxy)' % ', '.join(closed))
+        self.pi(settings, ['login', provider, '--no-browser'], pty=True)
+        if not self.signed_in(settings):
+            raise WorkshopError('the sign-in is not usable; run login again')
+        self.system.say('Signed in. Next: companion-workshop try')
+        return True
+
+    def attempt(self, _options):
+        """One small piece with the real model, taken away again so that she never gets it."""
+        self.installed()
+        token, job = self.token(), 'try-' + secrets.token_hex(8)
+        call = lambda body: self.system.call(self.config.socket, token, body)
+        answer = call({'action': 'submit', 'id': job, 'name': '试做', 'task': '写一个 hello.py，运行时打印一行 hello，用 python3 跑一遍确认，然后停下。', 'files': []})
+        if 'refused' in answer:
+            raise WorkshopError('refused: ' + re.sub(r'[^a-z_]', '', str(answer['refused'])))
+        self.system.say('Making one small thing ...')
+        try:
+            while True:
+                self.system.sleep(3)
+                state = next(item for item in call({'action': 'list'})['jobs'] if item['id'] == job)
+                if state['state'] != 'running':
+                    break
+        except KeyboardInterrupt:
+            state = call({'action': 'cancel', 'id': job})['job']
+        call({'action': 'collect', 'id': job, 'taken': True})
+        usage = state.get('usage') or {}
+        self.system.say('%s: files=%d seconds=%d in=%d out=%d' % (state.get('code', 'done'), state.get('files', 0), state.get('busyMs', 0) // 1000, usage.get('inputTokens', 0), usage.get('outputTokens', 0)))
+        if state['state'] != 'done' or not state.get('files'):
+            raise WorkshopError('it was not made (README.md "出错怎么看")')
+        return True
+
+    def connect(self, _options):
+        settings = self.installed()
+        if not self.signed_in(settings):
+            raise WorkshopError('not signed in (companion-workshop login)')
+        word = self.companion_side('connect')
+        if word != 'connected':
+            raise WorkshopError({'no_world': 'there is no world here', 'not_reached': 'the companion\'s account does not reach the workshop; nothing written'}.get(word, word))
+        self.say_restart('She is offered the workshop once her executors start again:')
+        return True
+
+    def disconnect(self, _options):
+        if self.companion_side('look') in ('absent', 'no_world'):
+            self.system.say('She was not offered the workshop; nothing changed.')
+            return True
+        if self.companion_side('disconnect') != 'absent':
+            raise WorkshopError('the offer could not be taken back')
+        self.say_restart('The offer is taken back once her executors start again:')
+        return True
+
+    def say_restart(self, text):
+        self.system.say('%s\n  sudo systemctl --user -M %s@ restart companion-conversation.service companion-conversation-wechat.service' % (text, COMPANION))
+
+    def trial(self, options):
+        if not options.user:
+            self.installed()
+            self.probe(self.current_release())
+            return True
+        # A developer's account without root: only what its own manager can apply.
+        code = Path(__file__).resolve().parent.parent.parent
+        properties = unit_properties((Path(__file__).resolve().parent / UNIT).read_text(), user=True)
+        result = self.system.run(['systemd-run', '--user', '--quiet', '--wait', '--collect', '--pipe', *('--property=' + item for item in properties), '--', options.node or shutil.which('node') or 'node', code / 'capabilities/workshop/probe.mjs'],
+                                 check=False, stdout=subprocess.PIPE, text=True)
+        self.judge_probe(result.stdout, {'sandbox': 'ok'})
+        return True
+
+    def uninstall(self, options):
+        config = self.config
+        self.system.say('Takes away: the offer to her, the unit, %s, %s.' % (config.run, config.opt))
+        self.system.say('And for good, with no way back: the login, what is not collected yet, the configuration and the account.' if options.delete_data
+                        else 'Keeps: %s (login, what is not collected yet), %s, the account.' % (config.state, config.etc))
+        if self.system.ask('Type "delete" to go on: ' if options.delete_data else 'Go on? [y/N] ').lower() not in (('delete',) if options.delete_data else ('y', 'yes')):
+            raise WorkshopError('declined; nothing changed')
+        self.disconnect(options)
+        if config.unit.exists():
+            self.system.run(['systemctl', 'disable', '--now', '--quiet', UNIT])
+            config.unit.unlink()
+            self.system.run(['systemctl', 'daemon-reload'])
+        config.tmpfiles.unlink(missing_ok=True)
+        for path in (config.run, config.opt, *((config.state, config.etc) if options.delete_data else ())):
+            if path.is_dir() and not path.is_symlink():
+                shutil.rmtree(path)
+        if options.delete_data and self.system.account(ACCOUNT):
+            self.system.run(['userdel', ACCOUNT])
+        self.system.say('Uninstalled.')
+        return True
+
+
+def parse(argv):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True)
+    install = sub.add_parser('install')
+    install.add_argument('--check', action='store_true', help='only look')
+    install.add_argument('--release', help='a release directory; default: the one the companion runs')
+    install.add_argument('--node-archive', help='the official %s.tar.xz, for the first installation' % NODE_NAME)
+    install.add_argument('--proxy', help='host:port, default ' + DEFAULTS['proxy'])
+    for name in ('provider', 'model'):
+        install.add_argument('--' + name, help='default ' + DEFAULTS[name])
+    install.add_argument('--thinking', choices=('off', 'minimal', 'low', 'medium', 'high', 'xhigh'), help='default ' + DEFAULTS['thinking'])
+    for name in ('login', 'try', 'connect', 'disconnect'):
+        sub.add_parser(name)
+    probe = sub.add_parser('probe')
+    probe.add_argument('--user', action='store_true', help='without root, from a checkout: only what a user manager applies')
+    probe.add_argument('--node', help='with --user: which node')
+    sub.add_parser('uninstall').add_argument('--delete-data', action='store_true')
+    sub.add_parser('digest').add_argument('release')
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    options = parse(argv)
+    os.umask(0o077)
+    workshop = Workshop()
+    try:
+        if options.command == 'digest':
+            print(digest_of(options.release))
+            return 0
+        if options.command == 'probe' and options.user:
+            return 0 if workshop.trial(options) else 1
+        if os.geteuid() != 0:
+            raise WorkshopError('must run as root')
+        with open(workshop.config.lock, 'w') as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                raise WorkshopError('another companion-workshop is running')
+            command = {'install': workshop.install, 'login': workshop.login, 'try': workshop.attempt, 'connect': workshop.connect, 'disconnect': workshop.disconnect, 'probe': workshop.trial, 'uninstall': workshop.uninstall}[options.command]
+            return 0 if command(options) else 1
+    except (WorkshopError, OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as error:
+        print('companion-workshop: ' + str(error), file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

@@ -827,7 +827,7 @@ export class InitiationDomain extends OpenDiaryDomain {
   #saveInitiative({ moods: _moods, notes: _notes, activities: _activities, ...own }) { this.store.db.prepare("INSERT INTO metadata(key,value) VALUES('initiative',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(JSON.stringify(own)); }
   // Her own records (self-records.js): memory_items rows, all kept, read back by time.
   /** Her records of one kind ('mood', 'essay' or 'activity'), newest first, each as the metadata list held it (an
-   * activity's `kind` is 'web' or 'video'). Optional: `entityId`; `cardId` (one written without a card is the default
+   * activity's `kind` is 'web', 'video' or 'workshop'). Optional: `entityId`; `cardId` (one written without a card is the default
    * card's); `since` (at or after) and `before` (earlier than), times; `done`, an activity read or watched to the end of
    * which anything was kept; `limit`. Not a route. */
   selfRecordList(kind, { entityId, cardId, since, before, done = false, limit } = {}) {
@@ -1391,15 +1391,16 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (!count(cleared.files) || !count(cleared.dirs) || cleared.failed !== undefined && (typeof cleared.failed !== 'string' || !/^[A-Z_]{1,64}$/.test(cleared.failed))) fail('VALIDATION_ERROR', 'workspaceCleared is {files,dirs,failed?}');
     }
     if (input.activity !== undefined) {
-      closed(input.activity, ['action', 'query', 'url', 'about'], ['action']); enumeration(input.activity.action, ['search', 'read', 'videos', 'watch']);
+      closed(input.activity, ['action', 'query', 'url', 'about'], ['action']); enumeration(input.activity.action, ['search', 'read', 'videos', 'watch', 'make']);
       const { action, query, url, about } = input.activity;
-      if (action === 'videos' || action === 'watch') { if (query !== undefined || url !== undefined || action === 'videos' && about !== undefined) fail('VALIDATION_ERROR', 'activity is {action:videos} or {action:watch,about?}'); }
+      if (['videos', 'watch', 'make'].includes(action)) { if (query !== undefined || url !== undefined || action === 'videos' && about !== undefined) fail('VALIDATION_ERROR', 'activity is {action:videos}, {action:watch,about?} or {action:make,about?}'); }
       else if (action === 'search' ? typeof query !== 'string' || query.length > 512 || url !== undefined : typeof url !== 'string' || url.length > ACTIVITY.urlChars || !webHost(url) || query !== undefined) fail('VALIDATION_ERROR', 'activity is {action:search,query} or {action:read,url}');
       if (about !== undefined && (typeof about !== 'string' || !about || about.length > 8)) fail('VALIDATION_ERROR', 'about is a ref of the briefing');
     }
     if (input.activityResult !== undefined) {
-      closed(input.activityResult, ['id', 'title', 'excerpt', 'outcome'], ['id']); identifier(input.activityResult.id);
-      if (input.activityResult.outcome !== undefined) { enumeration(input.activityResult.outcome, ['watching', 'refused']); if (input.activityResult.title !== undefined || input.activityResult.excerpt !== undefined) fail('VALIDATION_ERROR', 'outcome stands alone'); }
+      closed(input.activityResult, ['id', 'title', 'excerpt', 'outcome', 'code'], ['id']); identifier(input.activityResult.id);
+      if (input.activityResult.outcome !== undefined) { enumeration(input.activityResult.outcome, ['watching', 'refused', 'made', 'unmade']); if (input.activityResult.outcome !== 'made' && (input.activityResult.title !== undefined || input.activityResult.excerpt !== undefined)) fail('VALIDATION_ERROR', 'outcome stands alone'); }
+      if ((input.activityResult.outcome === 'unmade') !== (input.activityResult.code !== undefined) || input.activityResult.code !== undefined && !/^[a-z_]{1,32}$/.test(input.activityResult.code)) fail('VALIDATION_ERROR', 'code says why a piece was not made');
       if (['title', 'excerpt'].some(key => input.activityResult[key] !== undefined && (typeof input.activityResult[key] !== 'string' || input.activityResult[key].length > 4000))) fail('VALIDATION_ERROR', 'title and excerpt are bounded strings');
     }
     for (const key of ['mood', 'note']) if (input[key] !== undefined && typeof input[key] !== 'string') fail('VALIDATION_ERROR', `${key} must be a string`);
@@ -1418,6 +1419,8 @@ export class InitiationDomain extends OpenDiaryDomain {
       // work time, with the report of what is left.
       if (out.kind === 'work' ? ['mood', 'note', 'reach', 'work', 'timer'].some(key => input[key] !== undefined) : input.workspace !== undefined && input.workspaceCleared === undefined) fail('CONFLICT', out.kind === 'work' ? 'Not in a wake-up' : 'Not in a work time', 409);
       if (out.kind === 'work' && ['videos', 'watch'].includes(input.activity?.action)) fail('CONFLICT', 'Not in a wake-up', 409);
+      // The workshop is handed something, and what it made is taken in, from inside her work time only.
+      if (out.kind !== 'work' && (input.activity?.action === 'make' || ['made', 'unmade'].includes(input.activityResult?.outcome))) fail('CONFLICT', 'Not in a work time', 409);
       const cardId = this.currentCardId(out.entityId), result = {};
       if (input.workspaceCleared !== undefined) {
         const { files, dirs, failed } = input.workspaceCleared;
@@ -1483,7 +1486,7 @@ export class InitiationDomain extends OpenDiaryDomain {
         const video = action === 'videos' || action === 'watch', videoDay = own.videoDay?.day === today ? own.videoDay : { day: today, count: 0 };
         const refused = own.deferredDay === today ? 'budget' : own.fuse?.day === today ? 'fuse' : aboutId === undefined ? 'about'
           : video ? (out.reason === 'watched' ? 'watched' : (done.videos ?? 0) >= ACTIVITY.videosPerWake ? 'wake_limit' : videoDay.count >= ACTIVITY.videosPerDay ? 'daily_limit' : null)
-          : action === 'search' ? (done.searches >= ACTIVITY.searchesPerWake ? 'wake_limit' : refusedSelfText(query, ACTIVITY.queryChars, this.selfTextGuard(out.entityId, now)))
+          : action === 'make' ? null : action === 'search' ? (done.searches >= ACTIVITY.searchesPerWake ? 'wake_limit' : refusedSelfText(query, ACTIVITY.queryChars, this.selfTextGuard(out.entityId, now)))
             : done.reads >= ACTIVITY.readsPerWake ? 'wake_limit' : day.count >= ACTIVITY.perDay ? 'daily_limit' : null;
         result.activity = refused ? `rejected:${refused}` : 'accepted';
         if (video && refused === 'wake_limit') this.ceilingHit('wake.videos', { max: ACTIVITY.videosPerWake });
@@ -1500,6 +1503,13 @@ export class InitiationDomain extends OpenDiaryDomain {
             result.activityId = randomUUID();
             this.#putRecord(out.entityId, 'activities', { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'video', ...(aboutId ? { about: aboutId } : {}), host: null, title: '', excerpt: '', status: 'started', ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}) });
           }
+          else if (action === 'make') {
+            // Handed to the workshop (its own limits are the executor's to meet): `started` until a later work time takes in
+            // what came of it. It carries what this briefing showed, like a video.
+            out.did.make = (out.did.make ?? 0) + 1;
+            result.activityId = randomUUID();
+            this.#putRecord(out.entityId, 'activities', { id: result.activityId, at: now, day: today, wakeId: out.id, cardId, kind: 'workshop', ...(aboutId ? { about: aboutId } : {}), host: null, title: '', excerpt: '', status: 'started', ...(Array.isArray(out.shownIds) ? { shownIds: out.shownIds } : {}) });
+          }
           else {
             out.did.read = ++done.reads; day.count++; own.activityDay = day;
             // Counted and listed from now on, whether or not the executor reports back: `started` until it does.
@@ -1515,16 +1525,20 @@ export class InitiationDomain extends OpenDiaryDomain {
         if (answer.nextAt !== undefined) result.timerNextAt = answer.nextAt;
       }
       if (input.activityResult !== undefined) {
-        const found = this.#record('activity', input.activityResult.id), record = found && found.record.wakeId === out.id && found.record.status === 'started' ? found.record : null;
+        const { outcome } = input.activityResult, ended = ['made', 'unmade'].includes(outcome);
+        // What the workshop ended was handed to it in an earlier work time.
+        const found = this.#record('activity', input.activityResult.id), record = found && (ended ? found.record.kind === 'workshop' : found.record.wakeId === out.id) && found.record.status === 'started' ? found.record : null;
         // A video goes on in the background: this only says whether it was started (`outcome`); what comes of it is taken in later.
-        const { outcome } = input.activityResult, fits = record && (record.kind === 'video') === (outcome !== undefined);
+        const fits = record && (ended || (record.kind === 'web' ? outcome === undefined : outcome === 'refused' || outcome === 'watching' && record.kind === 'video'));
         result.activityResult = fits ? 'recorded' : 'rejected:unknown';
         if (fits && outcome === 'refused') {
           // Not started: as if it had not been asked for.
           this.#deleteRecords([record.id]);
-          if (own.videoDay?.day === record.day) own.videoDay.count--;
-          out.activity.videos--; delete out.did.watch; out.did.activityRefused = (out.did.activityRefused ?? 0) + 1;
-        } else if (fits && outcome === undefined) {
+          if (record.kind === 'workshop') { if (!--out.did.make) delete out.did.make; }
+          else { if (own.videoDay?.day === record.day) own.videoDay.count--; out.activity.videos--; delete out.did.watch; }
+          out.did.activityRefused = (out.did.activityRefused ?? 0) + 1;
+        } else if (fits && outcome === 'unmade') this.#putRecord(found.entityId, 'activities', { ...record, status: 'failed', code: input.activityResult.code, doneAt: now });
+        else if (fits && outcome !== 'watching') {
           record.title = keptOutside(input.activityResult.title, ACTIVITY.titleChars); record.excerpt = keptOutside(input.activityResult.excerpt, ACTIVITY.excerptChars);
           record.status = 'done'; record.doneAt = now;
           this.#putRecord(found.entityId, 'activities', record);
@@ -1644,8 +1658,8 @@ export class InitiationDomain extends OpenDiaryDomain {
     this.#deleteRecords([...found.moodIds, ...found.noteIds, ...(found.activityIds ?? [])]);
     if (own.watched) own.watched = own.watched.filter(item => !found.activityIds?.includes(item.activityId));
     if (found.timerIds?.length) own.timers = (own.timers ?? []).filter(timer => !found.timerIds.includes(timer.id));
-    // Her conversation is retired by every forget, and with it the content service's jobs in it: what is still being watched ends here.
-    for (const row of this.store.db.prepare("SELECT entity_id AS entityId,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind='activity' AND json_extract(body,'$.activity')='video' AND json_extract(body,'$.status')='started'").all(SELF_PERSON)) {
+    // Her conversation is retired by every forget, and with it the content service's jobs in it: what is still being watched ends here. What the workshop is still making is kept no record of either.
+    for (const row of this.store.db.prepare("SELECT entity_id AS entityId,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind='activity' AND json_extract(body,'$.activity') IN ('video','workshop') AND json_extract(body,'$.status')='started'").all(SELF_PERSON)) {
       this.#putRecord(row.entityId, 'activities', { ...recordOf(JSON.parse(row.body)), status: 'failed', code: 'interrupted' });
     }
     this.#saveInitiative(own); this.#saveWakeLog(log); this.#save(state);

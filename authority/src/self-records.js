@@ -4,7 +4,7 @@
 // her briefing and her work time read the newest by time, her nightly reflection only what she read or watched; the rest is found by her memory
 // tools in her own conversation only, memory.js `visibility()`).
 // The body is the record as the metadata key 'initiative' kept it (`moods`, `notes`, `activities`), every field kept,
-// plus `kind`, `personId` and `visibility`; an activity's own kind ('web' or 'video') is `activity`. A record written by
+// plus `kind`, `personId` and `visibility`; an activity's own kind ('web', 'video' or 'workshop') is `activity`. A record written by
 // a release before records had IDs is named `<wakeId>:<at>`, as it always was (`legacyId`, which her own items made from
 // it name); a note of such a release written in the same call as a mood has the same name, so its row is
 // `<wakeId>:<at>:note`. Each row is in the token index
