@@ -46,15 +46,19 @@ for (const item of ['model-gateway', 'authority/src', 'authority/test', 'authori
 for (const item of ['prepare.mjs', 'README.md']) copy('deploy/wechat/' + item);
 // Dependency-free conversation modules used by QQ, the purge and the shipped tests; the executor itself is bundled below.
 for (const item of ['index.js', 'executor.js', 'client.js', 'sessions.js', 'delivery.js', 'tools.js', 'tool-rules.js', 'workspace.js', 'package.json']) copy('capabilities/conversation/' + item);
-for (const item of ['bootstrap.mjs', 'prepare-model.mjs', 'prepare-qq.mjs', 'prepare-conversation.mjs', 'prepare-memory.mjs', 'prepare-speech.mjs', 'prepare-content.mjs', 'prepare-console.mjs', 'prepare-room.mjs', 'prepare-wechat.mjs', 'prepare-persona-inbox.mjs', 'install-speech.mjs', 'install-video.mjs', 'install-embed.mjs', 'benchmark-speech.mjs', 'media-runtime.package.json', 'file-reader/package.json', 'file-reader/package-lock.json', 'workshop-runtime/package.json', 'workshop-runtime/package-lock.json', 'purge-execution.mjs', 'preflight.mjs', 'diag-export.mjs', 'tone-metrics.mjs', 'old-data-preview.mjs', 'config-keys.mjs', 'isolation/launch.py', 'isolation/units']) copy('deploy/authority/' + item, 'ops/' + item);
+for (const item of ['bootstrap.mjs', 'prepare-model.mjs', 'prepare-qq.mjs', 'prepare-conversation.mjs', 'prepare-memory.mjs', 'prepare-speech.mjs', 'prepare-content.mjs', 'prepare-console.mjs', 'prepare-room.mjs', 'prepare-wechat.mjs', 'prepare-persona-inbox.mjs', 'install-speech.mjs', 'install-video.mjs', 'install-embed.mjs', 'benchmark-speech.mjs', 'media-runtime.package.json', 'file-reader/package.json', 'file-reader/package-lock.json', 'task-tools/requirements.lock', 'workshop-runtime/package.json', 'workshop-runtime/package-lock.json', 'purge-execution.mjs', 'preflight.mjs', 'diag-export.mjs', 'tone-metrics.mjs', 'old-data-preview.mjs', 'config-keys.mjs', 'isolation/launch.py', 'isolation/units']) copy('deploy/authority/' + item, 'ops/' + item);
 // The workshop's installer, unit and notes (deploy/workshop/README.md): run by the owner, apart from companion-deploy.
 for (const item of ['companion-workshop', 'companion-workshop.service', 'companion-workshop.conf', 'README.md']) copy('deploy/workshop/' + item, 'ops/workshop/' + item);
 copy('console/dist', 'console-web');
 // One self-contained ESM file (pi-agent-core, pi-ai, openai SDK); no node_modules in a release.
-const bundle = 'capabilities/conversation/conversation.mjs';
-execFileSync(process.execPath, [path.join(project, 'capabilities/conversation/build.mjs'), path.join(output, bundle)], { cwd: project, stdio: ['ignore', 'ignore', 'inherit'] });
-fs.chmodSync(path.join(output, bundle), 0o644);
-record(bundle, fs.readFileSync(path.join(output, bundle)), 0o644);
+// The content service's task agent (capabilities/providers/task) is the second one, under its source's own name: the
+// provider imports the same path in a checkout and in a release.
+const bundle = 'capabilities/conversation/conversation.mjs', agent = 'capabilities/conversation/task-agent.mjs';
+for (const [target, entry] of [[bundle, 'main.mjs'], [agent, 'task-agent.mjs']]) {
+  execFileSync(process.execPath, [path.join(project, 'capabilities/conversation/build.mjs'), path.join(output, target), entry], { cwd: project, stdio: ['ignore', 'ignore', 'inherit'] });
+  fs.chmodSync(path.join(output, target), 0o644);
+  record(target, fs.readFileSync(path.join(output, target)), 0o644);
+}
 write('package.json', JSON.stringify({ name: '@companion/release', private: true, type: 'module', version, engines: { node: '>=24' } }, null, 2) + '\n');
 // schemaVersion 2: `files` lists every release file except this manifest (generated ones included).
 const files = Object.fromEntries(Object.entries(copied).sort(([a], [b]) => a < b ? -1 : 1));

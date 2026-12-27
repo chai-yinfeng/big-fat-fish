@@ -62,7 +62,10 @@ export function capabilityGateway({ socketPath, tokenFile }) {
     summarize: activityCompletion({ socketPath, tokenFile }),
     // A still of a video, looked at by the vision model: marked `purpose: 'frame'`, so it takes a slot of the
     // `video-frame` row instead of vision's (`self-frame`, the `video-self-frame` row, for one she watches on her own). Only the video provider calls it; nothing a model sends reaches `purpose`.
-    describeFrame: ({ imageBase64, mime, question, signal, person, own }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: own ? 'self-frame' : 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal, headers: forPerson(person) }) };
+    describeFrame: ({ imageBase64, mime, question, signal, person, own }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'low', purpose: own ? 'self-frame' : 'frame' }, maxBytes: 65536, timeoutMs: 90000, signal, headers: forPerson(person) }),
+    // A picture a task's agent looks at (capabilities/providers/task): marked `purpose: 'task'`, the `task-look` row; the
+    // gateway lets it be described at length. -> `{ description, truncated, usage }`.
+    lookForTask: ({ imageBase64, mime, question, signal, person }) => unixJson({ socketPath, tokenFile, route: '/v1/vision/describe', body: { imageBase64, mime, question, detail: 'high', purpose: 'task' }, maxBytes: 131072, timeoutMs: 100000, signal, headers: forPerson(person) }) };
 }
 /** `({ messages, maxTokens, signal, person, own }) -> { content }` through the gateway's /v1/activity/completions (`own`:
  * marked as a video she watches on her own, its own ledger row). Rejects with

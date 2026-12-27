@@ -1006,7 +1006,7 @@ export class Authority extends PortraitDomain {
   ceilingHit(name,numbers={}){
     try{ if(!CEILINGS.authority.includes(name))return; this.log(ceilingLine(name,numbers)); recordCeiling(this.store,name,this.now()); }catch{}
   }
-  /** A ceiling reached by a memory worker (`party` 'maintenance') or a channel's bridge or executor ('channel'): the
+  /** A ceiling reached by a memory worker (`party` 'maintenance'), the content service ('content') or a channel's bridge or executor ('channel'): the
    * name only, from that party's list; the reporting process wrote its own log line. */
   ceilingReport(party,input){
     closed(input,['name'],['name']);

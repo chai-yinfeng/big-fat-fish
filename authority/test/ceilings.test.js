@@ -8,6 +8,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { Authority } from '../src/engine.js';
 import { createAuthorityServer } from '../src/server.js';
 import { createOperatorServer } from '../src/operator.js';
+import { AuthorityClient } from '../src/client.js';
 import { CEILINGS, CEILING_DAYS, CEILING_NAMES, ceilingLine } from '../src/ceilings.js';
 import { renderContinuation, renderPortrait, renderProfile } from '../src/context.js';
 
@@ -60,7 +61,7 @@ test('reported ceilings: each party its own names; anything else is refused', t 
   // Every name is unique, a short code, and on exactly one list.
   assert.equal(new Set(CEILING_NAMES).size, CEILING_NAMES.length);
   for (const name of CEILING_NAMES) assert.match(name, /^[a-z]+\.[a-z_]+$/);
-  assert.equal(CEILING_NAMES.length, CEILINGS.authority.length + CEILINGS.maintenance.length + CEILINGS.channel.length);
+  assert.equal(CEILING_NAMES.length, CEILINGS.authority.length + CEILINGS.maintenance.length + CEILINGS.content.length + CEILINGS.channel.length);
   assert.equal(ceilingLine('qq.inbound_text', { chars: 9000, max: 'x', 'bad key': 1 }), 'ceiling reached: qq.inbound_text chars=9000');
 });
 
@@ -117,4 +118,16 @@ test('the operator reads the record (GET /ceilings) and cannot write it', async 
   assert.equal(read.status, 200);
   assert.deepEqual(read.body.value.rows.map(row => [row.name, row.today]), [['wake.essays', 1]]);
   assert.notEqual((await op('/ceilings', { name: 'wake.essays' })).status, 200);
+});
+
+test('ceilings the content service met come with its list of untold jobs, by name; a name that is not its own is passed over', async t => {
+  const { a, root } = fixture(t), token = randomBytes(32).toString('hex');
+  a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+  const answers = [{ jobs: [], ceilings: ['task.run_time', 'qq.inbound_text', 7, 'task.output'] }, { jobs: [], ceilings: 'task.run_time' }, { jobs: [] }];
+  const app = createAuthorityServer({ authority: a, socketPath: path.join(root, 'api.sock'), contentJobs: async () => answers.shift() ?? { jobs: [] }, credentials: [{ hash: hash(token), role: 'capability', capabilityId: 'qq' }] });
+  await app.start(); t.after(() => app.close());
+  const file = path.join(root, 'cap.token'); fs.writeFileSync(file, token, { mode: 0o600 });
+  const client = new AuthorityClient({ socketPath: path.join(root, 'api.sock'), tokenFile: file });
+  for (let n = 0; n < 3; n++) assert.equal((await client.initiationNext()).initiation, null);
+  assert.deepEqual(a.ceilingsView().rows.map(row => [row.name, row.today]).sort(), [['task.output', 1], ['task.run_time', 1]]);
 });

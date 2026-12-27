@@ -100,7 +100,7 @@ test('job strings exist in both locales for every state, refusal and ending the 
     for (const key of ['title', 'hint', 'unavailable', 'empty', 'cancel']) assert.equal(typeof jobs[key], 'string', `${locale} ${key}`);
     assert.deepEqual(Object.keys(jobs.columns), ['time', 'job', 'status', 'notice', 'result', 'action'], locale);
     assert.deepEqual(Object.keys(jobs.status), ['queued', 'running', 'done', 'failed', 'expired', 'cancelled', 'rejected'], locale);
-    assert.deepEqual(Object.keys(jobs.code), ['busy', 'daily_limit', 'timeout', 'deadline', 'interrupted', 'failed'], locale);
+    assert.deepEqual(Object.keys(jobs.code), ['busy', 'run_time', 'model_calls', 'input_uncached', 'input_total', 'output', 'work_size', 'spend_tier', 'bad_ref', 'sandbox_failed', 'not_configured', 'empty', 'daily_limit', 'timeout', 'deadline', 'interrupted', 'failed'], locale);
     assert.deepEqual(Object.keys(jobs.notice), ['taken', 'none', 'pending', 'carry', 'issued', 'sent', 'partial', 'unknown', 'declined', 'carried', 'expired', 'dropped', 'closed'], locale);
     assert.deepEqual(Object.keys(jobs.reason), ['paused', 'expired', 'quiet_hours', 'budget', 'person_spoke', 'stale', 'failed', 'target', 'epoch', 'forgotten', 'unsupported'], locale);
     assert.equal(quotaPanel.rows.demo, undefined);

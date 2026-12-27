@@ -48,7 +48,7 @@ test('usage parsing counts cache hits, misses and reasoning output at the window
 });
 
 test('one cap: at 60% and 80% every category still runs; from 100% every category is refused', async t => {
-  const categories = ['proactive', 'group', 'maintenance', 'vision', 'web', 'generation', 'activity', 'conversation'];
+  const categories = ['proactive', 'group', 'maintenance', 'vision', 'web', 'generation', 'activity', 'task', 'conversation'];
   for (const [held, refused] of [[0, false], [600000, false], [800000, false], [999999, false], [1000000, true]]) {
     const dir = await directory(t);
     const files = { stateFile: path.join(dir, 'spend.json'), settingsFile: path.join(dir, 'spend-settings.json'), pricingFile: path.join(dir, 'model-pricing.json') };
@@ -82,7 +82,7 @@ test('meter rolls over at Beijing midnight and charges reservations that never r
   handle = await meter.reserve('maintenance', () => 30000);
   await meter.settle(handle, null); // no usage reported: the reservation is charged
   assert.equal(meter.status().spentYuan, 0.13); assert.equal(meter.status().unreportedUsage, 1);
-  assert.deepEqual(meter.status().byTier, { conversation: 0.1, maintenance: 0.03, vision: 0, web: 0, generation: 0, proactive: 0, group: 0, activity: 0 });
+  assert.deepEqual(meter.status().byTier, { conversation: 0.1, maintenance: 0.03, vision: 0, web: 0, generation: 0, proactive: 0, group: 0, activity: 0, task: 0 });
   // A reservation still in flight at midnight is carried into the new day.
   handle = await meter.reserve('conversation', () => 20000);
   now = Date.parse('2026-11-09T02:00:00Z'); // Monday 10:00 in Beijing: new day, peak
@@ -169,8 +169,8 @@ test('one cap: nothing changes at 60% or 80%, everything stops at 100%, raising 
   await meter.updateSettings({ dailyCapYuan: 1 });
   const spendTo = async yuan => { const h = await meter.reserve('conversation', () => 0); await meter.settle(h, yuan * 1e6 - meter.status().spentYuan * 1e6); };
   const allowed = async category => { try { await meter.settle(await meter.reserve(category, () => 0), 0, { charge: false }); return true; } catch (error) { assert.equal(error.code, 'BUDGET_EXHAUSTED'); return false; } };
-  const matrix = async () => Object.fromEntries(await Promise.all(['proactive', 'group', 'maintenance', 'vision', 'web', 'activity', 'conversation'].map(async c => [c, await allowed(c)])));
-  const all = value => ({ proactive: value, group: value, maintenance: value, vision: value, web: value, activity: value, conversation: value });
+  const matrix = async () => Object.fromEntries(await Promise.all(['proactive', 'group', 'maintenance', 'vision', 'web', 'activity', 'task', 'conversation'].map(async c => [c, await allowed(c)])));
+  const all = value => ({ proactive: value, group: value, maintenance: value, vision: value, web: value, activity: value, task: value, conversation: value });
   assert.deepEqual(await matrix(), all(true));
   await spendTo(0.6); assert.deepEqual([meter.status().tier, meter.status().percent], ['normal', 60]);
   assert.deepEqual(await matrix(), all(true));

@@ -1,4 +1,5 @@
-// The sandbox of the workshop: every command an executor's model runs, and every file it reads or writes, is a child of
+// The sandbox of the workshop (and, always without the way out, of a task handed over in a chat:
+// ../providers/task/provider.js): every command an executor's model runs, and every file it reads or writes, is a child of
 // its own in bubblewrap, started like the video provider's (../providers/video/source.js childCommand): the system
 // read-only, the piece's work directory as the only writable place on disk, an environment of fixed variables, always
 // its own network namespace with nothing in it but the egress proxy's socket. The executor's own process, and with it
@@ -20,9 +21,11 @@ const IN = { node: '/opt/node/bin/node', forward: '/opt/workshop/forward.mjs', s
 export const sandboxReady = ({ platform, exists = fs.existsSync } = {}) => hostSandbox({ ...(platform ? { platform } : {}), exists }).kind === 'bwrap' && exists('/usr/bin/prlimit') && exists('/usr/bin/bash');
 
 /** The child for one command. `egressSocket` (only the shell gets it): the proxy's socket and the variables that point
- * to it; without it the child has no way out at all. */
-export function sandboxCommand({ workDir, bwrap = '/usr/bin/bwrap', egressSocket = null, node = fs.realpathSync(process.execPath), exists = fs.existsSync, realpath = fs.realpathSync, limits = SANDBOX }, argv) {
-  const mounts = ['--size', String(limits.tmpBytes), '--tmpfs', '/tmp'], env = {};
+ * to it; without it the child has no way out at all.
+ * `library`: `{ dir, at }`, one more read-only directory and where it is seen; `variables`: more fixed variables;
+ * `prefix`: a command the bounds are run through (e.g. `nice`). */
+export function sandboxCommand({ workDir, bwrap = '/usr/bin/bwrap', egressSocket = null, node = fs.realpathSync(process.execPath), exists = fs.existsSync, realpath = fs.realpathSync, limits = SANDBOX, library = null, variables = {}, prefix = [] }, argv) {
+  const mounts = ['--size', String(limits.tmpBytes), '--tmpfs', '/tmp', ...(library ? ['--ro-bind', library.dir, library.at] : [])], env = { ...variables };
   let inside = argv;
   if (egressSocket) {
     const proxy = `http://127.0.0.1:${limits.port}`;
@@ -32,7 +35,7 @@ export function sandboxCommand({ workDir, bwrap = '/usr/bin/bwrap', egressSocket
     for (const file of ['/etc/ssl', '/etc/ca-certificates']) if (exists(file)) mounts.push('--ro-bind', realpath(file), file);
     inside = [IN.node, IN.forward, IN.socket, String(limits.port), ...argv];
   }
-  const bounds = ['/usr/bin/prlimit', `--nproc=${limits.processes}`, `--data=${limits.dataBytes}`, `--fsize=${limits.fileBytes}`, '--core=0', '--'];
+  const bounds = [...prefix, '/usr/bin/prlimit', `--nproc=${limits.processes}`, `--data=${limits.dataBytes}`, `--fsize=${limits.fileBytes}`, '--core=0', '--'];
   return childCommand({ sandbox: { kind: 'bwrap', bwrap, readOnly: [] } }, { workDir, network: false, mounts, env }, [...bounds, ...inside], { exists, realpath });
 }
 
@@ -49,6 +52,8 @@ export function createSandbox(options) {
     /** Runs a line of shell; -> its exit code. `onData` gets what it prints. */
     shell: async (line, { onData, signal }) => (await runChild(sandboxCommand(options, ['/usr/bin/bash', '-c', line]), { signal, onData, stdoutBytes: limits.outputBytes })).code,
     read: (file, { signal } = {}) => small(['/usr/bin/cat', '--', file], { signal, stdoutBytes: limits.readBytes }),
+    /** A file's bytes, at most `maxBytes` (past it: `too_much_output`). */
+    bytes: async (file, { signal, maxBytes } = {}) => Buffer.from(await small(['/usr/bin/bash', '-c', 'base64 < "$1"', 'bytes', file], { signal, stdoutBytes: Math.ceil(maxBytes / 3) * 4 + Math.ceil(maxBytes / 57) + 1 }), 'base64'),
     write: async (file, text, { signal } = {}) => { await small(['/usr/bin/bash', '-c', 'cat > "$1"', 'write', file], { signal, input: text }); },
     mkdir: async dir => { await small(['/usr/bin/mkdir', '-p', '--', dir]); },
     /** Throws (ENOENT) when the file is not there or may not be read, or written with `write`. */

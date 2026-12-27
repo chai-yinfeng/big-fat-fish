@@ -160,7 +160,7 @@ test('companion_self: the private wake-up\'s own tool, apart from the tools of a
 });
 
 test('executor (tools.js): every declared model action runs with its declared fields and reaches its declared content action', async () => {
-  const sample = { ref: 'ref-1', question: 'what is this', query: 'weather', url: 'https://video.invalid/v/1', page: 2 };
+  const sample = { ref: 'ref-1', question: 'what is this', query: 'weather', url: 'https://video.invalid/v/1', page: 2, task: 'MOCK add the columns', refs: 'ref-1 ref-2', result_page: 2 };
   const scope = { streamId: 's1', memoryEpoch: 3 }, asked = [];
   const tools = createCompanionTools({ authority: {}, content: { call: async request => { asked.push(request); return { text: 'x' }; } }, scope, requestId: 'r1', evidence: [{ ref: 'obs-1', eventId: 'e1', role: 'user' }], guard: async () => {}, turn: { text: `看看 ${sample.url}`, initiated: false } });
   const tool = name => tools.find(item => item.name === name);
@@ -219,7 +219,7 @@ test('PROTOCOL.md: the /v1/content actions are pointed at, not listed', () => {
   assert.ok(protocol.includes('(`capabilities/providers/index.js`: `CONTENT_ACTIONS`, `CONTENT_FIELDS`)'));
 });
 
-test('content service (media/service.js, main.mjs, video/provider.js): what is dispatched is what is declared', () => {
+test('content service (media/service.js, main.mjs, video/provider.js, task/provider.js): what is dispatched is what is declared', () => {
   // The registry is what main.mjs checks before it starts: each declared action implemented, nothing else but the
   // operator-only `jobStart` (only Authority's operator route sends it).
   checkContentActions(CONTENT_ACTIONS);
@@ -237,6 +237,8 @@ test('content service (media/service.js, main.mjs, video/provider.js): what is d
   assert.deepEqual(keysOf(found(main, /activities: \{ ([^}]*) \}/, 'main.mjs activities')), [...new Set(provided.map(use => use.capability))]);
   const provider = source('capabilities/providers/video/provider.js');
   assert.deepEqual(sorted(new Set([...provider.matchAll(/activity [!=]== '(\w+)'/g)].map(match => match[1]))), sorted(ACTIVITIES.find(item => item.capability === 'video').actions));
+  const handed = source('capabilities/providers/task/provider.js');
+  assert.deepEqual(sorted(new Set([...handed.matchAll(/activity [!=]== '(\w+)'/g)].map(match => match[1]))), sorted(ACTIVITIES.find(item => item.capability === 'task').actions));
   // Her own (video-self): the same held for its provider; no model tool of a conversation offers it.
   const own = source('capabilities/providers/video/own.js');
   assert.deepEqual(sorted(new Set([...own.matchAll(/activity [!=]== '(\w+)'/g)].map(match => match[1]))), sorted(provided.filter(use => use.capability === 'video-self').map(use => use.name)));
@@ -254,7 +256,7 @@ test('model gateway (server.mjs): purposes are read from the derived tables; no 
   assert.deepEqual(Object.keys(GATEWAY_PURPOSES), ['vision', 'web']);
   assert.doesNotMatch(server, /web: 20|vision: 12|web: 40|vision: 30|budgets/, 'no daily count limit left');
   // The values the gateway had written by hand before it read the tables: the same, so nothing it decides changes.
-  assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame', 'self-frame': 'video-self-frame' });
+  assert.deepEqual({ ...GATEWAY_PURPOSES.vision }, { sticker: 'sticker', frame: 'video-frame', 'self-frame': 'video-self-frame', task: 'task-look' });
   // Her own web searches and page reads (the content service marks them from the scope's person).
   assert.deepEqual({ ...GATEWAY_PURPOSES.web }, { self: 'web-self' });
   // Every row the gateway counts itself is named in it as a literal.
@@ -268,7 +270,7 @@ test('model gateway (spend.mjs): categories are the derived ones plus the reserv
   // A reserved category has no declaration charged to it; a declaration that claims it moves it out of RESERVED_CATEGORIES.
   assert.deepEqual([...RESERVED_CATEGORIES], ['generation']);
   assert.deepEqual(RESERVED_CATEGORIES.filter(category => SPEND_CATEGORIES.some(row => row.category === category)), []);
-  assert.deepEqual(sorted(CATEGORIES), sorted(['conversation', 'maintenance', 'vision', 'web', 'generation', 'proactive', 'group', 'activity']));
+  assert.deepEqual(sorted(CATEGORIES), sorted(['conversation', 'maintenance', 'vision', 'web', 'generation', 'proactive', 'group', 'activity', 'task']));
 });
 
 test('console (view.js, locale): the spend card lists the categories the gateway reports, titled by their capabilities', () => {

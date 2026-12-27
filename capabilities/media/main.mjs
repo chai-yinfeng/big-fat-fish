@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { createLocalSpeechRunner } from '../speech/runner.js';
 import { ArtifactStore } from './artifacts.js';
-import { MediaService, checkContentActions } from './service.js';
+import { MediaService, checkContentActions, imageMime, webPages } from './service.js';
 import { CONTENT_ACTIONS } from '../providers/index.js';
 import { createContentServer } from './server.mjs';
 import { capabilityGateway, meteredSpeech } from './client.js';
@@ -12,6 +12,7 @@ import { createJobs } from './jobs.js';
 import { forgetLive } from './forget.js';
 import { createNormalizeImage } from './normalize.js';
 import { createVideoProvider } from '../providers/video/provider.js';
+import { createTaskProvider, taskTools } from '../providers/task/provider.js';
 import { createFileReader, fileModules } from '../providers/file/reader.js';
 import { load as loadConfig } from './config.js';
 import { loadEmbedConfig, createLocalEmbedder } from './embed.js';
@@ -42,12 +43,16 @@ try {
   // video-own.json beside the job records.
   const video = createVideoProvider({ configFile: path.join(path.dirname(file), 'providers/video.json'), cookieFile: path.join(path.dirname(file), 'secrets/video-cookies.txt'), ownFile: path.join(store.root, 'video-own.json'), feedsFile: path.join(path.dirname(file), 'providers/video-feeds.json'), cacheRoot: path.join(store.root, 'video-cache'), workRoot: path.join(store.root, 'video-work'), store, speech, summarize: gateway.summarize, describeFrame: gateway.describeFrame, jobs: () => jobs });
   video.sweep({ start: true });
-  jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner, 'video-self': video.own.runner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
-  const { summarize: _summarize, describeFrame: _describeFrame, ...ports } = gateway;
+  // Work handed over in a chat (capabilities/providers/task): off without bubblewrap. Its Python libraries sit beside the
+  // image runtime (absent: the agent is told so).
+  const task = createTaskProvider({ store, gateway: cfg.gateway, look: gateway.lookForTask, jobs: () => jobs, workRoot: path.join(store.root, 'task-work'), tools: taskTools(cfg.sharpModule), pagesOf: webPages, imageMime });
+  task.sweep();
+  jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner, 'video-self': video.own.runner, task: task.runner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
+  const { summarize: _summarize, describeFrame: _describeFrame, lookForTask: _lookForTask, ...ports } = gateway;
   // The text of files people send (capabilities/providers/file). Its libraries sit beside the image runtime (absent: only
   // plain text is read); a file is copied into `file-work` while its child reads it.
   const files = createFileReader({ modules: fileModules(cfg.sharpModule), workRoot: path.join(store.root, 'file-work'), record: gateway.recordUsage });
-  const media = new MediaService({ store, speech, ...ports, readFile: files.read, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video, 'video-self': video.own } });
+  const media = new MediaService({ store, speech, ...ports, readFile: files.read, normalizeImage, workRoot: cfg.workRoot, jobs, activities: { video, 'video-self': video.own, task } });
   // Every request somebody is waiting for goes through the gate, so a yielding background job lets it go first.
   const service = { call: (scope, input) => jobs.gate.timely(() => media.call(scope, input)) };
   const operator = createContentOperator({ speechConfigFile: cfg.speechConfigFile, worldStatus, speechFactory: () => speech, videoStatus: () => video.status() });

@@ -6,7 +6,7 @@ import { DECLARATIONS, CAPABILITIES, ACTIVITIES } from './index.js';
 import { CATEGORIES } from '../../model-gateway/spend.mjs';
 
 test('the registry lists every declared capability once, as frozen dependency-free data', () => {
-  assert.deepEqual(CAPABILITIES.map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file', 'workshop']);
+  assert.deepEqual(CAPABILITIES.map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file', 'workshop', 'task', 'task-look']);
   // One directory per capability, and none that the index forgot.
   const directories = fs.readdirSync(fileURLToPath(new URL('./', import.meta.url)), { withFileTypes: true }).filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
   // The declarations without a meter (content actions that are not counted) have a directory and no ledger row.
@@ -48,21 +48,24 @@ test('metering as it is today: vision and web on the legacy counters, local spee
   assert.deepEqual([meter['speech-tts'].source, meter['speech-tts'].units, meter['speech-asr'].source, meter['speech-asr'].units], ['reported', ['chars', 'audioSeconds'], 'reported', ['audioSeconds']]);
   // Reading a file: local and free, counted by the characters found.
   assert.deepEqual([meter.file.kind, meter.file.source, meter.file.units, meter.file.spendCategory], ['local', 'reported', ['chars'], null]);
-  assert.deepEqual(CAPABILITIES.filter(item => item.meter.source === 'gateway').map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'proactive', 'group-chat', 'video-note', 'video-frame', 'video-self-note', 'video-self-frame']);
+  assert.deepEqual(CAPABILITIES.filter(item => item.meter.source === 'gateway').map(item => item.id), ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'proactive', 'group-chat', 'video-note', 'video-frame', 'video-self-note', 'video-self-frame', 'task', 'task-look']);
   // Her own web searches and page reads: a paid gateway row of their own, reached by web's `purpose: 'self'`, the money in
   // web's category; nothing the model calls by that name.
   assert.deepEqual([meter['web-self'].kind, meter['web-self'].source, meter['web-self'].spendCategory, meter['web-self'].legacyCounter, { ...meter['web-self'].via }], ['paid', 'gateway', 'web', undefined, { capability: 'web', purpose: 'self' }]);
   assert.equal(CAPABILITIES.find(item => item.id === 'web-self').actions.some(action => action.model || action.content), false);
 });
 
-test('companion_activity offers exactly the actions declared for it: watching a video, its status, its pages and its stills', () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(ACTIVITIES)), [{ capability: 'video', title: '看视频', actions: ['watch', 'status', 'page', 'frames'] }]);
+test('companion_activity offers exactly the actions declared for it: watching a video, its status, its pages and its stills; handing over a piece of work, its status and its result', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(ACTIVITIES)), [{ capability: 'video', title: '看视频', actions: ['watch', 'status', 'page', 'frames'] }, { capability: 'task', title: '交办的活', actions: ['start', 'status', 'page'] }]);
   const meter = Object.fromEntries(CAPABILITIES.map(item => [item.id, item.meter]));
   // A new video is counted in a local row; the summary's money is its own paid row.
   assert.deepEqual([meter.video.kind, meter.video.source, meter['video-note'].spendCategory], ['local', 'reported', 'activity']);
   // A still is a paid gateway row of its own, the money in vision's category; nothing the model calls.
   assert.deepEqual([meter['video-frame'].kind, meter['video-frame'].source, meter['video-frame'].spendCategory], ['paid', 'gateway', 'vision']);
   assert.equal(CAPABILITIES.find(item => item.id === 'video-frame').actions.some(action => action.model), false);
+  // A task: the agent's requests are its own category, the pictures it looks at vision's money in a row of their own.
+  assert.deepEqual([meter.task.kind, meter.task.source, meter.task.spendCategory, meter['task-look'].spendCategory, { ...meter['task-look'].via }], ['paid', 'gateway', 'task', 'vision', { capability: 'vision', purpose: 'task' }]);
+  assert.equal(CAPABILITIES.find(item => item.id === 'task-look').actions.some(action => action.model), false);
   // Nothing of a particular site is in the declaration: it only points at the operator's file.
   assert.equal(CAPABILITIES.find(item => item.id === 'video').operatorConfig, 'operator/providers/video.json');
 });

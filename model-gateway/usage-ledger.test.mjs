@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { createUsageLedger, DENIAL_REASONS } from './usage-ledger.mjs';
-import { createModelGateway, INITIATED_HEADER } from './server.mjs';
+import { createModelGateway, INITIATED_HEADER, PERSON_HEADER, TASK_MAX_TOKENS } from './server.mjs';
 import { CAPABILITIES, SPEND_CATEGORIES } from '../capabilities/providers/index.js';
 import { capabilityGateway, meteredSpeech } from '../capabilities/media/client.js';
 
@@ -26,7 +26,7 @@ test('ledger: one row per declared capability; outcomes, denials by reason, unit
   const open = async () => { const ledger = createUsageLedger({ directory, capabilities: CAPABILITIES, external: () => counters, clock: () => Date.parse('2026-11-12T04:00:00Z') }); await ledger.start(); return ledger; };
   let ledger = await open();
   let status = await ledger.status();
-  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file', 'workshop']]);
+  assert.deepEqual([status.day, status.timezone, status.rows.map(row => row.id)], ['2026-11-12', 'Asia/Shanghai', ['chat', 'consolidation', 'vision', 'sticker', 'web', 'web-self', 'speech-tts', 'speech-asr', 'proactive', 'group-chat', 'video', 'video-note', 'video-frame', 'video-self', 'video-self-note', 'video-self-frame', 'file', 'workshop', 'task', 'task-look']]);
   assert.deepEqual(rowsOf(status).chat, { id: 'chat', title: '聊天', kind: 'paid', unit: 'requests', used: 0, calls: 0, ok: 0, failed: 0, denied: {}, units: {}, busyMs: 0, costYuan: 0, spendCategory: 'conversation' });
   await ledger.record('chat', { outcome: 'ok', busyMs: 1200, costMicros: 2500 });
   await ledger.record('chat', { outcome: 'failed', busyMs: 300 });
@@ -188,7 +188,7 @@ test('gateway: every exit lands in its row, and the rows add up to what the spen
     chat: [2, 2, 2, 0, {}], consolidation: [1, 1, 1, 0, {}], vision: [1, 1, 1, 0, {}], sticker: [0, 0, 0, 0, {}], web: [1, 1, 1, 0, {}], 'web-self': [0, 0, 0, 0, {}], 'speech-tts': [0, 0, 0, 0, {}], 'speech-asr': [0, 0, 0, 0, {}], proactive: [0, 0, 0, 0, {}], 'group-chat': [0, 0, 0, 0, {}],
     // Watching a video: the local row has a daily count and no money; the summary's request is the paid row.
     video: [0, 0, 0, 0, {}], 'video-note': [1, 1, 1, 0, {}], 'video-frame': [0, 0, 0, 0, {}], 'video-self': [0, 0, 0, 0, {}], 'video-self-note': [0, 0, 0, 0, {}], 'video-self-frame': [0, 0, 0, 0, {}],
-    file: [0, 0, 0, 0, {}], workshop: [0, 0, 0, 0, {}],
+    file: [0, 0, 0, 0, {}], workshop: [0, 0, 0, 0, {}], task: [0, 0, 0, 0, {}], 'task-look': [0, 0, 0, 0, {}],
   });
   // No row carries a limit or a stop tier any more.
   assert.ok(Object.values(rows).every(row => !('limit' in row) && !('limitDefault' in row) && !('stopTier' in row)));
@@ -506,4 +506,43 @@ test('gateway: a turn in a group is group work, with its own row and spend categ
   assert.deepEqual([(await marked('initiated')).status, (await f.chat()).status, f.calls.length], [429, 429, 3]);
   rows = await f.usage(seen => seen['group-chat'].denied.spend_tier === 1 && seen.chat.denied.spend_tier === 1);
   assert.deepEqual([rows['group-chat'].calls, rows['group-chat'].denied, rows.chat.denied], [1, { spend_tier: 1 }, { spend_tier: 1 }]);
+});
+
+test('gateway: a task\'s agent has a row and a spend category of its own, counted under the person; the model is flash with thinking on whatever is asked or set, and only the daily cap stops it', async t => {
+  const f = await gateway(t), tag = 'MOCK-TAG-0123456789-ab';
+  await fs.writeFile(path.join(f.directory, 'settings.json'), JSON.stringify({ model: 'deepseek-v4-pro', apiKey: 'MOCK-KEY-not-a-real-key' }), { mode: 0o600 }); await f.restart();
+  const marked = (route, body, headers) => new Promise((resolve, reject) => {
+    const req = http.request({ socketPath: f.directory + '/infer.sock', path: route, method: 'POST', agent: false, headers: { authorization: `Bearer ${infer}`, 'content-type': 'application/json', [PERSON_HEADER]: tag, ...headers } }, res => {
+      const chunks = []; res.on('data', chunk => chunks.push(chunk)); res.on('error', reject); res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString() }));
+    });
+    req.on('error', reject); req.end(JSON.stringify(body));
+  });
+  const complete = body => marked('/v1/chat/completions', { model: 'deepseek', messages: [{ role: 'user', content: 'MOCK' }], stream: true, tools: [{ type: 'function', function: { name: 'bash', parameters: {} } }], ...body }, { [INITIATED_HEADER]: 'task' });
+  assert.equal((await complete({ max_tokens: 100000, thinking: { type: 'disabled' }, reasoning_effort: 'low' })).status, 200);
+  assert.equal((await complete({ max_tokens: 700 })).status, 200);
+  assert.deepEqual(f.calls.map(({ body }) => [body.model, body.thinking, body.reasoning_effort, body.max_tokens, body.tools.length]), [['deepseek-flash', { type: 'enabled' }, 'high', TASK_MAX_TOKENS, 1], ['deepseek-flash', { type: 'enabled' }, 'high', 700, 1]]);
+  const rows = await f.usage(seen => seen.task.ok === 2), spend = (await f.control('/spend')).json().value;
+  assert.deepEqual([rows.task.calls, rows.task.units, rows.task.spendCategory, rows.chat.calls], [2, { inputTokens: 2000, outputTokens: 200 }, 'task', 0]);
+  // Priced as flash (off-peak: 1 and 4 yuan a million), not as the chat's model.
+  assert.deepEqual([spend.byTier.task, spend.byTier.conversation], [0.0028, 0]);
+  assert.ok(spend.categories.some(row => row.category === 'task' && row.capabilities.some(item => item.id === 'task')));
+  assert.ok(JSON.stringify((await f.control('/spend/people')).json()).includes(tag));
+  await f.control('/spend/settings', { dailyCapYuan: 0.01 }); assert.equal((await f.vision()).status, 200);
+  const before = f.calls.length, refused = await complete({});
+  assert.deepEqual([refused.status, JSON.parse(refused.text).error.code, f.calls.length], [429, 'BUDGET_EXHAUSTED', before]);
+  assert.deepEqual((await f.usage(seen => seen.task.denied.spend_tier === 1)).task.denied, { spend_tier: 1 });
+});
+
+test('gateway: a picture looked at for a task is answered at length and charged for it, in a row of its own; every other picture keeps the short answer', async t => {
+  const long = 'MOCK'.repeat(4000);
+  const f = await gateway(t, { fetchImpl: async (_url, options) => { sent.push(JSON.parse(options.body)); return new Response(JSON.stringify({ choices: [{ message: { content: long }, finish_reason: 'length' }], usage })); } }), sent = [];
+  let usage = { prompt_tokens: 1000, completion_tokens: 4000 };
+  const look = async purpose => (await f.inference('/v1/vision/describe', { imageBase64: PNG, mime: 'image/png', question: 'MOCK', detail: 'high', ...(purpose ? { purpose } : {}) })).json().value;
+  const task = await look('task'), plain = await look();
+  assert.deepEqual([sent.map(body => [body.model, body.max_tokens]), task.description.length, task.truncated, plain.description.length, task.usage], [[['deepseek-flash', 4096], ['deepseek-flash', 512]], 12000, true, 2400, { prompt_tokens: 1000, completion_tokens: 4000 }]);
+  // 1000 at 1 yuan and 4000 at 4 yuan a million; the plain look its flat price. A cheap look for a task pays the flat price too.
+  let rows = await f.usage(seen => seen['task-look'].ok === 1 && seen.vision.ok === 1);
+  assert.deepEqual([rows['task-look'].costYuan, rows.vision.costYuan, rows['task-look'].used, rows.vision.used, rows['task-look'].spendCategory], [0.017, 0.01, 1, 1, 'vision']);
+  usage = { prompt_tokens: 10, completion_tokens: 10 }; await look('task');
+  rows = await f.usage(seen => seen['task-look'].ok === 2); assert.equal(rows['task-look'].costYuan, 0.027);
 });

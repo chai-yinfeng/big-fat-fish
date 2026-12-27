@@ -3,7 +3,7 @@
 // never any text, person, account or file name. The process that meets a limit also writes one line of its own log
 // with the name and the numbers (lengths, counts). Authority records its own; a bridge or conversation executor
 // reports with its capability credential (`POST /v1/ceilings/hit`), the memory worker with its maintenance credential
-// (`POST /v1/maintenance/ceilings/hit`); a name outside that party's list is refused. A failed report changes nothing.
+// (`POST /v1/maintenance/ceilings/hit`), the content service with the list of untold jobs it is asked for; a name outside that party's list is refused. A failed report changes nothing.
 // Storage (no schema change): the metadata key 'ceilings', `{ days: { 'YYYY-MM-DD': { name: { count, lastAt } } } }`,
 // the newest CEILING_DAYS Beijing days. The console reads it (`GET /ceilings`, operator, read-only).
 import { beijingDay } from './wake.js';
@@ -32,6 +32,9 @@ export const CEILINGS = Object.freeze({
     'consolidation.malformed_ops', 'consolidation.ops', 'consolidation.portrait_ops',
     'memory.persona',
   ]),
+  // Met by the content service: it is asked, it never calls (its answer to `pending`, server.js `untoldJobs`). The bounds
+  // of one task handed over in a chat (capabilities/providers/task/limits.js).
+  content: Object.freeze(['task.run_time', 'task.model_calls', 'task.input_uncached', 'task.input_total', 'task.output', 'task.work_size']),
   // Met by a channel's bridge or conversation executor.
   channel: Object.freeze([
     'qq.group_line', 'qq.stream_queue', 'qq.inbound_text', 'qq.inbound_segments', 'qq.inbound_voice', 'qq.inbound_unreadable', 'qq.newer_retries',
@@ -40,7 +43,7 @@ export const CEILINGS = Object.freeze({
     'workshop.per_day', 'workshop.input', 'workshop.run_time', 'workshop.work_size', 'workshop.product',
   ]),
 });
-export const CEILING_NAMES = Object.freeze([...CEILINGS.authority, ...CEILINGS.maintenance, ...CEILINGS.channel]);
+export const CEILING_NAMES = Object.freeze([...CEILINGS.authority, ...CEILINGS.maintenance, ...CEILINGS.content, ...CEILINGS.channel]);
 
 const read = store => {
   const row = store.db.prepare('SELECT value FROM metadata WHERE key=?').get(CEILINGS_KEY);

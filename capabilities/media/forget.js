@@ -3,6 +3,7 @@ import path from 'node:path';
 import { ArtifactStore } from './artifacts.js';
 import { createStickers } from './stickers.js';
 import { forgetJobs } from './jobs.js';
+import { discard } from '../workshop/harvest.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 function noLinks(directory) {
@@ -43,7 +44,8 @@ function run(plan, { store, stickers, jobs, workRoot, guard, dryRun }) {
 /** Offline forgetting (deploy/authority/purge-execution.mjs, with this service stopped and the world paused): the
  * content service's own files. `storage` is the deployment's operator/execution-storage.json (its `media` part names
  * this service's roots), `inside(root, file)` the caller's guard (absolute, under root, no symlink). `dryRun` only
- * validates and counts; what is already gone is not counted, so the same plan again is harmless.
+ * validates and counts; what is already gone is not counted, so the same plan again is harmless. What a killed service
+ * left of a task's work directory (capabilities/providers/task) goes too: it may hold a forgotten file.
  * -> { artifactsRemoved, stickersRemoved, stickersDetached, jobRecordsRemoved, speechScratchRemoved } */
 export function forget(plan, { base, storage, inside, dryRun = false }) {
   if (!storage?.media) {
@@ -53,6 +55,8 @@ export function forget(plan, { base, storage, inside, dryRun = false }) {
   if (storage.media.root !== 'media-data' || storage.media.workRoot !== 'speech-data' || typeof plan.entityId !== 'string' || !Array.isArray(plan.sourceEvents)) throw fail('EXECUTION_STORAGE_UNVERIFIED');
   const mediaRoot = inside(base, path.join(base, storage.media.root)), workRoot = inside(base, path.join(base, storage.media.workRoot));
   const store = fs.existsSync(mediaRoot) ? new ArtifactStore({ root: mediaRoot }) : null;
+  const tasks = path.join(mediaRoot, 'task-work');
+  if (!dryRun && fs.existsSync(tasks)) discard(inside(base, tasks));
   return run(plan, { store, stickers: store && createStickers({ root: store.root }), jobs: input => forgetJobs({ file: inside(base, path.join(mediaRoot, 'jobs.json')), ...input }), workRoot, guard: target => inside(base, target), dryRun });
 }
 

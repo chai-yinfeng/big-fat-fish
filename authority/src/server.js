@@ -135,7 +135,12 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
   const untoldJobs = async grant => {
     // Any conversation channel may ask; Authority then hands each only the jobs of its own conversations.
     if (!contentJobs || !authority.conversationChannel(grant.capabilityId)) return { jobs: [], ownVideos: 0 };
-    try { const value = await contentJobs({ action: 'pending' }); return { jobs: Array.isArray(value?.jobs) ? value.jobs : [], ownVideos: Number.isSafeInteger(value?.ownVideos) ? value.ownVideos : 0 }; } catch { return { jobs: [], ownVideos: 0 }; }
+    try {
+      const value = await contentJobs({ action: 'pending' });
+      // Fixed ceilings its jobs met since it was last asked, by name (ceilings.js); one it may not name changes nothing.
+      for (const name of Array.isArray(value?.ceilings) ? value.ceilings.slice(0, 32) : []) { try { authority.ceilingReport('content', { name }); } catch {} }
+      return { jobs: Array.isArray(value?.jobs) ? value.jobs : [], ownVideos: Number.isSafeInteger(value?.ownVideos) ? value.ownVideos : 0 };
+    } catch { return { jobs: [], ownVideos: 0 }; }
   };
   // What Authority decided about those jobs goes back before the caller hears of it. A report that fails is made
   // again when the job is next listed; Authority's own record already forbids a second telling.

@@ -1,0 +1,13 @@
+# Python packages for the sandbox of a task handed over in a chat (capabilities/providers/task): render scanned PDFs
+# (pypdfium2), read and write spreadsheets (openpyxl), pictures (Pillow). Linux x86_64, CPython 3.12 (the production
+# host's python3), wheels only. Installed by the owner with `pip install --require-hashes --only-binary=:all: --target`
+# (docs/OPERATIONS.md). One sha256 per package, of that wheel on PyPI, taken from PyPI's metadata on 2026-12-27; Pillow
+# is the one deploy/wechat/requirements.lock pins.
+et_xmlfile==2.0.0 \
+    --hash=sha256:7a91720bc756843502c3b7504c77b8fe44217c85c537d85037f0f536151b2caa
+openpyxl==3.1.5 \
+    --hash=sha256:5282c12b107bffeef825f4617dc029afaf41d0ea60823bbb665ef3079dc79de2
+pillow==13.0.0 \
+    --hash=sha256:42d63be3af4f9b951b199b0a9d23365d37ab14687e6d77b74940432c8515c4ca
+pypdfium2==5.16.1 \
+    --hash=sha256:d0267f03985910f8e43e7b59047a8e89a26c64d842c7f30e3328f560edcb2f98
