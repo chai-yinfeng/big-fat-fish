@@ -285,10 +285,12 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     /** How the newest job of one capability in this very conversation stands (no result, no input), or null. */
     recent(scope, capability) {
       const owner = scopeOf(scope), job = state.jobs.findLast(entry => entry.capability === capability && sameScope(entry.scope, owner));
-      return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? ahead(job) : 0, createdAt: job.createdAt, startedAt: job.startedAt, endedAt: job.endedAt, ...(job.asked ? { asked: true } : {}) } : null;
+      return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? ahead(job) : 0, createdAt: job.createdAt, startedAt: job.startedAt, endedAt: job.endedAt, ...(job.asked ? { asked: job.asked } : {}) } : null;
     },
     /** Jobs waiting or running in the common lane, all people together (for an estimate of the wait there). */
     get waiting() { return active(COMMON).filter(job => job.status === 'running' || !behind(job)).length; },
+    /** A job that asked and whose answer is no longer waited for because of a later one: `recent` says so from now on. */
+    replaced(id) { const job = find(id); if (job?.asked) { job.asked = 'replaced'; save(); } },
     /** Whether a job is on record here. */
     has: id => find(id) !== undefined,
     /** What the jobs of one capability that wait or run are about (their `dedupe` keys). */

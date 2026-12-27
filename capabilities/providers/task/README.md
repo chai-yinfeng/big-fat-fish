@@ -29,7 +29,8 @@ agent 有一个 `ask {question}`：看不清的页、缺的文件、只有对方
 - 对方答了，她用 `continue {answer, refs?}` 接着做**这个会话**里最近在等的那件：同一个目录、同一段对话，加上回答和新补的文件（一次最多 7 个）。
   权限和 `start` 相同。对方说不用了就什么都不做，到期自己清掉。
 - 最多留 7 天，用到的文件先过期就跟着提前；过期后 `continue` 返回 `expired` 和一句说明，做好的部分按结果自己的期限还能翻。
-- 每人留 1 件（QQ、微信合起来算）。又交一件新的不影响它，`start` 的返回里会提醒；只有新的那件也停下来问，旧的才清掉，并在告知里写明。
+- 每人留 1 件（QQ、微信合起来算）。又交一件新的不影响它，`start` 的返回里会提醒；只有新的那件也停下来问，旧的才清掉，并在告知里写明；
+  在旧的那个会话里 `continue` 返回 `replaced` 和说明，`status` 也带这句说明，不说成过期。
   已经答了、在排队的那件不清。单件大小仍受临时目录上限。
 - 保险按整件累计，不因 `continue` 清零；但接着做的那段至少有 8 分钟、40 次调用、未命中 10 万、总输入 150 万、输出 2 万（`TASK.resume`）。
 - 接着做时没做出结果就停了（暂停、重启、沙箱没起来、被取消），留着的那份还在，可以再接；做出了结果，哪怕没做完，就不再留。
@@ -62,7 +63,7 @@ agent 有一个 `ask {question}`：看不清的页、缺的文件、只有对方
 
 token 在一次调用结束后才知道，所以最后一次调用可能越过一点；输出例外，每次按剩下的量限制。沙箱里每个进程 1 GiB 内存、64 个进程、单个文件 256 MiB。
 
-其他代码：`not_configured`（没有沙箱或 agent）、`sandbox_failed`、`bad_ref`、`too_many_files`、`busy`、`empty`、`no_result`、`no_such_page`、`not_allowed`、`nothing_waiting`、`expired`、`already_continued`、`failed`。
+其他代码：`not_configured`（没有沙箱或 agent）、`sandbox_failed`、`bad_ref`、`too_many_files`、`busy`、`empty`、`no_result`、`no_such_page`、`not_allowed`、`nothing_waiting`、`expired`、`replaced`、`already_continued`、`failed`。
 日志每件一行，只有代码和数字。
 
 ## 停下、忘记、回退

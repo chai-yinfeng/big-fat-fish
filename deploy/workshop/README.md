@@ -77,6 +77,8 @@ ssh home-agent 'systemctl status companion-workshop --no-pager; journalctl -u co
 ssh home-agent 'id companion-workshop; id companion'            # 工坊账号只有自己的组；companion 不在工坊组里
 ```
 
+更新工坊后必须跑一次 `sudo companion-workshop try`：请求现在自报 `companion-workshop`，真订阅接不接受这个标识还没验证过。
+
 ## 停用、更新、卸载
 
 ```sh

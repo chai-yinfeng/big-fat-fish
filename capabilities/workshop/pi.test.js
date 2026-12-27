@@ -26,11 +26,11 @@ const done = spawnSync(argv[0].startsWith('/usr/bin/') ? argv[0].slice(9) : argv
 process.exit(done.status ?? 1);
 `;
 async function setup(t, script, extra = {}, model = {}) {
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-'))), agentDir = path.join(root, 'agent'), workDir = path.join(root, 'work'), bodies = [];
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-'))), agentDir = path.join(root, 'agent'), workDir = path.join(root, 'work'), bodies = [], headers = [];
   fs.mkdirSync(agentDir); fs.mkdirSync(workDir);
   const server = http.createServer((req, res) => {
     let text = ''; req.on('data', chunk => { text += chunk; }); req.on('end', () => {
-      bodies.push(JSON.parse(text));
+      bodies.push(JSON.parse(text)); headers.push(req.headers);
       const step = script[Math.min(bodies.length, script.length) - 1];
       if (step.status) { res.writeHead(step.status, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: step.error })); return; }
       if (step.hang) return;
@@ -47,7 +47,7 @@ async function setup(t, script, extra = {}, model = {}) {
   let sandbox = null;
   if (!sandboxReady()) { const bwrap = path.join(root, 'bwrap'); fs.writeFileSync(bwrap, STAND_IN, { mode: 0o755 }); sandbox = { bwrap }; }
   const executor = createPiExecutor({ kind: 'pi', modules, agentDir, provider: 'mock', model: 'mock-1', thinking: 'off', ...extra }, { runRoot: path.join(root, 'run'), sandbox });
-  return { root, workDir, bodies, executor, run: (signal = new AbortController().signal) => executor.run({ task: 'MOCK-TASK', workDir, signal }) };
+  return { root, workDir, bodies, headers, executor, run: (signal = new AbortController().signal) => executor.run({ task: 'MOCK-TASK', workDir, signal }) };
 }
 const resultOf = body => { const message = body.messages.findLast(item => item.role === 'tool'); return typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join(''); };
 
@@ -63,6 +63,8 @@ test('a piece: four tools and no more, each going through the sandbox; the note,
   const { status, note, usage } = await f.run();
   assert.deepEqual([status, note, usage], ['done', 'MOCK 做好了', { inputTokens: 600, outputTokens: 60 }]);
   assert.equal(fs.readFileSync(path.join(f.workDir, 'src/a.txt'), 'utf8'), 'two\n');
+  // Every request says who it is, and not that it is the package's own agent.
+  assert.deepEqual([...new Set(f.headers.map(sent => sent['user-agent']))], ['companion-workshop']); assert.doesNotMatch(JSON.stringify(f.headers), /pi-coding-agent|pi\.dev|"pi["\/ ]/);
   const [first] = f.bodies;
   assert.deepEqual(first.tools.map(tool => tool.function.name).sort(), ['bash', 'edit', 'read', 'write']);
   assert.match(JSON.stringify(first.messages), /MOCK-TASK/); assert.doesNotMatch(JSON.stringify(first.messages), new RegExp(f.root));

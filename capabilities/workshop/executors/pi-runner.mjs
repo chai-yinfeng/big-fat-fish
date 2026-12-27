@@ -37,8 +37,8 @@ try {
   if (!model) throw new Error('model not found');
   const route = {
     Agent, model, thinkingLevel: ai.clampThinkingLevel(model, thinking),
-    // As the package's own sessions send them: who it is, one id for the prompt cache, how long a silent answer may take.
-    options: { sessionId: ai.uuidv7(), transport: 'sse', maxRetryDelayMs: 60000, identity: { userAgent: 'detailed', version: sdk.VERSION, client: 'pi-coding-agent', attribution: ai.PI_ATTRIBUTION } },
+    // One id for the prompt cache, how long a silent answer may take, and a name of its own: this is not that package's agent.
+    options: { sessionId: ai.uuidv7(), transport: 'sse', maxRetryDelayMs: 60000, identity: { attribution: null, userAgent: { custom: 'companion-workshop' } } },
     streamFn: (m, context, options) => runtime.streamSimple(m, context, { ...options, timeoutMs: 300000 }),
     retryAfter: (message, n) => n <= RETRIES && !ai.isContextOverflow(message, model.contextWindow) && ai.isRetryableAssistantError(message) ? RETRY_MS * 2 ** (n - 1) : null,
   };

@@ -356,7 +356,7 @@ test('kept across a restart and for seven days, then said to be too late; what n
   const late = provider(() => Date.now() + TASK.keepMs), answer = { activity: 'continue', input: { answer: 'MOCK' }, sourceEventId: 'owner-later' };
   const refusal = await late.call(scope, answer); assert.deepEqual([refusal.code, /过了保留的时间/.test(refusal.note)], ['expired', true]);
   late.sweep(); assert.deepEqual(fs.readdirSync(f.work), []); assert.equal((await f.act('owner', 'page')).text, 'MOCK-第一页完；第二页看不清');
-  assert.deepEqual([(await f.act('owner', 'status')).status, (await f.act('owner', 'continue', { answer: 'MOCK' })).code], ['done', 'expired']);
+  assert.deepEqual([(await f.act('owner', 'status')).status, (await f.act('owner', 'continue', { answer: 'MOCK' })).code], ['done', 'expired']); assert.match((await f.act('owner', 'status')).note, /过了保留的时间/);
   const g = await setup(t, asks()); await g.act('owner', 'start', { task: 'MOCK' }); await g.settled();
   createTaskProvider({ store: g.store, gateway: {}, jobs: () => ({ keys: () => [], has: () => false }), workRoot: g.work, pagesOf: webPages, imageMime, sandbox: {}, log() {} }).sweep(); assert.deepEqual(fs.readdirSync(g.work), []);
 });
@@ -371,6 +371,19 @@ test('one kept task a person: a new one leaves it alone and says so; only when t
   await f.act('friend', 'start', { task: 'MOCK-丙' }); await done(3); assert.equal(isAsking(f).length, 2);
   await f.act('owner', 'start', { task: 'MOCK-丁' }); assert.match((await done(4)).result, /之前等回答的那件不再等了/);
   assert.deepEqual(isAsking(f).map(name => keptOf(f, name).question).sort(), ['MOCK-丁', 'MOCK-丙'].sort());
+});
+
+test('one that lost its place to a later task of the same person in another conversation: said as that, not as too late', needs, async t => {
+  const f = await setup(t, [...asks('MOCK-甲'), ...asks('MOCK-乙')]);
+  f.core.bindStream({ capabilityId: 'qq', streamId: 'owner2', personId: 'person:owner', audience: 'private' });
+  for (const event of ['ask', 'later']) f.core.observe('qq', { streamId: 'owner2', eventId: `owner2-${event}`, actorId: 'owner', role: 'user', text: 'MOCK', at: 1 });
+  await f.act('owner', 'start', { task: 'MOCK-甲' }); const first = await f.settled(); assert.equal('note' in await f.act('owner', 'status'), false);
+  await f.act('owner2', 'start', { task: 'MOCK-乙' }); await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'the second asked');
+  const status = await f.act('owner', 'status'), answer = await f.act('owner', 'continue', { answer: 'MOCK' });
+  assert.deepEqual([status.status, 'question' in status, answer.status, answer.code, status.note === answer.note], ['done', false, 'failed', 'replaced', true]);
+  assert.match(answer.note, /不再等了[^]*后来的另一件/); assert.doesNotMatch(answer.note, /过了保留的时间|MOCK/);
+  assert.equal((await f.act('owner', 'page')).text, 'MOCK-第一页完；第二页看不清');
+  assert.deepEqual([(await f.act('owner2', 'status')).question, f.jobs.control({ action: 'list' }).jobs.map(job => job.waiting === true)], ['MOCK-乙', [true, false]]);
 });
 
 test('paused while going on: it stays kept, and starts that step again with the files in once; another answer meanwhile is refused, the same one is the same; a failure before the agent leaves it waiting', needs, async t => {
