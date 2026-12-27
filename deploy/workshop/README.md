@@ -1,7 +1,7 @@
 # 工坊的部署
 
 给主人照着做。工坊是什么、边界和上限见 [capabilities/workshop/README.md](../../capabilities/workshop/README.md)。
-**还没有在生产上装过**；真 systemd 下的加固也还没有核对过（见“核对加固”）。
+2026-12-27 已上线；真 systemd 下的加固还没有核对过（见“核对加固”）。
 
 工坊是一个系统服务 `companion-workshop.service`，用自己的系统账号 `companion-workshop`，与 companion-deploy 管的那些服务分开：
 没装、停了、坏了，她的其他服务照常，只是交不成活（工具回一句“现在用不了”）。companion-deploy 不装它、不查它、也不更新它。

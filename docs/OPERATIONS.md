@@ -41,6 +41,16 @@ sudo -u companion -H bash -c 'cd ~ && N=$(readlink -f ~/.local/opt/companion/bin
 # 期望最后列出 pdfjs-dist、pend、sax、yauzl。不用重启：下一个文件就会用上。
 ```
 `/usr/bin/bwrap` 在时读文件的子进程一律在沙盒里跑；日志每个文件一行 `file read: <代码> … sandbox=bwrap`，只有代码、大小和计数。
+聊天里交办的活（[capabilities/providers/task/README.md](../capabilities/providers/task/README.md)）没有配置文件：有 `/usr/bin/bwrap` 就开着，没有就关着
+（日志一行 `task: off (no bubblewrap)`）。沙箱里的 Python 库（pypdfium2 读扫描的 PDF、openpyxl、Pillow）是主人的一次性安装步骤；没装时能力照常，
+只是 agent 知道没有这些库，扫描的 PDF 基本读不了。版本和哈希由发行包里的 `requirements.lock` 固定，只装现成的 wheel（Python 3.12、x86_64）。重跑同样几行就是重装或升级：
+```sh
+sudo -u companion -H bash -c 'cd ~ && D=~/.local/opt/companion/speech-node/task-tools && mkdir -p -m 700 $D \
+  && HTTPS_PROXY=http://127.0.0.1:7890 python3 -m pip install --require-hashes --only-binary=:all: --no-deps --no-cache-dir --upgrade --target $D \
+     -r ~/src/companion/current/ops/task-tools/requirements.lock && PYTHONPATH=$D python3 -c "import pypdfium2, openpyxl, PIL; print(\"ok\")"'
+# 期望最后一行是 ok。不用重启：下一件活就会用上。代理不通时去掉 HTTPS_PROXY，加 --index-url https://pypi.tuna.tsinghua.edu.cn/simple
+```
+日志每件一行 `task: <代码> ms=… files=… calls=… looks=… uncached=… input=… output=…`，只有代码和数字；花费在控制台花费页的“交办的活”。
 `--models all` 默认以 Vulkan 编译 llama-tts（iGPU，需主机已装 glslc、libvulkan-dev、spirv-headers，缺少时报
 `SPEECH_VULKAN_BUILD_DEPS` 且不下载任何东西；`--cpu-only` 编译旧的纯 CPU 版），重跑会在原 build 目录重新配置编译（-j2 约 3.5 分钟）。
 运行时 `auto` 需要 content 服务进程在 render 组里（能读写 /dev/dri/renderD*）；companion 加入 render 组后须重启它的

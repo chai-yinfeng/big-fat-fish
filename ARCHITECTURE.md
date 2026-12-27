@@ -240,10 +240,16 @@ companion-conversation QQ delivery adapter → 实际回执
   （`<数据根>/workspace`）里列、读、新建、修改、删除文本文件，以及照常查网页；不执行命令或代码。简报只有时间、工作区概况、她自己的条目和自我认识、
   她最近自己读过的网页，**没有任何人的小卡、日记、心情或随笔**；这段时间里到点的醒来等它结束再来、重新出卡。文件内容不进任何人的会话；
   读过网页之后写的文件永久标成外部内容，读回时照样标着。控制台只看到执行器报给 Authority 的大小、文件名和时间。
-- **工坊**（代码已有，**尚未部署**）：配置了 `operator/workshop.json` 时，工作区时间的 `companion_workspace` 多一个动作 `make`，把一件想做的东西（只有文字和代码）交给
+- **工坊**（2026-12-27 已上线）：配置了 `operator/workshop.json` 时，工作区时间的 `companion_workspace` 多一个动作 `make`，把一件想做的东西（只有文字和代码）交给
   独立的工坊服务在沙箱里做；交进去的只有任务说明和她点名的自己的文件。下一次工作区时间开始时执行器收回成品，放进 `projects/<名字>/`（同名另起名、全部标成外部内容），
   简报末尾用固定的话说哪件在哪、哪件没做成。Authority 把它记成她自己的一次活动（`workshop`），做成的进夜间自省的 `seen`；忘记时还没收回的记为中断。
   边界、上限和沙箱见 [capabilities/workshop/README.md](capabilities/workshop/README.md)；它用自己的系统账号和系统单元，不归 companion-deploy 管，见 [deploy/workshop/README.md](deploy/workshop/README.md)。
+- **聊天里交办的活**（代码已有，**尚未部署**）：任何已准入的人在自己的私聊里，她都能用 `companion_activity` 的 `task` 把一件花时间的活（读扫描件、
+  算表格、对照几份文件、整理）交到后台，执行前不询问；群聊和她自己开口的回合不行。它和工坊是两回事：跑在内容服务的后台任务里，模型走私有网关
+  （花费类别 `task`，记在交办的人名下，计入每日上限），不经过工坊服务，也不用主人的订阅。agent 的循环和 token 在沙箱外，它读写的文件和跑的命令
+  都在 bubblewrap 里，完全断网，只看得到这一件的临时目录；没有可用的 bubblewrap 就没有这项能力。交进去的只有任务说明和点名的文件。做完走后台任务
+  现成的告知；完整结果存在媒体库，随来源消息和所用的文件过期、被忘记，标成机器生成的外部内容，不是记忆证据。没有文件可以发给对方。
+  每件有时间、调用次数和 token 的保险。见 [capabilities/providers/task/README.md](capabilities/providers/task/README.md)。
 - 任何一次忘记都连带退役 `<渠道>:self` 的会话代（工作区时间那份会话历史一起退役）；**她工作区里的文件不随忘记删除**（工作区时间看不到任何人
   的材料，被忘记的话进不去；她自己的条目被忘记时，据它写下的文件仍留着）。要删用控制台“她的工作区”卡上的清空：在她下次醒来（或下一段工作区
   时间）开始前由执行器执行。
@@ -326,7 +332,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
   Unix socket；模型平时只能调用几个受限工具，它们不访问文件系统（看视频时的 yt-dlp 和 ffmpeg 是内容服务的子进程，装了 bubblewrap 就在里面跑，见
   [capabilities/providers/video/README.md](capabilities/providers/video/README.md)）。工作区时间的 `companion_workspace` 是唯一碰文件的工具：
   执行器在自己进程里按路径校验读写 `<数据根>/workspace`（不跟随链接、不碰特殊文件、写前写后都核对真实路径），没有单独的沙箱进程；两个
-  执行器（QQ、微信）共用同一个工作区配置 `operator/workspace.json`。会执行命令的只有工坊，在另一个进程的 bubblewrap 沙箱里（尚未部署）。
+  执行器（QQ、微信）共用同一个工作区配置 `operator/workspace.json`。会执行命令的只有工坊，在另一个进程的 bubblewrap 沙箱里（2026-12-27 已上线）；聊天里交办的活也会在沙箱里执行命令，由内容服务起子进程（尚未部署，见“主动行为”）。
 - Live2D 未实施；房间是占位画，随发行包发布，只听 `127.0.0.1:4173`，对外只经主人配置的 tailscale serve 在 tailnet 内访问，不开公网、
   没有登录。
 
@@ -345,6 +351,7 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 | 语音 | 本地 ASR/TTS、长音频、CPU 与资源 | [capabilities/speech/README.md](capabilities/speech/README.md) |
 | 看视频 | yt-dlp、笔记、静帧、Cookie、沙盒 | [capabilities/providers/video/README.md](capabilities/providers/video/README.md) |
 | 读文件 | 支持的格式、说明码、沙盒与上限、给渠道的函数 | [capabilities/providers/file/README.md](capabilities/providers/file/README.md) |
+| 聊天里交办的活 | 流程、沙箱、保险、代码、回退 | [capabilities/providers/task/README.md](capabilities/providers/task/README.md) |
 | 工坊 | 她交活和收活、执行器接口、沙箱与出口、配置；安装和日常操作 | [capabilities/workshop/README.md](capabilities/workshop/README.md)，[deploy/workshop/README.md](deploy/workshop/README.md) |
 | 控制台 | 三区页面、参数面板、授权与敏感数据 | [console/README.md](console/README.md) |
 | 房间 | 静态页、room 凭据、日记口令 | [room/README.md](room/README.md) |
@@ -353,10 +360,10 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 ### 附：内容服务与能力声明的细节（这两个目录还没有自己的 README，暂放这里）
 
 - `capabilities/media/`：文件引用、ACL、来源派生、感知/合成/附件表达；不解析 OneBot 字段。平台原生表情描述是 opaque 数据，仅所属渠道解释。
-  后台任务（`jobs.js`）：在 Authority 给出的作用域里登记，记录存 `media-data/jobs.json`（原子写，不进数据库）；一次跑一个，排队上限 8、每人
-  2 个；阶段时限加总截止时间；可让步的任务每一片开始前等到没有及时请求（走 `/content` 的同步请求和控制台试听）在排队或执行；暂停时放回队列，
+  后台任务（`jobs.js`）：在 Authority 给出的作用域里登记，记录存 `media-data/jobs.json`（原子写，不进数据库）；分两条队，交办的活（`task`）一条、
+  其余一条，各自一次跑一个，互不等待，每条排队上限 8、每人 2 个；阶段时限加总截止时间；可让步的任务每一片开始前等到没有及时请求（走 `/content` 的同步请求和控制台试听）在排队或执行；暂停时放回队列，
   重启后重排一次。结果留在内容服务，由 Authority 经控制口 `/jobs` 来问、来回报通知结果。任务是看视频（`capabilities/providers/video/`，由模型
-  经 `companion_activity` 在登记人自己的私聊里登记；同一链接正在处理时再登记的是同一个任务）。内容服务的 `activity` 动作把模型的请求交给对应
+  经 `companion_activity` 在登记人自己的私聊里登记；同一链接正在处理时再登记的是同一个任务）和交办的活（`capabilities/providers/task/`，尚未部署）。内容服务的 `activity` 动作把模型的请求交给对应
   能力的实现，实现只在 Authority 给出的作用域里应答。她自己也能看视频：主人配置了关注动态时，她在私下时间里从关注的账号新发的视频里按编号挑一个
   （任务 `video-self`，登记在她自己的会话里，排在别人的后面），结果由 Authority 单独收走，不告诉任何人。“忘记”的清理会删掉被忘消息登记的任务和受影响会话旧代次的任务记录（等着的不再开始，
   做完的连结果一起删）。

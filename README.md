@@ -13,7 +13,7 @@
 | capabilities/qq、media、speech、memory | 渠道、受控素材、本地文件语音与记忆维护 |
 | capabilities/wechat | 微信渠道：桥（`bridge.js`）和读官方 Linux 客户端屏幕的驱动 `screen/`（wxscreen） |
 | capabilities/channels | 渠道说明书：每个渠道一份静态声明（能发什么、有没有好友关系、回执是否可靠、系统提示里的渠道段），入口 `index.js` |
-| capabilities/providers | 能力声明（注册表）：每个能力一份数据声明，入口 `index.js`；额度账本、控制台花费页和模型工具 `companion_activity` 读它。`video/` 另有实现：看对方在私聊里分享的视频（见该目录 README） |
+| capabilities/providers | 能力声明（注册表）：每个能力一份数据声明，入口 `index.js`；额度账本、控制台花费页和模型工具 `companion_activity` 读它。`video/` 另有实现：看对方在私聊里分享的视频；`task/`：私聊里交办的活（尚未部署）（见各目录 README） |
 | model-gateway | 私有模型出口及预算，不拥有角色记忆；所有付费供应商的 Key 只在这里（`providers/` 放供应商适配，目前为空） |
 | deploy | 完整发布与运维入口；不可直接修改正式版本目录 |
 | room | 房间：占位画的静态页（`node room/serve.mjs` 本机预览，默认假数据）；发行包里作为用户单元 `companion-room.service` 读 Authority 的只读出口 `GET /v1/room`，书桌上的笔记本凭本人的“日记口令”读她写给这个人的明面日记（`POST /v1/room/diary`），只听回环、经 tailscale serve 在 tailnet 内访问，见 [room/README.md](room/README.md) |

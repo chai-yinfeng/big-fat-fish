@@ -5,6 +5,7 @@
 
 ## Unreleased
 
+- 聊天里交办的活（`capabilities/providers/task/`，**尚未部署**）：任何人在自己的私聊里，她都能把读扫描件、算表格、对照文件这类活交到后台，做完来说。跑在内容服务里，deepseek-flash 开思考，花费单列一类；文件和命令都在断网的 bubblewrap 沙箱里。后台任务分成两条队，看视频不用等它。Python 库由主人另装（OPERATIONS）。**提示契约变**：`companion_activity` 的定义多了 `task`。只用假模型测过；真模型和 Linux 上的真沙箱还没有验证；
 - 新增“工坊”（`capabilities/workshop/`，**尚未部署**）：她在工作区时间用 `companion_workspace` 的新动作 `make` 交出一件东西，独立服务在 bubblewrap 沙箱里做，下次工作区时间开始时执行器收回，放进 `projects/<名字>/`，全部标成外部内容。一次一件、每件 30 分钟、每天 10 件。第一个执行器是单独安装的 Pi 1.12.0（`deploy/authority/workshop-runtime/`）。沙箱没有网络，只有一个出口代理，拒绝一切非公网地址。能力用量多一行“工坊（走订阅额度）”，金额恒为 0；夜间自省的 `seen` 多一种 `workshop`。不改表结构。**提示契约变**（只在有 `operator/workshop.json` 时）：`companion_workspace` 的定义多一个动作和三个字段，工作区时间的提示缓存失效一次；没有这个文件时逐字节不变。假执行器走通全流程，Pi 对着本地假模型、在真实 bubblewrap 里跑过（Linux 开发账号）；真实模型还没有。
 - 工坊的部署包 `deploy/workshop/`（发行包里是 `ops/workshop/`，**尚未安装**）：主人用的脚本（安装、`--check`、登录、试做、交给她、卸载）、系统单元和独立账号 `companion-workshop`。它不进任何别的组，经 `/run/companion-workshop` 的目录组让 companion 连上，仍要 token。companion-deploy 不管它，没装时一切照旧。离线测试通过；真 systemd 下的加固、真登录都还没有核对。
 

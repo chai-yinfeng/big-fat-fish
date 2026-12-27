@@ -136,7 +136,9 @@ TZ) in three private files next to the settings file: `spend.json` (state),
   `BUDGET_EXHAUSTED` before the provider is contacted, whatever its category: a reply, a run she starts herself
   (category `proactive`: a `/v1/chat/completions` request with the header `x-companion-run: initiated`, set only by
   the conversation executor), a turn in a group conversation (category `group`, usage row `group-chat`: the same
-  request with `x-companion-run: group`), `/v1/memory/completions`, `/v1/activity/completions`, vision and web. A
+  request with `x-companion-run: group`), a completion of the agent working on a piece of work somebody handed over
+  (category and row `task`: `x-companion-run: task`, set by the content service; always `deepseek-flash` with thinking on
+  and at most 8192 output tokens, whatever the chat's settings), `/v1/memory/completions`, `/v1/activity/completions`, vision and web. A
   vision/web call refused at the cap answers 429 `SPEND_RESTRICTED` (its usage reason stays `spend_tier`); QQ then
   stays silent instead of sending the attachment notice. The cap includes the owner's own chats.
 - Spend by person. A caller may name whose a call is with the header `x-companion-person: <tag>`: a 22-character tag
@@ -220,8 +222,10 @@ and a ledger that cannot be written never fails or delays one.
   `CONTENT_FIELDS`, which have no `purpose`, and no model tool has a field that reaches it. (Her own videos use the
   `video-self*` rows: `x-companion-run: own` on the summary, `purpose: 'self-frame'` on a still.)
 - A picture of `/v1/vision/describe` marked `purpose` is counted in its own row instead of vision's:
-  `sticker` (a first look at a sticker), `frame` (a still of a shared video, row `video-frame`) or `self-frame` (a still
-  of a video she watches on her own, row `video-self-frame`); the money stays
+  `sticker` (a first look at a sticker), `frame` (a still of a shared video, row `video-frame`), `self-frame` (a still
+  of a video she watches on her own, row `video-self-frame`) or `task` (a picture read for a piece of work, row
+  `task-look`; answered with up to 4096 tokens and 12000 characters where the others have 512 and 2400, and charged the
+  tokens it used when that is more than the flat price of a picture); the money stays
   in the `vision` spend category, so the cap stops them like vision. Any
   other `purpose` is 400. The mark is set by the content service; the gateway does not tell the holders of the
   inference token apart (they share it). What keeps the model from setting it is the executor's tool layer: no
