@@ -1,6 +1,6 @@
-// The first executor: the Pi coding agent (@earendil-works/pi-coding-agent, installed apart: deploy/authority/
-// workshop-runtime). Each piece gets a process of its own (./pi-runner.mjs), outside the sandbox: it holds the login and
-// talks to the model; everything its model reads, writes or runs is a child in the sandbox (../sandbox.js). This side
+// The first executor: a model reached through the Pi coding agent's package (@earendil-works/pi-coding-agent, installed
+// apart: deploy/authority/workshop-runtime). Each piece gets a process of its own (./pi-runner.mjs), outside the sandbox: it holds the login and
+// talks to the model; everything its model reads, writes or runs is a child in the environment `build` (../environments.js). This side
 // starts the way out of the sandbox, hands the piece over on stdin (closed after it: the agent waits for an open one)
 // and turns what comes back into a fixed code.
 import fs from 'node:fs';
@@ -11,7 +11,7 @@ import { createEgress } from '../egress.js';
 import { sandboxReady } from '../sandbox.js';
 import { validPiConfig } from '../config.js';
 
-const RUNNER = fileURLToPath(new URL('./pi-runner.mjs', import.meta.url)), PACKAGE = '@earendil-works/pi-coding-agent';
+const RUNNER = fileURLToPath(new URL('./pi-runner.mjs', import.meta.url)), PACKAGES = ['pi-coding-agent', 'pi-agent-core', 'pi-ai'];
 /** How long a stopped runner has to put a renewed login on disk before it is killed. */
 const GRACE_MS = 5000, OUTPUT_BYTES = 262144;
 
@@ -19,7 +19,7 @@ const GRACE_MS = 5000, OUTPUT_BYTES = 262144;
 export function failureOf(message) {
   const said = String(message ?? '');
   if (/usage.?limit|insufficient_quota|quota|out of budget|available balance|billing|rate.?limit|usage_not_included|\b429\b/i.test(said)) return 'quota';
-  if (/no api key|\/login|unauthori[sz]ed|\b401\b|\b403\b|invalid_grant|re-?authenticate|(?:refresh|token|credential|oauth|authentication).{0,60}(?:fail|expired|invalid|revoked|missing)|model not found/i.test(said)) return 'login';
+  if (/no api key|not configured|\/login|unauthori[sz]ed|\b401\b|\b403\b|invalid_grant|re-?authenticate|(?:refresh|token|credential|oauth|authentication).{0,60}(?:fail|expired|invalid|revoked|missing)|model not found/i.test(said)) return 'login';
   if (/fetch failed|network|socket|terminated|ECONN|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|timed? ?out|overloaded|unavailable|bad gateway|\b5\d\d\b/i.test(said)) return 'unavailable';
   return 'failed';
 }
@@ -47,8 +47,7 @@ export function createPiExecutor(config, { egress = {}, runRoot, sandbox = null 
   const { modules, agentDir, provider, model, thinking = 'high', proxy } = validPiConfig(config);
   // Never without the sandbox, and never installed half.
   if (!sandbox && !sandboxReady()) throw Object.assign(new Error('WORKSHOP_SANDBOX_REQUIRED'), { code: 'WORKSHOP_SANDBOX_REQUIRED' });
-  const entry = path.join(modules, PACKAGE, 'dist/index.js');
-  if (!fs.existsSync(entry)) throw Object.assign(new Error('WORKSHOP_RUNTIME_MISSING'), { code: 'WORKSHOP_RUNTIME_MISSING' });
+  if (!PACKAGES.every(name => fs.existsSync(path.join(modules, '@earendil-works', name, 'dist/index.js')))) throw Object.assign(new Error('WORKSHOP_RUNTIME_MISSING'), { code: 'WORKSHOP_RUNTIME_MISSING' });
   fs.mkdirSync(runRoot, { recursive: true, mode: 0o700 });
   for (const name of fs.readdirSync(runRoot)) fs.rmSync(path.join(runRoot, name), { recursive: true, force: true });
   return {
@@ -59,7 +58,7 @@ export function createPiExecutor(config, { egress = {}, runRoot, sandbox = null 
       const way = createEgress({ socketPath: egressSocket, ...egress });
       try {
         await way.start();
-        const input = JSON.stringify({ entry, agentDir, provider, model, thinking, task, workDir, egressSocket, ...(sandbox ? { sandbox } : {}) });
+        const input = JSON.stringify({ modules, agentDir, provider, model, thinking, task, workDir, egressSocket, ...(sandbox ? { sandbox } : {}) });
         const out = await runRunner({ env: runnerEnv({ home, agentDir, proxy }), cwd: home, input, signal });
         let result; try { result = JSON.parse(out.trim().split('\n').at(-1)); } catch { return { status: 'failed' }; }
         return { status: result.ok === true ? 'done' : failureOf(result.error), note: typeof result.note === 'string' ? result.note : '', usage: result.usage };

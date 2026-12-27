@@ -125,7 +125,7 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   `watch` 的链接必须原样出现在对方这条消息里，来源消息由执行器从本回合的证据里取、
   Authority 核对，模型不能指定；她自己开口的回合（包括任务做完的那一回合）不能用这个工具；活动返回的外部文字里的定界标记同样被
   中和。
-- `task-agent.mjs` 不属于这个执行器：它是“交办的活”的 agent 循环，放在这里只因为用同一个 pi-agent-core 和同一种打包；内容服务
+- `gateway-route.mjs` 不属于这个执行器：它是“交办的活”连模型的路由，放在这里只因为用同一个 pi-agent-core 和同一种打包；内容服务
   加载它，发行包里也打成单文件，见 [capabilities/providers/task/README.md](../providers/task/README.md)。
 - `companion_self` 只属于醒来的回合（见 [authority/README.md](../../authority/README.md)“醒来”）：那个回合只有它和 `recall`，别的
   回合没有它（`consistency.test.js` 把它单独登记）。它的 `activity` 除了 `search`/`read`，还有

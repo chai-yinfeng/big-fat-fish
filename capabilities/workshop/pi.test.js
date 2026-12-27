@@ -25,7 +25,7 @@ if (!args.includes('--unshare-net')) process.exit(99);
 const done = spawnSync(argv[0].startsWith('/usr/bin/') ? argv[0].slice(9) : argv[0], argv.slice(1).map(item => item.startsWith('/usr/bin/') ? item.slice(9) : item), { cwd, env: { ...env, HOME: cwd }, stdio: 'inherit' });
 process.exit(done.status ?? 1);
 `;
-async function setup(t, script, extra = {}) {
+async function setup(t, script, extra = {}, model = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'pi-'))), agentDir = path.join(root, 'agent'), workDir = path.join(root, 'work'), bodies = [];
   fs.mkdirSync(agentDir); fs.mkdirSync(workDir);
   const server = http.createServer((req, res) => {
@@ -43,7 +43,7 @@ async function setup(t, script, extra = {}) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => { server.closeAllConnections(); server.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', apiKey: 'MOCK-LOGIN', models: [{ id: 'mock-1' }] } } }));
+  fs.writeFileSync(path.join(agentDir, 'models.json'), JSON.stringify({ providers: { mock: { baseUrl: `http://127.0.0.1:${server.address().port}/v1`, api: 'openai-completions', apiKey: 'MOCK-LOGIN', models: [{ id: 'mock-1', ...model }] } } }));
   let sandbox = null;
   if (!sandboxReady()) { const bwrap = path.join(root, 'bwrap'); fs.writeFileSync(bwrap, STAND_IN, { mode: 0o755 }); sandbox = { bwrap }; }
   const executor = createPiExecutor({ kind: 'pi', modules, agentDir, provider: 'mock', model: 'mock-1', thinking: 'off', ...extra }, { runRoot: path.join(root, 'run'), sandbox });
@@ -54,7 +54,7 @@ const resultOf = body => { const message = body.messages.findLast(item => item.r
 test('a piece: four tools and no more, each going through the sandbox; the note, the files and the tokens come back; nothing of the login is within the commands\' reach', needs, async t => {
   const f = await setup(t, [
     { call: ['write', { path: 'src/a.txt', content: 'one\n' }] },
-    { call: ['edit', { path: 'src/a.txt', edits: [{ oldText: 'one', newText: 'two' }] }] },
+    { call: ['edit', { path: 'src/a.txt', old: 'one', new: 'two' }] },
     { call: ['read', { path: 'src/a.txt' }] },
     { call: ['bash', { command: 'cat src/a.txt; env | sort; exit 4' }] },
     { call: ['read', { path: 'none.txt' }] },
@@ -78,14 +78,32 @@ test('why it was not made: a fixed code, from the provider\'s answer; a stop end
   assert.equal((await (await setup(t, [{ status: 429, error: { message: 'You exceeded your current quota', code: 'insufficient_quota' } }])).run()).status, 'quota');
   assert.equal((await (await setup(t, [{ status: 401, error: { message: 'Incorrect API key provided' } }])).run()).status, 'login');
   assert.equal((await (await setup(t, [{ text: 'x' }], { model: 'mock-2' })).run()).status, 'login');
+  // Nobody logged in: found out at the first request.
+  const none = await setup(t, [{ text: 'x' }]), models = path.join(none.root, 'agent/models.json');
+  fs.writeFileSync(models, fs.readFileSync(models, 'utf8').replace('"apiKey":"MOCK-LOGIN",', '')); assert.deepEqual([(await none.run()).status, none.bodies.length], ['login', 0]);
   const f = await setup(t, [{ hang: true }]), controller = new AbortController(), run = f.run(controller.signal), from = Date.now();
   while (!f.bodies.length) await new Promise(resolve => setTimeout(resolve, 20));
   controller.abort(Object.assign(new Error('x'), { code: 'timeout' }));
   await assert.rejects(run, { code: 'timeout' }); assert.ok(Date.now() - from < 20000);
 });
 
+test('most of its room used up: told once to bring what is there to an end, and it ends by itself', needs, async t => {
+  const step = { call: ['bash', { command: 'true' }] }, f = await setup(t, [step, step, { text: 'MOCK 做好了' }], {}, { contextWindow: 140, maxTokens: 20 });
+  assert.equal((await f.run()).status, 'done');
+  assert.deepEqual(f.bodies.map(body => (JSON.stringify(body.messages).match(/The time for this piece is nearly used up/g) ?? []).length), [0, 1, 1]);
+});
+
+test('a request that fails for a passing reason is sent again from where the work was, three times in a row at most; an answer in between starts the count anew', needs, async t => {
+  const down = { status: 503, error: { message: 'overloaded' } }, step = { call: ['write', { path: 'a.txt', content: 'one' }] };
+  const f = await setup(t, [down, step, down, { text: 'MOCK 做好了' }]), done = await f.run();
+  assert.deepEqual([done.status, done.note, done.usage, f.bodies.length], ['done', 'MOCK 做好了', { inputTokens: 200, outputTokens: 20 }, 4]);
+  // The failed answer is not in what is sent again.
+  assert.deepEqual(f.bodies[3].messages, f.bodies[2].messages);
+  const g = await setup(t, [down]); assert.deepEqual([(await g.run()).status, g.bodies.length], ['unavailable', 4]);
+});
+
 test('codes and environment, without the agent', () => {
-  for (const [text, code] of [['You have hit your ChatGPT usage limit (plus plan). Try again in ~90 min.', 'quota'], ['subscription_sharing_usage_limit_exceeded', 'quota'], ['No API key found for mock.\n\nUse /login', 'login'], ['OAuth token refresh failed', 'login'], ['fetch failed', 'unavailable'], ['503 Service Unavailable', 'unavailable'], ['something else', 'failed'], [undefined, 'failed']]) assert.equal(failureOf(text), code, text);
+  for (const [text, code] of [['You have hit your ChatGPT usage limit (plus plan). Try again in ~90 min.', 'quota'], ['Provider is not configured: mock', 'login'], ['subscription_sharing_usage_limit_exceeded', 'quota'], ['No API key found for mock.\n\nUse /login', 'login'], ['OAuth token refresh failed', 'login'], ['fetch failed', 'unavailable'], ['503 Service Unavailable', 'unavailable'], ['something else', 'failed'], [undefined, 'failed']]) assert.equal(failureOf(text), code, text);
   process.env.MOCK_OUTER = 'x';
   const env = runnerEnv({ home: '/h', agentDir: '/g', proxy: { host: '127.0.0.1', port: 7890 } }); delete process.env.MOCK_OUTER;
   assert.deepEqual([env.MOCK_OUTER, env.HTTPS_PROXY, env.PI_CODING_AGENT_DIR, runnerEnv({ home: '/h', agentDir: '/g' }).HTTPS_PROXY], [undefined, 'http://127.0.0.1:7890', '/g', undefined]);

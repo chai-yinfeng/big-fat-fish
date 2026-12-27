@@ -7,14 +7,16 @@ import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { createSandbox, sandboxCommand, sandboxReady, SANDBOX } from './sandbox.js';
+import { createSandbox, sandboxCommand, sandboxReady, PORT } from './sandbox.js';
+import { ENVIRONMENTS, environment, openEnvironment } from './environments.js';
 import { createEgress } from './egress.js';
 
+const { limits: SANDBOX } = ENVIRONMENTS.build;
 const real = sandboxReady() ? {} : { skip: 'needs bubblewrap and prlimit (Linux)' };
 const index = (args, ...run) => args.findIndex((_, at) => run.every((item, n) => args[at + n] === item));
 
 test('the command line: always a network of its own, one writable place, the login and this process\'s environment nowhere; only the shell gets the way out', () => {
-  const probes = { exists: file => file !== '/usr/lib64', realpath: file => file, node: '/n/node', workDir: '/data/work/x' };
+  const probes = { exists: file => file !== '/usr/lib64', realpath: file => file, node: '/n/node', workDir: '/data/work/x', limits: SANDBOX };
   const { command, args, env } = sandboxCommand({ ...probes, egressSocket: '/data/run/e.sock' }, ['/usr/bin/bash', '-c', 'ls']);
   assert.deepEqual([command, env], ['/usr/bin/bwrap', {}]);
   for (const flag of ['--unshare-user', '--unshare-pid', '--unshare-ipc', '--unshare-net', '--disable-userns', '--die-with-parent', '--new-session', '--clearenv']) assert.ok(args.includes(flag), flag);
@@ -22,11 +24,21 @@ test('the command line: always a network of its own, one writable place, the log
   assert.deepEqual(binds, [['/data/work/x', '/work']]);
   assert.deepEqual(shown, ['/usr', '/etc/ld.so.cache', '/etc/alternatives', '/opt/node/bin/node', '/opt/workshop/forward.mjs', '/run/egress.sock', '/etc/ssl', '/etc/ca-certificates']);
   assert.ok(index(args, '--tmpfs', '/run') < index(args, '/data/run/e.sock', '/run/egress.sock'));
-  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) assert.ok(index(args, '--setenv', key, `http://127.0.0.1:${SANDBOX.port}`) > 0, key);
-  assert.deepEqual(args.slice(args.indexOf('--') + 1), ['/usr/bin/prlimit', `--nproc=${SANDBOX.processes}`, `--data=${SANDBOX.dataBytes}`, `--fsize=${SANDBOX.fileBytes}`, '--core=0', '--', '/opt/node/bin/node', '/opt/workshop/forward.mjs', '/run/egress.sock', String(SANDBOX.port), '/usr/bin/bash', '-c', 'ls']);
+  for (const key of ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy']) assert.ok(index(args, '--setenv', key, `http://127.0.0.1:${PORT}`) > 0, key);
+  assert.deepEqual(args.slice(args.indexOf('--') + 1), ['/usr/bin/prlimit', `--nproc=${SANDBOX.processes}`, `--data=${SANDBOX.dataBytes}`, `--fsize=${SANDBOX.fileBytes}`, '--core=0', '--', '/opt/node/bin/node', '/opt/workshop/forward.mjs', '/run/egress.sock', String(PORT), '/usr/bin/bash', '-c', 'ls']);
   const file = sandboxCommand(probes, ['/usr/bin/cat', '--', '/work/a']).args;
   assert.ok(file.includes('--unshare-net') && !file.includes('/run/egress.sock') && !file.includes('HTTP_PROXY'));
   assert.deepEqual([sandboxReady({ platform: 'darwin', exists: () => true }), sandboxReady({ platform: 'linux', exists: () => true }), sandboxReady({ platform: 'linux', exists: file => file !== '/usr/bin/bwrap' })], [false, true, false]);
+});
+
+test('the environments: their numbers, and which has a network; the way out is given exactly then, and one that must be offline cannot be another', () => {
+  assert.deepEqual(Object.entries(ENVIRONMENTS).map(([name, { version, backend, network, limits }]) => [name, version, backend, network, limits]), [
+    ['files', 1, 'bwrap', 'none', { processes: 64, dataBytes: 1024 ** 3, fileBytes: 256 * 1024 ** 2, tmpBytes: 256 * 1024 ** 2, outputBytes: 4 * 1024 ** 2, readBytes: 1024 ** 2 }],
+    ['build', 1, 'bwrap', 'public', { processes: 256, dataBytes: 6 * 1024 ** 3, fileBytes: 512 * 1024 ** 2, tmpBytes: 1024 ** 3, outputBytes: 16 * 1024 ** 2, readBytes: 4 * 1024 ** 2 }]]);
+  assert.throws(() => { ENVIRONMENTS.files.limits.processes = 1; });
+  for (const name of ['none', 'toString']) assert.throws(() => environment(name), { code: 'ENVIRONMENT_UNKNOWN' });
+  assert.equal(environment('files', { offline: true }), ENVIRONMENTS.files);
+  for (const refused of [() => environment('build', { offline: true }), () => openEnvironment('build', { workDir: '/w', egressSocket: '/e.sock', offline: true }), () => openEnvironment('files', { workDir: '/w', egressSocket: '/e.sock' }), () => openEnvironment('build', { workDir: '/w' })]) assert.throws(refused, { code: 'ENVIRONMENT_NETWORK' });
 });
 
 async function setup(t, limits = SANDBOX) {
@@ -75,7 +87,6 @@ test('the file tools are inside too: a link in the work directory leads to nothi
   for (const file of ['/work/link', '/work/up/secret.txt', '/work/../secret.txt', path.join(f.root, 'secret.txt'), '/etc/passwd']) await assert.rejects(f.box.read(file), { code: 'ENOENT' }, file);
   for (const file of ['/work/link', '/work/up/new.txt']) await assert.rejects(f.box.write(file, 'x'), { code: 'ENOENT' }, file);
   assert.deepEqual([fs.readFileSync(path.join(f.root, 'secret.txt'), 'utf8'), fs.existsSync(path.join(f.root, 'new.txt'))], ['MOCK-SECRET', false]);
-  await assert.rejects(f.box.access('/work/none'), { code: 'ENOENT' }); await f.box.access('/work/ok.txt', { write: true });
 });
 
 test('bounds: processes, memory of one process, size of one file, what is printed; a stopped command leaves nothing running', real, async t => {

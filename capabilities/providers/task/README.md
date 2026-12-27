@@ -3,9 +3,10 @@
 对方在自己的私聊里要一件花时间的事（读扫描件、处理表格、对照几份文件、计算整理）时，她把它交给后台的一个 agent，当场说一声会去弄，做完再来说。
 任何已准入的人都一样，执行前不询问。**尚未部署**。
 
-- `manifest.js` 声明；`limits.js` 全部上限；`provider.js` 准备工作目录、起 agent、存结果；agent 的循环在 `capabilities/conversation/task-agent.mjs`
-  （和对话执行器用同一个 pi-agent-core，打成单文件）。看图的用量单独一行，声明在 `../task-look/`。
-- 和工坊（`capabilities/workshop/`）是两回事：工坊用主人的订阅、只做她自己的东西。这里只借用它的沙箱代码，不经过它的服务。
+- `manifest.js` 声明；`limits.js` 全部上限；`prompt.js` 对 agent 说的话；`provider.js` 准备工作目录、起 agent、存结果；连模型的路由在
+  `capabilities/conversation/gateway-route.mjs`（和对话执行器用同一个 pi-agent-core，打成单文件）。看图的用量单独一行，声明在 `../task-look/`。
+- agent 的循环、工具和沙箱与工坊是同一份（[capabilities/workshop/README.md](../../workshop/README.md)“同一个 agent，两条路由”），但不经过工坊的服务，也不用主人的订阅。
+  环境固定是断网的 `files`，代码不许换成有网络的。
 
 ## 流程
 

@@ -31,14 +31,15 @@ test('the released single-file bundle starts and completes a tool round with rea
   assert.equal(fs.readdirSync(path.join(root, 'sessions')).length, 1);
 });
 
-test('the task agent\'s bundle, as the content service imports it from a release: a tool call through the sandbox it is given, marked as a task, its closing words and result handed back', { timeout: 60000 }, async t => {
-  const root = tempRoot(t), bundle = path.join(root, 'task-agent.mjs');
-  execFileSync(process.execPath, [path.join(here, 'build.mjs'), bundle, 'task-agent.mjs'], { stdio: 'ignore' });
-  const { runTaskAgent } = await import(bundle), gateway = await fakeGateway(t, root), files = new Map([['/work/a.txt', 'MOCK-A']]);
+test('the bundle of a chat\'s task\'s way to its model, as the content service imports it from a release: the one agent runs on it, marked as a task', { timeout: 60000 }, async t => {
+  const root = tempRoot(t), bundle = path.join(root, 'gateway-route.mjs');
+  execFileSync(process.execPath, [path.join(here, 'build.mjs'), bundle, 'gateway-route.mjs'], { stdio: 'ignore' });
+  const { gatewayRoute } = await import(bundle), { runAgent } = await import('../workshop/agent.js'), gateway = await fakeGateway(t, root), files = new Map();
   gateway.state.script.push(toolCall('write', { path: 'result.md', content: 'MOCK-结果' }, 'R-task'), reply('MOCK-做完了'));
-  const sandbox = { mkdir: async () => {}, write: async (file, text) => { files.set(file, text); }, read: async file => { if (!files.has(file)) throw new Error('none'); return files.get(file); } };
-  const { TASK, usedPart, usedUp } = await import('../providers/task/limits.js');
-  const done = await runTaskAgent({ gateway: gateway.config, task: 'MOCK', files: ['a.txt'], python: true, libraries: [], sandbox, look: null, imageMime: null, signal: new AbortController().signal, limits: TASK, usedUp, usedPart, grown: async () => false });
-  assert.deepEqual([done.stopped, done.hurried, done.note, done.result, done.spent.calls], [null, false, 'MOCK-做完了', 'MOCK-结果', 2]);
+  const sandbox = { mkdir: async () => {}, write: async (file, text) => { files.set(file, text); } }, route = gatewayRoute({ gateway: gateway.config, maxTokens: 100 });
+  const done = await runAgent({ route, system: 'MOCK', input: 'MOCK', sandbox, limits: { toolChars: 100, commandMs: 1000, commandMaxMs: 1000 }, signal: new AbortController().signal });
+  assert.deepEqual([done.stopped, done.hurried, done.note, files.get('/work/result.md'), done.spent.calls, route.refused()], [null, false, 'MOCK-做完了', 'MOCK-结果', 2, null]);
   assert.equal(gateway.state.bodies[1].messages.find(message => message.role === 'assistant').reasoning_content, 'R-task');
+  assert.deepEqual(gateway.state.marks, ['task', 'task']);
+  assert.deepEqual(gateway.state.bodies[0].tools.map(tool => tool.function.name), ['read', 'write', 'edit', 'bash']);
 });

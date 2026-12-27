@@ -1,68 +1,55 @@
-// One piece, one process: the Pi agent through its SDK (docs/sdk.md of the package), outside the sandbox with the login.
-// Its session is in memory, nothing is discovered (extensions, skills, prompts, project settings, context files), and
-// it has four tools, whose every access to files and commands is the sandbox's (../sandbox.js): this process never
-// opens a path the model names. The piece comes on stdin; the last line of stdout is the answer,
+// One piece, one process, outside the sandbox with the login: the workshop's agent (../agent.js) on the way to the model
+// that the Pi coding agent's package keeps (its ModelRuntime: the login, its renewal, the provider). Nothing of that
+// package's own agent is used: no session on disk, no extensions, skills, project settings or context files, no MCP.
+// This process never opens a path the model names. The piece comes on stdin; the last line of stdout is the answer,
 // `{ ok, note, usage } | { ok: false, error, usage }`.
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createSandbox } from '../sandbox.js';
+import { runAgent, instructions } from '../agent.js';
+import { environment, openEnvironment } from '../environments.js';
+import { WORKSHOP } from '../limits.js';
 
-const WORK = '/work';
-const PROMPT = `You make one small thing for the person who wrote the task: a little program, a page, or a tidy-up of notes. You work alone and nobody answers questions: decide yourself and finish.
-Your folder is ${WORK}. Whatever is in it when you stop is the result, so leave only what belongs to it. Files the task mentions are already there.
-Only text files are taken over (code, HTML, SVG, Markdown, data), at most 100 files of 1 MiB each; no pictures, archives or binaries. Give files plain names that begin with a letter or digit.
-Commands run in a sandbox: /tmp is emptied after every command, nothing keeps running once a command returns, and the internet is reachable over HTTP and HTTPS through the proxy already set in the environment. python3 and node are there if the system has them.
-When you are done, answer with a short plain note in the language of the task: what you made, which file to open first, and what does not work yet.`;
+const ENVIRONMENT = 'build';
+const PROMPT = instructions({
+  about: environment(ENVIRONMENT).about,
+  role: 'You make one small thing for the person who wrote the task: a little program, a page, or a tidy-up of notes. You work alone and nobody answers questions: decide yourself and finish.',
+  programs: 'python3 and node are there if the system has them.',
+  rules: `Whatever is in your folder when you stop is the result, so leave only what belongs to it.
+Only text files are taken over (code, HTML, SVG, Markdown, data), at most ${WORKSHOP.productFiles} files of 1 MiB each; no pictures, archives or binaries. Give files plain names that begin with a letter or digit.
+When you are done, answer with a short plain note in the language of the task: what you made, which file to open first, and what does not work yet.`,
+});
+const REMINDER = 'The time for this piece is nearly used up, and what is not finished by then is thrown away. Add nothing new: bring what is there into a state that can be used, leave only what belongs to it, then end with the short note, which says what does not work yet.';
+/** A request that failed for a passing reason is sent again: this often in a row, waiting 2, 4 and 8 seconds. */
+const RETRIES = 3, RETRY_MS = 2000;
 
 const chunks = [];
 for await (const chunk of process.stdin) chunks.push(chunk);
-const { entry, agentDir, provider, model: modelId, thinking, task, workDir, egressSocket, sandbox: given } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-const sdk = await import(pathToFileURL(entry).href);
-const sandbox = createSandbox({ workDir, egressSocket, ...given });
+const { modules, agentDir, provider, model: modelId, thinking, task, workDir, egressSocket, sandbox: test } = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+const load = name => import(pathToFileURL(path.join(modules, '@earendil-works', name, 'dist/index.js')).href);
+const [sdk, { Agent }, ai] = [await load('pi-coding-agent'), await load('pi-agent-core'), await load('pi-ai')];
 
-const usage = { inputTokens: 0, outputTokens: 0 };
-let session, runtime, stopped = false;
-process.on('SIGTERM', () => { stopped = true; if (session) void session.abort(); });
-
-const files = { readFile: async file => Buffer.from(await sandbox.read(file)), writeFile: (file, text) => sandbox.write(file, text), mkdir: dir => sandbox.mkdir(dir) };
-const tools = [
-  sdk.createReadToolDefinition(WORK, { operations: { readFile: files.readFile, access: file => sandbox.access(file), detectImageMimeType: async () => null } }),
-  sdk.createWriteToolDefinition(WORK, { operations: { writeFile: files.writeFile, mkdir: files.mkdir } }),
-  sdk.createEditToolDefinition(WORK, { operations: { readFile: files.readFile, writeFile: files.writeFile, access: file => sandbox.access(file, { write: true }) } }),
-  sdk.createBashToolDefinition(WORK, { exposeSessionEnvironment: false, operations: {
-    // The environment the agent offers is this process's own and is left where it is.
-    async exec(command, _cwd, { onData, signal, timeout }) {
-      const late = timeout ? AbortSignal.timeout(timeout * 1000) : null, signals = [signal, late].filter(Boolean);
-      try { return { exitCode: await sandbox.shell(command, { onData, signal: signals.length ? AbortSignal.any(signals) : undefined }) }; }
-      catch (error) { throw signal?.aborted ? new Error('aborted') : late?.aborted ? new Error(`timeout:${timeout}`) : error?.code === 'too_much_output' ? new Error('The command printed too much and was stopped.') : error; }
-    },
-  } }),
-];
-const nothing = {
-  getExtensions: () => ({ extensions: [], errors: [], runtime: sdk.createExtensionRuntime() }),
-  getSkills: () => ({ skills: [], diagnostics: [] }), getPrompts: () => ({ prompts: [], diagnostics: [] }), getThemes: () => ({ themes: [], diagnostics: [] }), getAgentsFiles: () => ({ agentsFiles: [] }),
-  getSystemPrompt: () => PROMPT, getSystemPromptSource: () => undefined, getAppendSystemPrompt: () => [], getAppendSystemPromptSources: () => [], extendResources() {}, async reload() {},
-};
-let answer;
+const usage = { inputTokens: 0, outputTokens: 0 }, controller = new AbortController();
+process.on('SIGTERM', () => controller.abort(new Error('stopped')));
+let runtime, answer;
 try {
   runtime = await sdk.ModelRuntime.create({ authPath: `${agentDir}/auth.json`, modelsPath: `${agentDir}/models.json`, allowModelNetwork: false });
   const model = runtime.getModel(provider, modelId);
   if (!model) throw new Error('model not found');
-  ({ session } = await sdk.createAgentSession({
-    cwd: WORK, agentDir, model, thinkingLevel: thinking, modelRuntime: runtime, resourceLoader: nothing, tools: ['read', 'write', 'edit', 'bash'], customTools: tools, sessionManager: sdk.SessionManager.inMemory(WORK),
-    settingsManager: sdk.SettingsManager.inMemory({ transport: 'sse', cacheWarming: 'off', enableAnalytics: false, images: { blockImages: true }, retry: { enabled: true, maxRetries: 3 } }),
-  }));
-  let last = null;
-  session.subscribe(event => {
-    if (event.type !== 'message_end' || event.message.role !== 'assistant') return;
-    last = event.message;
-    const spent = last.usage ?? {};
-    usage.inputTokens += (spent.input ?? 0) + (spent.cacheRead ?? 0) + (spent.cacheWrite ?? 0); usage.outputTokens += spent.output ?? 0;
+  const route = {
+    Agent, model, thinkingLevel: ai.clampThinkingLevel(model, thinking),
+    // As the package's own sessions send them: who it is, one id for the prompt cache, how long a silent answer may take.
+    options: { sessionId: ai.uuidv7(), transport: 'sse', maxRetryDelayMs: 60000, identity: { userAgent: 'detailed', version: sdk.VERSION, client: 'pi-coding-agent', attribution: ai.PI_ATTRIBUTION } },
+    streamFn: (m, context, options) => runtime.streamSimple(m, context, { ...options, timeoutMs: 300000 }),
+    retryAfter: (message, n) => n <= RETRIES && !ai.isContextOverflow(message, model.contextWindow) && ai.isRetryableAssistantError(message) ? RETRY_MS * 2 ** (n - 1) : null,
+  };
+  const done = await runAgent({
+    route, system: PROMPT, input: task, sandbox: openEnvironment(ENVIRONMENT, { workDir, egressSocket, test }), limits: WORKSHOP, signal: controller.signal,
+    // No bound on tokens: the subscription counts requests. A full context ends a piece like the time does, so it counts.
+    bounds: { usedPart: (_spent, ms, last) => Math.max(ms / WORKSHOP.runMs, model.contextWindow ? (last.totalTokens ?? 0) / model.contextWindow : 0), reminders: [{ at: WORKSHOP.remindAt, say: REMINDER }] },
   });
-  if (stopped) throw new Error('stopped');
-  await session.prompt(task, { expandPromptTemplates: false });
-  const text = (last?.content ?? []).filter(part => part.type === 'text').map(part => part.text).join('').trim();
-  answer = last?.stopReason === 'stop' ? { ok: true, note: text } : { ok: false, error: last?.errorMessage ?? last?.stopReason ?? 'no answer' };
+  Object.assign(usage, { inputTokens: done.spent.inputTotal, outputTokens: done.spent.output });
+  answer = done.stopped ? { ok: false, error: done.last?.errorMessage ?? done.last?.stopReason ?? 'no answer' } : { ok: true, note: done.note };
 } catch (error) { answer = { ok: false, error: String(error?.message ?? error) }; }
 // A login renewed meanwhile is on disk before this process goes.
-try { await runtime?.settleCredentialWrites?.(); session?.dispose(); await runtime?.dispose?.(); } catch {}
+try { await runtime?.settleCredentialWrites?.(); await runtime?.dispose?.(); } catch {}
 process.stdout.write(`\n${JSON.stringify({ ...answer, error: answer.error?.slice(0, 2000), note: answer.note?.slice(0, 8000), usage })}\n`, () => process.exit(0));

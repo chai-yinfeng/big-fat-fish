@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createEgress } from './egress.js';
-import { createSandbox, sandboxReady } from './sandbox.js';
+import { openEnvironment } from './environments.js';
+import { sandboxReady } from './sandbox.js';
 
 process.umask(0o077);
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wp-')), workDir = path.join(root, 'work'), egressSocket = path.join(root, 'e.sock');
@@ -18,7 +19,7 @@ if (sandboxReady()) {
   try {
     fs.mkdirSync(workDir); await way.start();
     // The last request asks the proxy for an address of this host: its answer is the proxy's own no.
-    const code = await createSandbox({ workDir, egressSocket }).shell(`echo ok > /work/a && test ! -e /etc/passwd && test ! -e /home && node -e "require('http').get('http://127.0.0.1/',r=>process.exit(r.statusCode===403?0:1))"`, { onData() {}, signal: AbortSignal.timeout(30000) });
+    const code = await openEnvironment('build', { workDir, egressSocket }).shell(`echo ok > /work/a && test ! -e /etc/passwd && test ! -e /home && node -e "require('http').get('http://127.0.0.1/',r=>process.exit(r.statusCode===403?0:1))"`, { onData() {}, signal: AbortSignal.timeout(30000) });
     sandbox = code === 0 && fs.readFileSync(path.join(workDir, 'a'), 'utf8') === 'ok\n' ? 'ok' : 'failed';
   } catch { sandbox = 'failed'; } finally { await way.close(); }
 }

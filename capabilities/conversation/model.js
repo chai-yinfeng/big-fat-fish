@@ -76,7 +76,7 @@ export function createGatewayStream({ socketPath, tokenFile }) {
   };
   // A run she starts herself: its requests carry a header the gateway counts as proactive work; body bytes are untouched.
   // A group run is marked the same way with its own value: the gateway counts it as group work. So is a request of a
-  // task's agent (./task-agent.mjs): a row and a spend category of its own.
+  // task's agent (./gateway-route.mjs): a row and a spend category of its own.
   const marked = (inner, value = 'initiated', name = INITIATED_HEADER) => (input, init = {}) => { const headers = new Headers(init.headers); headers.set(name, value); return inner(input, { ...init, headers }); };
   // No provider retries: a retried completion may be billed twice.
   return { model, streamFn: (m, context, { gatewayFailure, initiated, group, task, person, ...options } = {}) => {

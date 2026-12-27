@@ -19,21 +19,38 @@
 | `service.js`、`harvest.js` | 收活、保险丝、状态落盘、从工作目录取成品 |
 | `limits.js` | 全部上限、固定代码、对应的触顶记录名 |
 | `executors/` | 执行器：`index.js` 按 `executor.kind` 选；`pi.js` 是第一个，`pi-runner.mjs` 是它每件一个的外层进程 |
+| `agent.js` | 做活的 agent，全仓库只有这一份：循环、工具、收尾提醒、用量统计。工坊和[聊天里交办的活](../providers/task/README.md)都用它 |
+| `environments.js` | 环境注册表：每个环境的名字、版本、工具包、网络和沙箱上限。两边都从这里取 |
 | `sandbox.js`、`forward.mjs`、`egress.js` | 沙箱、沙箱里的转发器、出口代理 |
 
 服务动作：`submit {id,name,task,files}`、`list`、`collect {id}`（可重复取；带 `taken:true` 表示已放好，成品随即删除）、`cancel {id}`、`health`。
 `cancel` 没有接到她的工具或控制台，供主人在主机上用。重启后“正在做”的一律记 `interrupted`，不自动重跑；没收走的成品留 14 天。日志只有代码和数字。
 
-上限（`limits.js` 的 `WORKSHOP`）：一次一件；单件 30 分钟（从交活算起，模型思考的时间也在内；到时就停，没做完的不收）；每个北京日 10 件；任务 4000 字；输入 10 个文件、共 2 MiB；工作目录 1 GiB、5 万个条目；
+上限（`limits.js` 的 `WORKSHOP`，沙箱的在 `environments.js`）：一次一件；单件 30 分钟（从交活算起，模型思考的时间也在内；到时就停，没做完的不收）；每个北京日 10 件；任务 4000 字；输入 10 个文件、共 2 MiB；工作目录 1 GiB、5 万个条目；
 成品 100 个文本文件、每个 1 MiB、共 8 MiB。成品里链接、特殊文件、非 UTF-8 的不收并在说明里列名；隐藏名字、`node_modules`、`__pycache__` 不算成品。
+
+## 同一个 agent，两条路由
+
+`agent.js` 不知道模型是谁的，也不自己加载 pi-agent-core：两个进程用的版本不同（内容服务 1.5.0，工坊 1.12.0），由调用方把类、模型流和重试规则一起传进来。
+
+| | 聊天里交办的活 | 工坊 |
+|---|---|---|
+| 进程和凭据 | 内容服务，网关 token | 工坊账号，订阅登录 |
+| 路由 | `../conversation/gateway-route.mjs`，计钱，失败不重发 | `pi-runner.mjs` 里 Pi 的 `ModelRuntime`，临时错误连续重发最多 3 次 |
+| 环境 | `files`：断网，有 Python 文档库 | `build`：经出口代理上公网 |
+| 上限和提示词 | `../providers/task/limits.js`、`prompt.js` | `limits.js`、`pi-runner.mjs` |
+
+两条路由不会自动互换。代码放在这个目录，是因为沙箱本来就在这里，而且内容服务和工坊的安装包都已经整个带上它，安装和更新方式不用变。
+加一种环境：在 `environments.js` 加一条（内容有变就升 `version`），把它的工具包装到主机上。手上有别人文件的调用方用 `offline: true` 取环境，有网络的会被拒绝。
 
 ## 执行器接口
 
 `run({ task, workDir, signal }) -> { status, note, usage }`。`status` 是 `done` 或固定代码 `quota`（额度用完）、`login`（登录失效）、`timeout`、`unavailable`、`failed`；
 `usage` 是 `{ inputTokens, outputTokens }`。`signal` 中止后要尽快停下并收掉自己的子进程。换执行器只加一个文件和 `executors/index.js` 里一行；失败不会自动换别的接口。
 
-`pi` 执行器用 `@earendil-works/pi-coding-agent` 1.12.0 的 SDK，会话只在内存里，不发现扩展、技能、项目设置和上下文文件，不连 MCP，关掉遥测和更新检查。
-只有 read、write、edit、bash 四个工具，每次访问都另起一个沙箱子进程。被停止时先给 5 秒，让续期后的登录写回磁盘。
+`pi` 执行器只用 `@earendil-works/pi-coding-agent` 1.12.0 的 `ModelRuntime`（登录、续期、连模型），循环和工具是 `agent.js` 的；没有扩展、技能、项目设置、上下文文件和 MCP，关掉遥测和更新检查。
+只有 read、write、edit、bash 四个工具，每次访问都另起一个沙箱子进程。没有 token 上限；时间或模型的上下文用到 75% 时提醒一次收尾（没有自动压缩对话，放不下就按失败算）。
+被停止时先给 5 秒，让续期后的登录写回磁盘。
 
 ## 沙箱与它做不到的
 

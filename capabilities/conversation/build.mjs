@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Bundle the conversation executor service into one ESM file (no node_modules in a release), or another entry of this
-// package: task-agent.mjs, the agent loop the content service runs.
+// package: gateway-route.mjs, the way of a chat's task to its model, for the content service.
 // Usage: node capabilities/conversation/build.mjs <outfile> [entry]
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

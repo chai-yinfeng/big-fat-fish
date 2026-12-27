@@ -51,10 +51,10 @@ for (const item of ['bootstrap.mjs', 'prepare-model.mjs', 'prepare-qq.mjs', 'pre
 for (const item of ['companion-workshop', 'companion-workshop.service', 'companion-workshop.conf', 'README.md']) copy('deploy/workshop/' + item, 'ops/workshop/' + item);
 copy('console/dist', 'console-web');
 // One self-contained ESM file (pi-agent-core, pi-ai, openai SDK); no node_modules in a release.
-// The content service's task agent (capabilities/providers/task) is the second one, under its source's own name: the
+// The way of a chat's task to its model (capabilities/providers/task) is the second one, under its source's own name: the
 // provider imports the same path in a checkout and in a release.
-const bundle = 'capabilities/conversation/conversation.mjs', agent = 'capabilities/conversation/task-agent.mjs';
-for (const [target, entry] of [[bundle, 'main.mjs'], [agent, 'task-agent.mjs']]) {
+const bundle = 'capabilities/conversation/conversation.mjs', route = 'capabilities/conversation/gateway-route.mjs';
+for (const [target, entry] of [[bundle, 'main.mjs'], [route, 'gateway-route.mjs']]) {
   execFileSync(process.execPath, [path.join(project, 'capabilities/conversation/build.mjs'), path.join(output, target), entry], { cwd: project, stdio: ['ignore', 'ignore', 'inherit'] });
   fs.chmodSync(path.join(output, target), 0o644);
   record(target, fs.readFileSync(path.join(output, target)), 0o644);

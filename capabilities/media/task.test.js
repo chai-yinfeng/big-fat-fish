@@ -14,9 +14,10 @@ import { Authority } from '../../authority/src/engine.js';
 import { createAuthorityServer } from '../../authority/src/server.js';
 import { createContentControlClient } from '../../authority/src/content-control.js';
 import { createModelGateway } from '../../model-gateway/server.mjs';
+import { ENVIRONMENTS } from '../workshop/environments.js';
 import { sandboxCommand, sandboxReady } from '../workshop/sandbox.js';
 import { createTaskProvider, toldText, workNames } from '../providers/task/provider.js';
-import { STOPPED, TASK, TASK_SANDBOX, usedPart, usedUp } from '../providers/task/limits.js';
+import { STOPPED, TASK, usedPart, usedUp } from '../providers/task/limits.js';
 import { ArtifactStore } from './artifacts.js';
 import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
@@ -322,7 +323,7 @@ test('names in the work directory and the text she is told', () => {
 });
 
 test('the command line of a task: no network and no way out, whatever is asked; the libraries read-only; bounds of its own', () => {
-  const { args } = sandboxCommand({ workDir: '/data/work/x', exists: () => true, realpath: file => file, node: '/n/node', limits: TASK_SANDBOX, library: { dir: '/opt/m/task-tools', at: '/opt/task-tools' }, variables: { PYTHONPATH: '/opt/task-tools' }, prefix: ['/usr/bin/nice', '--'] }, ['/usr/bin/bash', '-c', 'ls']);
+  const { args } = sandboxCommand({ workDir: '/data/work/x', exists: () => true, realpath: file => file, node: '/n/node', limits: ENVIRONMENTS.files.limits, library: { dir: '/opt/m/task-tools', at: '/opt/task-tools' }, variables: { PYTHONPATH: '/opt/task-tools' }, prefix: ['/usr/bin/nice', '--'] }, ['/usr/bin/bash', '-c', 'ls']);
   assert.ok(args.includes('--unshare-net') && !args.some(item => /egress|PROXY|forward/.test(item)));
   const at = args.indexOf('/opt/m/task-tools'); assert.deepEqual(args.slice(at - 1, at + 2), ['--ro-bind', '/opt/m/task-tools', '/opt/task-tools']);
   assert.deepEqual(args.flatMap((item, n) => item === '--bind' ? [args[n + 1]] : []), ['/data/work/x']);

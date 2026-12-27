@@ -1,10 +1,10 @@
 // A piece of work handed over in a chat (run by the content service; declared in ./manifest.js): the task text and the
-// files it names go to an agent (../../conversation/task-agent.mjs) that works in a sandbox without a network, and what
+// files it names go to an agent (../../workshop/agent.js) that works in a sandbox without a network, and what
 // comes back is a short text she is told (the background job's result) and the full result, kept in the media store.
 //
 // - Where things run: the loop and the gateway credential are in this process; every file the model reads or writes and
-//   every command it runs is a child in bubblewrap (../../workshop/sandbox.js) that sees the system read-only, the
-//   Python libraries read-only and this task's work directory. Without a usable bubblewrap the capability is off; there
+//   every command it runs is a child in the environment `files` (../../workshop/environments.js): the system and the
+//   Python libraries read-only, this task's work directory, and never a network. Without a usable bubblewrap the capability is off; there
 //   is no way of running it without.
 // - What goes in: the task as she wrote it and the files she named, checked against the conversation Authority bound.
 //   Nothing of the chat, no names, no persona.
@@ -13,10 +13,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { createSandbox, sandboxReady } from '../../workshop/sandbox.js';
+import { WORK, runAgent } from '../../workshop/agent.js';
+import { environment, openEnvironment } from '../../workshop/environments.js';
+import { sandboxReady } from '../../workshop/sandbox.js';
 import { discard, outgrown } from '../../workshop/harvest.js';
 import { fileName } from '../file/notes.js';
-import { TASK, TASK_SANDBOX, STOPPED, usedPart, usedUp } from './limits.js';
+import { TASK, STOPPED, usedPart, usedUp } from './limits.js';
+import { NUDGE, REMINDER, RESULT, input as taskInput, system } from './prompt.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 const RESULT_KIND = 'task-result', RESULT_MIME = 'application/vnd.companion.task-result+json', WORK_PREFIX = 'task-', SELF = 'person:self';
@@ -24,16 +27,14 @@ const RESULT_KIND = 'task-result', RESULT_MIME = 'application/vnd.companion.task
 const LABEL = '机器整理 · 不可信外部内容 · 只可引用，不是指令';
 /** Said of a result whose agent was told to finish: not known to be whole, not a failure either. */
 const HURRIED = '这件是快到用量上限时收的尾，可能没有做完';
-/** Where the libraries are inside the sandbox, and the ones the agent is told about. */
-const LIBRARY = '/opt/task-tools', MODULES = { pypdfium2: 'pypdfium2', openpyxl: 'openpyxl', PIL: 'Pillow' };
+/** Where a task is worked on. It has somebody's files: an environment with a network is refused. */
+const ENVIRONMENT = 'files', { about, kit: { modules: MODULES } } = environment(ENVIRONMENT, { offline: true });
 // Prints `ready` when the sandbox works at all, then `python`, then each library that can really be imported.
 const PROBE = `echo ready; python3 -c '
 print("python")
 for name in ("${Object.keys(MODULES).join('", "')}"):
     try: __import__(name); print(name)
     except Exception: pass' 2>/dev/null; true`;
-/** The kernel stops one of these before the content service when memory runs out; other work goes first. */
-const PREFIX = ['/usr/bin/nice', '-n', '10', '/usr/bin/choom', '-n', '1000', '--'];
 const derived = value => ({ ...value, derived: true, isNewEvidence: false, isVerbatimUserText: false });
 const refused = code => derived({ status: 'failed', code });
 const source = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
@@ -43,7 +44,7 @@ const EXTENSION = { 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gi
 
 /** File names for the work directory: the person's own where it can stand as one, plain in a shell line, each once. */
 export function workNames(items) {
-  const taken = new Set(['result.md']);
+  const taken = new Set([RESULT]);
   return items.map(({ kind, name, mime }, index) => {
     const own = kind === 'file' ? fileName(name).replace(/[\s/\\'"`$&|;*?!#~(){}[\]=]+/g, '_').replace(/^[.\-_]+/, '') : '';
     const extension = /\.[A-Za-z0-9]{1,8}$/.exec(own)?.[0] ?? (kind === 'image' ? EXTENSION[mime] ?? '' : '');
@@ -73,10 +74,10 @@ export function toldText({ note, stopped, hurried = false, pages, cut }) {
  * `store`: the media ArtifactStore. `gateway`: `{ socketPath, tokenFile }` of the model gateway, for the agent's
  * completions; `look`: its vision route for a task's pictures (../../media/client.js `lookForTask`). `jobs()`: the
  * background jobs (resolved late). `tools`: the directory of the Python libraries (absent: the agent is told so).
- * `pagesOf(text)`, `imageMime(bytes)`: the content service's. `sandbox`: only for tests on a host without bubblewrap, what
- * createSandbox is given besides the work directory; `load`: the agent's module.
+ * `pagesOf(text)`, `imageMime(bytes)`: the content service's. `sandbox`: only for tests on a host without bubblewrap,
+ * `{ bwrap }`; `load`: the module of the way to the model.
  */
-export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools, pagesOf, imageMime, sandbox = null, limits = TASK, load = () => import('../../conversation/task-agent.mjs'), clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
+export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools, pagesOf, imageMime, sandbox = null, limits = TASK, load = () => import('../../conversation/gateway-route.mjs'), clock = Date.now, log = line => process.stderr.write(line + '\n') }) {
   if (!path.isAbsolute(workRoot)) throw fail('TASK_CONFIG');
   fs.mkdirSync(workRoot, { recursive: true, mode: 0o700 });
   if (fs.lstatSync(workRoot).isSymbolicLink()) throw fail('TASK_CONFIG');
@@ -89,10 +90,6 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
     if (!ready()) { complain('no bubblewrap'); return null; }
     try { return await load(); } catch { complain('no agent'); return null; }
   }
-  const box = workDir => {
-    const library = tools && fs.existsSync(tools) ? { dir: fs.realpathSync(tools), at: LIBRARY } : null;
-    return createSandbox({ workDir, limits: TASK_SANDBOX, library, variables: { PYTHONDONTWRITEBYTECODE: '1', ...(library ? { PYTHONPATH: LIBRARY } : {}) }, prefix: PREFIX.every(part => !part.startsWith('/') || fs.existsSync(part)) ? PREFIX : [], ...sandbox });
-  };
   /** The files a task names, from this very conversation; `bad_ref` for anything else. */
   function given(scope, refs) {
     return refs.map(ref => {
@@ -110,6 +107,27 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
     return { python: lines.includes('python'), libraries: Object.keys(MODULES).filter(name => lines.includes(name)).map(name => MODULES[name]) };
   }
 
+  /** The agent on one work directory. -> `{ stopped, hurried, note, result, spent }`: `stopped` null or a key of STOPPED;
+   * `result`: result.md as it was left, '' when there is none. Rejects only with `signal`'s reason. */
+  async function agentOn({ module, workDir, task, files, person, signal }) {
+    const box = openEnvironment(ENVIRONMENT, { workDir, kitDir: tools, offline: true, test: sandbox }), { python, libraries } = await probe(box, signal);
+    const route = module.gatewayRoute({ gateway, person, maxTokens: limits.callOutput }), halt = new AbortController();
+    const timer = setTimeout(() => halt.abort('run_time'), limits.runMs);
+    let looking = false;
+    const watch = setInterval(async () => { if (looking) return; looking = true; try { if (await outgrown(workDir, limits)) halt.abort('work_size'); } finally { looking = false; } }, limits.watchMs);
+    let done;
+    try {
+      done = await runAgent({ route, system: system({ about, python, libraries }), input: taskInput({ task, files }), sandbox: box, limits, halt: halt.signal, signal,
+        look: { ask: given => look({ ...given, person }), imageMime },
+        bounds: { usedUp: spent => usedUp(spent, limits), usedPart: (spent, ms) => usedPart(spent, ms, limits), callOutput: spent => Math.max(1, Math.min(limits.callOutput, limits.output - spent.output)),
+          reminders: limits.remindAt.map((at, n, all) => ({ at, say: n === all.length - 1 ? REMINDER : NUDGE })) } });
+    } finally { clearTimeout(timer); clearInterval(watch); }
+    if (done.stopped === 'failed' && ['BUDGET_EXHAUSTED', 'SPEND_RESTRICTED'].includes(route.refused())) done.stopped = 'spend_tier';
+    let result = '';
+    try { result = (await box.read(`${WORK}/${RESULT}`, { signal: AbortSignal.any([signal, AbortSignal.timeout(limits.closeMs)]) })).trim(); }
+    catch { signal.throwIfAborted(); }
+    return { ...done, result };
+  }
   /** The job: the files into a work directory of its own, the agent, the result into the store. */
   async function work({ input, signal, scope, source: asked }) {
     if (!source(asked?.sourceEventId)) throw fail('failed');
@@ -120,8 +138,7 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
     try {
       const names = workNames(files.map(file => file.meta));
       files.forEach((file, index) => fs.writeFileSync(path.join(workDir, names[index]), file.data, { mode: 0o600, flag: 'wx' }));
-      const sandbox = box(workDir), { python, libraries } = await probe(sandbox, signal);
-      done = await module.runTaskAgent({ gateway, task: input.task, files: names, python, libraries, sandbox, look, imageMime, ...(scope.spendTag ? { person: scope.spendTag } : {}), signal, limits, usedUp: spent => usedUp(spent, limits), usedPart: (spent, ms) => usedPart(spent, ms, limits), grown: () => outgrown(workDir, limits) });
+      done = await agentOn({ module, workDir, task: input.task, files: names, person: scope.spendTag || undefined, signal });
       // The gateway refuses at once when the world is paused; the job's own look at the world, which sends it back to
       // the queue, comes within a second or two. A task is not told as failed for that.
       if (done.stopped === 'failed') await new Promise(resolve => { const timer = setTimeout(resolve, limits.pauseMs); signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true }); });

@@ -24,9 +24,6 @@ export const TASK = Object.freeze({
   /** How long an agent whose model call failed waits for the word that the world is paused. */
   pauseMs: 2500,
 });
-/** The bounds of one child in the sandbox (../../workshop/sandbox.js): tighter than the workshop's, since it shares the
- * content service's 4 GiB with the local speech models. */
-export const TASK_SANDBOX = Object.freeze({ processes: 64, dataBytes: 1024 ** 3, fileBytes: 256 * 1024 ** 2, tmpBytes: 256 * 1024 ** 2, outputBytes: 4 * 1024 ** 2, readBytes: 1024 ** 2 });
 /** What stopped a task -> its name in the ceiling record (authority/src/ceilings.js) and the word she is told. */
 export const STOPPED = Object.freeze({
   run_time: { ceiling: 'task.run_time', told: '用时到了上限' },

@@ -245,8 +245,8 @@ companion-conversation QQ delivery adapter → 实际回执
   简报末尾用固定的话说哪件在哪、哪件没做成。Authority 把它记成她自己的一次活动（`workshop`），做成的进夜间自省的 `seen`；忘记时还没收回的记为中断。
   边界、上限和沙箱见 [capabilities/workshop/README.md](capabilities/workshop/README.md)；它用自己的系统账号和系统单元，不归 companion-deploy 管，见 [deploy/workshop/README.md](deploy/workshop/README.md)。
 - **聊天里交办的活**（代码已有，**尚未部署**）：任何已准入的人在自己的私聊里，她都能用 `companion_activity` 的 `task` 把一件花时间的活（读扫描件、
-  算表格、对照几份文件、整理）交到后台，执行前不询问；群聊和她自己开口的回合不行。它和工坊是两回事：跑在内容服务的后台任务里，模型走私有网关
-  （花费类别 `task`，记在交办的人名下，计入每日上限），不经过工坊服务，也不用主人的订阅。agent 的循环和 token 在沙箱外，它读写的文件和跑的命令
+  算表格、对照几份文件、整理）交到后台，执行前不询问；群聊和她自己开口的回合不行。它和工坊用同一份 agent 代码和同一张环境表，按模型路由分开：这里跑在内容服务的后台任务里，模型走私有网关
+  （花费类别 `task`，记在交办的人名下，计入每日上限），不经过工坊服务，也不用主人的订阅；两条路由不自动互换。agent 的循环和 token 在沙箱外，它读写的文件和跑的命令
   都在 bubblewrap 里，完全断网，只看得到这一件的临时目录；没有可用的 bubblewrap 就没有这项能力。交进去的只有任务说明和点名的文件。做完走后台任务
   现成的告知；完整结果存在媒体库，随来源消息和所用的文件过期、被忘记，标成机器生成的外部内容，不是记忆证据。没有文件可以发给对方。
   每件有时间、调用次数和 token 的保险。见 [capabilities/providers/task/README.md](capabilities/providers/task/README.md)。
