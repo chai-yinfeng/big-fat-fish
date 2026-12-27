@@ -16,7 +16,7 @@ import { createContentControlClient } from '../../authority/src/content-control.
 import { createModelGateway } from '../../model-gateway/server.mjs';
 import { sandboxCommand, sandboxReady } from '../workshop/sandbox.js';
 import { createTaskProvider, toldText, workNames } from '../providers/task/provider.js';
-import { STOPPED, TASK, TASK_SANDBOX, runningLow, usedUp } from '../providers/task/limits.js';
+import { STOPPED, TASK, TASK_SANDBOX, usedPart, usedUp } from '../providers/task/limits.js';
 import { ArtifactStore } from './artifacts.js';
 import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
@@ -129,7 +129,7 @@ for (const who of ['owner', 'friend']) test(`${who}: handed over in a private ch
   // Another conversation's file cannot be handed over, and nothing of the run is left but the result.
   assert.deepEqual([(await f.act(other, 'start', { task: 'MOCK', refs: table.id })).code, fs.readdirSync(f.work)], ['bad_ref', []]);
   // The log: codes and numbers.
-  const line = f.log.find(entry => entry.startsWith('task: ')); assert.match(line, /^task: done ms=\d+ files=2 calls=7 looks=1 uncached=650 input=650 output=80$/);
+  const line = f.log.find(entry => entry.startsWith('task: ')); assert.match(line, /^task: done ms=\d+ files=2 calls=7 looks=1 uncached=650 input=650 output=80 hurried=0$/);
 });
 const scopeOf = (f, who) => ({ entityId: f.core.health().entityId, streamId: who, personId: 'person:' + who, audience: 'private', memoryEpoch: 0 });
 
@@ -244,32 +244,51 @@ test('the bounds themselves, and pictures counted as calls', needs, async t => {
 
 /** The messages to the agent besides the task itself, in a request's body. */
 const told = body => body.messages.filter(message => message.role === 'user').slice(1).map(message => JSON.stringify(message.content));
-const REMINDED = /Most of the time or budget/;
+const NUDGED = /leave it for the end/, REMINDED = /nearly used up/;
+/** Which reminder each message was: `n` to skip what it is stuck on, `r` to finish. */
+const kinds = body => told(body).map(text => `${NUDGED.test(text) ? 'n' : ''}${REMINDED.test(text) ? 'r' : ''}`).join(' ');
 for (const [key, limits, step] of [
   ['calls', { calls: 8 }, small], ['uncached input', { inputUncached: 800 }, small], ['all input', { inputTotal: 16000 }, { ...small, usage: { hit: 1990, miss: 10 } }], ['output', { output: 80 }, small],
   ['time', { runMs: 8000 }, { call: ['bash', { command: 'printf MOCK-半份 > result.md; sleep 1.1' }] }],
-]) test(`most of a bound used up (${key}): the agent is told once, writes down what it has and ends by itself`, needs, async t => {
-  // It goes on until it is told, then takes two more turns, and is not told again.
-  const f = await setup(t, [body => !told(body).length ? step : body.messages.at(-1).role === 'user' ? { call: ['write', { path: 'result.md', content: 'MOCK-收尾，第二部分没做完' }], usage: { hit: 0, miss: 1, out: 1 } } : { text: 'MOCK-短文字，第二部分没做完' }], { limits });
-  await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled(), last = f.bodies.at(-1);
-  assert.deepEqual([told(last).length, REMINDED.test(told(last)[0]), f.bodies.filter(body => told(body).length).length], [1, true, 2]);
-  if (key !== 'time') assert.equal(f.bodies.length, 8);
-  assert.match(job.result, /\nMOCK-短文字，第二部分没做完\n/); assert.doesNotMatch(job.result, /不完整/);
-  const page = await f.act('owner', 'page'); assert.deepEqual([page.text, page.complete, f.jobs.control({ action: 'pending' }).ceilings], ['MOCK-收尾，第二部分没做完', true, undefined]);
+]) test(`the budget going (${key}): told at a quarter and at half to skip what it is stuck on, at three quarters to finish, once each; it ends by itself and the result says it was hurried`, needs, async t => {
+  // It goes on until it is told to finish, then takes two more turns.
+  const f = await setup(t, [body => !kinds(body).includes('r') ? step : body.messages.at(-1).role === 'user' ? { call: ['write', { path: 'result.md', content: 'MOCK-收尾，第二部分没做完' }], usage: { hit: 0, miss: 1, out: 1 } } : { text: 'MOCK-短文字，第二部分没做完' }], { limits });
+  await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled();
+  assert.equal(kinds(f.bodies.at(-1)), 'n n r');
+  if (key !== 'time') assert.deepEqual(f.bodies.map(kinds), ['', '', 'n', 'n', 'n n', 'n n', 'n n r', 'n n r']);
+  assert.match(job.result, /\n这件是快到用量上限时收的尾，可能没有做完。[^\n]*\nMOCK-短文字，第二部分没做完\n/); assert.doesNotMatch(job.result, /没有做完：/);
+  const page = await f.act('owner', 'page'), status = await f.act('owner', 'status');
+  assert.deepEqual([page.text, 'complete' in page, page.hurried, status.status, status.hurried, status.note === page.note, /可能没有做完/.test(page.note)], ['MOCK-收尾，第二部分没做完', false, true, 'done', true, true, true]);
+  assert.equal(f.jobs.control({ action: 'pending' }).ceilings, undefined); assert.match(f.log.at(-1), / hurried=1$/);
 });
-test('told and going on all the same: stopped at the bound as before, with what was written; told once, also when an answer is cut off at that moment', needs, async t => {
+test('told to finish and going on all the same: stopped at the bound as before, with what was written', needs, async t => {
   const f = await setup(t, [small], { limits: { calls: 8 } });
   await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled();
-  assert.deepEqual([f.bodies.length, f.bodies.map(body => told(body).length)], [8, [0, 0, 0, 0, 0, 0, 1, 1]]);
-  assert.match(job.result, /没有做完：模型调用次数到了上限[^]*MOCK-半份/); assert.deepEqual(f.jobs.control({ action: 'pending' }).ceilings, ['task.model_calls']);
-  const g = await setup(t, [small, small, { text: 'MOCK-一半', finish: 'length' }, { text: 'MOCK-说完' }], { limits: { calls: 4 } });
-  await g.act('owner', 'start', { task: 'MOCK' }); assert.match((await g.settled()).result, /\nMOCK-说完\n/);
-  assert.deepEqual([g.bodies.length, told(g.bodies[3]).length], [4, 1]); assert.match(told(g.bodies[3])[0], /cut off[^]*Most of the time or budget/);
+  assert.deepEqual([f.bodies.length, kinds(f.bodies.at(-1))], [8, 'n n r']);
+  assert.match(job.result, /没有做完：模型调用次数到了上限[^]*MOCK-半份/); assert.doesNotMatch(job.result, /收的尾/); assert.deepEqual(f.jobs.control({ action: 'pending' }).ceilings, ['task.model_calls']);
+  const page = await f.act('owner', 'page'); assert.deepEqual([page.complete, page.hurried], [false, true]);
 });
-test('when it is time to finish: any one of the five at three quarters', () => {
+test('several points passed in one turn: only the last is said, the ones before it never; an answer cut off at that moment gets both in one message', needs, async t => {
+  const f = await setup(t, [{ ...small, usage: { out: 60 } }, small, { text: 'MOCK' }], { limits: { output: 100 } });
+  await f.act('owner', 'start', { task: 'MOCK' }); await f.settled(); assert.deepEqual(f.bodies.map(kinds), ['', 'n', 'n']);
+  const g = await setup(t, [{ text: 'MOCK-一半', finish: 'length', usage: { out: 80 } }, { text: 'MOCK-说完' }], { limits: { output: 100 } });
+  await g.act('owner', 'start', { task: 'MOCK' }); assert.match((await g.settled()).result, /收的尾[^]*\nMOCK-说完\n/);
+  assert.deepEqual(g.bodies.map(kinds), ['', 'r']); assert.match(told(g.bodies[1])[0], /cut off[^]*nearly used up/);
+});
+test('a result without the mark: one done in good time, and one an earlier release left; an old hurried result is not taken for a newer job\'s', needs, async t => {
+  const f = await setup(t, [{ text: 'MOCK-早做完' }]);
+  await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled(); assert.doesNotMatch(job.result, /收的尾/);
+  const kept = JSON.parse(f.store.read(f.store.latest(scopeOf(f, 'owner'), 'task-result').id, scopeOf(f, 'owner')).data); assert.deepEqual(Object.keys(kept), ['schema', 'complete', 'cut', 'pages']);
+  const page = await f.act('owner', 'page'), status = await f.act('owner', 'status');
+  assert.deepEqual([page.complete, 'hurried' in page, status.status, 'hurried' in status], [true, false, 'done', false]);
+  await new Promise(resolve => setTimeout(resolve, 5));
+  f.store.put({ scope: scopeOf(f, 'owner'), sourceEventId: 'owner-later', kind: 'task-result', mime: 'application/vnd.companion.task-result+json', data: Buffer.from(JSON.stringify({ ...kept, hurried: true })) });
+  assert.deepEqual([(await f.act('owner', 'page')).hurried, 'hurried' in await f.act('owner', 'status')], [true, false]);
+});
+test('how much of the budget is gone: the most used of the five', () => {
   const none = { calls: 0, inputUncached: 0, inputTotal: 0, output: 0 };
-  assert.deepEqual([runningLow(none, 0), runningLow(none, 15 * 60000 - 1), runningLow(none, 15 * 60000)], [false, false, true]);
-  for (const [key, at] of [['calls', 90], ['inputUncached', 225000], ['inputTotal', 3000000], ['output', 45000]]) assert.deepEqual([runningLow({ ...none, [key]: at - 1 }, 0), runningLow({ ...none, [key]: at }, 0)], [false, true], key);
+  assert.deepEqual([TASK.remindAt, usedPart(none, 0), usedPart(none, 15 * 60000)], [[0.25, 0.5, 0.75], 0, 0.75]);
+  for (const [key, at] of [['calls', 90], ['inputUncached', 225000], ['inputTotal', 3000000], ['output', 45000]]) assert.equal(usedPart({ ...none, [key]: at }, 5 * 60000), 0.75, key);
 });
 
 test('the daily cap: a completion or a picture refused by the gateway ends the task as that, with what there is; an answer cut at the length limit is asked to go on', needs, async t => {
@@ -299,7 +318,7 @@ test('look: only a picture, only up to 2 MiB; the agent is told why not and noth
 test('names in the work directory and the text she is told', () => {
   assert.deepEqual(workNames([{ kind: 'file', name: 'MOCK 报表 (终).xlsx' }, { kind: 'file', name: '../../etc/passwd' }, { kind: 'file', name: 'result.md' }, { kind: 'file', name: 'MOCK 报表 (终).XLSX' }, { kind: 'image', mime: 'image/jpeg' }, { kind: 'file', name: "$(rm -rf ~)`'\"" }, { kind: 'file', name: '长'.repeat(300) + '.pdf' }]),
     ['MOCK_报表_终_.xlsx', 'etc_passwd', 'result-2.md', 'MOCK_报表_终_-2.XLSX', 'image-5.jpg', 'rm_-rf_', '长'.repeat(50) + '.pdf']);
-  for (const stopped of [null, ...Object.keys(STOPPED)]) assert.ok(toldText({ note: '长😀'.repeat(2000), stopped, pages: 999, cut: true }).length <= 1200);
+  for (const stopped of [null, ...Object.keys(STOPPED)]) assert.ok(toldText({ note: '长😀'.repeat(2000), stopped, hurried: true, pages: 999, cut: true }).length <= 1200);
 });
 
 test('the command line of a task: no network and no way out, whatever is asked; the libraries read-only; bounds of its own', () => {

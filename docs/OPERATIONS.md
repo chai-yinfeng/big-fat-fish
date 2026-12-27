@@ -50,7 +50,7 @@ sudo -u companion -H bash -c 'cd ~ && D=~/.local/opt/companion/speech-node/task-
      -r ~/src/companion/current/ops/task-tools/requirements.lock && PYTHONPATH=$D python3 -c "import pypdfium2, openpyxl, PIL; print(\"ok\")"'
 # 期望最后一行是 ok。不用重启：下一件活就会用上。代理不通时去掉 HTTPS_PROXY，加 --index-url https://pypi.tuna.tsinghua.edu.cn/simple
 ```
-日志每件一行 `task: <代码> ms=… files=… calls=… looks=… uncached=… input=… output=…`，只有代码和数字；花费在控制台花费页的“交办的活”。
+日志每件一行 `task: <代码> ms=… files=… calls=… looks=… uncached=… input=… output=… hurried=0|1`，只有代码和数字；花费在控制台花费页的“交办的活”。
 `--models all` 默认以 Vulkan 编译 llama-tts（iGPU，需主机已装 glslc、libvulkan-dev、spirv-headers，缺少时报
 `SPEECH_VULKAN_BUILD_DEPS` 且不下载任何东西；`--cpu-only` 编译旧的纯 CPU 版），重跑会在原 build 目录重新配置编译（-j2 约 3.5 分钟）。
 运行时 `auto` 需要 content 服务进程在 render 组里（能读写 /dev/dri/renderD*）；companion 加入 render 组后须重启它的
