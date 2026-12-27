@@ -17,7 +17,7 @@ import { createModelGateway } from '../../model-gateway/server.mjs';
 import { ENVIRONMENTS } from '../workshop/environments.js';
 import { sandboxCommand, sandboxReady } from '../workshop/sandbox.js';
 import { createTaskProvider, toldText, workNames } from '../providers/task/provider.js';
-import { STOPPED, TASK, usedPart, usedUp } from '../providers/task/limits.js';
+import { STOPPED, TASK, remaining, usedPart, usedUp } from '../providers/task/limits.js';
 import { ArtifactStore } from './artifacts.js';
 import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
@@ -42,7 +42,7 @@ process.exit(done.status ?? 1);
 function streamed(step, n) {
   const chunk = (delta, finish = null, usage) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
   const { hit = 0, miss = 100, out = 10 } = step.usage ?? {};
-  return new Response(chunk(step.call ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call-' + n, type: 'function', function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] } : { role: 'assistant', content: step.text })
+  return new Response(chunk(step.call ? { role: 'assistant', ...(step.text ? { content: step.text } : {}), tool_calls: [{ index: 0, id: 'call-' + n, type: 'function', function: { name: step.call[0], arguments: JSON.stringify(step.call[1]) } }] } : { role: 'assistant', content: step.text })
     + chunk({}, step.finish ?? (step.call ? 'tool_calls' : 'stop'), { prompt_tokens: hit + miss, prompt_cache_hit_tokens: hit, prompt_cache_miss_tokens: miss, completion_tokens: out, total_tokens: hit + miss + out }) + 'data: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
 }
 
@@ -56,7 +56,7 @@ async function setup(t, script, { limits = {}, sandbox } = {}) {
   for (const [actor, person] of [['owner', 'person:owner'], ['friend', 'person:friend']]) {
     core.bindActor({ capabilityId: 'qq', externalActorId: actor, personId: person });
     core.bindStream({ capabilityId: 'qq', streamId: actor, personId: person, audience: 'private' });
-    for (const event of ['file', 'ask', 'later']) core.observe('qq', { streamId: actor, eventId: `${actor}-${event}`, actorId: actor, role: 'user', text: 'MOCK', at: 1 });
+    for (const event of ['file', 'ask', 'later', 'extra']) core.observe('qq', { streamId: actor, eventId: `${actor}-${event}`, actorId: actor, role: 'user', text: 'MOCK', at: 1 });
   }
   const worldStatus = async () => core.worldStatus();
   fs.mkdirSync(at('model'), { mode: 0o700 }); fs.writeFileSync(at('model/settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'MOCK-KEY-not-a-real-key' }), { mode: 0o600 });
@@ -85,7 +85,7 @@ async function setup(t, script, { limits = {}, sandbox } = {}) {
   f.work = path.join(store.root, 'task-work');
   f.content = (who, value) => client.call({ streamId: who, memoryEpoch: 0, ...value });
   f.file = (who, name, text) => f.content(who, { action: 'ingest', kind: 'file', sourceEventId: who + '-file', name, data: Buffer.from(text).toString('base64') });
-  f.act = (who, activity, input, extra = {}) => f.content(who, { action: 'activity', capability: 'task', activity, input: input ?? {}, ...(activity === 'start' ? { sourceEventId: who + '-ask', requestId: 'MOCK-request' } : {}), ...extra });
+  f.act = (who, activity, input, extra = {}) => f.content(who, { action: 'activity', capability: 'task', activity, input: input ?? {}, ...(activity === 'start' || activity === 'continue' ? { sourceEventId: who + (activity === 'start' ? '-ask' : '-later'), requestId: 'MOCK-request' } : {}), ...extra });
   f.newest = () => f.jobs.control({ action: 'list' }).jobs.find(job => job.capability === 'task');
   f.settled = async (status = 'done') => { await until(() => f.newest() && !['queued', 'running'].includes(f.newest().status), 'the task ended'); assert.equal(f.newest().status, status, JSON.stringify([f.newest().failureCode, f.log])); return f.newest(); };
   f.answers = body => body.messages.filter(message => message.role === 'tool').map(message => typeof message.content === 'string' ? message.content : message.content.map(part => part.text).join(''));
@@ -108,7 +108,7 @@ for (const who of ['owner', 'friend']) test(`${who}: handed over in a private ch
   const job = await f.settled();
   // What the agent was given: its instructions, the task and the names of the files; nothing of the chat or the person.
   const [first] = f.bodies, users = first.messages.filter(message => message.role === 'user');
-  assert.deepEqual([users.length, first.messages.length, first.model, first.thinking, first.tools.map(tool => tool.function.name)], [1, 2, 'deepseek-flash', { type: 'enabled' }, ['read', 'write', 'edit', 'bash', 'look']]);
+  assert.deepEqual([users.length, first.messages.length, first.model, first.thinking, first.tools.map(tool => tool.function.name)], [1, 2, 'deepseek-flash', { type: 'enabled' }, ['read', 'write', 'edit', 'bash', 'look', 'ask']]);
   assert.match(JSON.stringify(users[0]), /MOCK-TASK 把第二列加起来[^]*- MOCK_a\.csv[^]*- image-2\.png/); assert.doesNotMatch(JSON.stringify(first), new RegExp(`person:|${who}|${f.root}`));
   // The file's own name became one a shell line takes; the first command, which had it wrong, was simply told so.
   const answers = f.answers(f.bodies.at(-1));
@@ -171,7 +171,7 @@ test('a video asked for while a task runs is done before it; the same task twice
 
 /** A task stuck in a long command, with what it wrote so far. */
 const stuck = [{ call: ['write', { path: 'result.md', content: 'MOCK-半份' }] }, { call: ['bash', { command: 'touch begun; sleep 30' }] }];
-const begun = f => until(() => fs.readdirSync(f.work).some(name => fs.existsSync(path.join(f.work, name, 'begun'))), 'the command began');
+const begun = f => until(() => fs.readdirSync(f.work).some(name => fs.existsSync(path.join(f.work, name, 'work/begun'))), 'the command began');
 
 test('cancelled or paused in the middle of a command: the command and the work directory are gone before the job is; a paused one starts over', needs, async t => {
   const f = await setup(t, stuck);
@@ -211,7 +211,7 @@ test('forgetting: the message that asked takes the job and the result; the messa
   left(); f.provider.sweep(); assert.deepEqual(fs.readdirSync(f.work), []);
   left(); fs.mkdirSync(path.join(f.root, 'speech-data'), { recursive: true });
   const offline = dryRun => forgetOffline(plan('owner-ask'), { base: f.root, storage: { media: { root: 'media-data', workRoot: 'speech-data' } }, inside: (_root, file) => file, dryRun });
-  offline(true); assert.equal(fs.existsSync(path.join(f.work, 'task-left')), true); offline(false); assert.equal(fs.existsSync(f.work), false);
+  offline(true); assert.equal(fs.existsSync(path.join(f.work, 'task-left')), true); offline(false); assert.deepEqual(fs.readdirSync(f.work), []);
 });
 
 const small = { call: ['write', { path: 'result.md', content: 'MOCK-半份' }] };
@@ -245,18 +245,18 @@ test('the bounds themselves, and pictures counted as calls', needs, async t => {
 
 /** The messages to the agent besides the task itself, in a request's body. */
 const told = body => body.messages.filter(message => message.role === 'user').slice(1).map(message => JSON.stringify(message.content));
-const NUDGED = /leave it for the end/, REMINDED = /nearly used up/;
-/** Which reminder each message was: `n` to skip what it is stuck on, `r` to finish. */
-const kinds = body => told(body).map(text => `${NUDGED.test(text) ? 'n' : ''}${REMINDED.test(text) ? 'r' : ''}`).join(' ');
+const REMINDED = /nearly used up/;
+/** `r` for each message that tells it to finish. */
+const kinds = body => told(body).map(text => REMINDED.test(text) ? 'r' : '').join(' ');
 for (const [key, limits, step] of [
   ['calls', { calls: 8 }, small], ['uncached input', { inputUncached: 800 }, small], ['all input', { inputTotal: 16000 }, { ...small, usage: { hit: 1990, miss: 10 } }], ['output', { output: 80 }, small],
   ['time', { runMs: 8000 }, { call: ['bash', { command: 'printf MOCK-半份 > result.md; sleep 1.1' }] }],
-]) test(`the budget going (${key}): told at a quarter and at half to skip what it is stuck on, at three quarters to finish, once each; it ends by itself and the result says it was hurried`, needs, async t => {
+]) test(`the budget going (${key}): told at three quarters to finish, once; it ends by itself and the result says it was hurried`, needs, async t => {
   // It goes on until it is told to finish, then takes two more turns.
   const f = await setup(t, [body => !kinds(body).includes('r') ? step : body.messages.at(-1).role === 'user' ? { call: ['write', { path: 'result.md', content: 'MOCK-收尾，第二部分没做完' }], usage: { hit: 0, miss: 1, out: 1 } } : { text: 'MOCK-短文字，第二部分没做完' }], { limits });
   await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled();
-  assert.equal(kinds(f.bodies.at(-1)), 'n n r');
-  if (key !== 'time') assert.deepEqual(f.bodies.map(kinds), ['', '', 'n', 'n', 'n n', 'n n', 'n n r', 'n n r']);
+  assert.equal(kinds(f.bodies.at(-1)), 'r');
+  if (key !== 'time') assert.deepEqual(f.bodies.map(kinds), ['', '', '', '', '', '', 'r', 'r']);
   assert.match(job.result, /\n这件是快到用量上限时收的尾，可能没有做完。[^\n]*\nMOCK-短文字，第二部分没做完\n/); assert.doesNotMatch(job.result, /没有做完：/);
   const page = await f.act('owner', 'page'), status = await f.act('owner', 'status');
   assert.deepEqual([page.text, 'complete' in page, page.hurried, status.status, status.hurried, status.note === page.note, /可能没有做完/.test(page.note)], ['MOCK-收尾，第二部分没做完', false, true, 'done', true, true, true]);
@@ -265,13 +265,11 @@ for (const [key, limits, step] of [
 test('told to finish and going on all the same: stopped at the bound as before, with what was written', needs, async t => {
   const f = await setup(t, [small], { limits: { calls: 8 } });
   await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled();
-  assert.deepEqual([f.bodies.length, kinds(f.bodies.at(-1))], [8, 'n n r']);
+  assert.deepEqual([f.bodies.length, kinds(f.bodies.at(-1))], [8, 'r']);
   assert.match(job.result, /没有做完：模型调用次数到了上限[^]*MOCK-半份/); assert.doesNotMatch(job.result, /收的尾/); assert.deepEqual(f.jobs.control({ action: 'pending' }).ceilings, ['task.model_calls']);
   const page = await f.act('owner', 'page'); assert.deepEqual([page.complete, page.hurried], [false, true]);
 });
-test('several points passed in one turn: only the last is said, the ones before it never; an answer cut off at that moment gets both in one message', needs, async t => {
-  const f = await setup(t, [{ ...small, usage: { out: 60 } }, small, { text: 'MOCK' }], { limits: { output: 100 } });
-  await f.act('owner', 'start', { task: 'MOCK' }); await f.settled(); assert.deepEqual(f.bodies.map(kinds), ['', 'n', 'n']);
+test('an answer cut off at the moment it is told to finish: both in one message', needs, async t => {
   const g = await setup(t, [{ text: 'MOCK-一半', finish: 'length', usage: { out: 80 } }, { text: 'MOCK-说完' }], { limits: { output: 100 } });
   await g.act('owner', 'start', { task: 'MOCK' }); assert.match((await g.settled()).result, /收的尾[^]*\nMOCK-说完\n/);
   assert.deepEqual(g.bodies.map(kinds), ['', 'r']); assert.match(told(g.bodies[1])[0], /cut off[^]*nearly used up/);
@@ -288,8 +286,118 @@ test('a result without the mark: one done in good time, and one an earlier relea
 });
 test('how much of the budget is gone: the most used of the five', () => {
   const none = { calls: 0, inputUncached: 0, inputTotal: 0, output: 0 };
-  assert.deepEqual([TASK.remindAt, usedPart(none, 0), usedPart(none, 15 * 60000)], [[0.25, 0.5, 0.75], 0, 0.75]);
+  assert.deepEqual([TASK.remindAt, usedPart(none, 0), usedPart(none, 15 * 60000)], [0.75, 0, 0.75]);
   for (const [key, at] of [['calls', 90], ['inputUncached', 225000], ['inputTotal', 3000000], ['output', 45000]]) assert.equal(usedPart({ ...none, [key]: at }, 5 * 60000), 0.75, key);
+});
+
+/** Everything but one page, then the question. */
+const asks = (question = 'MOCK-第二页是什么？') => [{ call: ['write', { path: 'result.md', content: 'MOCK-第一页完；第二页看不清' }] }, { text: 'MOCK-第一页做好了。', call: ['ask', { question }] }];
+const isAsking = f => fs.readdirSync(f.work).filter(name => fs.existsSync(path.join(f.work, name, 'kept.json')));
+const keptOf = (f, name = isAsking(f)[0]) => JSON.parse(fs.readFileSync(path.join(f.work, name, 'kept.json'), 'utf8'));
+const planFor = (f, event, epoch = 0, stream = 'owner') => ({ entityId: f.core.health().entityId, memoryEpoch: 1, affectedStreams: epoch ? [{ streamId: stream, memoryEpoch: epoch }] : [], sourceEvents: [{ streamId: stream, eventId: event }] });
+const live = f => ({ store: f.store, stickers: { forget: () => ({ removed: 0 }) }, jobs: f.jobs, workRoot: path.join(f.root, 'speech-data') });
+
+test('it asks, the answer comes with a file, it goes on in the same folder and conversation, and the whole result takes the place of the part', needs, async t => {
+  const f = await setup(t, [{ call: ['ask', { question: 'MOCK-太早' }] }, ...asks(), { call: ['bash', { command: 'cat result.md; ls' }] }, { call: ['write', { path: 'result.md', content: 'MOCK-两页都完' }] }, { text: 'MOCK-全好了。' }]);
+  const table = await f.file('owner', 'MOCK a.txt', 'MOCK');
+  await f.act('owner', 'start', { task: 'MOCK-TASK', refs: table.id }); const first = await f.settled();
+  // Nothing written yet: it was told to write first.
+  assert.match(f.answers(f.bodies[1])[0], /First write what is done/);
+  assert.match(first.result, /\nMOCK-第一页做好了。\n要问对方的：MOCK-第二页是什么？\n对方答了[^]*continue[^]*完整结果共 1 页/); assert.doesNotMatch(first.result, /没有做完：|不再等/);
+  assert.deepEqual([first.waiting, f.bodies.length, isAsking(f).length], [true, 3, 1]);
+  const status = await f.act('owner', 'status'), part = await f.act('owner', 'page');
+  assert.deepEqual([status.status, status.question, part.complete, part.question, part.text], ['waiting_for_answer', 'MOCK-第二页是什么？', false, 'MOCK-第二页是什么？', 'MOCK-第一页完；第二页看不清']);
+  f.jobs.control({ action: 'notice', id: first.id, state: 'issued' }); assert.equal((await f.content('owner', { action: 'jobResult', ref: first.id })).asked, true);
+  // What is kept says whose it is and nothing more of the person.
+  const kept = keptOf(f); assert.deepEqual([kept.scope.streamId, kept.sources, kept.jobId, Object.keys(kept.scope).length, kept.spent.calls], ['owner', ['owner-ask', 'owner-file'], first.id, 5, 3]);
+  // Nobody else has one, and nothing but this conversation's own files goes with the answer.
+  assert.deepEqual([(await f.act('friend', 'continue', { answer: 'MOCK' })).code, (await f.act('friend', 'status')).status, (await f.act('owner', 'continue', { answer: 'MOCK', refs: 'media:nope' })).code], ['nothing_waiting', 'none', 'bad_ref']);
+  for (const scope of [{ ...scopeOf(f, 'owner'), audience: 'shared' }, { ...scopeOf(f, 'owner'), personId: 'person:self' }]) assert.equal((await f.provider.call(scope, { activity: 'continue', input: { answer: 'MOCK' }, sourceEventId: 'owner-later' })).code, 'not_allowed');
+  assert.equal((await f.provider.call({ ...scopeOf(f, 'owner'), memoryEpoch: 1 }, { activity: 'continue', input: { answer: 'MOCK' }, sourceEventId: 'owner-later' })).code, 'nothing_waiting');
+  for (const input of [{}, { answer: ' ' }, { answer: 'x'.repeat(2001) }, { answer: 'MOCK', task: 'MOCK' }]) await assert.rejects(f.act('owner', 'continue', input));
+  await assert.rejects(f.act('owner', 'continue', { answer: 'MOCK' }, { sourceEventId: undefined }));
+  const more = await f.content('owner', { action: 'ingest', kind: 'file', sourceEventId: 'owner-extra', name: 'MOCK a.txt', data: Buffer.from('MOCK-二').toString('base64') });
+  assert.equal((await f.act('owner', 'continue', { answer: 'MOCK-第二页在这', refs: more.id })).status, 'processing');
+  await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'gone on');
+  // The same conversation, one set of instructions, then the answer; the folder as it was, the new file under a name of its own.
+  const body = f.bodies[3]; assert.deepEqual([body.messages.filter(message => message.role === 'system').length, body.messages.findLast(message => message.role === 'user') === body.messages.at(-1)], [1, true]);
+  assert.match(JSON.stringify(body.messages), /MOCK-TASK[^]*MOCK-太早[^]*MOCK-第二页在这[^]*- MOCK_a-2\.txt/); assert.doesNotMatch(JSON.stringify(body.messages.at(-1)), /begun once/);
+  assert.match(f.answers(f.bodies[4]).at(-1), /第二页看不清[^]*MOCK_a-2\.txt/);
+  const page = await f.act('owner', 'page'), after = await f.act('owner', 'status');
+  assert.deepEqual([page.text, page.complete, 'question' in page, after.status, 'question' in after, fs.readdirSync(f.work), (await f.act('owner', 'continue', { answer: 'MOCK' })).code], ['MOCK-两页都完', true, false, 'done', false, [], 'nothing_waiting']);
+  assert.match(f.log.filter(line => line.startsWith('task: ')).join('\n'), /^task: asked .*\ntask: done .* continued=1$/);
+});
+
+for (const event of ['owner-ask', 'owner-file', 'owner-later', 'owner-extra']) for (const offline of [false, true]) test(`forgetting ${event} takes a task that asked again: folder, conversation, results and records (${offline ? 'offline' : 'live'})`, needs, async t => {
+  const f = await setup(t, [...asks(), ...asks('MOCK-再问')]), table = await f.file('owner', 'MOCK.txt', 'MOCK');
+  await f.act('owner', 'start', { task: 'MOCK', refs: table.id }); const first = await f.settled();
+  const more = await f.content('owner', { action: 'ingest', kind: 'file', sourceEventId: 'owner-extra', name: 'MOCK.txt', data: Buffer.from('MOCK').toString('base64') });
+  await f.act('owner', 'continue', { answer: 'MOCK', refs: more.id }); await until(() => f.newest().id !== first.id && f.newest().waiting, 'asked again');
+  assert.deepEqual([isAsking(f).length, keptOf(f).sources, keptOf(f).spent.calls], [1, ['owner-ask', 'owner-file', 'owner-later', 'owner-extra'], 4]);
+  const run = (plan, dryRun) => offline ? forgetOffline(plan, { base: f.root, storage: { media: { root: 'media-data', workRoot: 'speech-data' } }, inside: (_root, file) => file, dryRun }) : forgetLive(plan, live(f));
+  // Another conversation's message of that name, and a look only: all stays.
+  run(planFor(f, event, 0, 'friend')); if (offline) run(planFor(f, event), true); assert.equal(isAsking(f).length, 1);
+  run(planFor(f, event));
+  assert.deepEqual([fs.readdirSync(f.work), f.store.records().filter(meta => meta.kind === 'task-result' && !(event === 'owner-later' || event === 'owner-extra')).length], [[], 0]);
+  assert.equal(f.store.latest(scopeOf(f, 'owner'), 'task-result')?.sourceEventId, ['owner-later', 'owner-extra'].includes(event) ? 'owner-ask' : undefined);
+  if (['owner-ask', 'owner-later'].includes(event)) assert.equal(JSON.parse(fs.readFileSync(path.join(f.store.root, 'jobs.json'))).jobs.some(job => job.input.answer !== undefined), false);
+});
+
+test('a retired epoch of the conversation takes it as well; one of another conversation stays', needs, async t => {
+  const f = await setup(t, asks()); await f.act('owner', 'start', { task: 'MOCK' }); await f.settled();
+  forgetLive(planFor(f, 'friend-x', 1, 'friend'), live(f)); assert.equal(isAsking(f).length, 1);
+  forgetLive(planFor(f, 'owner-x', 1), live(f)); assert.deepEqual([fs.readdirSync(f.work), f.jobs.control({ action: 'list' }).jobs], [[], []]);
+});
+
+test('kept across a restart and for seven days, then said to be too late; what no record speaks of any more is cleared; the result stays its own time', needs, async t => {
+  const f = await setup(t, asks()); await f.act('owner', 'start', { task: 'MOCK' }); await f.settled();
+  const provider = (clock, jobs = f.jobs) => createTaskProvider({ store: f.store, gateway: {}, jobs: () => jobs, workRoot: f.work, pagesOf: webPages, imageMime, sandbox: {}, clock, log() {} }), scope = scopeOf(f, 'owner');
+  provider(Date.now).sweep(); assert.equal(isAsking(f).length, 1);
+  const late = provider(() => Date.now() + TASK.keepMs), answer = { activity: 'continue', input: { answer: 'MOCK' }, sourceEventId: 'owner-later' };
+  const refusal = await late.call(scope, answer); assert.deepEqual([refusal.code, /过了保留的时间/.test(refusal.note)], ['expired', true]);
+  late.sweep(); assert.deepEqual(fs.readdirSync(f.work), []); assert.equal((await f.act('owner', 'page')).text, 'MOCK-第一页完；第二页看不清');
+  assert.deepEqual([(await f.act('owner', 'status')).status, (await f.act('owner', 'continue', { answer: 'MOCK' })).code], ['done', 'expired']);
+  const g = await setup(t, asks()); await g.act('owner', 'start', { task: 'MOCK' }); await g.settled();
+  createTaskProvider({ store: g.store, gateway: {}, jobs: () => ({ keys: () => [], has: () => false }), workRoot: g.work, pagesOf: webPages, imageMime, sandbox: {}, log() {} }).sweep(); assert.deepEqual(fs.readdirSync(g.work), []);
+});
+
+test('one kept task a person: a new one leaves it alone and says so; only when that one asks too does the first go, and it is told', needs, async t => {
+  const f = await setup(t, [...asks('MOCK-甲'), { text: 'MOCK-乙完' }, ...asks('MOCK-丙'), ...asks('MOCK-丁')]);
+  const done = async count => { await until(() => f.jobs.control({ action: 'list' }).jobs.filter(job => job.status === 'done').length === count, 'task ' + count); return f.newest(); };
+  assert.equal('note' in await f.act('owner', 'start', { task: 'MOCK-甲' }), false); await done(1);
+  assert.match((await f.act('owner', 'start', { task: 'MOCK-乙' })).note, /仍然留着[^]*不再等/); await done(2);
+  // The newer one finished; the first still waits.
+  const status = await f.act('owner', 'status'); assert.deepEqual([status.status, status.question, isAsking(f).length], ['done', 'MOCK-甲', 1]);
+  await f.act('friend', 'start', { task: 'MOCK-丙' }); await done(3); assert.equal(isAsking(f).length, 2);
+  await f.act('owner', 'start', { task: 'MOCK-丁' }); assert.match((await done(4)).result, /之前等回答的那件不再等了/);
+  assert.deepEqual(isAsking(f).map(name => keptOf(f, name).question).sort(), ['MOCK-丁', 'MOCK-丙'].sort());
+});
+
+test('paused while going on: it stays kept, and starts that step again with the files in once; another answer meanwhile is refused, the same one is the same; a failure before the agent leaves it waiting', needs, async t => {
+  const f = await setup(t, [...asks(), { call: ['bash', { command: 'touch begun; sleep 30' }] }, { call: ['bash', { command: 'ls' }] }, { text: 'MOCK-完' }]);
+  await f.act('owner', 'start', { task: 'MOCK' }); const first = await f.settled();
+  const more = await f.file('owner', 'MOCK.txt', 'MOCK'), inside = () => isAsking(f).some(name => fs.existsSync(path.join(f.work, name, 'work/begun')));
+  await f.act('owner', 'continue', { answer: 'MOCK-答', refs: more.id }); await until(inside, 'the command began');
+  assert.deepEqual([(await f.act('owner', 'continue', { answer: 'MOCK-答', refs: more.id })).already, (await f.act('owner', 'continue', { answer: 'MOCK-改口' })).code, (await f.act('owner', 'status')).status, f.jobs.control({ action: 'list' }).jobs.some(job => job.waiting)], [true, 'already_continued', 'processing', false]);
+  f.provider.sweep(); assert.equal(isAsking(f).length, 1);
+  f.core.setWorldPaused({ paused: true, expectedRevision: f.core.worldStatus().revision }); await until(() => !f.jobs.running, 'unwound');
+  assert.deepEqual([f.newest().status, isAsking(f).length], ['queued', 1]); f.provider.sweep(); assert.equal(isAsking(f).length, 1);
+  f.core.setWorldPaused({ paused: false, expectedRevision: f.core.worldStatus().revision });
+  await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'gone on');
+  assert.match(JSON.stringify(f.bodies.at(-2).messages.at(-1)), /begun once and cut off/); assert.match(f.answers(f.bodies.at(-1)).at(-1), /^MOCK\.txt\nbegun\nresult\.md/); assert.deepEqual(fs.readdirSync(f.work), []);
+  const g = await setup(t, asks()); await g.act('owner', 'start', { task: 'MOCK' }); await g.settled(); const name = isAsking(g)[0];
+  const broken = createTaskProvider({ store: g.store, gateway: {}, jobs: () => g.jobs, workRoot: g.work, pagesOf: webPages, imageMime, sandbox: { bwrap: '/nonexistent/bwrap' }, log() {} });
+  await assert.rejects(broken.runner.run({ id: 'MOCK', input: { from: name, answer: 'MOCK', refs: [] }, scope: scopeOf(g, 'owner'), source: { sourceEventId: 'owner-later' }, stage: (_name, _ms, body) => body({ slice: run => run(new AbortController().signal) }) }), { code: 'sandbox_failed' });
+  assert.equal((await g.act('owner', 'status')).status, 'waiting_for_answer');
+});
+
+test('the bounds go on counting over an answer, with a least share for what follows it', needs, async t => {
+  const spent = { ms: 19 * 60000, calls: 30, inputUncached: 290000, inputTotal: 1000000, output: 59000 };
+  const { runMs, calls, inputUncached, inputTotal, output } = remaining(spent); assert.deepEqual([runMs, calls, inputUncached, inputTotal, output], [8 * 60000, 90, 100000, 3000000, 20000]);
+  const f = await setup(t, [...asks(), small], { limits: { calls: 5, resume: { ...TASK.resume, calls: 4 } } });
+  await f.act('owner', 'start', { task: 'MOCK' }); const first = await f.settled(); await f.act('owner', 'continue', { answer: 'MOCK' });
+  await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'stopped'); assert.equal(f.bodies.length, 2 + 4);
+  assert.match(f.newest().result, /没有做完：模型调用次数到了上限/); assert.deepEqual([fs.readdirSync(f.work), (await f.act('owner', 'status')).status], [[], 'done']);
 });
 
 test('the daily cap: a completion or a picture refused by the gateway ends the task as that, with what there is; an answer cut at the length limit is asked to go on', needs, async t => {
@@ -319,6 +427,8 @@ test('look: only a picture, only up to 2 MiB; the agent is told why not and noth
 test('names in the work directory and the text she is told', () => {
   assert.deepEqual(workNames([{ kind: 'file', name: 'MOCK 报表 (终).xlsx' }, { kind: 'file', name: '../../etc/passwd' }, { kind: 'file', name: 'result.md' }, { kind: 'file', name: 'MOCK 报表 (终).XLSX' }, { kind: 'image', mime: 'image/jpeg' }, { kind: 'file', name: "$(rm -rf ~)`'\"" }, { kind: 'file', name: '长'.repeat(300) + '.pdf' }]),
     ['MOCK_报表_终_.xlsx', 'etc_passwd', 'result-2.md', 'MOCK_报表_终_-2.XLSX', 'image-5.jpg', 'rm_-rf_', '长'.repeat(50) + '.pdf']);
+  assert.deepEqual(workNames([{ kind: 'image', mime: 'image/png' }, { kind: 'file', name: 'A.txt' }], ['image-1.png', 'a.TXT']), ['image-1-2.png', 'A-2.txt']);
+  assert.ok(toldText({ note: '长'.repeat(2000), stopped: null, hurried: true, question: '问'.repeat(2000), replaced: true, pages: 999, cut: true }).length <= 1200);
   for (const stopped of [null, ...Object.keys(STOPPED)]) assert.ok(toldText({ note: '长😀'.repeat(2000), stopped, hurried: true, pages: 999, cut: true }).length <= 1200);
 });
 

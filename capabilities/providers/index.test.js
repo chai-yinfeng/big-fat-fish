@@ -55,8 +55,8 @@ test('metering as it is today: vision and web on the legacy counters, local spee
   assert.equal(CAPABILITIES.find(item => item.id === 'web-self').actions.some(action => action.model || action.content), false);
 });
 
-test('companion_activity offers exactly the actions declared for it: watching a video, its status, its pages and its stills; handing over a piece of work, its status and its result', () => {
-  assert.deepEqual(JSON.parse(JSON.stringify(ACTIVITIES)), [{ capability: 'video', title: '看视频', actions: ['watch', 'status', 'page', 'frames'] }, { capability: 'task', title: '交办的活', actions: ['start', 'status', 'page'] }]);
+test('companion_activity offers exactly the actions declared for it: watching a video, its status, its pages and its stills; handing over a piece of work, going on with one that asked, its status and its result', () => {
+  assert.deepEqual(JSON.parse(JSON.stringify(ACTIVITIES)), [{ capability: 'video', title: '看视频', actions: ['watch', 'status', 'page', 'frames'] }, { capability: 'task', title: '交办的活', actions: ['start', 'continue', 'status', 'page'] }]);
   const meter = Object.fromEntries(CAPABILITIES.map(item => [item.id, item.meter]));
   // A new video is counted in a local row; the summary's money is its own paid row.
   assert.deepEqual([meter.video.kind, meter.video.source, meter['video-note'].spendCategory], ['local', 'reported', 'activity']);

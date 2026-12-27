@@ -24,7 +24,7 @@ const textOf = message => (message?.content ?? []).filter(part => part.type === 
 /** The end of what a command printed, at most `chars`. */
 const tail = (text, chars) => text.length > chars ? `[… ${text.length - chars} characters left out]\n${text.slice(-chars)}` : text;
 
-function createTools({ sandbox, look, limits }) {
+function createTools({ sandbox, look, ask, limits }) {
   const string = (description, extra = {}) => ({ type: 'string', description, ...extra });
   const tool = (name, description, properties, required, execute) => ({ name, label: name, description, parameters: { type: 'object', additionalProperties: false, properties, required }, executionMode: 'sequential', execute: async (_id, params, signal) => said(await execute(params, signal)) });
   const file = string('path, relative to your folder');
@@ -60,6 +60,7 @@ function createTools({ sandbox, look, limits }) {
       return `${output() || '(no output)'}${code === 0 ? '' : `\n[exit code ${code}]`}`;
     }),
     ...(look ? [tool('look', 'Asks a vision model about a picture in your folder.', { path: file, question: string('what you want to know, e.g. "write out all text on this page, tables as Markdown"', { minLength: 1, maxLength: limits.questionChars }) }, ['path', 'question'], async (params, signal) => look(inWork(params.path), params.question, signal))] : []),
+    ...(ask ? [tool('ask', 'Asks the person one question and ends your work here; it goes on when they answer.', { question: string('the one question, in the language of the task', { minLength: 1, maxLength: limits.askChars }) }, ['question'], async params => { await ask(params.question); return 'Asked.'; })] : []),
   ];
 }
 
@@ -78,20 +79,22 @@ const pause = (ms, signal) => new Promise((resolve, reject) => {
  * - `system`: ./instructions; `input`: the task. `sandbox`: createSandbox's.
  * - `look`: absent, or `{ ask({ imageBase64, mime, question, signal }) -> { description, truncated, usage }, imageMime }`:
  *   a vision model, and what tells a picture's type (throws for anything else).
- * - `limits`: `toolChars`, `commandMs`, `commandMaxMs` and, with `look`, `pictureBytes`, `questionChars`.
+ * - `ask`: absent, or `async question => ...`: the agent may end with a question to the person; throws when it may not yet.
+ *   `messages`: what an agent that asked had said and seen; `input` is then what goes on from there.
+ * - `limits`: `toolChars`, `commandMs`, `commandMaxMs` and, with `look`, `pictureBytes`, `questionChars`, with `ask`, `askChars`.
  * - `bounds`: `usedUp(spent)` -> which bound is used up, or null; `usedPart(spent, ms, usage)` -> how much of the budget
  *   is gone, 0 to 1 (`usage`: the last turn's); `callOutput(spent)` -> output one call may have, or undefined;
  *   `reminders`: `[{ at, say }]`, each said once when that part is gone (of several passed in one turn only the last);
  *   the last one tells it to finish.
  * - `halt`: a signal that ends the work where it stands; its reason is the word `stopped` gets. `signal`: gives it up.
- * -> `{ stopped, hurried, last, note, spent }`: `stopped` null when the agent finished by itself, else 'failed' or the
+ * -> `{ stopped, asked, hurried, last, note, spent, messages }`: `asked`: its question, or null; `stopped` null when the agent finished or asked by itself, else 'failed' or the
  * word of a bound; `hurried`: it was told to finish, so parts may be missing; `last`: its last message; `note`: its
- * closing words, '' when it did not finish. Rejects only with `signal`'s reason. When it settles, nothing of it runs.
+ * closing words, '' when it did not finish; `spent`: by this run alone. Rejects only with `signal`'s reason. When it settles, nothing of it runs.
  */
-export async function runAgent({ route, system, input, sandbox, look = null, limits, bounds = {}, halt = null, signal }) {
+export async function runAgent({ route, system, input, sandbox, look = null, ask = null, messages = [], limits, bounds = {}, halt = null, signal }) {
   const { usedUp = () => null, usedPart = () => 0, callOutput = () => undefined, reminders = [] } = bounds;
   const spent = { calls: 0, inputUncached: 0, inputTotal: 0, output: 0, looks: 0 }, from = Date.now(), over = new AbortController();
-  let stopped = null, told = 0, failures = 0;
+  let stopped = null, asked = null, told = 0, failures = 0;
   const count = (uncached, total, output) => { spent.inputUncached += uncached; spent.inputTotal += total; spent.output += output; };
   const stop = why => { stopped ??= why; over.abort(new Error(why)); agent.abort(); };
   const seen = async (file, question, inner) => {
@@ -117,7 +120,7 @@ export async function runAgent({ route, system, input, sandbox, look = null, lim
   const { Agent, model, thinkingLevel, retryAfter = () => null, options = {} } = route;
   const agent = new Agent({
     ...options, toolExecution: 'sequential',
-    initialState: { systemPrompt: system, model, thinkingLevel, messages: [], tools: createTools({ sandbox, look: look && seen, limits }) },
+    initialState: { systemPrompt: system, model, thinkingLevel, messages, tools: createTools({ sandbox, look: look && seen, ask: ask && (async question => { await ask(question); asked = question; }), limits }) },
     streamFn: (m, context, given) => { spent.calls++; const maxTokens = callOutput(spent); return route.streamFn(m, context, maxTokens === undefined ? given : { ...given, maxTokens }); },
     finishTurn: ({ message, toolResults }) => {
       const usage = message.usage ?? {}, uncached = (usage.input ?? 0) + (usage.cacheWrite ?? 0);
@@ -125,6 +128,7 @@ export async function runAgent({ route, system, input, sandbox, look = null, lim
       if (message.stopReason === 'error' || message.stopReason === 'aborted') return;
       // An answer without a tool call that was not cut off is the end of the work, whatever it used.
       if (message.stopReason !== 'length' && !toolResults.length) return;
+      if (asked !== null) return { action: 'end' };
       const bound = usedUp(spent);
       if (bound) { stopped ??= bound; return { action: 'end' }; }
       const words = message.stopReason === 'length' && !toolResults.length ? [CUT_OFF] : [];
@@ -154,6 +158,7 @@ export async function runAgent({ route, system, input, sandbox, look = null, lim
   } finally { signal.removeEventListener('abort', onAbort); halt?.removeEventListener('abort', onHalt); }
   signal.throwIfAborted();
   const message = last();
-  if (!stopped && message?.stopReason !== 'stop') stopped = 'failed';
-  return { stopped, hurried: reminders.length > 0 && told === reminders.length, last: message, note: stopped ? '' : textOf(message), spent };
+  if (!stopped && asked === null && message?.stopReason !== 'stop') stopped = 'failed';
+  // The instructions are not among the messages: who goes on with them says them anew.
+  return { stopped, asked: stopped ? null : asked, messages: agent.state.messages.filter(({ role }) => role !== 'system'), hurried: reminders.length > 0 && told === reminders.length, last: message, note: stopped ? '' : textOf(message), spent };
 }

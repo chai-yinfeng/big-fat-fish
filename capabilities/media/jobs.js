@@ -78,7 +78,7 @@ export function createGate() {
 
 /**
  * `runners`: `{ [capability]: { title, action, priority: 'timely' | 'yielding', deadlineMs, input(raw) -> input,
- * dedupe?(input) -> key, run({ input, signal, stage, scope, source }) -> { text } } }`. `scope` and `source` are the
+ * dedupe?(input) -> key, run({ id, input, signal, stage, scope, source }) -> { text, asked? } } }`. `scope` and `source` are the
  * job's own (who asked, in which conversation, by which message), for what the runner files under them. With
  * `dedupe`, a second registration of the same key in the same scope while the first is waiting or running is that
  * first job again (`duplicate: true`): nothing new is queued and no slot is taken.
@@ -92,7 +92,8 @@ export function createGate() {
  * that is running already is not interrupted). A runner's `handover(job)` is what Authority is given of a finished job
  * with the untold list (`own`), for a job that is told to nobody; no other job's result is ever in that list. A runner
  * that met one of its fixed ceilings names it (`ceiling`, on its result or on the error it fails with, a name of
- * authority/src/ceilings.js): Authority gets the name once, with the untold list. `worldStatus()` -> `{ paused, revision }`.
+ * authority/src/ceilings.js): Authority gets the name once, with the untold list. `asked: true` on a result: the job ended
+ * with a question to the person, which is in the text; a runner's `waiting(job)` tells whether the answer is still waited for. `worldStatus()` -> `{ paused, revision }`.
  */
 export function createJobs({ file, runners, gate = createGate(), worldStatus, usage, clock = Date.now, worldCheckMs = JOBS.worldCheckMs }) {
   if (!path.isAbsolute(file)) throw fail('MEDIA_JOB_CONFIG');
@@ -109,6 +110,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
   };
   const report = body => { try { Promise.resolve(usage.record(body)).catch(() => {}); } catch {} };
   const laneOf = capability => runners[capability]?.lane ?? COMMON, lanes = [...new Set([COMMON, ...Object.keys(runners).map(laneOf)])];
+  const waiting = job => runners[job.capability]?.waiting?.(job) === true;
   const behind = job => runners[job.capability]?.behind === true;
   const metered = capability => runners[capability]?.ledger !== false;
   const pause = ms => new Promise(resolve => { const wake = () => { clearTimeout(timer); sleepers.delete(wake); resolve(); }, timer = setTimeout(wake, ms); sleepers.add(wake); });
@@ -148,7 +150,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       if (job.status === 'queued' && now >= job.deadlineAt) { settle(job, 'expired', { failureCode: 'deadline' }); changed = true; }
       if (FINISHED.includes(job.status) && job.notice.state !== 'closed' && now >= job.expiresAt) { job.notice = { state: 'closed', outcome: 'expired', at: now }; job.result = null; changed = true; }
     }
-    const settled = state.jobs.filter(job => !['queued', 'running'].includes(job.status) && ['closed', 'none'].includes(job.notice.state));
+    const settled = state.jobs.filter(job => !['queued', 'running'].includes(job.status) && ['closed', 'none'].includes(job.notice.state) && !waiting(job));
     const dropped = new Set(settled.slice(0, Math.max(0, settled.length - JOBS.kept)));
     if (dropped.size) { state.jobs = state.jobs.filter(job => !dropped.has(job)); changed = true; }
     // An idle look writes nothing.
@@ -192,10 +194,11 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       try { const now = await world(); if (!now || now.paused || now.revision !== revision) controller.abort(fail('paused')); } finally { checking = false; }
     }, worldCheckMs);
     try {
-      const result = await runner.run({ input: job.input, signal: controller.signal, scope: { ...job.scope, ...(spendTags.has(job.id) ? { spendTag: spendTags.get(job.id) } : {}) }, source: { ...job.source }, stage: (name, timeoutMs, body) => stage(job, controller, name, timeoutMs, body) });
+      const result = await runner.run({ id: job.id, input: job.input, signal: controller.signal, scope: { ...job.scope, ...(spendTags.has(job.id) ? { spendTag: spendTags.get(job.id) } : {}) }, source: { ...job.source }, stage: (name, timeoutMs, body) => stage(job, controller, name, timeoutMs, body) });
       controller.signal.throwIfAborted();
       if (!text(result?.text, JOBS.resultChars)) throw fail('failed');
       met(job, result);
+      if (result.asked === true) job.asked = true;
       settle(job, 'done', { result: { text: result.text, ...(text(result.excerpt, 300) ? { excerpt: result.excerpt } : {}) }, worldRevision: (await world())?.revision ?? null });
     } catch (error) {
       const reason = controller.signal.aborted ? controller.signal.reason?.code : null;
@@ -236,19 +239,20 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     gate,
     start: kick,
     /** A job for the person of `scope`, as Authority derived it. Returns `{ id, capability, status, failureCode }`:
-     * `queued`, or `rejected` with `busy` (the lane's queue or this person's share of it is full; counted in the usage ledger). */
-    register(scope, { capability, input, source } = {}) {
+     * `queued`, or `rejected` with `busy` (the lane's queue or this person's share of it is full; counted in the usage ledger). `also`: more messages of
+     * the conversation it rests on; forgetting any of them takes the record too. */
+    register(scope, { capability, input, source, also = [] } = {}) {
       const next = registering.then(async () => {
         const owner = scopeOf(scope), runner = Object.hasOwn(runners, capability) ? runners[capability] : null;
         if (!runner || closed) throw fail('MEDIA_ACTION_DENIED');
-        if (source?.requestId !== undefined && !text(source.requestId) || source?.sourceEventId !== undefined && !text(source.sourceEventId)) throw fail('MEDIA_INPUT_INVALID');
+        if (source?.requestId !== undefined && !text(source.requestId) || source?.sourceEventId !== undefined && !text(source.sourceEventId) || !Array.isArray(also) || !also.every(id => text(id))) throw fail('MEDIA_INPUT_INVALID');
         const accepted = runner.input(input), now = clock(), dedupeKey = typeof runner.dedupe === 'function' ? runner.dedupe(accepted) : null;
         if (dedupeKey !== null && !text(dedupeKey)) throw fail('MEDIA_JOB_RUNNER');
         const same = dedupeKey === null ? null : active().find(entry => entry.capability === capability && entry.dedupeKey === dedupeKey && sameScope(entry.scope, owner));
         if (same) return { ...brief(same), duplicate: true };
         const job = {
           id: 'job:' + randomUUID(), capability, action: runner.action, priority: runner.priority, scope: owner,
-          source: { requestId: source?.requestId ?? null, sourceEventId: source?.sourceEventId ?? null }, dedupeKey, input: accepted,
+          source: { requestId: source?.requestId ?? null, sourceEventId: source?.sourceEventId ?? null }, ...(also.length ? { also } : {}), dedupeKey, input: accepted,
           status: 'queued', attempts: 0, progress: null, createdAt: now, startedAt: null, endedAt: null, deadlineAt: now + runner.deadlineMs,
           result: null, failureCode: null, notice: { state: 'none', at: now },
         };
@@ -276,15 +280,17 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       const owner = scopeOf(scope), job = find(id);
       if (!job || !sameScope(job.scope, owner)) throw fail('MEDIA_FORBIDDEN');
       if (job.notice.state !== 'issued' || !FINISHED.includes(job.status)) throw fail('MEDIA_UNAVAILABLE');
-      return { id: job.id, capability: job.capability, title: runners[job.capability]?.title ?? job.capability, status: job.status, failureCode: job.failureCode, text: job.result?.text ?? null, derived: true, isNewEvidence: false, isVerbatimUserText: false };
+      return { id: job.id, capability: job.capability, title: runners[job.capability]?.title ?? job.capability, status: job.status, failureCode: job.failureCode, text: job.result?.text ?? null, ...(job.asked ? { asked: true } : {}), derived: true, isNewEvidence: false, isVerbatimUserText: false };
     },
     /** How the newest job of one capability in this very conversation stands (no result, no input), or null. */
     recent(scope, capability) {
       const owner = scopeOf(scope), job = state.jobs.findLast(entry => entry.capability === capability && sameScope(entry.scope, owner));
-      return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? ahead(job) : 0, createdAt: job.createdAt, startedAt: job.startedAt, endedAt: job.endedAt } : null;
+      return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? ahead(job) : 0, createdAt: job.createdAt, startedAt: job.startedAt, endedAt: job.endedAt, ...(job.asked ? { asked: true } : {}) } : null;
     },
     /** Jobs waiting or running in the common lane, all people together (for an estimate of the wait there). */
     get waiting() { return active(COMMON).filter(job => job.status === 'running' || !behind(job)).length; },
+    /** Whether a job is on record here. */
+    has: id => find(id) !== undefined,
     /** What the jobs of one capability that wait or run are about (their `dedupe` keys). */
     keys: capability => active().filter(job => job.capability === capability).map(job => job.dedupeKey),
     /** Control socket only (Authority). */
@@ -302,7 +308,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       }
       if (input.action === 'list') {
         only();
-        return { limits: { queued: JOBS.queued, perPerson: JOBS.perPerson }, jobs: state.jobs.map(job => ({ id: job.id, capability: job.capability, title: runners[job.capability]?.title ?? job.capability, action: job.action, priority: job.priority, status: job.status, failureCode: job.failureCode, attempts: job.attempts, progress: job.progress, scope: job.scope, createdAt: job.createdAt, startedAt: job.startedAt, endedAt: job.endedAt, deadlineAt: job.deadlineAt, notice: { state: job.notice.state, outcome: job.notice.outcome ?? null, at: job.notice.at }, result: job.result?.text ?? null })).reverse() };
+        return { limits: { queued: JOBS.queued, perPerson: JOBS.perPerson }, jobs: state.jobs.map(job => ({ id: job.id, capability: job.capability, title: runners[job.capability]?.title ?? job.capability, action: job.action, priority: job.priority, status: job.status, failureCode: job.failureCode, attempts: job.attempts, progress: job.progress, scope: job.scope, createdAt: job.createdAt, startedAt: job.startedAt, endedAt: job.endedAt, deadlineAt: job.deadlineAt, notice: { state: job.notice.state, outcome: job.notice.outcome ?? null, at: job.notice.at }, result: job.result?.text ?? null, ...(waiting(job) ? { waiting: true } : {}) })).reverse() };
       }
       if (input.action === 'cancel') {
         only('id');
@@ -355,7 +361,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
 /** Which job records a forget takes (see `forgetJobs`). */
 const forgotten = ({ entityId, affectedStreams, sourceEvents }) => job => job?.scope?.entityId === entityId && (
   affectedStreams.some(stream => stream?.streamId === job.scope.streamId && Number.isSafeInteger(stream.memoryEpoch) && job.scope.memoryEpoch < stream.memoryEpoch)
-  || job.source?.sourceEventId != null && sourceEvents.some(event => event?.streamId === job.scope.streamId && event.eventId === job.source.sourceEventId));
+  || sourceEvents.some(event => event?.streamId === job.scope.streamId && event.eventId != null && [job.source?.sourceEventId, ...(Array.isArray(job.also) ? job.also : [])].includes(event.eventId)));
 
 /**
  * Forgetting offline (deploy/authority/purge-execution.mjs, with this service stopped and the world paused; the running
@@ -363,7 +369,7 @@ const forgotten = ({ entityId, affectedStreams, sourceEvents }) => job => job?.s
  * background jobs that belong to what was forgotten go, whatever state they were in. A waiting job is thereby
  * cancelled (it is never started), a finished one loses its result and is never told. Selected: jobs of `entityId`
  * registered in an affected conversation under an earlier memory epoch (`affectedStreams`: `{ streamId, memoryEpoch }`,
- * the conversation's new epoch), and jobs asked for by a forgotten message (`sourceEvents`: `{ streamId, eventId }`).
+ * the conversation's new epoch), and jobs asked for by, or resting on, a forgotten message (`sourceEvents`: `{ streamId, eventId }`).
  * `dryRun` only validates and counts. Returns `{ removed }`.
  */
 export function forgetJobs({ file, entityId, affectedStreams = [], sourceEvents = [], dryRun = false }) {

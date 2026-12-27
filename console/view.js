@@ -1567,7 +1567,7 @@ export function WorldConsole({ t, standalone = false }) {
         h('tbody', null, ...jobs.jobs.slice(0, 10).map(job => h('tr', { key: job.id },
           h('td', { style: { whiteSpace: 'nowrap' } }, time(job.createdAt)),
           h('td', null, typeof job.title === 'string' ? job.title : job.capability),
-          h('td', null, badge(named(`jobs.status.${job.status}`, job.status), tone(job.status)),
+          h('td', null, job.waiting === true ? badge(t('jobs.status.waiting'), 'warn') : badge(named(`jobs.status.${job.status}`, job.status), tone(job.status)),
             job.status === 'running' && Number.isFinite(job.progress?.percent) ? ` ${job.progress.percent}%` : null,
             job.failureCode ? h('span', { className: 'bff-small bff-muted' }, ` ${named(`jobs.code.${job.failureCode}`, job.failureCode)}`) : null),
           h('td', null, told(job)),

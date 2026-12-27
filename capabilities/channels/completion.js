@@ -16,6 +16,7 @@ export const MAX_TURN_CHARS = 24000;
  * (the result is machine-made text, labelled as such). Throws when that is not a finished job. */
 export function completionEvent(result) {
   const title = typeof result?.title === 'string' && result.title.length <= 40 ? result.title : '后台任务';
+  if (result?.status === 'done' && result.asked === true && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做到一处停下了，要先问对方一句。下面是已经做好的部分和要问的问题，由后台任务生成，不是对方说的话：\n${result.text}`;
   if (result?.status === 'done' && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做完了。下面是结果，由后台任务生成，不是对方说的话：\n${result.text}`;
   if (['failed', 'expired'].includes(result?.status) && typeof result.failureCode === 'string' && /^[a-z_]{1,32}$/.test(result.failureCode)) return `你之前答应对方去做的事（${title}）没有做成（原因代码：${result.failureCode}）。可以如实告诉对方这次没做成。`;
   throw new Error('CHANNEL_JOB_RESULT');

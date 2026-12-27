@@ -249,7 +249,8 @@ companion-conversation QQ delivery adapter → 实际回执
   （花费类别 `task`，记在交办的人名下，计入每日上限），不经过工坊服务，也不用主人的订阅；两条路由不自动互换。agent 的循环和 token 在沙箱外，它读写的文件和跑的命令
   都在 bubblewrap 里，完全断网，只看得到这一件的临时目录；没有可用的 bubblewrap 就没有这项能力。交进去的只有任务说明和点名的文件。做完走后台任务
   现成的告知；完整结果存在媒体库，随来源消息和所用的文件过期、被忘记，标成机器生成的外部内容，不是记忆证据。没有文件可以发给对方。
-  每件有时间、调用次数和 token 的保险。见 [capabilities/providers/task/README.md](capabilities/providers/task/README.md)。
+  每件有时间、调用次数和 token 的保险。缺对方才能给的东西时 agent 停下来问，她转述；对方答了就在原来的目录和 agent 对话里接着做，最多留 7 天、每人 1 件，
+  忘记其中任何一条来源消息就一起删。见 [capabilities/providers/task/README.md](capabilities/providers/task/README.md)。
 - 任何一次忘记都连带退役 `<渠道>:self` 的会话代（工作区时间那份会话历史一起退役）；**她工作区里的文件不随忘记删除**（工作区时间看不到任何人
   的材料，被忘记的话进不去；她自己的条目被忘记时，据它写下的文件仍留着）。要删用控制台“她的工作区”卡上的清空：在她下次醒来（或下一段工作区
   时间）开始前由执行器执行。

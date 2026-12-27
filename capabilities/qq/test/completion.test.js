@@ -111,6 +111,13 @@ test('a completion is told once: the same request again does nothing, a send wit
   assert.deepEqual([f.sends.length, f.acks.at(-1)], [1, { id: 'done-4', outcome: 'deferred:budget' }]);
 });
 
+test('a job that stopped to ask is told as that, not as done', async t => {
+  const f = await fixture(t);
+  f.result = { title: 'MOCK 任务', status: 'done', asked: true, text: 'MOCK-第六页是什么？' };
+  f.offers.push(offer('done-1', 201)); await f.bridge.pollInitiations();
+  assert.equal(f.runs[0].input.text, '你之前答应对方去做的事（MOCK 任务）做到一处停下了，要先问对方一句。下面是已经做好的部分和要问的问题，由后台任务生成，不是对方说的话：\nMOCK-第六页是什么？');
+});
+
 test('a job that failed is told as a failure with its fixed code, never with a made-up result', async t => {
   const f = await fixture(t);
   f.result = { title: 'MOCK 任务', status: 'failed', failureCode: 'timeout', text: null };

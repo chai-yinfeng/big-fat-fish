@@ -97,7 +97,11 @@ export const ACTIVITY_TOOL_DEFINITION = frozen({
       action: { type: 'string', enum: [...new Set(ACTIVITIES.flatMap(item => item.actions))] },
       input: {
         type: 'object', additionalProperties: false,
-        properties: Object.fromEntries(DECLARATIONS.flatMap(item => offered(item, ACTIVITY_TOOL).flatMap(action => Object.entries(action.model.input).map(([key, field]) => [key, { ...field.schema, description: `${action.name}: ${field.description}` }])))),
+        // A field two actions share is described once for each (their schemas are the same).
+        properties: DECLARATIONS.flatMap(item => offered(item, ACTIVITY_TOOL)).reduce((fields, action) => {
+          for (const [key, field] of Object.entries(action.model.input)) fields[key] = { ...field.schema, description: `${fields[key] ? fields[key].description + ' ' : ''}${action.name}: ${field.description}` };
+          return fields;
+        }, {}),
       },
     }, required: ['capability', 'action'],
   },

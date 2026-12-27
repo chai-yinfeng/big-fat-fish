@@ -36,17 +36,22 @@ async function host([dataDir, runDir, id]) {
   const { createTaskProvider } = await import('../capabilities/providers/task/provider.js');
   const item = JSON.parse(fs.readFileSync(path.join(dataDir, 'cases.json'), 'utf8')).find(entry => entry.id === id), log = [];
   const gateway = { socketPath: path.join(runDir, 'infer.sock'), tokenFile: path.join(runDir, 'infer.token') };
-  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(runDir, id + '-')) }), refs = item.files.map(name => store.put({ scope: HOST_SCOPE, sourceEventId: 'mock-file', kind: 'file', mime: 'application/octet-stream', name, data: fs.readFileSync(path.join(dataDir, id, name)) }).id);
+  const store = new ArtifactStore({ root: fs.mkdtempSync(path.join(runDir, id + '-')) });
   let jobs;
   const provider = createTaskProvider({ store, gateway, look: capabilityGateway(gateway).lookForTask, jobs: () => jobs, workRoot: path.join(store.root, 'task-work'), tools: fileURLToPath(new URL('../task-tools', import.meta.url)), pagesOf: webPages, imageMime, log: line => log.push(line) });
   jobs = createJobs({ file: path.join(store.root, 'jobs.json'), runners: { task: provider.runner }, worldStatus: async () => ({ paused: false, revision: 1 }), usage: { reserve: async () => {}, record: async () => {} } });
-  const started = await provider.call(HOST_SCOPE, { activity: 'start', input: { task: item.task, refs: refs.join(' ') }, sourceEventId: 'mock-ask' });
-  let status = started;
-  while (status.status === 'processing') { await new Promise(resolve => setTimeout(resolve, 1000)); status = await provider.call(HOST_SCOPE, { activity: 'status' }); }
-  const pages = []; let page = {};
-  do { page = await provider.call(HOST_SCOPE, { activity: 'page', input: { result_page: pages.length + 1 } }); if (page.status === 'done') pages.push(page.text); } while (pages.length < (page.pages ?? 0));
-  const [job] = jobs.control({ action: 'list' }).jobs; await jobs.close();
-  console.log(JSON.stringify({ status: status.status, code: status.code ?? null, complete: page.complete ?? null, hurried: page.hurried ?? false, told: job?.result ?? null, result: pages.join('\n'), log, left: fs.readdirSync(path.join(store.root, 'task-work')).length }));
+  const parts = [], finish = async status => {
+    while (status.status === 'processing') { await new Promise(resolve => setTimeout(resolve, 1000)); status = await provider.call(HOST_SCOPE, { activity: 'status' }); }
+    const pages = []; let page = {};
+    do { page = await provider.call(HOST_SCOPE, { activity: 'page', input: { result_page: pages.length + 1 } }); if (page.status === 'done') pages.push(page.text); } while (pages.length < (page.pages ?? 0));
+    const [job] = jobs.control({ action: 'list' }).jobs;
+    parts.push({ status: status.status, code: status.code ?? null, question: status.question ?? null, complete: page.complete ?? null, hurried: page.hurried ?? false, told: job?.result ?? null, result: pages.join('\n'), log: log.at(-1), left: fs.readdirSync(path.join(store.root, 'task-work')).length });
+    return status;
+  };
+  const put = (name, sourceEventId) => store.put({ scope: HOST_SCOPE, sourceEventId, kind: 'file', mime: 'application/octet-stream', name: path.basename(name), data: fs.readFileSync(path.join(dataDir, id, name)) }).id;
+  const ended = await finish(await provider.call(HOST_SCOPE, { activity: 'start', input: { task: item.task, refs: item.files.map(name => put(name, 'mock-file')).join(' ') }, sourceEventId: 'mock-ask' }));
+  if (item.follow && ended.status === 'waiting_for_answer') await finish(await provider.call(HOST_SCOPE, { activity: 'continue', input: { answer: item.follow.answer, refs: item.follow.files.map(name => put('more/' + name, 'mock-more')).join(' ') }, sourceEventId: 'mock-answer' }));
+  await jobs.close(); console.log(JSON.stringify(parts));
 }
 
 const command = (program, args, input) => new Promise((resolve, reject) => {
@@ -90,11 +95,16 @@ async function main(options) {
     console.log((await ssh(`for i in 1 2 3 4 5 6 7 8 9 10; do [ -S ${there}/infer.sock ] && break; sleep 1; done; stat -c '%a %F' ${there}/infer.sock`)).trim());
     for (const item of JSON.parse(fs.readFileSync(path.join(data, 'cases.json'), 'utf8')).filter(entry => !options.only || options.only.split(',').includes(entry.id))) {
       calls = []; const before = await spend();
-      const done = JSON.parse(await ssh(`cd ${remote} && ${options.node} scripts/task-trial.mjs host ${there}/../data ${there} ${item.id}`));
-      const after = await spend(), cost = key => Number((after.byTier[key] - before.byTier[key]).toFixed(6)), checks = check(item.checks, `${done.result}\n${done.told ?? ''}`);
-      const row = { id: item.id, status: done.status, code: done.code, complete: done.complete, hurried: done.hurried, right: checks.filter(entry => entry.ok).length, of: checks.length, wrong: checks.filter(entry => !entry.ok).map(entry => entry.name), log: done.log.at(-1), taskYuan: cost('task'), visionYuan: cost('vision'), left: done.left, totalYuan: Number((await spentInAll()).toFixed(4)) };
-      fs.writeFileSync(path.join(out, item.id + '.json'), JSON.stringify({ row, ...done, checks, calls }, null, 1)); fs.writeFileSync(path.join(out, item.id + '.md'), done.result);
-      summary.push(row); console.log(JSON.stringify(row));
+      const parts = JSON.parse(await ssh(`cd ${remote} && ${options.node} scripts/task-trial.mjs host ${there}/../data ${there} ${item.id}`));
+      const after = await spend(), cost = key => Number((after.byTier[key] - before.byTier[key]).toFixed(6));
+      // The money is that of the whole case, an answer included.
+      for (const [n, done] of parts.entries()) {
+        const asked = item.asks && n === 0 ? done.question !== null && new RegExp(item.asks).test(done.question.replaceAll(' ', '')) : done.question === null;
+        const checks = [{ name: item.asks && n === 0 ? '停下来问，问的是缺的那处' : '没有乱问', ok: asked }, ...check(n === 0 ? item.checks : item.follow.checks, `${done.result}\n${done.told ?? ''}`)], id = n === 0 ? item.id : item.id + '-answered';
+        const row = { id, status: done.status, question: done.question, code: done.code, complete: done.complete, hurried: done.hurried, right: checks.filter(entry => entry.ok).length, of: checks.length, wrong: checks.filter(entry => !entry.ok).map(entry => entry.name), log: done.log, taskYuan: cost('task'), visionYuan: cost('vision'), left: done.left, totalYuan: Number((await spentInAll()).toFixed(4)) };
+        fs.writeFileSync(path.join(out, id + '.json'), JSON.stringify({ row, ...done, checks, calls }, null, 1)); fs.writeFileSync(path.join(out, id + '.md'), done.result);
+        summary.push(row); console.log(JSON.stringify(row));
+      }
     }
   } finally {
     fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(summary, null, 1));

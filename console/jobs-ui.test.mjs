@@ -53,7 +53,7 @@ test('the card heads the background page: the newest ten jobs with state, refusa
   states.initiations = { items: [{ id: 'i-1', kind: 'completion', source: 'job', person: 'p-0a1b2c', owner: true, status: 'closed', outcome: 'carried', createdAt: 1794000000000, issuedAt: null, endedAt: null }, { id: 'i-2', kind: 'proactive', source: 'poke', person: 'p-0a1b2c', owner: true, status: 'closed', outcome: 'sent', createdAt: 1794000000000, issuedAt: null, endedAt: null }] };
   states.jobs = { limits: { queued: 8, perPerson: 2 }, jobs: [
     job('a', 'running', { progress: { stage: 'wait', percent: 40 } }), job('b', 'queued'),
-    job('c', 'done', { result: 'MOCK-RESULT', notice: { state: 'closed', outcome: 'sent', at: 1 } }), job('d', 'done', { result: 'MOCK-RESULT', notice: { state: 'carry', outcome: 'deferred:budget', at: 1 } }),
+    job('c', 'done', { waiting: true, result: 'MOCK-RESULT', notice: { state: 'closed', outcome: 'sent', at: 1 } }), job('d', 'done', { result: 'MOCK-RESULT', notice: { state: 'carry', outcome: 'deferred:budget', at: 1 } }),
     job('e', 'done', { result: 'MOCK-RESULT', notice: { state: 'closed', outcome: 'carried', at: 1 } }), job('f', 'rejected', { failureCode: 'daily_limit' }), job('g', 'rejected', { failureCode: 'busy' }),
     job('h', 'failed', { failureCode: 'timeout', notice: { state: 'pending', outcome: null, at: 1 } }), job('i', 'done', { notice: { state: 'closed', outcome: 'dropped:epoch', at: 1 } }), job('j', 'cancelled'),
     job('old', 'done', { result: 'MOCK-OLD' })] };
@@ -69,7 +69,7 @@ test('the card heads the background page: the newest ten jobs with state, refusa
   const rows = h.nodes(card(h, h.render(key => zh[key] || key), zh['jobs.title'])).filter(node => node.type === 'tr').slice(1).map(row => row.children.slice(2, 5).map(cell => squeeze(h.textOf(cell))));
   assert.deepEqual(rows, [
     ['运行中 40%', '—', '—'], ['排队中', '—', '—'],
-    ['完成', '她已开口告诉', 'MOCK-RESULT'], ['完成', '随你的下一条消息带上（花费到了每日花费上限）', 'MOCK-RESULT'],
+    ['等对方回答', '她已开口告诉', 'MOCK-RESULT'], ['完成', '随你的下一条消息带上（花费到了每日花费上限）', 'MOCK-RESULT'],
     ['完成', '已随你的消息带上', 'MOCK-RESULT'], ['被拒 今日次数已用完', '—', '—'], ['被拒 队列已满或你已有 2 个任务', '—', '—'],
     ['失败 某一步超时', '等她开口，或随你的下一条消息', '—'], ['完成', '作废（会话已换代（有内容被忘记））', '—'], ['已取消', '—', '—'],
   ]);
@@ -99,8 +99,8 @@ test('job strings exist in both locales for every state, refusal and ending the 
     const { jobs, quotaPanel } = JSON.parse(await readFile(new URL(`./locale/${locale}.json`, import.meta.url), 'utf8'));
     for (const key of ['title', 'hint', 'unavailable', 'empty', 'cancel']) assert.equal(typeof jobs[key], 'string', `${locale} ${key}`);
     assert.deepEqual(Object.keys(jobs.columns), ['time', 'job', 'status', 'notice', 'result', 'action'], locale);
-    assert.deepEqual(Object.keys(jobs.status), ['queued', 'running', 'done', 'failed', 'expired', 'cancelled', 'rejected'], locale);
-    assert.deepEqual(Object.keys(jobs.code), ['busy', 'run_time', 'model_calls', 'input_uncached', 'input_total', 'output', 'work_size', 'spend_tier', 'bad_ref', 'sandbox_failed', 'not_configured', 'empty', 'daily_limit', 'timeout', 'deadline', 'interrupted', 'failed'], locale);
+    assert.deepEqual(Object.keys(jobs.status), ['queued', 'running', 'done', 'failed', 'expired', 'cancelled', 'rejected', 'waiting'], locale);
+    assert.deepEqual(Object.keys(jobs.code), ['busy', 'run_time', 'model_calls', 'input_uncached', 'input_total', 'output', 'work_size', 'spend_tier', 'bad_ref', 'sandbox_failed', 'not_configured', 'empty', 'nothing_waiting', 'daily_limit', 'timeout', 'deadline', 'interrupted', 'failed'], locale);
     assert.deepEqual(Object.keys(jobs.notice), ['taken', 'none', 'pending', 'carry', 'issued', 'sent', 'partial', 'unknown', 'declined', 'carried', 'expired', 'dropped', 'closed'], locale);
     assert.deepEqual(Object.keys(jobs.reason), ['paused', 'expired', 'quiet_hours', 'budget', 'person_spoke', 'stale', 'failed', 'target', 'epoch', 'forgotten', 'unsupported'], locale);
     assert.equal(quotaPanel.rows.demo, undefined);

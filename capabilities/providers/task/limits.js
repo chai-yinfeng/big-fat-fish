@@ -4,9 +4,14 @@
  * included; tokens as the provider reported them: `inputUncached` (input that missed the cache), `inputTotal`, `output`. */
 export const TASK = Object.freeze({
   runMs: 20 * 60000, calls: 120, inputUncached: 300000, inputTotal: 4000000, output: 60000,
-  /** At these parts of any of those five the agent is told something, once each: to leave what it is stuck on for the
-   * end, and at the last one to write down what it has and finish (the result is then marked `hurried`). */
-  remindAt: Object.freeze([0.25, 0.5, 0.75]),
+  /** At this part of any of those five the agent is told, once, to write down what it has and finish (the result is then
+   * marked `hurried`). */
+  remindAt: 0.75,
+  /** The five count over the whole task, however often it asks; but what goes on after an answer has at least this much. */
+  resume: Object.freeze({ runMs: 8 * 60000, calls: 40, inputUncached: 100000, inputTotal: 1500000, output: 20000 }),
+  /** A task that asked: how long its work directory and the agent's conversation are kept for the answer (never longer
+   * than the files it was given), how many a person may have, and the length of a question and of an answer. */
+  keepMs: 7 * 86400000, keptPerPerson: 1, askChars: 300, answerChars: 2000,
   /** Output of one call at most (the gateway holds it to its TASK_MAX_TOKENS as well). */
   callOutput: 8192,
   /** From being handed over to the end, the wait in the queue included. */
@@ -18,12 +23,14 @@ export const TASK = Object.freeze({
   /** What a tool hands back to the agent (characters), one command's time, a picture's size and a question about it. */
   toolChars: 12000, commandMs: 120000, commandMaxMs: 5 * 60000, pictureBytes: 2 * 1024 ** 2, questionChars: 500,
   /** The full result that is kept, and the note for the person inside the job's short text. */
-  resultChars: 100000, noteChars: 800,
+  resultChars: 100000, noteChars: 800, askedNoteChars: 450,
   /** Reading the result and ending what is left, after the agent stopped. */
   closeMs: 15000,
   /** How long an agent whose model call failed waits for the word that the world is paused. */
   pauseMs: 2500,
 });
+/** The five for the next stretch of a task that has used `spent` (with its `ms`). */
+export const remaining = (spent, limits = TASK) => ({ ...limits, ...Object.fromEntries(Object.entries(limits.resume).map(([key, least]) => [key, Math.max(least, limits[key] - spent[key === 'runMs' ? 'ms' : key])])) });
 /** What stopped a task -> its name in the ceiling record (authority/src/ceilings.js) and the word she is told. */
 export const STOPPED = Object.freeze({
   run_time: { ceiling: 'task.run_time', told: '用时到了上限' },

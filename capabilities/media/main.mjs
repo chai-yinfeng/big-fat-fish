@@ -46,8 +46,8 @@ try {
   // Work handed over in a chat (capabilities/providers/task): off without bubblewrap. Its Python libraries sit beside the
   // image runtime (absent: the agent is told so).
   const task = createTaskProvider({ store, gateway: cfg.gateway, look: gateway.lookForTask, jobs: () => jobs, workRoot: path.join(store.root, 'task-work'), tools: taskTools(cfg.sharpModule), pagesOf: webPages, imageMime });
-  task.sweep();
   jobs = createJobs({ file: path.join(cfg.store.root, 'jobs.json'), runners: { video: video.runner, 'video-frames': video.framesRunner, 'video-self': video.own.runner, task: task.runner }, worldStatus, usage: { reserve: capability => gateway.reserveUsage({ capability }), record: gateway.recordUsage } });
+  task.sweep();
   const { summarize: _summarize, describeFrame: _describeFrame, lookForTask: _lookForTask, ...ports } = gateway;
   // The text of files people send (capabilities/providers/file). Its libraries sit beside the image runtime (absent: only
   // plain text is read); a file is copied into `file-work` while its child reads it.
@@ -68,7 +68,7 @@ try {
     forgetCall: plan => { const counts = forgetLive(plan, { store, stickers: media.stickers, jobs, workRoot: media.workRoot }); media.replies.clear(); return { ...counts, startedAt }; } });
   await server.start();
   jobs.start();
-  store.expire(); timer = setInterval(() => { try { store.expire(); jobs.sweep(); video.sweep(); } catch { process.stderr.write('Media retention requires operator inspection.\n'); } }, 3600000);
+  store.expire(); timer = setInterval(() => { try { store.expire(); jobs.sweep(); video.sweep(); task.sweep(); } catch { process.stderr.write('Media retention requires operator inspection.\n'); } }, 3600000);
   let stopping = false;
   const stop = async () => { if (stopping) return; stopping = true; clearInterval(timer); embedder?.close(); await jobs.close(); video.own.close(); await server.close(); };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { void stop(); });

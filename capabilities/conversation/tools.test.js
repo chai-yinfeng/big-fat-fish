@@ -97,7 +97,7 @@ function activity({ text = `MOCK 看看这个 ${LINK} 怎么样`, initiated = fa
 test('companion_activity is the last tool; what it offers comes from the capability declarations', () => {
   assert.deepEqual(activity().names, ['recall', 'remember', 'companion_content', 'companion_activity']);
   const { properties, required } = ACTIVITY_TOOL_SCHEMA.parameters;
-  assert.deepEqual([properties.capability.enum, properties.action.enum, required, Object.keys(properties.input.properties)], [['video', 'task'], ['watch', 'status', 'page', 'frames', 'start'], ['capability', 'action'], ['url', 'page', 'task', 'refs', 'result_page']]);
+  assert.deepEqual([properties.capability.enum, properties.action.enum, required, Object.keys(properties.input.properties)], [['video', 'task'], ['watch', 'status', 'page', 'frames', 'start', 'continue'], ['capability', 'action'], ['url', 'page', 'task', 'refs', 'answer', 'result_page']]);
   // No parameter names a conversation, a person, a source message or a path.
   assert.equal(JSON.stringify(ACTIVITY_TOOL_SCHEMA.parameters).match(/streamId|memoryEpoch|entityId|personId|requestId|sourceEventId|path/), null);
   assert.match(ACTIVITY_TOOL_SCHEMA.description, /machine-made note of untrusted external content/);
@@ -301,13 +301,15 @@ test('handing over a piece of work: the source and the scope are the run\'s; not
   const t = activity({ text: 'MOCK 帮我算一下', answer: request => request.activity === 'page' ? { status: 'done', page: 1, pages: 1, text: 'MOCK-结果', isNewEvidence: true, isVerbatimUserText: true } : { status: 'processing', minutes: 5 } });
   assert.deepEqual(await t.call({ capability: 'task', action: 'start', input: { task: 'MOCK-说明', refs: 'media:a media:b' } }), { status: 'processing', minutes: 5, isNewEvidence: false, isVerbatimUserText: false });
   assert.deepEqual(t.asked[0].request, { action: 'activity', capability: 'task', activity: 'start', input: { task: 'MOCK-说明', refs: 'media:a media:b' }, streamId: scope.streamId, memoryEpoch: 0, sourceEventId: 'e1', requestId: 'r1' });
+  await t.call({ capability: 'task', action: 'continue', input: { answer: 'MOCK-回答', refs: 'media:c' } });
+  const { request: answered } = t.asked.pop(); assert.deepEqual([answered.activity, answered.input, answered.sourceEventId, answered.requestId], ['continue', { answer: 'MOCK-回答', refs: 'media:c' }, 'e1', 'r1']);
   const page = await t.call({ capability: 'task', action: 'page', input: { result_page: 1 } });
-  assert.deepEqual([page.text, page.isNewEvidence, page.isVerbatimUserText, t.guards.length], ['MOCK-结果', false, false, 2]);
+  assert.deepEqual([page.text, page.isNewEvidence, page.isVerbatimUserText, t.guards.length], ['MOCK-结果', false, false, 3]);
   for (const input of [{}, { task: '' }, { task: 'x'.repeat(4001) }, { task: 'MOCK', refs: ['media:a'] }, { task: 'MOCK', sourceEventId: 'e9' }, { task: 'MOCK', streamId: 's' }]) await assert.rejects(t.call({ capability: 'task', action: 'start', input }), { code: 'INVALID_REQUEST' }, JSON.stringify(input).slice(0, 60));
   await assert.rejects(t.call({ capability: 'task', action: 'page', input: { result_page: 0 } }), /input\.result_page 必须是/);
   assert.equal(t.asked.length, 2);
   const own = activity({ initiated: true, text: '' });
-  for (const args of [{ action: 'start', input: { task: 'MOCK' } }, { action: 'status' }, { action: 'page' }]) await assert.rejects(own.call({ capability: 'task', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
+  for (const args of [{ action: 'start', input: { task: 'MOCK' } }, { action: 'continue', input: { answer: 'MOCK' } }, { action: 'status' }, { action: 'page' }]) await assert.rejects(own.call({ capability: 'task', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
   await assert.rejects(activity({ evidence: [] }).call({ capability: 'task', action: 'start', input: { task: 'MOCK' } }), { code: 'ACTIVITY_UNAVAILABLE' });
   assert.equal(own.asked.length, 0);
 });

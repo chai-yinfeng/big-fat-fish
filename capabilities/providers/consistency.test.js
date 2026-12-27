@@ -74,9 +74,12 @@ test('executor (tools.js): the companion_activity definition is the generated on
   // The executor checks a declared field as a string or an integer, nothing else.
   for (const action of MODEL_ACTIONS.filter(action => action.tool === ACTIVITY_TOOL)) for (const key of action.keys) assert.ok(['string', 'integer'].includes(action.input[key].schema.type), `${action.capability}.${action.action} ${key}`);
   assert.deepEqual(MODEL_ACTIONS.filter(action => action.tool === ACTIVITY_TOOL).map(action => `${action.capability}.${action.action}`), ACTIVITIES.flatMap(item => item.actions.map(action => `${item.capability}.${action}`)));
-  // One field name means one thing across the tool: no two actions declare the same input field.
-  const fields = MODEL_ACTIONS.filter(action => action.tool === ACTIVITY_TOOL).flatMap(action => action.keys);
-  assert.equal(new Set(fields).size, fields.length);
+  // One field name means one thing across the tool: two actions share one only within a capability and with the same schema.
+  const fields = new Map();
+  for (const action of MODEL_ACTIONS.filter(action => action.tool === ACTIVITY_TOOL)) for (const key of action.keys) {
+    const shape = [action.capability, action.input[key].schema];
+    assert.deepEqual(shape, fields.get(key) ?? shape, `${action.capability}.${action.action} ${key}`); fields.set(key, shape);
+  }
 });
 
 test('executor (tools.js): the frozen companion_content tool offers exactly the declared actions and fields', async () => {
@@ -160,7 +163,7 @@ test('companion_self: the private wake-up\'s own tool, apart from the tools of a
 });
 
 test('executor (tools.js): every declared model action runs with its declared fields and reaches its declared content action', async () => {
-  const sample = { ref: 'ref-1', question: 'what is this', query: 'weather', url: 'https://video.invalid/v/1', page: 2, task: 'MOCK add the columns', refs: 'ref-1 ref-2', result_page: 2 };
+  const sample = { ref: 'ref-1', question: 'what is this', query: 'weather', url: 'https://video.invalid/v/1', page: 2, task: 'MOCK add the columns', refs: 'ref-1 ref-2', answer: 'MOCK the last one', result_page: 2 };
   const scope = { streamId: 's1', memoryEpoch: 3 }, asked = [];
   const tools = createCompanionTools({ authority: {}, content: { call: async request => { asked.push(request); return { text: 'x' }; } }, scope, requestId: 'r1', evidence: [{ ref: 'obs-1', eventId: 'e1', role: 'user' }], guard: async () => {}, turn: { text: `看看 ${sample.url}`, initiated: false } });
   const tool = name => tools.find(item => item.name === name);

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { ArtifactStore } from './artifacts.js';
 import { createStickers } from './stickers.js';
 import { forgetJobs } from './jobs.js';
-import { discard } from '../workshop/harvest.js';
+import { forgetKept } from '../providers/task/kept.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 function noLinks(directory) {
@@ -17,7 +17,7 @@ function noLinks(directory) {
 /** What both ways of forgetting do, on the stores they are given. `store` is absent when there is no media root yet;
  * `jobs({ entityId, affectedStreams, sourceEvents, dryRun })` forgets the job records; `guard(target)` returns a
  * checked path of the speech work directory or throws. */
-function run(plan, { store, stickers, jobs, workRoot, guard, dryRun }) {
+function run(plan, { store, stickers, jobs, workRoot, guard, guardTasks = target => target, dryRun }) {
   const result = { artifactsRemoved: 0, stickersRemoved: 0, stickersDetached: 0, jobRecordsRemoved: 0, speechScratchRemoved: 0 };
   const { entityId, sourceEvents } = plan;
   if (store) {
@@ -28,7 +28,10 @@ function run(plan, { store, stickers, jobs, workRoot, guard, dryRun }) {
     const library = stickers.forget({ entityId, sourceEvents, dryRun });
     // Background jobs (jobs.js): the records of jobs a forgotten message asked for, and of jobs registered in a
     // retired epoch of an affected conversation, go with their results; a waiting one never starts.
-    const records = jobs({ entityId, sourceEvents, affectedStreams: plan.affectedStreams.map(entry => ({ streamId: entry.streamId, memoryEpoch: entry.memoryEpoch ?? plan.memoryEpoch })), dryRun });
+    // Tasks handed over in a chat that wait for an answer: the work directory and the agent's conversation.
+    const affectedStreams = plan.affectedStreams.map(entry => ({ streamId: entry.streamId, memoryEpoch: entry.memoryEpoch ?? plan.memoryEpoch }));
+    forgetKept({ root: guardTasks(path.join(store.root, 'task-work')), entityId, sourceEvents, affectedStreams, dryRun });
+    const records = jobs({ entityId, sourceEvents, affectedStreams, dryRun });
     if (!dryRun) Object.assign(result, { artifactsRemoved: artifacts.removed, stickersRemoved: library.removed, stickersDetached: library.detached ?? 0, jobRecordsRemoved: records.removed });
   }
   // Unfinished speech work (synthesized audio, recognition jobs) may hold the forgotten words; the reference voice stays.
@@ -45,7 +48,7 @@ function run(plan, { store, stickers, jobs, workRoot, guard, dryRun }) {
  * content service's own files. `storage` is the deployment's operator/execution-storage.json (its `media` part names
  * this service's roots), `inside(root, file)` the caller's guard (absolute, under root, no symlink). `dryRun` only
  * validates and counts; what is already gone is not counted, so the same plan again is harmless. What a killed service
- * left of a task's work directory (capabilities/providers/task) goes too: it may hold a forgotten file.
+ * left of a task's work directory (capabilities/providers/task/kept.js) goes too: it may hold a forgotten file.
  * -> { artifactsRemoved, stickersRemoved, stickersDetached, jobRecordsRemoved, speechScratchRemoved } */
 export function forget(plan, { base, storage, inside, dryRun = false }) {
   if (!storage?.media) {
@@ -55,9 +58,7 @@ export function forget(plan, { base, storage, inside, dryRun = false }) {
   if (storage.media.root !== 'media-data' || storage.media.workRoot !== 'speech-data' || typeof plan.entityId !== 'string' || !Array.isArray(plan.sourceEvents)) throw fail('EXECUTION_STORAGE_UNVERIFIED');
   const mediaRoot = inside(base, path.join(base, storage.media.root)), workRoot = inside(base, path.join(base, storage.media.workRoot));
   const store = fs.existsSync(mediaRoot) ? new ArtifactStore({ root: mediaRoot }) : null;
-  const tasks = path.join(mediaRoot, 'task-work');
-  if (!dryRun && fs.existsSync(tasks)) discard(inside(base, tasks));
-  return run(plan, { store, stickers: store && createStickers({ root: store.root }), jobs: input => forgetJobs({ file: inside(base, path.join(mediaRoot, 'jobs.json')), ...input }), workRoot, guard: target => inside(base, target), dryRun });
+  return run(plan, { store, stickers: store && createStickers({ root: store.root }), jobs: input => forgetJobs({ file: inside(base, path.join(mediaRoot, 'jobs.json')), ...input }), workRoot, guard: target => inside(base, target), guardTasks: target => inside(base, target), dryRun });
 }
 
 /** Forgetting inside the running content service (its `/forget`, asked by Authority while the world is paused): the
