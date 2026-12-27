@@ -329,3 +329,97 @@ test('a `behind` job is what nobody waits for: it starts after every other queue
   assert.deepEqual(rows.filter(row => row.own).map(row => [row.capability, row.own]), [['own', { key: 'mine', note: 'MOCK-own', excerpt: 'MOCK-摘录' }]]);
   assert.ok(!JSON.stringify(rows.filter(row => row.capability === 'demo')).includes('MOCK-demo'));
 });
+
+// ---- Lanes ----
+
+/** `slow` runs in a lane of its own, `demo` in the common one; every run waits for the test, and takes a moment to
+ * unwind after it was stopped (`unwound` counts how many have). */
+function laned(t, extra = {}) {
+  const f = { runs: [], unwound: 0 };
+  const runner = lane => ({
+    title: 'MOCK', action: 'wait', priority: 'timely', deadlineMs: 60000, ...(lane ? { lane } : {}), input: raw => ({ key: raw?.key ?? 'k' }),
+    async run({ input, stage }) {
+      const gate = deferred(), entry = { key: input.key, ...gate, stopped: null }; f.runs.push(entry);
+      try { return await stage('work', 30000, step => step.slice(signal => { signal.addEventListener('abort', () => { entry.stopped = signal.reason.code; }, { once: true }); return gate.promise; })); }
+      finally { await new Promise(resolve => setTimeout(resolve, 15)); f.unwound++; }
+    },
+  });
+  const base = fixture(t, { runners: { demo: runner(), slow: runner('slow') }, ...extra });
+  const add = (capability, key, uid = 'MOCK-A') => base.jobs.register(scope(uid), { capability, input: { key }, source: { sourceEventId: 'MOCK-' + key } });
+  return Object.assign(f, { base, jobs: base.jobs, add, begun: async key => { await until(() => f.runs.some(run => run.key === key), key + ' began'); return f.runs.findLast(run => run.key === key); } });
+}
+
+test('lanes: each runs one job at a time and neither waits for the other; the queue bounds and the places before a job are the lane\'s own', async t => {
+  const f = laned(t);
+  const slow = [await f.add('slow', 's1'), await f.add('slow', 's2')], common = [await f.add('demo', 'd1'), await f.add('demo', 'd2')];
+  const s1 = await f.begun('s1'), d1 = await f.begun('d1');
+  assert.deepEqual(f.runs.map(run => run.key).sort(), ['d1', 's1']);
+  // A person's two in one lane do not take their places in the other, and each lane counts its own.
+  assert.deepEqual([(await f.add('slow', 's3')).failureCode, (await f.add('demo', 'd3')).failureCode], ['busy', 'busy']);
+  assert.deepEqual([f.jobs.waiting, f.jobs.recent(scope(), 'slow').status], [2, 'rejected']);
+  await f.add('slow', 's4', 'MOCK-B'); assert.equal(f.jobs.recent(scope('MOCK-B'), 'slow').ahead, 2);
+  // The common lane goes through its whole queue while the other's first job is still running.
+  d1.resolve({ text: 'MOCK-d1' }); (await f.begun('d2')).resolve({ text: 'MOCK-d2' }); await f.base.status(common[1].id, 'done');
+  assert.equal(f.base.job(slow[0].id).status, 'running'); assert.ok(!f.runs.some(run => run.key === 's2')); assert.equal(f.jobs.running, true);
+  s1.resolve({ text: 'MOCK-s1' }); await f.begun('s2'); assert.equal(f.base.job(slow[0].id).status, 'done');
+});
+
+test('lanes: the queue of one full leaves the other open', async t => {
+  const f = laned(t);
+  for (let n = 0; n < JOBS.queued; n++) assert.equal((await f.add('slow', 's' + n, 'MOCK-' + n)).status, 'queued');
+  assert.deepEqual([(await f.add('slow', 's9', 'MOCK-9')).failureCode, (await f.add('demo', 'd', 'MOCK-9')).status], ['busy', 'queued']);
+  await f.begun('d');
+});
+
+test('lanes: cancelling stops the job named and only that one', async t => {
+  const f = laned(t), slow = await f.add('slow', 's1'), common = await f.add('demo', 'd1'), s1 = await f.begun('s1'), d1 = await f.begun('d1');
+  f.jobs.control({ action: 'cancel', id: slow.id }); await f.base.status(slow.id, 'cancelled');
+  assert.deepEqual([s1.stopped, d1.stopped, f.base.job(common.id).status], ['cancelled', null, 'running']);
+  f.jobs.control({ action: 'cancel', id: common.id }); await f.base.status(common.id, 'cancelled');
+  assert.equal(d1.stopped, 'cancelled'); await until(() => !f.jobs.running);
+});
+
+test('lanes: a pause sends both running jobs back, forgetting is refused until both have unwound, then takes the records of both lanes, and what is left starts again', async t => {
+  const f = laned(t), gone = [await f.add('slow', 's1'), await f.add('demo', 'd1')], kept = [await f.add('slow', 's2', 'MOCK-B'), await f.add('demo', 'd2', 'MOCK-B')];
+  const s1 = await f.begun('s1'), d1 = await f.begun('d1');
+  const plan = { entityId: 'entity:mock', affectedStreams: [], sourceEvents: ['MOCK-s1', 'MOCK-d1'].map(eventId => ({ streamId: scope().streamId, eventId })) };
+  assert.throws(() => f.jobs.forget(plan), { code: 'MEDIA_JOB_RUNNING' });
+  f.base.world.paused = true;
+  // One lane alone at rest is not enough.
+  await until(() => { if (f.unwound === 1 && f.jobs.running) assert.throws(() => f.jobs.forget(plan), { code: 'MEDIA_JOB_RUNNING' }); return !f.jobs.running; });
+  assert.deepEqual([s1.stopped, d1.stopped, f.unwound], ['paused', 'paused', 2]);
+  assert.deepEqual(gone.map(job => [f.base.job(job.id).status, f.base.job(job.id).attempts]), [['queued', 0], ['queued', 0]]);
+  assert.deepEqual(f.jobs.forget(plan), { removed: 2 });
+  assert.deepEqual(f.base.stored().jobs.map(job => job.id).sort(), kept.map(job => job.id).sort());
+  f.base.world.paused = false;
+  (await f.begun('s2')).resolve({ text: 'MOCK-s2' }); (await f.begun('d2')).resolve({ text: 'MOCK-d2' });
+  for (const job of kept) await f.base.status(job.id, 'done');
+  assert.deepEqual(f.runs.map(run => run.key).sort(), ['d1', 'd2', 's1', 's2']);
+});
+
+test('lanes: closing stops both and waits for both; the next start queues both again, each in its lane', async t => {
+  const f = laned(t), ids = [(await f.add('slow', 's1')).id, (await f.add('demo', 'd1')).id];
+  await f.begun('s1'); await f.begun('d1'); await f.jobs.close();
+  assert.deepEqual([f.runs.map(run => run.stopped), f.unwound, f.jobs.running], [['closing', 'closing'], 2, false]);
+  assert.deepEqual(f.base.stored().jobs.map(job => job.status), ['running', 'running']);
+  const next = laned(t, { file: f.base.file }); next.jobs.start();
+  for (const key of ['s1', 'd1']) (await next.begun(key)).resolve({ text: 'MOCK' });
+  for (const id of ids) { await next.base.status(id, 'done'); assert.equal(next.base.job(id).attempts, 2); }
+});
+
+test('a release without a job\'s runner (rolled back): the record loads, a queued one is told as failed, a finished one keeps its result, and nothing else is held up', async t => {
+  const f = laned(t), done = await f.add('slow', 's1'); (await f.begun('s1')).resolve({ text: 'MOCK-s1' }); await f.base.status(done.id, 'done');
+  await f.add('slow', 's2'); await f.begun('s2'); await f.jobs.close();
+  const old = fixture(t, { file: f.base.file, runners: { demo: { title: 'MOCK', action: 'wait', priority: 'timely', deadlineMs: 60000, input: () => ({}), run: async () => ({ text: 'MOCK-d' }) } } }); old.jobs.start();
+  const later = await old.jobs.register(scope('MOCK-B'), { capability: 'demo' }); await old.status(later.id, 'done');
+  assert.deepEqual(old.list().filter(job => job.capability === 'slow').map(job => [job.status, job.failureCode, job.result]).sort(), [['done', null, 'MOCK-s1'], ['failed', 'failed', null]]);
+});
+
+test('a ceiling a runner met is handed over once with the untold list, whether its job was done or failed; a bad name is dropped', async t => {
+  const f = laned(t); await f.add('slow', 's1'); (await f.begun('s1')).resolve({ text: 'MOCK', ceiling: 'mock.run_time' });
+  await f.add('demo', 'd1'); (await f.begun('d1')).reject(Object.assign(fail('timeout'), { ceiling: 'mock.calls' }));
+  await f.add('demo', 'd2', 'MOCK-B'); (await f.begun('d2')).resolve({ text: 'MOCK', ceiling: 'Not a name 原话' });
+  await until(() => f.base.list().every(job => ['done', 'failed'].includes(job.status)));
+  assert.deepEqual(f.jobs.control({ action: 'pending' }).ceilings.sort(), ['mock.calls', 'mock.run_time']);
+  assert.deepEqual([f.jobs.control({ action: 'pending' }).ceilings, f.base.pending().length, f.base.stored().jobs.some(job => 'ceiling' in job)], [undefined, 3, false]);
+});

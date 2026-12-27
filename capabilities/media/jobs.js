@@ -1,7 +1,11 @@
 // Background jobs of the content service: work one person asked for that outlives the turn it was asked in.
 // A job is registered inside a scope Authority derived (conversation, person, memory epoch), queued, run one
-// at a time, and its result waits here until Authority has it told to that same conversation: either in a
+// at a time in its lane, and its result waits here until Authority has it told to that same conversation: either in a
 // turn she starts herself (`completion`) or with the person's next message (`carried`).
+//
+// Lanes: a runner may name one (`lane`), all others share the common one. Each lane has a worker of its own, so a long
+// piece of work in one never holds up the other; the queue bounds below are per lane too. What concerns the whole
+// service (forgetting, closing, "is one running") looks at every lane.
 //
 // Records are one JSON file in the data root (atomic write, like the QQ bridge's state file); no database.
 // This service never calls Authority about a job and never names who is told: Authority asks (`/jobs` on the
@@ -18,9 +22,9 @@ import { randomUUID } from 'node:crypto';
 
 const fail = code => Object.assign(new Error(code), { code });
 export const JOBS = Object.freeze({
-  /** Jobs waiting or running, all people together; a registration beyond it is refused as `busy`. */
+  /** Jobs waiting or running in one lane, all people together; a registration beyond it is refused as `busy`. */
   queued: 8,
-  /** Jobs one person may have waiting or running. */
+  /** Jobs one person may have waiting or running in one lane. */
   perPerson: 2,
   /** A job cut off by a restart is queued again until it has been started this often. */
   attempts: 2,
@@ -37,8 +41,10 @@ export const JOBS = Object.freeze({
  * the person's next message. `carry`: only with the person's next message. `issued`: handed out, being told.
  * `closed`: settled, with the outcome. `none`: nothing to tell (refused, cancelled). */
 const NOTICE_STATES = ['pending', 'carry', 'issued', 'closed'];
+/** The lane of a runner that names none (and of a record whose runner this release does not have). */
+const COMMON = 'common';
 const FINISHED = ['done', 'failed', 'expired'];
-const CODE = /^[a-z_]{1,32}$/;
+const CODE = /^[a-z_]{1,32}$/, CEILING = /^[a-z]+\.[a-z_]{1,32}$/;
 const text = (value, max = 256) => typeof value === 'string' && value.length > 0 && value.length <= max;
 const scopeOf = value => {
   if (!value || !['entityId', 'streamId', 'personId'].every(key => text(value[key])) || !['private', 'shared'].includes(value.audience) || !Number.isSafeInteger(value.memoryEpoch) || value.memoryEpoch < 0) throw fail('MEDIA_SCOPE_REQUIRED');
@@ -84,12 +90,16 @@ export function createGate() {
  * counted elsewhere (a video's stills, one gateway slot each). A runner with `behind: true` does what nobody is waiting
  * for: its jobs start only when no other is queued, and take no place in the queue from one somebody asked for (one
  * that is running already is not interrupted). A runner's `handover(job)` is what Authority is given of a finished job
- * with the untold list (`own`), for a job that is told to nobody; no other job's result is ever in that list. `worldStatus()` -> `{ paused, revision }`.
+ * with the untold list (`own`), for a job that is told to nobody; no other job's result is ever in that list. A runner
+ * that met one of its fixed ceilings names it (`ceiling`, on its result or on the error it fails with, a name of
+ * authority/src/ceilings.js): Authority gets the name once, with the untold list. `worldStatus()` -> `{ paused, revision }`.
  */
 export function createJobs({ file, runners, gate = createGate(), worldStatus, usage, clock = Date.now, worldCheckMs = JOBS.worldCheckMs }) {
   if (!path.isAbsolute(file)) throw fail('MEDIA_JOB_CONFIG');
-  let state = { schema: 1, jobs: [] }, current = null, working = false, closed = false, registering = Promise.resolve();
+  let state = { schema: 1, jobs: [] }, closed = false, registering = Promise.resolve();
   const sleepers = new Set();
+  // By lane: the job being run or unwound with its controller, and the lanes whose worker is awake.
+  const currents = new Map(), working = new Set();
   // Whose per-person spend count a job's paid calls go under (counted only, never refused for it), by job ID. In memory only: a tag is never written
   // beside the person it stands for, so a job that a restart runs again is counted under nobody.
   const spendTags = new Map();
@@ -98,6 +108,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     const temporary = file + '.tmp'; fs.writeFileSync(temporary, JSON.stringify(state) + '\n', { mode: 0o600 }); fs.renameSync(temporary, file);
   };
   const report = body => { try { Promise.resolve(usage.record(body)).catch(() => {}); } catch {} };
+  const laneOf = capability => runners[capability]?.lane ?? COMMON, lanes = [...new Set([COMMON, ...Object.keys(runners).map(laneOf)])];
   const behind = job => runners[job.capability]?.behind === true;
   const metered = capability => runners[capability]?.ledger !== false;
   const pause = ms => new Promise(resolve => { const wake = () => { clearTimeout(timer); sleepers.delete(wake); resolve(); }, timer = setTimeout(wake, ms); sleepers.add(wake); });
@@ -144,9 +155,9 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     if (changed) save();
   }
   const find = id => state.jobs.find(job => job.id === id);
-  const active = () => state.jobs.filter(job => ['queued', 'running'].includes(job.status));
-  // What is done before a queued job: the running one, and those queued earlier (or, for a job nobody waits for, any other).
-  const ahead = job => active().filter(entry => entry !== job && (entry.status === 'running' || (behind(entry) === behind(job) ? state.jobs.indexOf(entry) < state.jobs.indexOf(job) : behind(job)))).length;
+  const active = lane => state.jobs.filter(job => ['queued', 'running'].includes(job.status) && (lane === undefined || laneOf(job.capability) === lane));
+  // What is done before a queued job in its lane: the running one, and those queued earlier (or, for a job nobody waits for, any other).
+  const ahead = job => active(laneOf(job.capability)).filter(entry => entry !== job && (entry.status === 'running' || (behind(entry) === behind(job) ? state.jobs.indexOf(entry) < state.jobs.indexOf(job) : behind(job)))).length;
   const brief = job => ({ id: job.id, capability: job.capability, status: job.status, failureCode: job.failureCode });
 
   /** One stage of a running job. The time limit covers the slices only, not the waits before them. */
@@ -170,10 +181,10 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       },
     });
   }
-  async function run(job, startedIn) {
+  async function run(job, startedIn, lane) {
     const runner = runners[job.capability], controller = new AbortController();
     Object.assign(job, { status: 'running', attempts: job.attempts + 1, startedAt: clock() }); save();
-    current = { job, controller };
+    currents.set(lane, { job, controller });
     const deadline = setTimeout(() => controller.abort(fail('deadline')), Math.max(0, job.deadlineAt - clock()));
     let checking = false, revision = startedIn.revision;
     const watch = setInterval(async () => {
@@ -184,44 +195,48 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       const result = await runner.run({ input: job.input, signal: controller.signal, scope: { ...job.scope, ...(spendTags.has(job.id) ? { spendTag: spendTags.get(job.id) } : {}) }, source: { ...job.source }, stage: (name, timeoutMs, body) => stage(job, controller, name, timeoutMs, body) });
       controller.signal.throwIfAborted();
       if (!text(result?.text, JOBS.resultChars)) throw fail('failed');
+      met(job, result);
       settle(job, 'done', { result: { text: result.text, ...(text(result.excerpt, 300) ? { excerpt: result.excerpt } : {}) }, worldRevision: (await world())?.revision ?? null });
     } catch (error) {
       const reason = controller.signal.aborted ? controller.signal.reason?.code : null;
       // Closing: the record stays `running`, which the next start reads as interrupted.
       if (reason === 'closing') return;
+      met(job, error);
       // Paused: back to the queue as if it had not been started.
       if (reason === 'paused') Object.assign(job, { status: 'queued', attempts: job.attempts - 1, startedAt: null, progress: null });
       else if (reason === 'cancelled') settle(job, 'cancelled');
       else if (reason === 'deadline') settle(job, 'expired', { failureCode: 'deadline', worldRevision: (await world())?.revision ?? null });
       else settle(job, 'failed', { failureCode: CODE.test(error?.code ?? '') ? error.code : 'failed', worldRevision: (await world())?.revision ?? null });
-    } finally { clearTimeout(deadline); clearInterval(watch); current = null; save(); }
+    } finally { clearTimeout(deadline); clearInterval(watch); currents.delete(lane); save(); }
   }
-  /** The one worker: heavy jobs run one at a time, first come first served (after all others, those of a `behind`
-   * runner), never while the world is paused. */
-  async function work() {
-    if (working || closed) return;
-    working = true;
+  /** A ceiling the runner met (its name only), kept until Authority has asked. */
+  const met = (job, ending) => { if (typeof ending?.ceiling === 'string' && CEILING.test(ending.ceiling)) job.ceiling = ending.ceiling; };
+  /** The one worker of a lane: its jobs run one at a time, first come first served (after all others, those of a
+   * `behind` runner), never while the world is paused. */
+  async function work(lane) {
+    if (working.has(lane) || closed) return;
+    working.add(lane);
     try {
       while (!closed) {
         sweep();
-        const queued = state.jobs.filter(entry => entry.status === 'queued'), job = queued.find(entry => !behind(entry)) ?? queued[0];
+        const queued = active(lane).filter(entry => entry.status === 'queued'), job = queued.find(entry => !behind(entry)) ?? queued[0];
         if (!job) return;
         const now = await world();
         if (closed) return;
         if (!now || now.paused) { await pause(worldCheckMs); continue; }
         // Forgotten while the world was asked: its record is gone and it never starts.
         if (!state.jobs.includes(job) || job.status !== 'queued') continue;
-        await run(job, now);
+        await run(job, now, lane);
       }
-    } finally { working = false; }
+    } finally { working.delete(lane); }
   }
-  const kick = () => { void work().catch(() => {}); };
+  const kick = () => { for (const lane of lanes) void work(lane).catch(() => {}); };
 
   return {
     gate,
     start: kick,
     /** A job for the person of `scope`, as Authority derived it. Returns `{ id, capability, status, failureCode }`:
-     * `queued`, or `rejected` with `busy` (the queue or this person's share of it is full; counted in the usage ledger). */
+     * `queued`, or `rejected` with `busy` (the lane's queue or this person's share of it is full; counted in the usage ledger). */
     register(scope, { capability, input, source } = {}) {
       const next = registering.then(async () => {
         const owner = scopeOf(scope), runner = Object.hasOwn(runners, capability) ? runners[capability] : null;
@@ -238,7 +253,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
           result: null, failureCode: null, notice: { state: 'none', at: now },
         };
         const reject = code => { settle(job, 'rejected', { failureCode: code }); state.jobs.push(job); save(); return brief(job); };
-        const waiting = runner.behind === true ? active() : active().filter(entry => !behind(entry));
+        const queue = active(laneOf(capability)), waiting = runner.behind === true ? queue : queue.filter(entry => !behind(entry));
         if (waiting.length >= JOBS.queued || waiting.filter(entry => entry.scope.entityId === owner.entityId && entry.scope.personId === owner.personId).length >= JOBS.perPerson) {
           if (metered(capability)) report({ capability, outcome: 'denied', reason: 'busy' });
           return reject('busy');
@@ -268,8 +283,8 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       const owner = scopeOf(scope), job = state.jobs.findLast(entry => entry.capability === capability && sameScope(entry.scope, owner));
       return job ? { id: job.id, status: job.status, failureCode: job.failureCode, progress: job.progress, ahead: job.status === 'queued' ? ahead(job) : 0, createdAt: job.createdAt, endedAt: job.endedAt } : null;
     },
-    /** Jobs waiting or running, all people together (for an estimate of the wait). */
-    get waiting() { return active().filter(job => job.status === 'running' || !behind(job)).length; },
+    /** Jobs waiting or running in the common lane, all people together (for an estimate of the wait there). */
+    get waiting() { return active(COMMON).filter(job => job.status === 'running' || !behind(job)).length; },
     /** What the jobs of one capability that wait or run are about (their `dedupe` keys). */
     keys: capability => active().filter(job => job.capability === capability).map(job => job.dedupeKey),
     /** Control socket only (Authority). */
@@ -279,8 +294,11 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       sweep();
       if (input.action === 'pending') {
         only();
+        // Ceilings met since it last asked: each is handed over once.
+        const ceilings = state.jobs.filter(job => job.ceiling).map(job => { const { ceiling } = job; delete job.ceiling; return ceiling; });
+        if (ceilings.length) save();
         // Finished and not yet told: who registered it and where, never the result itself (but see `handover`).
-        return { jobs: state.jobs.filter(job => FINISHED.includes(job.status) && ['pending', 'carry'].includes(job.notice.state)).map(job => ({ id: job.id, capability: job.capability, status: job.status, failureCode: job.failureCode, scope: job.scope, source: job.source, endedAt: job.endedAt, worldRevision: job.doneWorldRevision ?? null, expiresAt: job.expiresAt, notice: job.notice.state, ...(typeof runners[job.capability]?.handover === 'function' ? { own: runners[job.capability].handover(job) } : {}) })) };
+        return { ...(ceilings.length ? { ceilings } : {}), jobs: state.jobs.filter(job => FINISHED.includes(job.status) && ['pending', 'carry'].includes(job.notice.state)).map(job => ({ id: job.id, capability: job.capability, status: job.status, failureCode: job.failureCode, scope: job.scope, source: job.source, endedAt: job.endedAt, worldRevision: job.doneWorldRevision ?? null, expiresAt: job.expiresAt, notice: job.notice.state, ...(typeof runners[job.capability]?.handover === 'function' ? { own: runners[job.capability].handover(job) } : {}) })) };
       }
       if (input.action === 'list') {
         only();
@@ -291,7 +309,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
         const job = find(input.id);
         if (!job) throw fail('MEDIA_JOB_UNKNOWN');
         if (job.status === 'queued') { settle(job, 'cancelled'); save(); }
-        else if (job.status === 'running' && current?.job === job) current.controller.abort(fail('cancelled'));
+        else if (job.status === 'running') [...currents.values()].find(entry => entry.job === job)?.controller.abort(fail('cancelled'));
         return brief(job);
       }
       if (input.action === 'notice') {
@@ -310,26 +328,26 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       throw fail('MEDIA_JOB_REQUEST');
     },
     sweep,
-    /** A job is being run or unwound right now (between its start and the save that ends it). */
-    get running() { return current !== null; },
+    /** A job is being run or unwound right now, in any lane (between its start and the save that ends it). */
+    get running() { return currents.size > 0; },
     /** Forgetting inside the running service (forget.js `forgetLive`, world paused): the same selection as
      * `forgetJobs` below, applied to the records this process holds, so its next save cannot bring one back. The
-     * caller checks `running` first: a paused world has already sent the running job back to the queue. One
+     * caller checks `running` first: a paused world has already sent the running jobs back to the queue. One
      * synchronous step, like every other write of this file. Returns `{ removed }`. */
     forget({ entityId, affectedStreams = [], sourceEvents = [], dryRun = false }) {
       if (typeof entityId !== 'string' || !Array.isArray(affectedStreams) || !Array.isArray(sourceEvents)) throw fail('MEDIA_FORGET_PLAN');
-      if (current) throw fail('MEDIA_JOB_RUNNING');
+      if (currents.size) throw fail('MEDIA_JOB_RUNNING');
       const gone = forgotten({ entityId, affectedStreams, sourceEvents }), kept = state.jobs.filter(job => !gone(job)), removed = state.jobs.length - kept.length;
       if (dryRun || !removed) return { removed };
       state.jobs = kept; save();
       return { removed };
     },
-    /** Stops the worker; a running job is left for the next start to find interrupted. */
+    /** Stops the workers; a running job is left for the next start to find interrupted. */
     async close() {
       closed = true;
       for (const wake of [...sleepers]) wake();
-      current?.controller.abort(fail('closing'));
-      while (working) await new Promise(resolve => setTimeout(resolve, 5));
+      for (const { controller } of currents.values()) controller.abort(fail('closing'));
+      while (working.size) await new Promise(resolve => setTimeout(resolve, 5));
     },
   };
 }
