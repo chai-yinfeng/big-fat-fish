@@ -46,7 +46,7 @@ async function host([dataDir, runDir, id]) {
   const pages = []; let page = {};
   do { page = await provider.call(HOST_SCOPE, { activity: 'page', input: { result_page: pages.length + 1 } }); if (page.status === 'done') pages.push(page.text); } while (pages.length < (page.pages ?? 0));
   const [job] = jobs.control({ action: 'list' }).jobs; await jobs.close();
-  console.log(JSON.stringify({ status: status.status, code: status.code ?? null, complete: page.complete ?? null, told: job?.result ?? null, result: pages.join('\n'), log, left: fs.readdirSync(path.join(store.root, 'task-work')).length }));
+  console.log(JSON.stringify({ status: status.status, code: status.code ?? null, complete: page.complete ?? null, hurried: page.hurried ?? false, told: job?.result ?? null, result: pages.join('\n'), log, left: fs.readdirSync(path.join(store.root, 'task-work')).length }));
 }
 
 const command = (program, args, input) => new Promise((resolve, reject) => {
@@ -92,7 +92,7 @@ async function main(options) {
       calls = []; const before = await spend();
       const done = JSON.parse(await ssh(`cd ${remote} && ${options.node} scripts/task-trial.mjs host ${there}/../data ${there} ${item.id}`));
       const after = await spend(), cost = key => Number((after.byTier[key] - before.byTier[key]).toFixed(6)), checks = check(item.checks, `${done.result}\n${done.told ?? ''}`);
-      const row = { id: item.id, status: done.status, code: done.code, complete: done.complete, right: checks.filter(entry => entry.ok).length, of: checks.length, wrong: checks.filter(entry => !entry.ok).map(entry => entry.name), log: done.log.at(-1), taskYuan: cost('task'), visionYuan: cost('vision'), left: done.left, totalYuan: Number((await spentInAll()).toFixed(4)) };
+      const row = { id: item.id, status: done.status, code: done.code, complete: done.complete, hurried: done.hurried, right: checks.filter(entry => entry.ok).length, of: checks.length, wrong: checks.filter(entry => !entry.ok).map(entry => entry.name), log: done.log.at(-1), taskYuan: cost('task'), visionYuan: cost('vision'), left: done.left, totalYuan: Number((await spentInAll()).toFixed(4)) };
       fs.writeFileSync(path.join(out, item.id + '.json'), JSON.stringify({ row, ...done, checks, calls }, null, 1)); fs.writeFileSync(path.join(out, item.id + '.md'), done.result);
       summary.push(row); console.log(JSON.stringify(row));
     }
