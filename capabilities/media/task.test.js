@@ -24,6 +24,7 @@ import { forget as forgetOffline, forgetLive } from './forget.js';
 import { createJobs } from './jobs.js';
 import { createContentServer } from './server.mjs';
 import { MediaService, imageMime, webPages } from './service.js';
+import { completionEvent } from '../channels/completion.js';
 
 const needs = fs.existsSync(fileURLToPath(new URL('../conversation/node_modules/@earendil-works/pi-agent-core', import.meta.url))) ? {} : { skip: 'the agent loop is not installed (npm --prefix capabilities/conversation ci)' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
@@ -384,6 +385,24 @@ test('one that lost its place to a later task of the same person in another conv
   assert.match(answer.note, /不再等了[^]*后来的另一件/); assert.doesNotMatch(answer.note, /过了保留的时间|MOCK/);
   assert.equal((await f.act('owner', 'page')).text, 'MOCK-第一页完；第二页看不清');
   assert.deepEqual([(await f.act('owner2', 'status')).question, f.jobs.control({ action: 'list' }).jobs.map(job => job.waiting === true)], ['MOCK-乙', [true, false]]);
+});
+
+test('told late: still waited for, the question as it is; its place taken, too late, or answered already: what is done and how it stands, without the question', needs, async t => {
+  const f = await setup(t, [...asks('MOCK-甲问'), ...asks('MOCK-乙问'), { text: 'MOCK-乙完' }]);
+  f.core.bindStream({ capabilityId: 'qq', streamId: 'owner2', personId: 'person:owner', audience: 'private' });
+  for (const event of ['ask', 'later']) f.core.observe('qq', { streamId: 'owner2', eventId: `owner2-${event}`, actorId: 'owner', role: 'user', text: 'MOCK', at: 1 });
+  const tell = async (who, id) => { f.jobs.control({ action: 'notice', id, state: 'issued' }); const result = await f.content(who, { action: 'jobResult', ref: id }); return { asked: result.asked, event: completionEvent(result), size: result.text.length }; };
+  await f.act('owner', 'start', { task: 'MOCK-甲' }); const first = await f.settled(), waits = await tell('owner', first.id);
+  assert.equal(waits.asked, true); assert.match(waits.event, /要先问对方一句[^]*MOCK-第一页做好了。\n要问对方的：MOCK-甲问\n对方答了/);
+  const gone = (told, why) => { assert.equal(told.asked, 'over'); assert.ok(told.size <= 1200); assert.match(told.event, /没有全部做完[^]*MOCK-第一页做好了。\n完整结果共 1 页/); assert.match(told.event, why); assert.doesNotMatch(told.event, /问$|MOCK-.问|要先问|对方答了|做完了。/); };
+  await f.act('owner2', 'start', { task: 'MOCK-乙' }); await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'the second asked');
+  gone(await tell('owner', first.id), /后来的另一件也停下来问[^]*重新交办/);
+  // Too late, as when a file it was given runs out before the seven days.
+  const [name] = isAsking(f), second = f.newest(), kept = keptOf(f), file = path.join(f.work, name, 'kept.json');
+  fs.writeFileSync(file, JSON.stringify({ ...kept, expiresAt: Date.now() - 1 })); gone(await tell('owner2', second.id), /过了保留的时间[^]*重新交办/);
+  fs.writeFileSync(file, JSON.stringify(kept)); assert.equal((await tell('owner2', second.id)).asked, true);
+  await f.act('owner2', 'continue', { answer: 'MOCK' }); gone(await tell('owner2', second.id), /对方已经答了/);
+  await until(() => f.newest().id !== second.id && f.newest().status === 'done', 'gone on'); gone(await tell('owner2', second.id), /对方已经答了/);
 });
 
 test('paused while going on: it stays kept, and starts that step again with the files in once; another answer meanwhile is refused, the same one is the same; a failure before the agent leaves it waiting', needs, async t => {

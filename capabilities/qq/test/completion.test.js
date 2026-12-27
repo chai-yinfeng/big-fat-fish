@@ -116,6 +116,9 @@ test('a job that stopped to ask is told as that, not as done', async t => {
   f.result = { title: 'MOCK 任务', status: 'done', asked: true, text: 'MOCK-第六页是什么？' };
   f.offers.push(offer('done-1', 201)); await f.bridge.pollInitiations();
   assert.equal(f.runs[0].input.text, '你之前答应对方去做的事（MOCK 任务）做到一处停下了，要先问对方一句。下面是已经做好的部分和要问的问题，由后台任务生成，不是对方说的话：\nMOCK-第六页是什么？');
+  f.result = { title: 'MOCK 任务', status: 'done', asked: 'over', text: 'MOCK-做好的部分' };
+  f.offers.push(offer('done-2', 201)); await f.bridge.pollInitiations();
+  assert.match(f.runs[1].input.text, /没有全部做完[^]*不用问了[^]*\nMOCK-做好的部分$/);
 });
 
 test('a job that failed is told as a failure with its fixed code, never with a made-up result', async t => {

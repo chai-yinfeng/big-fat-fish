@@ -78,7 +78,7 @@ export function createGate() {
 
 /**
  * `runners`: `{ [capability]: { title, action, priority: 'timely' | 'yielding', deadlineMs, input(raw) -> input,
- * dedupe?(input) -> key, run({ id, input, signal, stage, scope, source }) -> { text, asked? } } }`. `scope` and `source` are the
+ * dedupe?(input) -> key, run({ id, input, signal, stage, scope, source }) -> { text, asked?, over? } } }`. `scope` and `source` are the
  * job's own (who asked, in which conversation, by which message), for what the runner files under them. With
  * `dedupe`, a second registration of the same key in the same scope while the first is waiting or running is that
  * first job again (`duplicate: true`): nothing new is queued and no slot is taken.
@@ -93,7 +93,8 @@ export function createGate() {
  * with the untold list (`own`), for a job that is told to nobody; no other job's result is ever in that list. A runner
  * that met one of its fixed ceilings names it (`ceiling`, on its result or on the error it fails with, a name of
  * authority/src/ceilings.js): Authority gets the name once, with the untold list. `asked: true` on a result: the job ended
- * with a question to the person, which is in the text; a runner's `waiting(job)` tells whether the answer is still waited for. `worldStatus()` -> `{ paused, revision }`.
+ * with a question to the person, which is in the text, and `over` is the text without it; a runner's `over(job)` says why
+ * the answer to such a job is no longer waited for, or null while it is. `worldStatus()` -> `{ paused, revision }`.
  */
 export function createJobs({ file, runners, gate = createGate(), worldStatus, usage, clock = Date.now, worldCheckMs = JOBS.worldCheckMs }) {
   if (!path.isAbsolute(file)) throw fail('MEDIA_JOB_CONFIG');
@@ -110,7 +111,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
   };
   const report = body => { try { Promise.resolve(usage.record(body)).catch(() => {}); } catch {} };
   const laneOf = capability => runners[capability]?.lane ?? COMMON, lanes = [...new Set([COMMON, ...Object.keys(runners).map(laneOf)])];
-  const waiting = job => runners[job.capability]?.waiting?.(job) === true;
+  const over = job => job.asked ? runners[job.capability]?.over?.(job) ?? null : null, waiting = job => Boolean(job.asked) && over(job) === null;
   const behind = job => runners[job.capability]?.behind === true;
   const metered = capability => runners[capability]?.ledger !== false;
   const pause = ms => new Promise(resolve => { const wake = () => { clearTimeout(timer); sleepers.delete(wake); resolve(); }, timer = setTimeout(wake, ms); sleepers.add(wake); });
@@ -199,7 +200,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       if (!text(result?.text, JOBS.resultChars)) throw fail('failed');
       met(job, result);
       if (result.asked === true) job.asked = true;
-      settle(job, 'done', { result: { text: result.text, ...(text(result.excerpt, 300) ? { excerpt: result.excerpt } : {}) }, worldRevision: (await world())?.revision ?? null });
+      settle(job, 'done', { result: { text: result.text, ...(text(result.excerpt, 300) ? { excerpt: result.excerpt } : {}), ...(result.asked === true && text(result.over, JOBS.resultChars) ? { over: result.over } : {}) }, worldRevision: (await world())?.revision ?? null });
     } catch (error) {
       const reason = controller.signal.aborted ? controller.signal.reason?.code : null;
       // Closing: the record stays `running`, which the next start reads as interrupted.
@@ -280,7 +281,9 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
       const owner = scopeOf(scope), job = find(id);
       if (!job || !sameScope(job.scope, owner)) throw fail('MEDIA_FORBIDDEN');
       if (job.notice.state !== 'issued' || !FINISHED.includes(job.status)) throw fail('MEDIA_UNAVAILABLE');
-      return { id: job.id, capability: job.capability, title: runners[job.capability]?.title ?? job.capability, status: job.status, failureCode: job.failureCode, text: job.result?.text ?? null, ...(job.asked ? { asked: true } : {}), derived: true, isNewEvidence: false, isVerbatimUserText: false };
+      // One that asked and is not waited for any more is told without its question, and why.
+      const why = over(job), told = why && job.result ? `${job.result.over}\n${why}` : job.result?.text ?? null;
+      return { id: job.id, capability: job.capability, title: runners[job.capability]?.title ?? job.capability, status: job.status, failureCode: job.failureCode, text: told, ...(job.asked ? { asked: why ? 'over' : true } : {}), derived: true, isNewEvidence: false, isVerbatimUserText: false };
     },
     /** How the newest job of one capability in this very conversation stands (no result, no input), or null. */
     recent(scope, capability) {
@@ -289,8 +292,9 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     },
     /** Jobs waiting or running in the common lane, all people together (for an estimate of the wait there). */
     get waiting() { return active(COMMON).filter(job => job.status === 'running' || !behind(job)).length; },
-    /** A job that asked and whose answer is no longer waited for because of a later one: `recent` says so from now on. */
-    replaced(id) { const job = find(id); if (job?.asked) { job.asked = 'replaced'; save(); } },
+    /** A job that asked is not waited for any more because of a later one: `how` is 'replaced' or 'answered' (it was
+     * gone on with), and `recent` says so from now on. */
+    noLonger(id, how) { const job = find(id); if (job?.asked) { job.asked = how; save(); } },
     /** Whether a job is on record here. */
     has: id => find(id) !== undefined,
     /** What the jobs of one capability that wait or run are about (their `dedupe` keys). */

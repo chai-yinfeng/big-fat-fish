@@ -33,6 +33,8 @@ const HURRIED = '这件是快到用量上限时收的尾，可能没有做完';
 const GONE = '等回答的那件已经过了保留的时间，接不下去了；做好的部分还在时可以用 page 翻看，要接着做得重新交办';
 /** Said when a later task of the same person took its place. */
 const REPLACED = '等回答的那件不再等了：同一个人后来的另一件也停下来问，每人只留一件；做好的部分还在时可以用 page 翻看，要接着做得重新交办';
+/** Said when she comes to tell of the question only after it was answered. */
+const ANSWERED = '对方已经答了，这件在接着做或已经做完，结果另外告诉你；不用再问对方';
 /** Where a task is worked on. It has somebody's files: an environment with a network is refused. */
 const ENVIRONMENT = 'files', { about, kit: { modules: MODULES } } = environment(ENVIRONMENT, { offline: true });
 // Prints `ready` when the sandbox works at all, then `python`, then each library that can really be imported.
@@ -178,17 +180,18 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
       // Filed under the message that asked for it (or answered) and derived from the files and from the result before it:
       // it goes with the first of them that goes.
       const result = store.put({ scope, sourceEventId: asked.sourceEventId, kind: RESULT_KIND, mime: RESULT_MIME, data: Buffer.from(JSON.stringify({ schema: 1, complete: stopped === null && question === null, ...(hurried ? { hurried: true } : {}), ...(question === null ? {} : { question }), cut, pages })), parents: [...(base ? [base.result] : []), ...input.refs] });
+      if (base) jobs().noLonger(base.jobId, 'answered');
       let replaced = false;
       keep = question !== null;
       if (keep) {
         const { entityId, streamId, personId, audience, memoryEpoch } = scope, spent = Object.fromEntries(Object.entries({ ...done.spent, ms: Math.max(0, clock() - from) }).map(([key, value]) => [key, value + (base?.spent[key] ?? 0)]));
         // One kept task a person: the ones before it go, but for one whose answer is in the queue.
         const others = listKept(workRoot, clock()).filter(old => old.name !== name && old.scope.entityId === entityId && old.scope.personId === personId && !busy(old.name)).sort((a, b) => a.expiresAt - b.expiresAt);
-        for (const old of others.slice(0, Math.max(0, others.length + 1 - limits.keptPerPerson))) { discard(path.join(workRoot, old.name)); jobs().replaced(old.jobId); replaced = true; }
+        for (const old of others.slice(0, Math.max(0, others.length + 1 - limits.keptPerPerson))) { discard(path.join(workRoot, old.name)); jobs().noLonger(old.jobId, 'replaced'); replaced = true; }
         writeKept(workRoot, name, { scope: { entityId, streamId, personId, audience, memoryEpoch }, sources: [...new Set([...base?.sources ?? [], asked.sourceEventId, ...files.map(file => file.meta.sourceEventId)])],
           result: result.id, question, jobId: id, spent, expiresAt: Math.min(clock() + limits.keepMs, result.expiresAt) }, done.messages);
       }
-      return { text: toldText({ note: note || whole, stopped, hurried, question, replaced, pages: pages.length, cut }), ...(question === null ? {} : { asked: true }), ...(ceiling ? { ceiling } : {}) };
+      return { text: toldText({ note: note || whole, stopped, hurried, question, replaced, pages: pages.length, cut }), ...(question === null ? {} : { asked: true, over: toldText({ note: head(note || whole, limits.askedNoteChars), stopped, hurried, pages: pages.length, cut }) }), ...(ceiling ? { ceiling } : {}) };
     } finally {
       current.delete(name);
       if (!keep) discard(path.join(workRoot, name));
@@ -216,7 +219,13 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
         return goesOn ? { from: raw.from, answer: raw.answer, refs: raw.refs } : { task: raw.task, refs: raw.refs };
       },
       dedupe,
-      waiting: job => job.asked === true && listKept(workRoot, clock()).some(kept => kept.jobId === job.id && !busy(kept.name)),
+      /** Why the answer to a job that asked is not waited for any more, for the turn that tells it; null while it is. */
+      over(job) {
+        if (job.asked === 'replaced') return REPLACED;
+        const kept = listKept(workRoot, 0).find(item => item.jobId === job.id);
+        if (job.asked === 'answered' || kept && busy(kept.name)) return ANSWERED;
+        return kept && kept.expiresAt > clock() ? null : GONE;
+      },
       // One stage and one slice: the agent stops itself at `runMs`, and is given time to hand over what it has. The stage
       // settles the moment it is stopped; the job only when the agent, its commands and the work directory are gone.
       async run({ stage, ...job }) {
@@ -236,7 +245,7 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
         const job = jobs().recent(scope, 'task'), kept = open(scope), asks = kept !== null && !busy(kept.name), latest = job?.status === 'done' ? store.latest(scope, RESULT_KIND) : null;
         // The newest result is this job's when it was made while the job ran (it may have been forgotten, an older one not).
         const hurried = latest !== null && latest.createdAt >= job.startedAt && latest.createdAt <= job.endedAt && resultOf(latest, scope).hurried === true;
-        return derived(job ? { status: ['queued', 'running'].includes(job.status) ? 'processing' : asks && kept.jobId === job.id ? 'waiting_for_answer' : job.status, waiting: job.status === 'queued', ahead: job.ahead, code: job.failureCode, ...(hurried ? { hurried, note: HURRIED } : {}), ...(asks ? { question: kept.question } : {}), ...(job.asked && kept?.jobId !== job.id ? { note: job.asked === 'replaced' ? REPLACED : GONE } : {}) } : { status: 'none' });
+        return derived(job ? { status: ['queued', 'running'].includes(job.status) ? 'processing' : asks && kept.jobId === job.id ? 'waiting_for_answer' : job.status, waiting: job.status === 'queued', ahead: job.ahead, code: job.failureCode, ...(hurried ? { hurried, note: HURRIED } : {}), ...(asks ? { question: kept.question } : {}), ...([true, 'replaced'].includes(job.asked) && kept?.jobId !== job.id ? { note: job.asked === 'replaced' ? REPLACED : GONE } : {}) } : { status: 'none' });
       }
       if (activity === 'page') {
         only('result_page');
@@ -257,7 +266,7 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
       const refs = refsOf(input), kept = open(scope);
       if (goesOn && !kept) {
         const asked = jobs().recent(scope, 'task')?.asked;
-        return asked === 'replaced' ? refused('replaced', { note: REPLACED }) : asked ? refused('expired', { note: GONE }) : refused('nothing_waiting');
+        return asked === 'replaced' ? refused('replaced', { note: REPLACED }) : asked === true ? refused('expired', { note: GONE }) : refused('nothing_waiting');
       }
       // (What goes on is derived from the result before it as well, which takes the place of one file.)
       if (refs.length > limits.refs - (goesOn ? 1 : 0)) return refused('too_many_files');
