@@ -3,7 +3,9 @@
 /** One task (what stops it, whichever comes first): `runMs` from its start; `calls` to a model, pictures looked at
  * included; tokens as the provider reported them: `inputUncached` (input that missed the cache), `inputTotal`, `output`. */
 export const TASK = Object.freeze({
-  runMs: 20 * 60000, calls: 60, inputUncached: 300000, inputTotal: 4000000, output: 60000,
+  runMs: 20 * 60000, calls: 120, inputUncached: 300000, inputTotal: 4000000, output: 60000,
+  /** At this part of any of those five the agent is told, once, to write down what it has and end. */
+  remindAt: 0.75,
   /** Output of one call at most (the gateway holds it to its TASK_MAX_TOKENS as well). */
   callOutput: 8192,
   /** From being handed over to the end, the wait in the queue included. */
@@ -37,3 +39,5 @@ export const STOPPED = Object.freeze({
 });
 /** The first of the five token and call bounds that is used up, or null. */
 export const usedUp = (spent, limits = TASK) => spent.calls >= limits.calls ? 'model_calls' : spent.inputUncached >= limits.inputUncached ? 'input_uncached' : spent.inputTotal >= limits.inputTotal ? 'input_total' : spent.output >= limits.output ? 'output' : null;
+/** Whether one of the five, the time (`ms` since the start) included, is at `remindAt`. */
+export const runningLow = (spent, ms, limits = TASK) => ms >= limits.runMs * limits.remindAt || ['calls', 'inputUncached', 'inputTotal', 'output'].some(key => spent[key] >= limits[key] * limits.remindAt);

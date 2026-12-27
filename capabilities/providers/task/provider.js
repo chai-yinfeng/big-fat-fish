@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { createSandbox, sandboxReady } from '../../workshop/sandbox.js';
 import { discard, outgrown } from '../../workshop/harvest.js';
 import { fileName } from '../file/notes.js';
-import { TASK, TASK_SANDBOX, STOPPED, usedUp } from './limits.js';
+import { TASK, TASK_SANDBOX, STOPPED, runningLow, usedUp } from './limits.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 const RESULT_KIND = 'task-result', RESULT_MIME = 'application/vnd.companion.task-result+json', WORK_PREFIX = 'task-', SELF = 'person:self';
@@ -118,7 +118,7 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
       const names = workNames(files.map(file => file.meta));
       files.forEach((file, index) => fs.writeFileSync(path.join(workDir, names[index]), file.data, { mode: 0o600, flag: 'wx' }));
       const sandbox = box(workDir), { python, libraries } = await probe(sandbox, signal);
-      done = await module.runTaskAgent({ gateway, task: input.task, files: names, python, libraries, sandbox, look, imageMime, ...(scope.spendTag ? { person: scope.spendTag } : {}), signal, limits, usedUp: spent => usedUp(spent, limits), grown: () => outgrown(workDir, limits) });
+      done = await module.runTaskAgent({ gateway, task: input.task, files: names, python, libraries, sandbox, look, imageMime, ...(scope.spendTag ? { person: scope.spendTag } : {}), signal, limits, usedUp: spent => usedUp(spent, limits), runningLow: (spent, ms) => runningLow(spent, ms, limits), grown: () => outgrown(workDir, limits) });
       // The gateway refuses at once when the world is paused; the job's own look at the world, which sends it back to
       // the queue, comes within a second or two. A task is not told as failed for that.
       if (done.stopped === 'failed') await new Promise(resolve => { const timer = setTimeout(resolve, limits.pauseMs); signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true }); });

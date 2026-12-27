@@ -418,8 +418,9 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     await pending;
   }
   /** `slot`: which row's daily count the call is counted in (`sticker` for a first look at a sticker); the money is always `kind`'s.
-   * `priced` (a call whose answer may be long): `{ estimate(pricing, at), cost(pricing, usage, at) }` in micro-yuan, used
-   * where it is more than the flat price of one call. */
+   * `priced` (a call whose answer may be long): `{ estimate(pricing, at), cost(pricing, usage, at) }` in micro-yuan. The
+   * estimate is reserved where it is more than the flat price of one call; the call is charged the tokens the provider
+   * reported, or the flat price when it reported none. */
   async function capabilityCall(kind, endpoint, body, res, note, slot = kind, priced = null) {
     const snapshot = settings;
     if (!snapshot.apiKey) throw failure('UNCONFIGURED');
@@ -433,6 +434,7 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
     try {
       // The daily cap refused: a distinct code, so channels can stay silent.
       reservation = await spend.reserve(kind, (pricing, at) => Math.max(flat(pricing), priced?.estimate(pricing, at) ?? 0), res.req.headers[PERSON_HEADER]).catch(error => { throw error.code === 'BUDGET_EXHAUSTED' ? failure('SPEND_RESTRICTED') : error; });
+      if (priced) charge = flat(reservation.pricing);
       // A failed or cancelled provider attempt is still counted.
       await reserve(slot);
       if (controller.signal.aborted) throw failure('CANCELLED');
@@ -442,7 +444,8 @@ export function createModelGateway({ settingsFile, inferenceSocket, controlSocke
       note.status = response.status;
       if (!response.ok) { outcome = 'release'; note.upstream = await upstreamCode(response); throw failure(providerCode(response.status)); }
       const value = await boundedJson(response, kind === 'vision' ? 65536 : 2 * 1024 * 1024), reported = tokenUsage(value.usage);
-      if (priced && parseUsage(value.usage)) charge = Math.max(flat(reservation.pricing), priced.cost(reservation.pricing, parseUsage(value.usage), reservation.at));
+      // A picture always has input: a report without any is no report.
+      if (priced && reported?.prompt_tokens > 0 && reported.completion_tokens !== undefined) charge = priced.cost(reservation.pricing, parseUsage(value.usage), reservation.at);
       await updateUsage(previous => ({ ...previous, inputTokens: previous.inputTokens + (reported?.prompt_tokens || 0), outputTokens: previous.outputTokens + (reported?.completion_tokens || 0), unreportedUsageResponses: previous.unreportedUsageResponses + (reported === null ? 1 : 0) }));
       if (controller.signal.aborted) throw failure('CANCELLED');
       if ((await world()).paused) throw failure('WORLD_PAUSED');

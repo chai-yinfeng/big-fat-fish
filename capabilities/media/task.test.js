@@ -16,7 +16,7 @@ import { createContentControlClient } from '../../authority/src/content-control.
 import { createModelGateway } from '../../model-gateway/server.mjs';
 import { sandboxCommand, sandboxReady } from '../workshop/sandbox.js';
 import { createTaskProvider, toldText, workNames } from '../providers/task/provider.js';
-import { STOPPED, TASK, TASK_SANDBOX, usedUp } from '../providers/task/limits.js';
+import { STOPPED, TASK, TASK_SANDBOX, runningLow, usedUp } from '../providers/task/limits.js';
 import { ArtifactStore } from './artifacts.js';
 import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
@@ -62,7 +62,7 @@ async function setup(t, script, { limits = {}, sandbox } = {}) {
   const gatewayServer = createModelGateway({ settingsFile: at('model/settings.json'), inferenceSocket: at('model/i.sock'), controlSocket: at('model/c.sock'), inferenceTokenHash: infer.hash, operatorTokenHash: operator.hash, worldStatus, log: line => f.log.push(line),
     fetchImpl: async (_url, options) => {
       const body = JSON.parse(options.body);
-      if (!body.stream) { f.pictures.push(body); return new Response(JSON.stringify({ choices: [{ message: { content: f.seen ?? 'MOCK-第一页' }, finish_reason: 'stop' }], usage: { prompt_tokens: 50, completion_tokens: 20 } })); }
+      if (!body.stream) { f.pictures.push(body); return new Response(JSON.stringify({ choices: [{ message: { content: f.seen ?? 'MOCK-第一页' }, finish_reason: 'stop' }], ...(f.unreported ? {} : { usage: { prompt_tokens: 50, completion_tokens: 20 } }) })); }
       f.bodies.push(body);
       const step = script[Math.min(f.bodies.length, script.length) - 1], answer = typeof step === 'function' ? await step(body, options.signal) : step;
       return answer.status ? new Response('{}', { status: answer.status }) : streamed(answer, f.bodies.length);
@@ -232,9 +232,9 @@ test('a fuse with nothing written: told as not done, with the reason; the output
   assert.deepEqual([(await f.settled('failed')).failureCode, f.bodies.map(body => body.max_tokens), (await f.act('owner', 'page')).code, f.jobs.control({ action: 'pending' }).ceilings], ['output', [100, 60], 'no_result', ['task.output']]);
 });
 test('the bounds themselves, and pictures counted as calls', needs, async t => {
-  assert.deepEqual([TASK.runMs, TASK.calls, TASK.inputUncached, TASK.inputTotal, TASK.output], [20 * 60000, 60, 300000, 4000000, 60000]);
+  assert.deepEqual([TASK.runMs, TASK.calls, TASK.inputUncached, TASK.inputTotal, TASK.output], [20 * 60000, 120, 300000, 4000000, 60000]);
   const none = { calls: 0, inputUncached: 0, inputTotal: 0, output: 0 };
-  assert.deepEqual([usedUp(none), usedUp({ ...none, calls: 59 }), usedUp({ ...none, calls: 60 })], [null, null, 'model_calls']);
+  assert.deepEqual([usedUp(none), usedUp({ ...none, calls: 119 }), usedUp({ ...none, calls: 120 })], [null, null, 'model_calls']);
   // One answer asks for three pictures with room for one: the others are told there is no budget, and the task ends.
   const f = await setup(t, [{ call: ['look', { path: 'image-1.png', question: 'MOCK' }] }], { limits: { calls: 3 } });
   const picture = f.store.put({ scope: scopeOf(f, 'owner'), sourceEventId: 'owner-file', kind: 'image', mime: 'image/png', data: PNG });
@@ -242,11 +242,41 @@ test('the bounds themselves, and pictures counted as calls', needs, async t => {
   assert.deepEqual([f.bodies.length, f.pictures.length], [2, 1]);
 });
 
+/** The messages to the agent besides the task itself, in a request's body. */
+const told = body => body.messages.filter(message => message.role === 'user').slice(1).map(message => JSON.stringify(message.content));
+const REMINDED = /Most of the time or budget/;
+for (const [key, limits, step] of [
+  ['calls', { calls: 8 }, small], ['uncached input', { inputUncached: 800 }, small], ['all input', { inputTotal: 16000 }, { ...small, usage: { hit: 1990, miss: 10 } }], ['output', { output: 80 }, small],
+  ['time', { runMs: 8000 }, { call: ['bash', { command: 'printf MOCK-半份 > result.md; sleep 1.1' }] }],
+]) test(`most of a bound used up (${key}): the agent is told once, writes down what it has and ends by itself`, needs, async t => {
+  // It goes on until it is told, then takes two more turns, and is not told again.
+  const f = await setup(t, [body => !told(body).length ? step : body.messages.at(-1).role === 'user' ? { call: ['write', { path: 'result.md', content: 'MOCK-收尾，第二部分没做完' }], usage: { hit: 0, miss: 1, out: 1 } } : { text: 'MOCK-短文字，第二部分没做完' }], { limits });
+  await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled(), last = f.bodies.at(-1);
+  assert.deepEqual([told(last).length, REMINDED.test(told(last)[0]), f.bodies.filter(body => told(body).length).length], [1, true, 2]);
+  if (key !== 'time') assert.equal(f.bodies.length, 8);
+  assert.match(job.result, /\nMOCK-短文字，第二部分没做完\n/); assert.doesNotMatch(job.result, /不完整/);
+  const page = await f.act('owner', 'page'); assert.deepEqual([page.text, page.complete, f.jobs.control({ action: 'pending' }).ceilings], ['MOCK-收尾，第二部分没做完', true, undefined]);
+});
+test('told and going on all the same: stopped at the bound as before, with what was written; told once, also when an answer is cut off at that moment', needs, async t => {
+  const f = await setup(t, [small], { limits: { calls: 8 } });
+  await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled();
+  assert.deepEqual([f.bodies.length, f.bodies.map(body => told(body).length)], [8, [0, 0, 0, 0, 0, 0, 1, 1]]);
+  assert.match(job.result, /没有做完：模型调用次数到了上限[^]*MOCK-半份/); assert.deepEqual(f.jobs.control({ action: 'pending' }).ceilings, ['task.model_calls']);
+  const g = await setup(t, [small, small, { text: 'MOCK-一半', finish: 'length' }, { text: 'MOCK-说完' }], { limits: { calls: 4 } });
+  await g.act('owner', 'start', { task: 'MOCK' }); assert.match((await g.settled()).result, /\nMOCK-说完\n/);
+  assert.deepEqual([g.bodies.length, told(g.bodies[3]).length], [4, 1]); assert.match(told(g.bodies[3])[0], /cut off[^]*Most of the time or budget/);
+});
+test('when it is time to finish: any one of the five at three quarters', () => {
+  const none = { calls: 0, inputUncached: 0, inputTotal: 0, output: 0 };
+  assert.deepEqual([runningLow(none, 0), runningLow(none, 15 * 60000 - 1), runningLow(none, 15 * 60000)], [false, false, true]);
+  for (const [key, at] of [['calls', 90], ['inputUncached', 225000], ['inputTotal', 3000000], ['output', 45000]]) assert.deepEqual([runningLow({ ...none, [key]: at - 1 }, 0), runningLow({ ...none, [key]: at }, 0)], [false, true], key);
+});
+
 test('the daily cap: a completion or a picture refused by the gateway ends the task as that, with what there is; an answer cut at the length limit is asked to go on', needs, async t => {
   const f = await setup(t, [small, { call: ['look', { path: 'image-1.png', question: 'MOCK' }] }, small]);
   const cap = yuan => fetchControl(f, { dailyCapYuan: yuan }), picture = f.store.put({ scope: scopeOf(f, 'owner'), sourceEventId: 'owner-file', kind: 'image', mime: 'image/png', data: PNG });
-  await cap(0.01);
-  // The first picture (¥0.01 at least) takes the day past its cap; the next completion is refused.
+  await cap(0.01); f.unreported = true;
+  // The first picture (¥0.01, its usage not reported) takes the day past its cap; the next completion is refused.
   await f.act('owner', 'start', { task: 'MOCK', refs: picture.id }); const job = await f.settled();
   assert.match(job.result, /没有做完：今天的花费到了上限[^]*MOCK-半份/); assert.deepEqual([f.bodies.length, f.jobs.control({ action: 'pending' }).ceilings], [2, undefined]);
   await f.act('friend', 'start', { task: 'MOCK' }); assert.equal((await f.settled('failed')).failureCode, 'spend_tier'); assert.equal(f.bodies.length, 2);

@@ -37,8 +37,8 @@ test('the task agent\'s bundle, as the content service imports it from a release
   const { runTaskAgent } = await import(bundle), gateway = await fakeGateway(t, root), files = new Map([['/work/a.txt', 'MOCK-A']]);
   gateway.state.script.push(toolCall('write', { path: 'result.md', content: 'MOCK-结果' }, 'R-task'), reply('MOCK-做完了'));
   const sandbox = { mkdir: async () => {}, write: async (file, text) => { files.set(file, text); }, read: async file => { if (!files.has(file)) throw new Error('none'); return files.get(file); } };
-  const { TASK, usedUp } = await import('../providers/task/limits.js');
-  const done = await runTaskAgent({ gateway: gateway.config, task: 'MOCK', files: ['a.txt'], python: true, libraries: [], sandbox, look: null, imageMime: null, signal: new AbortController().signal, limits: TASK, usedUp, grown: async () => false });
+  const { TASK, runningLow, usedUp } = await import('../providers/task/limits.js');
+  const done = await runTaskAgent({ gateway: gateway.config, task: 'MOCK', files: ['a.txt'], python: true, libraries: [], sandbox, look: null, imageMime: null, signal: new AbortController().signal, limits: TASK, usedUp, runningLow, grown: async () => false });
   assert.deepEqual([done.stopped, done.note, done.result, done.spent.calls], [null, 'MOCK-做完了', 'MOCK-结果', 2]);
   assert.equal(gateway.state.bodies[1].messages.find(message => message.role === 'assistant').reasoning_content, 'R-task');
 });

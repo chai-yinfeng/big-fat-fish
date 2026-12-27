@@ -225,7 +225,7 @@ and a ledger that cannot be written never fails or delays one.
   `sticker` (a first look at a sticker), `frame` (a still of a shared video, row `video-frame`), `self-frame` (a still
   of a video she watches on her own, row `video-self-frame`) or `task` (a picture read for a piece of work, row
   `task-look`; answered with up to 4096 tokens and 12000 characters where the others have 512 and 2400, and charged the
-  tokens it used when that is more than the flat price of a picture); the money stays
+  tokens it used, or the flat price of a picture when the provider reported none); the money stays
   in the `vision` spend category, so the cap stops them like vision. Any
   other `purpose` is 400. The mark is set by the content service; the gateway does not tell the holders of the
   inference token apart (they share it). What keeps the model from setting it is the executor's tool layer: no

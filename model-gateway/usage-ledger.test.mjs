@@ -540,9 +540,16 @@ test('gateway: a picture looked at for a task is answered at length and charged 
   const look = async purpose => (await f.inference('/v1/vision/describe', { imageBase64: PNG, mime: 'image/png', question: 'MOCK', detail: 'high', ...(purpose ? { purpose } : {}) })).json().value;
   const task = await look('task'), plain = await look();
   assert.deepEqual([sent.map(body => [body.model, body.max_tokens]), task.description.length, task.truncated, plain.description.length, task.usage], [[['deepseek-flash', 4096], ['deepseek-flash', 512]], 12000, true, 2400, { prompt_tokens: 1000, completion_tokens: 4000 }]);
-  // 1000 at 1 yuan and 4000 at 4 yuan a million; the plain look its flat price. A cheap look for a task pays the flat price too.
+  // 1000 at 1 yuan and 4000 at 4 yuan a million; the plain look its flat price.
   let rows = await f.usage(seen => seen['task-look'].ok === 1 && seen.vision.ok === 1);
   assert.deepEqual([rows['task-look'].costYuan, rows.vision.costYuan, rows['task-look'].used, rows.vision.used, rows['task-look'].spendCategory], [0.017, 0.01, 1, 1, 'vision']);
-  usage = { prompt_tokens: 10, completion_tokens: 10 }; await look('task');
-  rows = await f.usage(seen => seen['task-look'].ok === 2); assert.equal(rows['task-look'].costYuan, 0.027);
+  // A cheap look for a task costs its tokens; the same look for anybody else, or marked as anything else, the flat price.
+  usage = { prompt_tokens: 1000, completion_tokens: 250 }; await look('task'); await look(); await look('sticker'); await look('frame'); await look('self-frame');
+  rows = await f.usage(seen => seen['task-look'].ok === 2 && seen.vision.ok === 2 && seen['video-self-frame'].ok === 1);
+  assert.deepEqual(['task-look', 'vision', 'sticker', 'video-frame', 'video-self-frame'].map(row => rows[row].costYuan), [0.019, 0.02, 0.01, 0.01, 0.01]);
+  // No usage, or none that can be used: the flat price, not the larger amount held for it.
+  for (const [n, none] of [undefined, {}, { prompt_tokens: 0, completion_tokens: 0 }, { completion_tokens: 5 }, { prompt_tokens: 5 }].entries()) {
+    usage = none; await look('task');
+    rows = await f.usage(seen => seen['task-look'].ok === 3 + n); assert.equal(rows['task-look'].costYuan, Number((0.019 + 0.01 * (n + 1)).toFixed(3)), JSON.stringify(none));
+  }
 });
