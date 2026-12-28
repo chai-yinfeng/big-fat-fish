@@ -58,9 +58,9 @@ test('a group message: a mention of her is not text, of everyone is not a call, 
   // The card: the group card first, then the nickname; cleaned; an account-like number never shows.
   assert.deepEqual([parse([text('x')], { sender: { user_id: 301, card: '', nickname: 'MOCK-昵称' } }).senderName, parse([text('x')], { sender: { user_id: 301 } }).senderName], ['MOCK-昵称', '']);
   assert.deepEqual(['［管理员］小明〔m-000000〕', '小\n明\u200b', '一二三四五六七八九十十一十二十三', '我的号 99990000011', `a${MENTION_OPEN}b`, 42].map(cardName), ['管理员小明m-00000', '小 明', '一二三四五六七八九十十一', '（群友）', 'ab', '']);
-  // A private message is read exactly as before: no group field, and an `at` segment in it is ignored.
+  // A private message: no group field but the typed words, and an `at` segment in it is ignored.
   const direct = messageFromOneBot({ ...event([at(SELF), text('你好')]), message_type: 'private', group_id: undefined }, { expectedSelfId: SELF });
-  assert.deepEqual(Object.keys(direct), ['authoredText', 'media', 'skippedMedia', 'observation']);
+  assert.deepEqual(Object.keys(direct), ['authoredText', 'media', 'skippedMedia', 'typedText', 'observation']);
   assert.equal(direct.authoredText, '你好');
   // The probes say which fields arrive, never a value.
   assert.deepEqual(atProbeLines(event([at(SELF), at('all'), at(302), at('x'), text('MOCK-SECRET')])), ['qq at segment: keys=qq target=self', 'qq at segment: keys=qq target=all', 'qq at segment: keys=qq target=other', 'qq at segment: keys=qq target=?']);

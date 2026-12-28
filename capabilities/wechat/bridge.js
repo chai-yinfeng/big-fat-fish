@@ -11,7 +11,7 @@ import { NIGHT_LOOK_WAIT_MS, NightContent, nightFileOf, nightOf, withNight } fro
 import { forgetRecords, forgetPending } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
-import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
+import { executeConversation, reportDelivery, typedLength, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
@@ -562,6 +562,8 @@ export class WeChatBridge {
       // goes by what a voice's transcript or a card says and what was seen in the pictures (as on QQ), else by nothing
       // (the executor refuses an empty one).
       const queryText = (turn.map(entry => entry.message.queryText).filter(Boolean).join('\n') || turn.map((entry, index) => entry.message.lookup || (seen[index].refs.length ? seen[index].line : '')).filter(Boolean).join('\n')).slice(-512);
+      // What the person typed themselves (`queryText` is a text message's words, '' for anything else).
+      const typedChars = turn.reduce((total, entry) => total + typedLength(entry.message.queryText), 0);
       const evidence = turn.map(entry => ({ ref: entry.observationId, eventId: entry.message.observation.eventId, role: 'user' }));
       if (!await this.current(cfg, stream, item)) return end('paused');
       const requestId = last.requestId;
@@ -574,7 +576,7 @@ export class WeChatBridge {
         const kept = await this.nightContent(streamId, carry.morning, night, MAX_TURN_CHARS - carry.morning.text.length - 1 - text.length);
         carry.morning = kept.morning; refs = [...kept.refs, ...mediaRefs].slice(-MAX_MEDIA_REFS);
       }
-      ({ input, carry } = withCarried(this, carry, { text, ...(queryText ? { queryText } : {}), evidence, ...may, ...(refs.length ? { mediaRefs: refs } : {}) }));
+      ({ input, carry } = withCarried(this, carry, { text, ...(queryText ? { queryText } : {}), typedChars, evidence, ...may, ...(refs.length ? { mediaRefs: refs } : {}) }));
       await this.turns.renew(streamId);
       // With a picture she may look at it again in the turn (as on QQ): the executor gets longer.
       const reply = await executeConversation(this.executor, { scope, requestId, input, ...(refs.length ? { timeoutMs: 420000 } : {}) });

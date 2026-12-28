@@ -95,14 +95,31 @@ export const UNSEEN_NOTE = '这条结果这一回合放不下，你还没有看�
 export const SHORTENED_PAGE_NOTE = '这一页那时全部读过，现在只留了头尾。你那时说的以那时看到的为准，别凭剩下的去更正；要核对就重读。';
 export const SHORTENED_NOTE = '这条结果那时全部看过，现在只留了头尾。你那时说的以那时看到的为准，别凭剩下的去更正；要核对就重查。';
 export const DROPPED_NOTE = '这条结果那时全部看过，现在没有留下。你那时说的以那时看到的为准；要核对就重查。';
+/** After the last result of a message that had both words and tool calls: only a run's last message goes out. */
+export const BESIDE_NOTE = '你写在这次调用旁边的话，对方没有收到；只有这一回合的最后一条会发出去，要说的话完整写在那里。';
 /** Stands in a shortened text where its middle was. */
 export const MIDDLE_LEFT_OUT = '\n[……中间略去……]\n';
 
 const sizeOf = messages => messages.reduce((total, message) => total + JSON.stringify(message).length, 0);
-// Copies: `details` stays, it says whether the result was outside content.
-const withText = (message, value) => ({ ...message, content: [{ type: 'text', text: JSON.stringify(value) }] });
+// Copies: `details` stays, it says whether the result was outside content; so does BESIDE_NOTE, a block of its own.
+const withText = (message, value) => ({ ...message, content: [{ type: 'text', text: JSON.stringify(value) }, ...message.content.slice(1).filter(block => block.text === BESIDE_NOTE)] });
 const folded = (message, note) => withText(message, { truncated: true, folded: true, tool: message.toolName, note });
 const isResult = message => message.role === 'toolResult' && typeof message.toolCallId === 'string';
+
+/** The messages with BESIDE_NOTE after the last tool result (a failed one too) of every message of the current run (from
+ * the last user message on) that had words of hers beside its calls. Decided by whether there are words, never by what
+ * they say; made from the messages alone, so every request of a run and its stored form carry the same bytes. */
+export function withBesideNotes(messages) {
+  const out = [...messages];
+  for (let index = messages.findLastIndex(message => message.role === 'user') + 1; index < messages.length; index++) {
+    const { role, content } = messages[index];
+    if (role !== 'assistant' || !Array.isArray(content) || !content.some(block => block.type === 'text' && block.text.trim())) continue;
+    let last = index;
+    while (messages[last + 1]?.role === 'toolResult') last++;
+    if (last > index) out[last] = { ...messages[last], content: [...messages[last].content, { type: 'text', text: BESIDE_NOTE }] };
+  }
+  return out;
+}
 
 /** The largest number up to `high` that `fits`, at least `low`. */
 function largest(low, high, fits) {

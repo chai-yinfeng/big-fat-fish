@@ -17,9 +17,9 @@ import { createConversationExecutor, neutralizeNoteMarkers, beijingTime, renderN
 import { DECLINE_MARK, reportDelivery, validDelivery } from './executor.js';
 import { createConversationServer } from './server.js';
 import { createConversationClient } from './client.js';
-import { MIDDLE_LEFT_OUT, WINDOW_MARKER, FOLDED_NOTE, SHORTENED_PAGE_NOTE } from './window.js';
+import { BESIDE_NOTE, MIDDLE_LEFT_OUT, WINDOW_MARKER, FOLDED_NOTE, SHORTENED_PAGE_NOTE } from './window.js';
 import { webPages } from '../media/service.js';
-import { tempRoot, tokenFile, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
+import { tempRoot, tokenFile, fakeAuthority, fakeGateway, reply, toolCall, saidWithCall } from './fixtures.js';
 
 const scope = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
 const evidence = [{ ref: 'obs-1', eventId: 'onebot:v11:message:7', role: 'user' }];
@@ -1061,6 +1061,15 @@ test('length line: chosen by code from what the person typed this turn, three ba
   assert.equal(typedChars(group, true), 8);
 });
 
+test('length line: what the channel says was typed goes before the text; a card with its address is a short turn, words beside it count alone', async t => {
+  const f = await setup(t), card = '[对方发了一张链接卡片（微信里转发的，不是对方打的字）标题：MOCK 一篇标题很长很长很长很长很长很长的文章；来源：MOCK 日报] https://mock.invalid/a/very/long/address?with=parameters&and=more\n';
+  const inputs = [[card, { typedChars: 0 }], [card + '今'.repeat(61), { typedChars: 61 }], ['看看 https://mock.invalid/' + 'a'.repeat(60), {}]];
+  f.gateway.state.script.push(...inputs.map((_, index) => reply('好' + index)));
+  for (const [text, extra] of inputs) await f.executor.execute(request(text, extra));
+  assert.deepEqual(f.gateway.state.bodies.map(body => [BREVITY.short, BREVITY.medium, BREVITY.long].filter(line => note(lastUser(body)).includes(line))), [[BREVITY.short], [BREVITY.long], [BREVITY.long]]);
+  for (const input of [{ typedChars: -1 }, { typedChars: 1.5 }, { typedChars: '3' }, { typedChars: 3, initiated: true }, { typedChars: 3, group: true }]) await assert.rejects(f.executor.execute(request('MOCK', input)), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(input));
+});
+
 test('length line in the note: in a run with the person\'s words, not in a run she starts herself or a poke; the system text is unchanged', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(...['一', '二', '三', '四', '五', '六'].map(word => reply(word)));
@@ -1112,6 +1121,35 @@ test('an article of 13500 characters is read whole in one call; the next run rep
   assert.equal(toolMessages(next)[0].content, JSON.stringify(kept));
   assert.equal(JSON.stringify(later.messages.slice(0, next.messages.length)), JSON.stringify(next.messages));
   assert.ok(next.messages.slice(1).reduce((total, m) => total + JSON.stringify(m).length, 0) <= 16000);
+});
+
+test('words beside a tool call never went out: the result says so, whatever the tool and also when it fails; the reply is the last message alone, and what is stored is replayed as sent', async t => {
+  const f = await setup(t), page = webOf('MOCK 文章');
+  f.authority.state.content = body => body.url === 'https://mock.invalid/a' ? page(body) : undefined;
+  f.gateway.state.script.push(
+    saidWithCall('MOCK 我先看看', readPage(1, 'a')),
+    saidWithCall('MOCK 这篇写得真好', toolCall('remember', { ref: 'obs-unknown', type: 'fact.report', payload: { key: '饮料', value: '茶', quote: '茶' } }, 'r', 'b')),
+    saidWithCall('MOCK 再查', toolCall('no_such_tool', {}, 'r', 'c')),
+    saidWithCall(' \n', toolCall('recall', { query: 'MOCK' }, 'r', 'd')),
+    toolCall('recall', { query: 'MOCK' }, 'r', 'e'), reply('MOCK 写得真好，尤其结尾'));
+  assert.equal(await f.executor.execute(request('看看 https://mock.invalid/a')), 'MOCK 写得真好，尤其结尾');
+  const bodies = f.gateway.state.bodies, results = toolMessages(bodies.at(-1)).map(m => m.content);
+  assert.deepEqual(results.map(content => content.split(BESIDE_NOTE).length - 1), [1, 1, 1, 0, 0]);
+  assert.ok(results.slice(0, 3).every(content => content.endsWith('\n' + BESIDE_NOTE)));
+  assert.equal(JSON.parse(results[0].split('\n')[0]).content, 'MOCK 文章');
+  for (let n = 1; n < bodies.length; n++) assert.equal(JSON.stringify(bodies[n].messages.slice(0, bodies[n - 1].messages.length)), JSON.stringify(bodies[n - 1].messages), `request ${n + 1} extends request ${n}`);
+  f.gateway.state.script.push(reply('嗯'));
+  await f.restart().execute(request('是吧'));
+  const next = f.gateway.state.bodies.at(-1).messages;
+  assert.deepEqual(next.slice(0, bodies.at(-2).messages.length), unthought(bodies.at(-2).messages));
+  // Nothing of the kind in a run with no words beside a call.
+  f.gateway.state.script.push(toolCall('recall', { query: 'MOCK' }, 'r', 'f'), reply('MOCK 想起来了'));
+  await f.executor.execute(request('还记得吗'));
+  assert.ok(!toolMessages(f.gateway.state.bodies.at(-1)).at(-1).content.includes(BESIDE_NOTE));
+  // A run she starts herself speaks to somebody too.
+  f.gateway.state.script.push(saidWithCall('MOCK 先想想', toolCall('recall', { query: 'MOCK' }, 'r', 'g')), reply('MOCK 在忙吗'));
+  await f.executor.execute(initiatedRequest('MOCK-EVENT', 'qq:init:beside'));
+  assert.ok(toolMessages(f.gateway.state.bodies.at(-1)).at(-1).content.endsWith(BESIDE_NOTE));
 });
 
 test('a text of 23000 characters is all in the last request of the run, nothing folded', async t => {

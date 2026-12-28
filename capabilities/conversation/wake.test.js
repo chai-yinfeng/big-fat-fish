@@ -12,8 +12,9 @@ import { createConversationExecutor, thinkingFor, briefingRecall, NOTE_OPEN, NOT
 import { renderBriefing, renderCard } from '../../authority/src/wake.js';
 import { renderWorkBriefing } from '../../authority/src/work.js';
 import { REST_MARK } from './executor.js';
+import { BESIDE_NOTE } from './window.js';
 import { SELF_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createWorkTools } from './tools.js';
-import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
+import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall, saidWithCall } from './fixtures.js';
 
 const OWN = { streamId: 'qq:self', memoryEpoch: 0 }, PERSON = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
 const BRIEFING = '现在是 2027年1月15日 周五 16:00（北京时间）。这次醒来是因为：到点了。\n你还没有写过日记。\n你还没有写过心情。\n今天你已经主动找过 0 个人。\n现在可以去找的人有 1 个，每人一张小卡，方括号里是这个人的代号；卡上的数字只是事实，不是要你做什么：\n[p-0a1b2c] 上次聊天是 3 天前；最近 14 天对方说了 12 句；你还没有主动找过对方；最近 7 天你主动找过对方 0 次；认识 40 天了。\n  你没有给这个人留下打算。';
@@ -29,6 +30,13 @@ const blocks = message => message.content.map(part => part.text);
 
 /** The log line of a failed companion_self call: fixed words only. */
 const OWN_LINE = /^conversation tool failed: companion_self - (?:INVALID_REQUEST field=[a-z.?]+ why=[a-z_]+|(?!INVALID_REQUEST)[A-Z_]+)$/;
+
+test('wake-up: words beside a call get no line about them, since nothing there goes to anyone', async t => {
+  const f = await setup(t);
+  f.gateway.state.script.push(saidWithCall('MOCK 想想', toolCall('recall', { query: 'MOCK' })), reply('好'));
+  await f.executor.execute(wakeRequest());
+  assert.ok(!JSON.stringify(f.gateway.state.bodies.at(-1)).includes(BESIDE_NOTE));
+});
 
 test('wake-up: her own system text and session, the briefing where a message would be, companion_self and recall as the only tools, thinking on, counted as proactive work', async t => {
   const f = await setup(t);

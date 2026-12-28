@@ -66,7 +66,9 @@ export function withCarried(host, carry, input) {
   const night = carry?.morning;
   if (night) {
     if (night.text.length + 1 + input.text.length > MAX_TURN_CHARS) { carry.item.status = 'failed'; host.save(); return { input, carry: null }; }
-    return { input: { ...input, text: night.text + '\n' + input.text, evidence: [...night.evidence, ...input.evidence], morning: true }, carry };
+    // Counted as typed only when both sides say how much was.
+    const { typedChars, ...rest } = input, known = typedChars !== undefined && night.typedChars !== undefined;
+    return { input: { ...rest, ...(known ? { typedChars: night.typedChars + typedChars } : {}), text: night.text + '\n' + input.text, evidence: [...night.evidence, ...input.evidence], morning: true }, carry };
   }
   return { input: carry ? { ...input, event: carry.event, ...(carry.request ? { request: carry.request } : {}) } : input, carry };
 }

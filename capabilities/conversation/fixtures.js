@@ -69,6 +69,8 @@ export async function fakeAuthority(t, root) {
 export const chunk = (delta, finish = null, extra = {}) => ({ id: 'chatcmpl-test', object: 'chat.completion.chunk', created: 0, model: 'deepseek-v4', choices: [{ index: 0, delta, finish_reason: finish }], ...extra });
 export const reply = (text, reasoning) => [...(reasoning ? [chunk({ role: 'assistant', reasoning_content: reasoning })] : []), chunk({ content: text }), chunk({}, 'stop', { usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } })];
 export const toolCall = (name, args, reasoning, id = 'call_1') => [...(reasoning ? [chunk({ role: 'assistant', reasoning_content: reasoning })] : []), chunk({ tool_calls: [{ index: 0, id, type: 'function', function: { name, arguments: JSON.stringify(args) } }] }), chunk({}, 'tool_calls')];
+/** Words of hers and a call in one message. */
+export const saidWithCall = (text, call) => [chunk({ content: text }), ...call];
 
 /** Fake model gateway on its inference socket. Each request consumes one scripted step:
  * an array of SSE chunks, or 'hang' (never answers until the client disconnects). */

@@ -38,7 +38,12 @@ test('only a card or a video, no words: a link card and what cannot be read are 
   await f.bridge.receive({ ...f.event, message_id: 9, message: [{ type: 'video', data: { file: 'MOCK.mp4' } }] });
   assert.deepEqual(requests.map(({ input }) => [input.text, input.queryText, input.evidence.map(item => item.eventId)]), [
     ['[分享] MOCK 标题 https://mock.invalid/a', '[分享] MOCK 标题 https://mock.invalid/a', ['onebot:v11:message:7']], [unreadLine('json'), unreadLine('json'), ['onebot:v11:message:8']], [unreadLine('video'), unreadLine('video'), ['onebot:v11:message:9']]]);
-  assert.equal(f.sends.length, 3);
+  assert.deepEqual(requests.map(({ input }) => input.typedChars), [0, 0, 0]);
+  // Words beside a card count alone, an address the person typed as before; a face and a quote are not typed.
+  await f.bridge.receive({ ...f.event, message_id: 10, message: [...card({ jumpUrl: 'https://mock.invalid/a' }), { type: 'text', data: { text: '看看 https://m.invalid' } }, { type: 'face', data: { id: '14' } }] });
+  await f.bridge.receive({ ...f.event, message_id: 11, message: 'MOCK 在' });
+  assert.deepEqual(requests.slice(3).map(({ input }) => input.typedChars), [19, 5]);
+  assert.equal(f.sends.length, 5);
 });
 test('group, other caller, self echoes and paused input do not invoke model or send; resume has no replay', async t => {
   const f = await fixture(t);
@@ -99,7 +104,7 @@ test('QQ passes only the Core epoch scope and discards an in-flight reply after 
   await f.bridge.receive(f.event);
   assert.deepEqual(executed.scope, { streamId: 'qq:100:private:200', memoryEpoch: 3 });
   assert.equal(Object.hasOwn(executed, 'sessionId'), false);
-  assert.deepEqual(executed.input, { text: 'Hello', queryText: 'Hello', mediaRefs: [], evidence: [{ ref: 'observation-1', eventId: 'onebot:v11:message:7', role: 'user' }] });
+  assert.deepEqual(executed.input, { text: 'Hello', queryText: 'Hello', typedChars: 5, mediaRefs: [], evidence: [{ ref: 'observation-1', eventId: 'onebot:v11:message:7', role: 'user' }] });
   assert.equal(f.sends.length, 0);
   assert.equal(Object.values(f.bridge.state.records)[0].status, 'paused');
 });

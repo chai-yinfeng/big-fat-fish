@@ -120,8 +120,17 @@ test('only a link card, no words: the turn runs at once with its title and addre
   const { input } = f.requests[0], observed = f.observations[0];
   assert.match(input.text, /^\[对方发了一张链接卡片（[^\n]*标题：MOCK 海边的一年；来源：MOCK 日报\] https:\/\/mock\.invalid\/a\n/);
   assert.deepEqual([observed.text, observed.origin, input.queryText], ['[对方发了一张链接卡片]', 'attachment', 'MOCK 海边的一年']);
+  assert.equal(input.typedChars, 0);
   assert.deepEqual(input.evidence.map(item => [typeof item.ref, item.eventId, item.role]), [['string', sent.eventId, 'user']]);
   assert.ok(f.driver.calls.length > 0, 'answered');
+});
+
+test('how much was typed: the person\'s text messages alone, an address in them included; no card, picture, voice transcript or quote', async t => {
+  const f = await fixture(t), card = { card: { type: 'link', title: 'MOCK 海边的一年', url: 'https://mock.invalid/a', ocrConfidence: 0.99 } };
+  f.send('Z01', 'card', card); f.say('Z01', '今'.repeat(70), { quote: { text: '对方：MOCK 引用', ocrConfidence: 0.99 } });
+  f.send('Z01', 'voice', { voiceSeconds: 9, transcript: { text: 'MOCK 说了很多很多话', ocrConfidence: 0.99 } }); f.send('Z01', 'image'); f.say('Z01', '看 https://m.invalid');
+  await f.exchange();
+  assert.deepEqual([f.requests.length, f.requests[0].input.typedChars], [1, 70 + 18]);
 });
 
 test('a gap, a message sent from the phone and a recall are channel facts: never observed, never evidence, told where they stand in the next turn', async t => {
