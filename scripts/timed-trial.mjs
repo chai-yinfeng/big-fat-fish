@@ -22,7 +22,7 @@ import { createModelGateway } from '../model-gateway/server.mjs';
 import { Authority } from '../authority/src/engine.js';
 import { createAuthorityServer } from '../authority/src/server.js';
 import { AuthorityClient } from '../authority/src/client.js';
-import { createConversationExecutor } from '../capabilities/conversation/agent.js';
+import { BREVITY, createConversationExecutor } from '../capabilities/conversation/agent.js';
 import { createGatewayStream } from '../capabilities/conversation/model.js';
 import { SessionStore, conversationSessionId } from '../capabilities/conversation/sessions.js';
 import { DECLINE_MARK, executeConversation, reportDelivery } from '../capabilities/conversation/executor.js';
@@ -192,6 +192,9 @@ export function createBooks(stateDir) {
   return { spent() { const now = read('spend.json'); if (now) note(now.day, now.spentMicros / 1e6); return spent(); }, withHeld() { return this.spent() + (read('spend.json')?.reservedMicros ?? 0) / 1e6; } };
 }
 
+/** The note's lines on length; one that is none of them is kept as it stands. */
+const LENGTHS = { 短: BREVITY.short, 中: BREVITY.medium, 长: BREVITY.long };
+
 // ---- A world: one person's private chat, with a clock. ----
 async function openWorld({ dir, stream, latest }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -227,6 +230,12 @@ async function openWorld({ dir, stream, latest }) {
     const calls = own.flatMap(message => failed ? (message.tool_calls ?? []).map(call => ({ id: call.id, name: call.function.name, args: parsed(call.function.arguments) })) : message.role === 'assistant' ? message.content.map(block).filter(Boolean) : []);
     return calls.map(({ id, ...call }) => ({ ...call, result: text(own.find(message => (message.toolCallId ?? message.tool_call_id) === id)?.content).slice(0, 600) }));
   };
+  /** What she wrote beside a tool call in this run, as the last request had it, and whether it went out with the reply. */
+  const asides = sent => {
+    const messages = latest() ?? [], own = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1), out = bare(sent.join(''));
+    return own.filter(message => message.role === 'assistant' && message.tool_calls?.length).map(message => ({ text: (typeof message.content === 'string' ? message.content : (message.content ?? []).map(part => part.text ?? '').join('')).trim(), beside: message.tool_calls.map(call => call.function.name) }))
+      .filter(one => one.text).map(one => ({ ...one, sent: out.includes(bare(one.text)) }));
+  };
   async function turn(record, requestId, input, fixed = null) {
     const run = { ...record, at: beijing(world.now), reply: '', sent: [], outcome: 'failed', error: null };
     reads = []; logs.length = 0; world.runs.push(run);
@@ -246,7 +255,8 @@ async function openWorld({ dir, stream, latest }) {
     if (fixed && run.outcome !== 'sent' && fixed.remind && (fixed.mustSpeak || ['failed', 'deferred:budget'].includes(run.outcome))) { run.outcome = 'reminded'; run.fixedLine = timedFallback(fixed); }
     const before = latest()?.findLast(message => message.role === 'user')?.content;
     // What stood before her: the note and the words or the event, as the provider got it.
-    Object.assign(run, { shown: typeof before === 'string' ? before : (before ?? []).map(part => part.text ?? '').join(''), calls: called(run.error !== null), reads, ...(logs.length ? { logs: [...logs] } : {}) });
+    Object.assign(run, { shown: typeof before === 'string' ? before : (before ?? []).map(part => part.text ?? '').join(''), calls: called(run.error !== null), asides: asides(run.sent), chars: [...run.sent.join('')].length, reads, ...(logs.length ? { logs: [...logs] } : {}) });
+    const line = /^篇幅：.*$/mu.exec(run.shown)?.[0]; run.length = line ? Object.keys(LENGTHS).find(name => LENGTHS[name] === line) ?? line : '没有';
     world.now += MINUTE;
     return run;
   }
@@ -499,6 +509,8 @@ export async function runTrial({ keyFile, stateDir = DEFAULT_STATE_DIR, rounds =
 /** One scenario for a person to read: what was said, what she called, what went out. */
 export function transcript(row, runs) {
   const lines = runs.flatMap(run => ['', run.kind === 'said' ? `**${run.at} 对方**：${run.said}` : `**${run.at} 到点**${run.mustSpeak ? '（必须开口）' : ''}`,
+    `- 篇幅提示：${run.length}；发出 ${run.chars} 字`,
+    ...run.asides.map(one => `- 在 ${one.beside.join('、')} 旁边写的（${one.sent ? '已随回复发出' : '没发出'}）：${one.text.replace(/\s+/gu, ' ')}`),
     ...run.calls.map(call => `- \`${call.name} ${JSON.stringify(call.args)}\` → ${call.result.slice(0, 160).replace(/\s+/gu, ' ')}`),
     `**她**（${run.outcome}${run.error ? ' ' + run.error : ''}）：${run.sent.join(' ／ ') || run.fixedLine || run.reply}`]);
   return `\n## ${row.id} 第 ${row.round} 遍 ${row.title}：${row.broken ? '没跑完' : row.ok ? '合格' : '不合格（' + row.wrong.join('；') + '）'}${row.note ? `（${row.note}）` : ''}\n${lines.join('\n')}\n`;
