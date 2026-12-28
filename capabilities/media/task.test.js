@@ -492,8 +492,8 @@ test('what is taken out of the folder for the person: at most three, by type and
   const put = files => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir); for (const [name, data] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), data); return names(delivered(work, { ...TASK, skippedNames: 20 })); };
   assert.deepEqual(names(delivered(work)), [[], [], 0]);
   assert.deepEqual(put({ '1 对账.XLSX': XLSX, '2.md': '# MOCK', '3.pdf': PDF, '4.txt': 'MOCK', '.hidden.txt': 'MOCK' }), [['1 对账.xlsx', '2.md', '3.pdf'], ['4.txt too_many'], 0]);
-  assert.deepEqual(put({ 'a.exe': 'MOCK', 'b': 'MOCK', 'c.txt': Buffer.from([0, 1]), 'd.csv': Buffer.from([0xff, 0xfe, 0x41]), 'e.pdf': 'MOCK', 'f.docx': 'MOCK', 'g.txt': '', 'h.xlsm': XLSX, 'i.txt.sh': 'MOCK' }),
-    [[], ['a.exe type', 'b type', 'c.txt content', 'd.csv content', 'e.pdf content', 'f.docx content', 'g.txt empty', 'h.xlsm type', 'i.txt.sh type'], 0]);
+  assert.deepEqual(put({ 'a.exe': 'MOCK', 'b': 'MOCK', 'c.txt': Buffer.from([0, 1]), 'd.csv': Buffer.from([0xff, 0xfe, 0x41]), 'e.pdf': 'MOCK', 'f.docx': 'MOCK', 'g.txt': '', 'h.xlsm': XLSX, 'i.txt.sh': 'MOCK', 'j.constructor': 'MOCK' }),
+    [[], ['a.exe type', 'b type', 'c.txt content', 'd.csv content', 'e.pdf content', 'f.docx content', 'g.txt empty', 'h.xlsm type', 'i.txt.sh type', 'j.constructor type'], 0]);
   // The limit itself is taken, one byte more is not.
   assert.deepEqual(put({ 'a.txt': Buffer.alloc(TASK.fileBytes, 65), 'b.txt': Buffer.alloc(TASK.fileBytes + 1, 65) }), [['a.txt'], ['b.txt big'], 0]);
   // Links (to a file outside, inside, nowhere, a folder), a folder, a pipe; and the folder being a link itself.

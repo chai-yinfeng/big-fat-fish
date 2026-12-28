@@ -1,7 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 // WeChat, as read from the screen of the official Linux client (capabilities/wechat: the screen driver reads, OCRs and
 // types; the bridge speaks to Authority and the executor). She sends text, and files a task made while the driver
-// says it can send them (`/state` `files`, driver 0.5.0 on: the bridge says so in each turn); of the person's messages she reads the
+// says it can send them (`/health` `files`, driver 0.5.0 on: the bridge says so in each turn); of the person's messages she reads the
 // text, the machine description of a picture's or sticker's chat thumbnail, a voice's transcript, what a card or file
 // shows of itself, the text of a file WeChat has saved, and a quote. An account is the remark code the owner
 // gave the friend on the phone (Z01, Z02, ...): a conversation without one is never read. A send has no platform

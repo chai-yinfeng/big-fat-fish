@@ -25,13 +25,11 @@ import { standInBwrap } from '../../capabilities/media/test-bwrap.mjs';
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const shipped = () => JSON.parse(fs.readFileSync(new URL('./scenarios.json', import.meta.url), 'utf8'));
 const hash = value => createHash('sha256').update(value).digest('hex');
-/** A module for `--import`: `resolved(specifier, context)` may name another file, `loaded(url, source)` another source. */
+/** A module for `--import`: `body` registers what it changes as modules are loaded. */
 const hooks = body => 'data:text/javascript,' + encodeURIComponent(`import { registerHooks } from 'node:module'; ${body}`);
 /** The content service with a task's sandbox replaced by the stand-in (this host has no bubblewrap): what main.mjs leaves out is filled in. */
 const withSandbox = bwrap => hooks(`registerHooks({ load(url, context, next) { const loaded = next(url, context); if (!url.endsWith('/capabilities/providers/task/provider.js')) return loaded;
   const source = String(loaded.source), changed = source.replace('sandbox = null, limits', ${JSON.stringify(`sandbox = { bwrap: ${JSON.stringify(bwrap)} }, limits`)}); if (changed === source) throw new Error('no sandbox to replace'); return { ...loaded, source: changed }; } });`);
-/** The WeChat bridge with a driver client that sends files, until the release's own does (driver-client-files.mjs). */
-const DRIVER_CLIENT = hooks(`registerHooks({ resolve: (specifier, context, next) => next(specifier === './driver-client.js' ? ${JSON.stringify(new URL('../../capabilities/wechat/test/driver-client-files.mjs', import.meta.url).href)} : specifier, context) });`);
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
@@ -754,7 +752,7 @@ async function stack(t) {
     // WeChat: its own executor (the same entry point, its own configuration), then its bridge.
     start(path.join(project, 'capabilities/conversation/main.mjs'), '--config', path.join(base, 'operator/conversation-wechat.json'), '--idle-without-config');
     await ready(path.join(base, 'ipc/conversation-wechat/execute.sock'));
-    start('--import', DRIVER_CLIENT, path.join(project, 'capabilities/wechat/main.mjs'), '--config', path.join(base, 'operator/wechat-bridge.json'));
+    start(path.join(project, 'capabilities/wechat/main.mjs'), '--config', path.join(base, 'operator/wechat-bridge.json'));
     await ready(path.join(base, 'ipc/wechat-control/control.sock'));
   };
   // The fake WeChat screen driver lives across the restarts below (its event numbers go on, as a real driver's do).

@@ -12,7 +12,8 @@ export const DELIVER = 'deliver';
 const OOXML = 'application/vnd.openxmlformats-officedocument.';
 const isText = data => decoded(data) !== null, isZip = data => data.subarray(0, 4).equals(Buffer.from([0x50, 0x4b, 3, 4])), isPdf = data => data.subarray(0, 5).toString('latin1') === '%PDF-';
 /** What is taken: extension -> its type and whether the bytes can be that. */
-const TYPES = {
+export const TYPES = {
+  __proto__: null,
   txt: ['text/plain', isText], md: ['text/markdown', isText], csv: ['text/csv', isText], pdf: ['application/pdf', isPdf],
   docx: [OOXML + 'wordprocessingml.document', isZip], xlsx: [OOXML + 'spreadsheetml.sheet', isZip], pptx: [OOXML + 'presentationml.presentation', isZip],
 };

@@ -4,7 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { fixture } from './fixture.mjs';
-import { filesHere } from '../../providers/task/limits.js';
+import { TASK, filesHere } from '../../providers/task/limits.js';
+import { TYPES } from '../../providers/task/deliver.js';
+import { SEND_FILE } from '../driver-client.js';
+import { TURN_LEASE_TTL_MS } from '../../../authority/src/turns.js';
 
 // Files a finished task made, attached by her to a reply (capabilities/media/service.js `attach`), as this bridge sends
 // them: after the words, each once, delivered only by the driver's own word. Visibly fake accounts, names and bytes.
@@ -21,7 +24,7 @@ async function setup(t, { files = true, ...options } = {}) {
     return state.result;
   } };
   const f = await fixture(t, { content, ...options });
-  f.driver.files = files; await f.bridge.refreshState();
+  f.driver.files = files; f.driver.restarting = true; await f.bridge.refreshState(); await f.bridge.refreshState();
   /** Her reply `text` with these files attached to it. */
   const replies = (text, ...list) => { f.executor.reply = request => { attached.set(request.requestId, list); return text; }; };
   return Object.assign(f, { calls, kept, state, replies, asked: action => calls.filter(call => call.action === action), record: () => f.records().at(-1),
@@ -72,10 +75,9 @@ test('a send still under way is asked after by the same id; words that did not g
   assert.deepEqual([f.records().find(row => row.status === 'partial:newer')?.receipts.length, f.driver.sent.filter(row => row.account === 'Z07' && row.name).length, f.delivered.find(row => row.scope.streamId === stream('Z07')).delivery.parts.map(part => [part.status, part.reason])], [1, 0, [['sent', undefined], ['unsent', 'newer']]]);
 });
 
-test('where no file can be sent she is told so in the turn, nothing is asked for and nothing promised: an older driver, one that says no, a client without the call', async t => {
-  for (const files of [false, true]) {
-    const f = await setup(t, { files });
-    if (files) f.bridge.driver.sendFile = undefined;
+test('where no file can be sent she is told so in the turn, nothing is asked for and nothing promised: an older driver (its health does not say so)', async t => {
+  {
+    const f = await setup(t, { files: false });
     f.state.result = { title: 'MOCK 任务', status: 'done', text: 'MOCK-RESULT', files: 1 };
     f.replies('MOCK 好', REPORT);
     f.say('Z05', '发我'); await f.exchange();
@@ -135,4 +137,36 @@ test('forgotten or gone meanwhile: the words went out, the file is not sent and 
   assert.deepEqual([f.record().status, f.out(), f.delivered[0].delivery.parts[1]], ['partial', ['MOCK 弄好了'], { kind: 'attachment', status: 'unsent', description: REPORT.name }]);
   f.state.broken = input => input.action === 'pending'; f.say('Z05', '发我'); await f.exchange();
   assert.deepEqual([f.record().status, f.out().length], ['sent', 2]);
+});
+
+test('what is taken from a task is what the driver takes', () => { assert.deepEqual([Object.keys(TYPES).toSorted(), TASK.fileBytes], [SEND_FILE.extensions.toSorted(), SEND_FILE.maxBytes]); });
+
+test('a file the driver watches for minutes: the same send is asked after up to three times; the person\'s lease is renewed before it, what they say meanwhile is answered afterwards, the words are said once', async t => {
+  const f = await setup(t), leases = []; let asked = 0;
+  f.authority.turnBegin = async ({ requestId }) => { leases.push(['begin', requestId.slice(0, 7), f.now]); return { granted: true, leaseId: 'MOCK-lease' }; };
+  f.authority.turnRenew = async () => { leases.push(['renew', f.now]); return { renewed: true }; };
+  f.authority.turnEnd = async () => { leases.push(['end', f.now]); };
+  // Each answer after 90 s, as the driver gives it; the third one says it went out.
+  const sendFile = f.bridge.driver.sendFile.bind(f.bridge.driver); let from;
+  f.bridge.driver.sendFile = async request => { from ??= f.now; const answer = await sendFile(request); f.tick(90000); if (++asked === 2) f.driver.inject({ account: 'Z05', kind: 'text', text: 'MOCK 到了吗', ocrConfidence: 0.95 }); return answer; };
+  f.driver.sendResult(request => request.name && asked < 2 ? { status: 'unknown', reason: 'in_progress' } : 'sent');
+  f.replies('MOCK 弄好了', REPORT); const first = f.executor.reply; f.executor.reply = request => request.input.text.includes('到了吗') ? 'MOCK 发过去了' : first(request);
+  f.say('Z05', '发我'); await f.exchange(); await f.exchange();
+  assert.deepEqual([asked, f.out(), f.records().filter(row => row.status === 'sent').length], [3, ['MOCK 弄好了', sent(REPORT), 'MOCK 发过去了'], 2]);
+  // From the renewal before the file to the end of the longest watch (four answers), well within the lease.
+  assert.ok(leases.some(([what, at]) => what === 'renew' && at === from)); assert.ok(4 * 120000 < TURN_LEASE_TTL_MS);
+  // Still not known after the fourth: unknown, and nothing of the reply is said or sent again.
+  asked = -100; f.driver.sendResult(request => request.name ? { status: 'unknown', reason: 'in_progress' } : 'sent');
+  f.replies('MOCK 再来', NOTE); const before = f.driver.calls.length; f.say('Z05', '另一个呢'); await f.exchange(); await f.exchange();
+  assert.deepEqual([f.driver.calls.slice(before).map(call => call.text ?? call.name), new Set(f.driver.calls.slice(before + 1).map(call => call.sendId)).size, f.records().at(-1).status], [['MOCK 再来', ...Array(4).fill(NOTE.name)], 1, 'partial_unknown']);
+});
+
+test('a turn she started (a finished job, a timed one with a line behind it): the words went out and the file did not or may not have: reported as partly out, and neither the words nor the fixed line follow', async t => {
+  for (const status of ['failed', 'unknown']) for (const extra of [{ kind: 'completion', jobRef: JOB }, { kind: 'timed', event: 'MOCK 到点', remind: 'MOCK 提醒', mustSpeak: true }]) {
+    const f = await setup(t); f.state.result = { title: 'MOCK 任务', status: 'done', text: 'MOCK-RESULT', files: 1 };
+    f.driver.sendResult(request => request.name ? status : 'sent'); f.replies('MOCK 做完了', REPORT);
+    f.authority.initiations.push({ id: 'MOCK-1', streamId: stream('Z05'), memoryEpoch: 0, expiresAt: f.now + 300000, ...extra });
+    for (let i = 0; i < 3; i++) { await f.bridge.pollInitiations(); await f.settle(); }
+    assert.deepEqual([f.driver.calls.map(call => call.text ?? call.name), f.acks], [['MOCK 做完了', REPORT.name], [{ id: 'MOCK-1', outcome: 'partial' }]], status + extra.kind);
+  }
 });

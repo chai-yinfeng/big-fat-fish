@@ -90,8 +90,8 @@ export class WeChatBridge {
     this.state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf8')) : { cursor: null, records: {}, sends: {} };
     this.state.records ||= {}; this.state.sends ||= {}; if (this.state.cursor === undefined) this.state.cursor = null;
     for (const send of Object.values(this.state.sends)) if (send.status === 'sending') send.status = 'unknown';
-    // driverVersion: what the driver says it is, asked once per connection.
-    this.connected = false; this.driverState = null; this.driverVersion = null; this.admitted = new Set();
+    // driverVersion, driverFiles: what the driver says it is and whether it can send files, asked once per connection.
+    this.connected = false; this.driverState = null; this.driverVersion = null; this.driverFiles = false; this.admitted = new Set();
     // Driver events being taken now (by seq): the long poll and the look before a send may both get one.
     this.taking = new Set();
     // The turns (their records) that have handed a message to the driver and have not ended: a stop waits for these.
@@ -138,13 +138,13 @@ export class WeChatBridge {
   /** Reads the driver's state; unreachable: not connected, state unknown. */
   async refreshState() {
     let value;
-    try { value = await this.driver.state(); this.connected = true; this.driverState = value.state; this.driverFiles = value.files === true; this.learnGroups(value.groups); }
-    catch { this.connected = false; this.driverState = null; this.driverVersion = null; return null; }
-    if (this.driverVersion === null) this.driverVersion = await this.driver.health().then(({ version }) => version, () => null);
+    try { value = await this.driver.state(); this.connected = true; this.driverState = value.state; this.learnGroups(value.groups); }
+    catch { this.connected = false; this.driverState = null; this.driverVersion = null; this.driverFiles = false; return null; }
+    if (this.driverVersion === null) { const { version, files } = await this.driver.health().catch(() => ({ version: null })); Object.assign(this, { driverVersion: version, driverFiles: files === true }); }
     return value;
   }
-  /** Can a file be sent now? Only when the driver says so (`/state` `files`; one before 0.5.0 says nothing). */
-  get sendsFiles() { return this.connected && this.driverFiles === true && typeof this.driver.sendFile === 'function' && Boolean(this.content); }
+  /** Can a file be sent now? Only when the driver says so (`/health` `files`; one before 0.5.0 says nothing). */
+  get sendsFiles() { return this.connected && this.driverFiles && Boolean(this.content); }
   get loggedIn() { return this.connected && this.driverState === 'LOGGED_IN'; }
   /** `driver`: the version of the running driver (null: not known now) and the one this release was made with. */
   async status() {
