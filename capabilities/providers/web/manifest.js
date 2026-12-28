@@ -5,7 +5,7 @@ export default {
   // source (the message of this turn, when there is one) is what the kept text is filed under.
   actions: [
     { name: 'search', mode: 'sync', model: { tool: 'companion_content', input: { query: { required: true } }, rules: ['scopeBound', 'worldGuard', 'derivedNotEvidence'] }, content: { action: 'search', fields: ['query'], source: 'none' } },
-    { name: 'read', mode: 'sync', model: { tool: 'companion_content', input: { url: { required: true }, page: { required: false } }, rules: ['scopeBound', 'worldGuard', 'sourceFromEvidenceIfAny', 'derivedNotEvidence'] }, content: { action: 'fetch', fields: ['url', 'page', 'sourceEventId'], source: 'optional' } },
+    { name: 'read', mode: 'sync', model: { tool: 'companion_content', input: { url: { required: true }, page: { required: false } }, rules: ['scopeBound', 'worldGuard', 'sourceFromEvidenceIfAny', 'pagesLeftSaid', 'derivedNotEvidence'] }, content: { action: 'fetch', fields: ['url', 'page', 'sourceEventId'], source: 'optional' } },
   ],
   // Search and page reads share one daily count, still kept in capability-usage.json (`legacyCounter`).
   meter: { kind: 'paid', source: 'gateway', unit: 'calls', units: [], legacyCounter: 'webCalls', spendCategory: 'web', perPerson: false },

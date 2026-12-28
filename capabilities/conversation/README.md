@@ -160,6 +160,6 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`；
     `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，敏感词 Authority 单个丢掉）；带 `target`/`targets`
     加 `op`（`confirm`/`update`/`fade`/`merge`）是改 recall 给过的、关于对方本人的一条，走 Authority 的 `/v1/memory/maintain`（和整理同一套
-    校验）。`ref` 都必须是本轮证据里对方的话。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
+    校验）。`ref` 都必须是本轮证据里对方的话。按 id 改一条时可以不写 `ref`：这一回合恰好只有对方一条消息，程序就取那一条，Authority 照样核对。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
     `companion_self` 写。
 - 估算：`companion_activity` 的 schema 约 1100 字符，按 4chars/token 约 275 tokens（非 provider 实测）。

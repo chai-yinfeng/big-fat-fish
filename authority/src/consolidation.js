@@ -545,11 +545,13 @@ export class ConsolidationDomain extends MemoryDomain {
       const items = {}, refs = targets.map((id, index) => { const row = this.store.db.prepare("SELECT collection,kind FROM memory_items WHERE id=? AND entity_id=?").get(id, e.id), ref = (row?.collection === 'notes' && row.kind === 'intent' ? 'i' : 'f') + (index + 1); items[ref] = id; return ref; });
       const { target: _t, targets: _ts, streamId: _s, observationId: _o, ...fields } = input;
       const retime = input.op === 'update' && input.at !== undefined;
+      // What is wrong with the shape is said only of an item she may name; any other id is not one (a message's ref, say).
+      const misshapen = reason => rejected(targets.every(id => this.store.db.prepare("SELECT 1 FROM memory_items WHERE id=? AND entity_id=? AND person_id=? AND visibility='private'").get(id, e.id, stream.personId)) ? reason : 'not_visible');
       // A time is only ever given with `update`, and then of an intent and without a value.
-      if (retime ? input.value !== undefined || input.key !== undefined || input.quote !== undefined || input.aliases !== undefined || !refs[0].startsWith('i') : ['at', 'repeat', 'night', 'quiet'].some(key => input[key] !== undefined)) return rejected(refs.some(ref => ref.startsWith('i')) && !retime ? 'not_maintainable' : 'invalid_op');
+      if (retime ? input.value !== undefined || input.key !== undefined || input.quote !== undefined || input.aliases !== undefined || !refs[0].startsWith('i') : ['at', 'repeat', 'night', 'quiet'].some(key => input[key] !== undefined)) return misshapen(refs.some(ref => ref.startsWith('i')) && !retime ? 'not_maintainable' : 'invalid_op');
       const op = retime ? { op: 'retime', id: refs[0], ref: 'o1', at: input.at, ...(input.repeat ? { repeat: input.repeat } : {}), ...(input.night ? { night: input.night } : {}), ...(input.quiet === undefined ? {} : { quiet: input.quiet }) } : { ...fields, ...(input.op === 'merge' ? { ids: refs } : { id: refs[0] }), ref: 'o1' };
       const { ref: _ref, ...shape } = op;
-      if (!retime && !validOp(input.op === 'fade' || input.op === 'settle' ? shape : op)) return rejected(refs.some(ref => ref.startsWith('i')) ? 'not_maintainable' : 'invalid_op');
+      if (!retime && !validOp(input.op === 'fade' || input.op === 'settle' ? shape : op)) return misshapen(refs.some(ref => ref.startsWith('i')) ? 'not_maintainable' : 'invalid_op');
       const task = { capabilityId, items, refs: { o1: input.observationId } }, taskId = createHash('sha256').update(canonical({ capabilityId, ...input })).digest('hex');
       const { counts, dropped, replaced } = this.#applyOps(e, task, stream, taskId, [op], policy, world, now, { origin: { via: 'conversation', proposalId: () => `conv-op:${taskId.slice(0, 32)}` }, cite: true });
       if (dropped.length) return rejected(dropped[0].reason);

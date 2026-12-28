@@ -183,6 +183,8 @@ test('remember with a target is refused for anything not this person\'s own, act
   // Out of shape: refused as a request.
   // `settle` is of an intent only.
   assert.deepEqual(refused({ op: 'settle', target: mine }), { status: 'rejected', reason: 'invalid_op' });
+  // An id that is no item of theirs (the message's own ref, say) is that, whatever else is wrong with the call.
+  for (const target of [words, 'no-such-item']) for (const op of [{ op: 'settle' }, { op: 'update' }, { op: 'update', at: '2099-01-01T20:00+08:00' }]) assert.deepEqual(refused({ ...op, target }), { status: 'rejected', reason: 'not_visible' });
   for (const input of [{ op: 'merge', target: mine, value: 'x' }, { op: 'confirm', targets: [mine] }, { op: 'confirm', target: mine, extra: 1 }]) assert.throws(() => refused(input), { code: 'VALIDATION_ERROR' }, JSON.stringify(input));
   assert.deepEqual(refused({ op: 'update', target: mine }), { status: 'rejected', reason: 'invalid_op' });
   assert.deepEqual(refused({ op: 'update', target: mine, value: 'x', aliases: ['x'.repeat(13)] }), { status: 'rejected', reason: 'invalid_op' });

@@ -77,7 +77,7 @@ function memoryLine(entry) {
     ? `Reported by ${opaquePerson(entry.personId)} (unverified): ${entry.key}: ${entry.value}`
     : entry.summary ?? entry.text;
   // Only what the model can use: the attributed content and the day it was recorded (UTC, like the
-  // world time it is shown). The quote repeats the content and the IDs mean nothing to the model.
+  // world time it is shown). The quote repeats the content; an ID is given only of a timed intent, to settle or move it by.
   // A machine digest (only its summary is shown here) is dated by the end of the dialogue it covers.
   // Its day is the Beijing day, as the memory tools give it.
   const at = entry.kind === 'digest' ? entry.toAt : entry.evidence?.at ?? entry.recordedAt;
@@ -85,7 +85,7 @@ function memoryLine(entry) {
   // An intent also gives the Beijing day it is due, when it has one.
   // A group digest read in a member's private conversation says which member label is theirs (`you`, set by context()).
   // A timed one (intents.js TIMED) also its time, how it repeats and how far she got.
-  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once', ...(entry.quiet ? { quiet: true } : {}) } : {}), ...progressMark(entry, 240), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry), ...heardMark(entry) });
+  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { id: entry.id, at: entry.timedAt, repeat: entry.repeat ?? 'once', ...(entry.quiet ? { quiet: true } : {}) } : {}), ...progressMark(entry, 240), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry), ...heardMark(entry) });
 }
 const validAt = at => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15;
 const dated = at => validAt(at) ? { date: new Date(at).toISOString().slice(0, 10) } : {};
