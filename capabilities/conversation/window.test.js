@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MIDDLE_LEFT_OUT, fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
+import { BESIDE_NOTE, MIDDLE_LEFT_OUT, withBesideNotes, fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
 
 const system = { role: 'system', content: 'prompt', timestamp: 0 };
 const run = (n, size = 400) => [
@@ -221,6 +221,29 @@ test('over the capacity of a run: what she has seen is folded, oldest first, and
   // Then the fifth alone: seen ones make room for it.
   const again = resultsOf(fitRunWindow([system, ...all, ...page(7, 15000)], batch));
   assert.deepEqual([told(again[0]).note, told(again.at(-1)).content.length], [FOLDED_NOTE, 15000]);
+});
+
+test('words beside calls: the note stands after the last result only, and stays when that result is folded, shortened or gone', () => {
+  const beside = messages => messages.map(message => message.role === 'assistant' && message !== answer ? { ...message, content: [{ type: 'text', text: 'MOCK-旁白' }, ...message.content] } : message);
+  const noted = message => message.content.slice(1).map(block => block.text);
+  // Two calls in one message: the second result has it; the messages of earlier runs and the input are left alone.
+  const [one, first] = page(1, 5), [two, second] = page(2, 5), both = { ...one, content: [{ type: 'text', text: 'MOCK-旁白' }, ...one.content, ...two.content] };
+  const input = [system, ...beside(run(1)), ask, both, first, second, answer], out = withBesideNotes(input);
+  assert.deepEqual(out, [...input.slice(0, -2), { ...second, content: [...second.content, { type: 'text', text: BESIDE_NOTE }] }, answer]);
+  assert.equal(input.at(-2), second);
+  const quiet = [ask, ...page(1, 5), answer];
+  assert.deepEqual(withBesideNotes(quiet), quiet);
+  // Folded in the requests; shortened, then gone, in the stored run: still there once, `details` untouched, the same bytes.
+  const state = startRun(), current = [ask];
+  let sent;
+  for (let n = 1; n <= 6; n++) { current.push(...beside(page(n, 15000))); sent = fitRunWindow([system, ...withBesideNotes(current)], state); }
+  assert.equal(state.folded.size, 2);
+  const rows = Array.from({ length: 4 }, (_, n) => beside(page(n, 1)).map(message => message.role === 'toolResult' ? { ...message, content: [{ type: 'text', text: JSON.stringify({ results: ['r'.repeat(5000)] }) }] } : message)).flat();
+  const stored = storedRun(withBesideNotes([...current, answer]), state), gone = storedRun(withBesideNotes([ask, ...rows, answer]), startRun());
+  assert.ok(resultsOf(stored).every(message => told(message).shortened)); assert.equal(told(resultsOf(gone)[0]).note, DROPPED_NOTE);
+  for (const messages of [sent, stored, gone]) assert.ok(resultsOf(messages).every(message => noted(message).join() === BESIDE_NOTE && message.details.outside));
+  assert.ok(sizeOf(stored) <= ACTIVE_CONTEXT_CHARS);
+  assert.deepEqual(storedRun(withBesideNotes([...current, answer]), state), stored);
 });
 
 test('a person\'s message over the window alone is still the old error', () => {

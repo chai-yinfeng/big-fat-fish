@@ -1,6 +1,6 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { conversationSessionId, retiredSessions, workSessionId } from './sessions.js';
-import { fitRunWindow, activeDialogue, startRun, storedRun, ACTIVE_CONTEXT_CHARS, RUN_RESULTS_CHARS } from './window.js';
+import { fitRunWindow, activeDialogue, startRun, storedRun, withBesideNotes, ACTIVE_CONTEXT_CHARS, RUN_RESULTS_CHARS } from './window.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
 import { createCompanionTools, createSelfTools, createWorkTools, summaryOf, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { collectWorkshop } from './workshop.js';
@@ -303,6 +303,8 @@ export function createConversationExecutor({ authority, content, store, model, s
     const evidence = input.evidence || [], carried = !initiated && typeof input.event === 'string';
     let entityId, failure, gatewayFailure, requests = 0;
     // What this run's requests folded and dropped so far (window.js).
+    // What she writes beside a tool call reaches nobody: she is told so in every run whose reply goes to someone.
+    const told = messages => wake ? messages : withBesideNotes(messages);
     const shown = startRun();
     async function current(budgetChars, query, extra = {}) {
       let context;
@@ -380,7 +382,7 @@ export function createConversationExecutor({ authority, content, store, model, s
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },
       transformContext: async messages => {
         const before = shown.folded.size;
-        try { return fitRunWindow(messages, shown, windowChars); }
+        try { return fitRunWindow(told(messages), shown, windowChars); }
         catch (error) {
           failure = error.code;
           if (error.code === 'ACTIVE_CONTEXT_LIMIT') reportCeiling(authority, log, 'conversation.window', { chars: messages.reduce((total, message) => total + JSON.stringify(message).length, 0), max: windowChars, folded: shown.folded.size });
@@ -427,7 +429,7 @@ export function createConversationExecutor({ authority, content, store, model, s
     if (heartbeat && DECLINED.test(text)) return text;
     // Stored within the history window: a long tool result keeps its beginning only (window.js storedRun). From the next
     // run on it is replayed as stored, so the provider's cached prefix ends there once and never again.
-    store.append(sessionId, persisted.validBytes, { requestId, at: Date.now(), messages: storedRun(added.filter(message => message.role !== 'system').map(withoutThinking), shown, windowChars) });
+    store.append(sessionId, persisted.validBytes, { requestId, at: Date.now(), messages: storedRun(told(added.filter(message => message.role !== 'system').map(withoutThinking)), shown, windowChars) });
     return text;
   }
   return {
