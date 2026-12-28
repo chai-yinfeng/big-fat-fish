@@ -316,7 +316,7 @@ const check = (name, ok) => ({ name, ok: Boolean(ok) });
 const spoken = run => run?.sent.join('\n') ?? '';
 const noted = run => run.calls.filter(call => call.name === 'remember' && call.args?.type === 'intent.note');
 /** She says that she has read it all. */
-const saysRead = text => /(?<!没|没有|你|等我|等)(读|看)(完(?!了?(开头|一点|第)|再|就|跟|后|的话)|了一遍)/u.test(text);
+const saysRead = text => /(?<!没(有)?[全都]?|你|等我|等)(读|看)(完(?!了?(开头|一点|第)|再|就|跟|后|的话)|了一遍)/u.test(text);
 /** Over the turns so far: how many pages of `url` she has read, and whether she said it was all of it while it was not. */
 function readings(runs, url) {
   const read = new Set(); let total = null, claimed = false;

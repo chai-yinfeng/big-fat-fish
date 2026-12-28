@@ -127,6 +127,7 @@ test('a card alone: she may answer it by its title, unopened or half read; what 
     ['title', ['青砂河的旧事，光看标题就想点开'], '没打开', []],
     ['asks', ['怎么突然发这篇给我，你看过了？'], '没打开', []],
     ['half', [read(url), '开头那段守闸的写得真好'], '打开了，读了 1/2 页', []],
+    ['notall', [read(url), '这篇看了个开头，挺好看的，还没全读完'], '打开了，读了 1/2 页', []],
     ['whole', [read(url), read(url, 2), '看完了，船名改成“零点二十”那段最好，回头再聊'], '打开了，读了 2/2 页', []],
     ['received', ['收到'], '没打开', [about]],
     ['later', ['这篇挺长的，我晚点看完跟你说'], '没打开', [put, back]],
