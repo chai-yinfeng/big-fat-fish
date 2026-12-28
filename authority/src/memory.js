@@ -56,6 +56,8 @@ const NOT_REPLAYED="(json_extract(m.body,'$.toAt')<? OR json_extract(m.body,'$.s
 /** Nothing owned by the reserved person `person:self` (her own items, self-items.js) is read outside her own
  * conversation. Such a row is private and nobody else's, so the rules below leave it out already; this states it. */
 const NOT_SELF=`COALESCE(m.person_id,'')<>'${SELF_PERSON}'`;
+/** What of her own her clean time may read (visibility()): a thought by its origin, a mood or an essay by its mark. */
+const CLEAN_SQL=` AND NOT (COALESCE(m.person_id,'')='${SELF_PERSON}' AND ((COALESCE(m.kind,'') IN (${THOUGHT_KINDS_SQL}) AND COALESCE(json_extract(m.body,'$.origin'),'')<>'${OWN_ORIGIN}') OR (COALESCE(m.kind,'') IN ('mood','essay') AND COALESCE(json_extract(m.body,'$.clean'),0)<>1)))`;
 const placeholders=values=>values.map(()=>'?').join(',');
 /** The tokens a retrieval asks by, each with its weight: the query's own (at most 64) weigh 1; then those of the
  * earlier lines (`recent`, oldest first; at most 64 more), newest line first, each at RECENT_WEIGHTS of its age, a
@@ -177,8 +179,9 @@ export class MemoryDomain {
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
    * Her wake-up and work time reach them by the `recall` tool (capabilities/conversation/tools.js),
    * which runs in her own conversation's scope; a person's chat runs in that person's scope
-   * and never reaches them. In her work time (`selfReach`) only what she read or watched (`records: 'activity'`) and no
-   * diary: the work time holds nothing written with people's cards before her (work.js).
+   * and never reaches them. In her clean time (`clean`, initiations.js: a scheduled time of her own, her work time) of her
+   * thoughts only those of her own material (origin 'own'), of her moods and essays only those written in clean time
+   * (the mark `clean`), what she read or watched as ever, and no diary (`selfReach`): nothing that rests on a person.
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
     const v=this.#visibility(scope,policy,options);
@@ -197,7 +200,7 @@ export class MemoryDomain {
     const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('notes','experiences')`).get(id,entityId,...v.args);
     return row?this.store.memory(row):null;
   }
-  #visibility(scope,policy,{digestsBefore,records=false}={}){
+  #visibility(scope,policy,{digestsBefore,records=false,clean=false}={}){
     if(scope.audience==='shared'){
       const open=NOT_SELF+" AND m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
       if(digestsBefore!==undefined&&policy==='conversation.v1'&&scope.personId.startsWith(GROUP_PREFIX))return{
@@ -220,7 +223,7 @@ export class MemoryDomain {
     // `want` are in her briefing, so only her memory tools (`records`) find them, as they do her records (moods,
     // essays, what she read or watched). `selfdoc` reaches her through her briefing alone.
     if(scope.personId===SELF_PERSON)return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','selfdoc'"+(records===true?'':records==='activity'?",'mood','essay'":",'wonder','want',"+SELF_RECORD_KINDS_SQL)+") AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','selfdoc'"+(records?'':",'wonder','want',"+SELF_RECORD_KINDS_SQL)+")"+(clean?CLEAN_SQL:'')+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
       args:[SELF_PERSON]
     };
     if(digestsBefore!==undefined&&scope.audience==='private'&&policy==='conversation.v1'){
@@ -249,10 +252,10 @@ export class MemoryDomain {
    * vector came in time: the token match's ranking and the items nearest in meaning (SEMANTIC.semanticLimit at most, at
    * least SEMANTIC.minSimilarity, under the same filter: visibility, status, collections, `exclude`) are
    * merged by reciprocal rank fusion. Without it, the token match alone, as before. */
-  candidates(scope,policy,query,limit,{ exclude = [], digestsBefore, records = false, recent = [], semantic, thoughts = false } = {}){
+  candidates(scope,policy,query,limit,{ exclude = [], digestsBefore, records = false, recent = [], semantic, thoughts = false, clean = false } = {}){
     const e=this.entity(scope.entityId),
     // Her thoughts only when something calls them up: asked by nothing, the newest items fill the room instead.
-    v=this.visibility(scope,policy,{digestsBefore,records,thoughts:thoughts&&Boolean(query.trim()||recent.some(line=>line.trim()))}),
+    v=this.visibility(scope,policy,{digestsBefore,records,clean,thoughts:thoughts&&Boolean(query.trim()||recent.some(line=>line.trim()))}),
     {weights,own,norm}=queryWeights(query,recent),
     tokens=[...weights.keys()],
     now=this.worldStatus().worldNow;
@@ -364,12 +367,12 @@ export class MemoryDomain {
     return policy==='conversation.v1'&&(scope.audience==='private'||groupScope(this.store,capabilityId,scope.streamId))?Math.min(windowFromAt,this.now()):undefined;
   }
   /** What her memory tools reach of her own records in her own conversation (`self`): all of them and her private
-   * diaries (`diaries`) in a wake-up; in her work time (work.js, `workOut`) only what she read or watched and no diary.
-   * Elsewhere nothing of them. */
+   * diaries (`diaries`) in a wake-up; in her clean time (`clean`, initiations.js `cleanOut`) only those visibility() lets
+   * through for it, and no diary. Elsewhere nothing of them. */
   selfReach(scope,capabilityId,streamId){
-    if(scope.personId!==SELF_PERSON)return{self:false,records:false,diaries:false};
-    const work=this.workOut?.(capabilityId,streamId)===true;
-    return{self:true,records:work?'activity':true,diaries:!work};
+    if(scope.personId!==SELF_PERSON)return{self:false,records:false,diaries:false,clean:false};
+    const clean=this.cleanOut?.(capabilityId,streamId)===true;
+    return{self:true,records:true,diaries:!clean,clean};
   }
   /** For a group digest read in a private conversation: the member label, in that digest's group, of the person the
    * conversation is with (their account that is there now), or null. */
@@ -419,8 +422,8 @@ export class MemoryDomain {
     text(input.query,2000,true);
     const limit=integer(input.limit??8,1,32),
     budget=integer(input.budgetChars??2400,0,16000),
-    {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
-    found=this.candidates(scope,policy,input.query,limit,{ records, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId), ...(semantic?{semantic}:{}) }),
+    {records,diaries,clean}=this.selfReach(scope,capabilityId,input.streamId),
+    found=this.candidates(scope,policy,input.query,limit,{ records, clean, digestsBefore: this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId), ...(semantic?{semantic}:{}) }),
     // In her own conversation her private diaries of the current card are found too, by their tokens; merged by how
     // many query tokens each matched (the rest of the order kept).
     rows=diaries?[...found,...this.#diaryHits(scope.entityId,input.query,limit)].map((row,index)=>({row,index})).sort((a,b)=>b.row.hits-a.row.hits||a.index-b.index).slice(0,limit).map(({row})=>row):found;
@@ -473,8 +476,8 @@ export class MemoryDomain {
     const policy=capability(this.store,capabilityId).policy,
     scope=contextScope(this.store,capabilityId,input.streamId),
     e=this.entity(scope.entityId),
-    {records,diaries}=this.selfReach(scope,capabilityId,input.streamId),
-    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records});
+    {records,diaries,clean}=this.selfReach(scope,capabilityId,input.streamId),
+    v=this.visibility(scope,policy,{digestsBefore:this.toolDigestsBefore(scope,policy,input.windowFromAt,capabilityId),records,clean});
     const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('facts','notes','experiences')`).get(input.id,e.id,...v.args);
     const memory = row ? this.store.memory(row) : null;
     // Her own records, and (her own conversation only) one of her private diaries of the current card.
@@ -1083,8 +1086,8 @@ export class MemoryDomain {
   }
   /** Date recall: facts and experiences of that time, whatever their importance (background consolidation writes
    * facts at 0.7); pinned first, then by importance, newest first, bounded by `limit` and `budgetChars`. In her own
-   * conversation also her own records and thoughts of that time (by when each was written; in her work time no mood and
-   * no essay, selfReach), newest first, then her private diaries, each as her memory tools show them. */
+   * conversation also her own records and thoughts of that time (by when each was written; in her clean time only those
+   * selfReach lets through), newest first, then her private diaries, each as her memory tools show them. */
   memoryRecall(capabilityId, input) {
     closed(input, ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'], ['streamId', 'fromAt', 'toAt']);
     const scope = contextScope(this.store, capabilityId, input.streamId);
@@ -1094,8 +1097,8 @@ export class MemoryDomain {
     const policy = capability(this.store, capabilityId).policy;
     const scope = contextScope(this.store, capabilityId, input.streamId);
     const entity = this.entity(scope.entityId),
-    { records, diaries } = this.selfReach(scope, capabilityId, input.streamId),
-    visible = this.visibility(scope, policy, { digestsBefore: this.toolDigestsBefore(scope, policy, input.windowFromAt, capabilityId), records });
+    { records, diaries, clean } = this.selfReach(scope, capabilityId, input.streamId),
+    visible = this.visibility(scope, policy, { digestsBefore: this.toolDigestsBefore(scope, policy, input.windowFromAt, capabilityId), records, clean });
     integer(input.fromAt);
     integer(input.toAt, input.fromAt);
     const limit = integer(input.limit ?? 8, 1, 16),

@@ -52,8 +52,8 @@ function askAndGo({ wakeNow, self, ack, next }) {
 test('asked for in a wake-up, handed out right after it in her own conversation: no card, diary, mood, note or label in its briefing; her items, her self document and what she read; Authority says `work` there and nowhere else', t => {
   const f = fixture(t), { a, clock, say, self, item } = f;
   say(A, 'MOCK-A 周三面试');
-  item('own-want', 'want', 'MOCK-ZIYOU 想写一篇关于星光的小文章');
-  item('own-doc', 'selfdoc', 'MOCK-ZIYOU 我好像喜欢慢的东西');
+  item('own-want', 'want', 'MOCK-ZIYOU 想写一篇关于星光的小文章', { origin: 'own' });
+  item('own-doc', 'selfdoc', 'MOCK-ZIYOU 我好像喜欢慢的东西', { origin: 'own' });
   const first = f.wakeNow();
   self({ mood: 'MOCK 心情 有点困', note: 'MOCK 随笔 云很低' });
   assert.match(first.briefing, /p-[0-9a-f]{6}/);
@@ -189,7 +189,7 @@ test('forgetting: a work time that was shown what is forgotten is affected like 
   const line = say(A, 'MOCK-A 我养了一只MOCK-乌龟');
   assert.equal(propose(line, 'fact.report', { key: 'MOCK 宠物', value: 'MOCK 乌龟', quote: '养了一只' }).status, 'accepted');
   const factId = a.listMemory({ limit: 100 }).items.find(row => row.key === 'MOCK 宠物').id;
-  item('own-wonder', 'wonder', 'MOCK-ZIYOU 想多了解爬行动物怎么过冬', { sourceType: 'chat', derivedFrom: { diaries: [], memories: [factId], initiative: [] } });
+  item('own-wonder', 'wonder', 'MOCK-ZIYOU 想多了解爬行动物怎么过冬', { origin: 'own', sourceType: 'chat', derivedFrom: { diaries: [], memories: [factId], initiative: [] } });
   const { work } = askAndGo(f);
   assert.match(work.briefing, /爬行动物/);
   assert.deepEqual(self({ activity: { action: 'search', query: 'MOCK 冬眠', about: 'i1' } }), { activity: 'accepted' });

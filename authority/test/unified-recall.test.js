@@ -96,7 +96,7 @@ test('recall in her own conversation reaches her records and diaries by words, b
   assert.equal(a.memoryRead('qq', { streamId: stream(B), id: fact }).item, null);
 });
 
-test('recall in her work time reaches what she read or watched, and none of her moods, essays or diaries (the work time holds nothing written with people\'s cards before her)', t => {
+test('recall in her clean time reaches what she read or watched, and no diary, mood or essay written with people\'s cards before her', t => {
   const { a, clock, chat, wake } = fixture(t);
   chat(B, 'MOCK-B 今天下雨', 'MOCK-摘要乙 对方说今天下雨');
   clock.now += HOUR;
@@ -109,15 +109,15 @@ test('recall in her work time reaches what she read or watched, and none of her 
   const { task } = a.diaryNext(DEFAULT_ENTITY_ID);
   const diary = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密日记 灯塔' }, usedIds: ['m1'] }).privateId;
   const ids = Object.fromEntries(a.store.db.prepare("SELECT id,kind FROM memory_items WHERE person_id=? AND kind IN ('mood','essay','activity')").all(SELF_PERSON).map(row => [row.kind, row.id]));
-  // Her work time is out in her own conversation (work.js).
-  a.workOut = (capabilityId, streamId) => capabilityId === 'qq' && streamId === OWN;
+  // A clean time (her own time or her work time, initiations.js) is out in her own conversation.
+  a.cleanOut = (capabilityId, streamId) => capabilityId === 'qq' && streamId === OWN;
   const kinds = value => value.items.map(item => item.kind).sort();
   assert.deepEqual(kinds(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 8 })), ['activity']);
   assert.deepEqual(kinds(a.memoryRecall('qq', { streamId: OWN, fromAt: 0, toAt: clock.now + DAY, limit: 8 })), ['activity']);
   assert.equal(a.memoryRead('qq', { streamId: OWN, id: ids.activity }).item.kind, 'activity');
   for (const id of [ids.mood, ids.essay, diary]) assert.equal(a.memoryRead('qq', { streamId: OWN, id }).item, null, id);
-  // Out of her work time (a wake-up), all of them again.
-  a.workOut = () => false;
+  // Out of it (a wake-up with cards), all of them again.
+  a.cleanOut = () => false;
   assert.deepEqual(kinds(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 8 })), ['activity', 'diary', 'essay', 'mood']);
 });
 

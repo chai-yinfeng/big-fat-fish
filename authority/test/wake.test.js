@@ -191,11 +191,12 @@ test('her own time: some of the day\'s wake-ups hold nothing of anybody and name
   next();
   assert.deepEqual([plan(), view().nextAt], [drawn, at(12, 30, 1)]);
   clock.now = at(12, 30, 1);
+  // The mood and the note of the wake-up before were written with people's cards before her: neither is in it.
   const own = next().initiation;
   assert.deepEqual(Object.keys(own).sort(), Object.keys(ordinary).sort());
-  assert.equal(own.briefing, '现在是 2027年1月16日 周六 12:30（北京时间）。这次醒来是因为：到点了。\n这是你自己的时间，这次不找人。\n你上次写下的心情（2 小时前）："MOCK 心情"\n你最近的随笔：\n- （0 天前）"MOCK 随笔"');
+  assert.equal(own.briefing, '现在是 2027年1月16日 周六 12:30（北京时间）。这次醒来是因为：到点了。\n这是你自己的时间，这次不找人。');
   const out = metadata(a, 'initiative').out;
-  assert.deepEqual([out.ownTime, out.candidates, out.shownIds], [true, {}, []]);
+  assert.deepEqual([out.ownTime, out.clean, out.candidates, out.shownIds], [true, true, {}, []]);
   // The label is right, and she is told why it is refused all the same; what is hers she may do.
   assert.deepEqual(reach([A, 'MOCK 想聊聊']), ['rejected:own_time']);
   assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊聊']), ['rejected:own_time']);
@@ -204,7 +205,7 @@ test('her own time: some of the day\'s wake-ups hold nothing of anybody and name
   done(own.id);
   assert.equal(a.initiationLog().items.length, 0);
   const [entry] = view().log;
-  assert.deepEqual([entry.type, entry.reason, entry.ownTime, entry.outcome, entry.counts, entry.reach], ['wake', 'schedule', true, 'done', { cards: 0, excluded: {}, diary: false, mood: true, reads: 0 }, [{ person: 'p-ffffff', check: 'rejected:own_time' }]]);
+  assert.deepEqual([entry.type, entry.reason, entry.ownTime, entry.outcome, entry.counts, entry.reach], ['wake', 'schedule', true, 'done', { cards: 0, excluded: {}, diary: false, mood: false, reads: 0 }, [{ person: 'p-ffffff', check: 'rejected:own_time' }]]);
   assert.equal(view().log.find(item => item.id === ordinary.id).ownTime, undefined);
   // Her work time is handed out after it as after any wake-up.
   const work = next().initiation;

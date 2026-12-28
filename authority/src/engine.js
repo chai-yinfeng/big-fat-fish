@@ -886,12 +886,14 @@ export class Authority extends PortraitDomain {
     // `selfDoc`: also return her self document (the current persona card's current version, when its origin is 'own') for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
     const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.ownSelfDoc(e.id,this.currentCardId(e.id)):null);
+    // In her clean time (initiations.js) what she thinks is called up by its origin only (memory.js visibility()).
+    const clean=scope.personId===SELF_PERSON&&this.cleanOut(capabilityId,input.streamId);
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
-    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,thoughts:personal,...(semantic?.vector?{semantic}:{})}),
+    matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,thoughts:personal,clean,...(semantic?.vector?{semantic}:{})}),
     // Asked by earlier lines alone (her wake-up or work time): what they match first,
     // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
-    rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt})]:matched,
+    rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt,clean})]:matched,
     // The best-ranked few only; what is left out was not injected and can come in on a later call.
     // A group digest shown in a member's private conversation says which member label in it is that person (`you`).
     shown=rows.slice(0,RETRIEVED_ITEMS).map(row=>{const you=this.memberLabel(scope,row);return you?{...row,you}:row;}),
@@ -906,6 +908,9 @@ export class Authority extends PortraitDomain {
       ...(scope.personId===SELF_PERSON?{own:true}:{}),
       // Her work time is out there now (work.js): the executor runs it with her workspace, in a session of its own.
       ...(scope.personId===SELF_PERSON&&this.workOut(capabilityId,input.streamId)?{work:true}:{}),
+      // Clean time (initiations.js): a scheduled time of her own or her work time. The executor keeps it a session of its
+      // own, and only what she makes in it may be shown to anybody.
+      ...(clean?{clean:true}:{}),
       // An enabled group conversation: the executor runs a group turn there and nothing else, and never anywhere else.
       ...(group?{group:true}:{}),
       memoryEpoch:this.streamEpoch(e,capabilityId,input.streamId),
