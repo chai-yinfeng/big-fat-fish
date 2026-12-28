@@ -380,6 +380,11 @@ export const STEPS = {
     await wechat(run, 'POST', '/media', { mediaId, png: mockPicture(seed).toString('base64') });
     await wechat(run, 'POST', '/inject', { event: { account: run.wechatCode(from), kind, mediaId } });
   },
+  /** A link card in `from`'s conversation, as the driver reads one (DRIVER-API.md `card`): `url` when it got the address. */
+  async wechatCard(run, ctx, { from, title, source, url }) {
+    ctx.observed.set('wechat:' + from, await run.messageCount(from, 'wechat'));
+    await wechat(run, 'POST', '/inject', { event: { account: run.wechatCode(from), kind: 'card', card: { type: 'link', title, source, ...(url ? { url } : {}), ocrConfidence: 0.95 } } });
+  },
   /** The next not-yet-matched message the driver typed to `to` must come and contain `contains`. */
   async wechatExpectReply(run, ctx, { to, contains, timeoutMs = 60000 }) {
     const code = run.wechatCode(to);

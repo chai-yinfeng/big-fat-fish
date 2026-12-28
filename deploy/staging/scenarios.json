@@ -2858,6 +2858,33 @@
       ]
     },
     {
+      "id": "WX11",
+      "title": "wechat-only-a-link-card: the owner forwards a link card on WeChat and types nothing; the turn runs at once with the card's title and address, she says she will read it and sets a time for it with the card as its ground (never the owner's words); at that time, with nobody asking, she reads the page first and then speaks, once; nothing else may rest on the card",
+      "model": [
+        { "match": "MOCK-WX11-{run} 读那张卡片", "content": { "action": "read", "url": "https://example.com/MOCK-long-page" }, "reply": "MOCK-REPLY-WX11-{run} 看完了，讲的是灯塔" },
+        { "match": "MOCK-WX11B-{run}", "propose": { "type": "fact.report", "payload": { "key": "MOCK-WX11 喜欢", "value": "MOCK-WX11-{run} 灯塔", "quote": "MOCK-WX11B-{run} 灯塔" } }, "reply": "MOCK-REPLY-WX11B-{run} 也是灯塔" },
+        { "match": "MOCK-WX11-{run} 灯塔的一年", "propose": { "type": "intent.note", "payload": { "text": "MOCK-WX11-{run} 读那张卡片，读完告诉他：https://example.com/MOCK-long-page", "quote": "MOCK-WX11-{run} 灯塔的一年", "at": "{at+2m}" } }, "reply": "MOCK-REPLY-WX11-{run} 我看完再跟你说" }
+      ],
+      "steps": [
+        { "wechatCard": { "from": "MOCK-OWNER", "title": "MOCK-WX11-{run} 灯塔的一年", "source": "MOCK 日报", "url": "https://example.com/MOCK-long-page" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX11-{run} 我看完再跟你说" } },
+        { "expectPrompt": { "userText": "MOCK-WX11-{run} 灯塔的一年", "contains": "来源：MOCK 日报] https://example.com/MOCK-long-page" } },
+        { "expectPrompt": { "userText": "MOCK-WX11-{run} 灯塔的一年", "contains": "也是在跟你说话", "in": "system" } },
+        { "expectToolResult": { "userText": "MOCK-WX11-{run} 灯塔的一年", "contains": "定好了：第一次在北京时间" } },
+        { "wechatCard": { "from": "MOCK-OWNER", "title": "MOCK-WX11B-{run} 灯塔", "source": "MOCK 日报" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX11B-{run} 也是灯塔" } },
+        { "expectToolResult": { "userText": "MOCK-WX11B-{run}", "contains": "authored_text_required" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-WX11-{run} 看完了，讲的是灯塔", "timeoutMs": 240000 } },
+        { "expectToolResult": { "userText": "MOCK-WX11-{run} 读那张卡片", "contains": "MOCK-LONG-PAGE-HEAD" } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
+        { "expectIntent": { "person": "MOCK-OWNER", "contains": "MOCK-WX11-{run} 读那张卡片", "state": "done", "due": "{day+2m}" } }
+      ],
+      "finally": [
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
       "id": "CT1",
       "segment": 3,
       "title": "from a chat to something she wants to do (a segment of its own, for fresh daily batches): a chat rolls out into a digest; the private diary is written from it; the reflection's part for that person reads the digest itself, without the line and without the diary, and keeps a want made of it, from chat; forgetting the line removes the digest, the diary and the want",
@@ -2977,14 +3004,14 @@
       "title": "timed tasks and the sensitive filter: a reminder to bring an ID card is set; one holding a number is refused and nothing is kept",
       "model": [
         {"match": "MOCK-TT2-{run} 提醒我带身份证", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 提醒带身份证", "quote": "提醒我带身份证", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 好"},
-        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 9999001234567", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"}
+        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 11010519491231002X", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"}
       ],
       "steps": [
         {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 提醒我带身份证"}},
         {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 好"}},
         {"expectToolResult": {"userText": "MOCK-TT2-{run} 提醒我带身份证", "contains": "\"remembered\":true"}},
         {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证", "state": "open", "due": "{day+120m}"}},
-        {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 证件号是 9999001234567，到时候提醒我"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 证件号是 11010519491231002X，到时候提醒我"}},
         {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 嗯"}},
         {"expectToolResult": {"userText": "MOCK-TT2-{run} 证件号", "contains": "sensitive_retention_denied"}},
         {"expectIntent": {"absent": "MOCK-TT2-{run} 带证件"}}
