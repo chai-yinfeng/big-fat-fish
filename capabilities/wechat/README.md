@@ -98,7 +98,19 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
 - A stop (SIGTERM) hands nothing more to the driver. A turn that has sent something ends at once, or as soon as the
   driver answers for the message in flight: the rest is unsent (`partial`), reported and observed as usual. A turn that
   has sent nothing yet is taken up again by the next start. Known limit: when the driver does not answer within those
-  10 s, or the process crashes, no delivery report is made, so her replayed history shows the whole reply as sent.
+  10 s, or the process crashes, no delivery report is made, so her replayed history shows the whole reply as sent. A
+  reply with a file is the exception: the next start reports it from what the record holds (kinds, statuses and lengths,
+  no text and no file name), what was in flight as unknown and what came after it as unsent.
+- Files a task made for the person (private conversations; `capabilities/providers/task/`, "交回文件"; usable once a driver
+  from 0.5.0 on is live): when the driver's `GET /health` says `files: true` (asked once per connection) as a turn begins, the executor is told so (`files`), and
+  only then can she attach one. After her reply the bridge asks the content service once what is attached (`pending`;
+  references only, kept in the record), sends the text, then each file by `POST /send-file` with the bytes read just
+  before (`asset`, in this conversation's scope). The same rules as for a text: a record before the call, one sendId per
+  file, `sent` alone is delivered, `unknown` is never sent again, the first one that did not go out ends the reply, and
+  what the person said meanwhile holds it back. A large file is watched by the driver for minutes: `in_progress` is asked
+  after by the same id, at most 360 s in all; the lease was renewed just before, other sends and turns wait, and
+  what the person says is answered next. A 404 (an older driver) is `failed`. She and her memory are told by name
+  which file went out and which did not.
 - While the driver is not `LOGGED_IN` nothing is sent: a ready reply waits up to `sendHoldMs` (15 min), then the turn
   ends `held` and its messages stay unsent for good.
 - Pacing is QQ's (`capabilities/qq/pacing.js`) except the wait for a burst: quiet 5 s, at most 15 s after its first

@@ -4,7 +4,7 @@
 // as fetchImpl. No provider is ever called. Never part of a release or a production unit;
 // the production gateway has no configurable upstream.
 //   node fake-model.mjs --release <release dir> --config <model-gateway.json> --script <rules.json> --log <requests.jsonl>
-// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, maintain?: { op, progress?, at? }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], usage?: { prompt_tokens, completion_tokens }, delayMs? }]
+// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, maintain?: { op, progress?, at? }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], task?: [[tool, args], ...], content?: { action, ref }, usage?: { prompt_tokens, completion_tokens }, delayMs? }]
 // `delayMs` (1..10000): every answer of that rule comes that much later (logged as `delayMs`; `at` is when it was asked),
 // so a scenario can tell two turns that overlapped from two that ran one after the other.
 // The first rule whose `match` occurs in the newest user message applies. `propose` makes the
@@ -25,6 +25,9 @@
 // and `pick: "@text"` for the number (v1, v2, ...) of the video whose title contains it in a tool result of this turn.
 // `workspace` does the same with companion_workspace (only when the request offers it, i.e. in her work time): one
 // call or a list of them, each after the result of the one before, then `reply`.
+// `task` answers the agent of a task handed over in a chat (only a request that offers its `bash`) with these calls, one
+// after another, then `reply`. `content` makes the first answer a companion_content call; its `ref: "@name"` stands for
+// the reference given with the file of that name in the newest user message ("- name（size）：media:...").
 // Each logged request also records `tools` (the names of the tools it offered), `notes` (the memory-hub note of every user message, oldest first),
 // `turns` (the number of user messages) and `hashes` (one per message, system first), so a scenario can
 // compare whole requests without the log holding every request in full.
@@ -221,7 +224,10 @@ export function planReply(body, rules = []) {
     return { ...base, kind: 'tool', call: { name: 'recall', arguments: action === 'search' ? { query } : action === 'read' ? { id } : { from, to } } };
   }
   if (base.stream && rule.activity && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
-  if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: rule.content } };
+  if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) {
+    const named = typeof rule.content.ref === 'string' && rule.content.ref.startsWith('@') ? userText.split('\n').find(line => line.startsWith(`- ${rule.content.ref.slice(1)}（`))?.split('）：').at(-1) ?? 'media:none' : rule.content.ref;
+    return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: { ...rule.content, ...(named === undefined ? {} : { ref: named }) } } };
+  }
   const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self], answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
   if (base.stream && answered < selfCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_self')) {
     const args = selfCalls[answered], about = args.activity?.about, pick = args.activity?.pick;
@@ -239,6 +245,7 @@ export function planReply(body, rules = []) {
   const workCalls = rule.workspace === undefined ? [] : Array.isArray(rule.workspace) ? rule.workspace : [rule.workspace];
   if (base.stream && answered < workCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_workspace')) return { ...base, kind: 'tool', call: { name: 'companion_workspace', arguments: workCalls[answered] } };
   if (base.stream && rule.propose && rule.activity && !rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1 && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
+  if (base.stream && Array.isArray(rule.task) && answered < rule.task.length && offers('bash')) return { ...base, kind: 'tool', call: { name: rule.task[answered][0], arguments: rule.task[answered][1] } };
   return { ...base, kind: 'text', text: typeof rule.reply === 'string' ? rule.reply : base.stream ? DEFAULT_REPLY : 'OK' };
 }
 

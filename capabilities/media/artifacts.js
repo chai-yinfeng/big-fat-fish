@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 
 const fail = code => Object.assign(new Error(code), { code });
-const kinds = new Set(['audio', 'image', 'sticker', 'transcript', 'description', 'web', 'note', 'file', 'file-text', 'task-result']);
+const kinds = new Set(['audio', 'image', 'sticker', 'transcript', 'description', 'web', 'note', 'file', 'file-text', 'task-result', 'task-file']);
 const idPattern = /^media:([a-f0-9-]{36})$/;
 const sameScope = (a, b) => a.entityId === b.entityId && a.streamId === b.streamId && a.personId === b.personId && a.audience === b.audience;
 function scopeOf(value) {

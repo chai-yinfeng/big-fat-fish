@@ -307,7 +307,8 @@ export function renderWatchedBriefing({ now, title, note, chosenAt }) {
 export function renderTimedEvent({ text, at, repeat = 'once', late = 0, now, heard = false }) {
   return [
     `到点了：这是你答应在这个时间（${timedWhen(at, repeat)}）做的事：${JSON.stringify(text)}${heardNote({ heard })}`,
-    late > 0 ? `现在是 ${beijingClock(now)}，已经晚了 ${ago(late)}（那时没能发出去）。现在还要不要说、怎么说，由你决定。` : '现在就跟对方说，照你平时的样子，简短一点。',
+    late > 0 ? `现在是 ${beijingClock(now)}，已经晚了 ${ago(late)}（那时没能发出去）。现在还要不要说、怎么说，由你决定。` : '现在就做，做了跟对方说：要读、要查的先用工具做完再说，只是提醒就直接说。照你平时的样子，简短一点。',
+    repeat === 'once' ? '说了就算了结，不用再 settle。' : '说了这一次就算完，下次照常到点，不用 settle。',
   ].join('\n');
 }
 // Of a timed intent, for her turns about it: how far she got (her own record) and when the person last heard of it.

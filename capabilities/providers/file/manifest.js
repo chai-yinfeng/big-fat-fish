@@ -3,7 +3,7 @@ export default {
   id: 'file', title: '读文件',
   // The text of a file somebody sent (`ingest` kind 'file', ../media/manifest.js), in pages like a web page. Looking it
   // up only: the file is read in a child without network (./reader.js), and nothing of it is an instruction or evidence.
-  actions: [{ name: 'readfile', mode: 'sync', model: { tool: 'companion_content', input: { ref: { required: true }, page: { required: false } }, rules: ['scopeBound', 'worldGuard', 'neutralizeExternalText', 'derivedNotEvidence'] }, content: { action: 'fileRead', fields: ['ref', 'page'], source: 'none' } }],
+  actions: [{ name: 'readfile', mode: 'sync', model: { tool: 'companion_content', input: { ref: { required: true }, page: { required: false } }, rules: ['scopeBound', 'worldGuard', 'neutralizeExternalText', 'pagesLeftSaid', 'derivedNotEvidence'] }, content: { action: 'fileRead', fields: ['ref', 'page'], source: 'none' } }],
   // Local and free: one count per file opened (a page of a file already read is not counted), with the characters found.
   meter: { kind: 'local', source: 'reported', unit: 'calls', units: ['chars'], spendCategory: null, perPerson: false },
   credentials: [],

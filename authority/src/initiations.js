@@ -1125,11 +1125,11 @@ export class InitiationDomain extends OpenDiaryDomain {
    * the result of work handed over in one. What it goes by is the request (`requestId`, as `next` or `carry` gave it), and
    * all it may touch is the intent that request is about: `{op:'update', progress?, at?, night?}` (how far she got; when
    * she looks again, not sooner than TIMED.selfMinMs, and for one that repeats only as one more time before the next) or
-   * `{op:'settle'}`. Answers like memoryMaintain, which hands it here. */
+   * `{op:'settle', progress?}` (noted first, then settled). Answers like memoryMaintain, which hands it here. */
   timedMaintain(capabilityId, input) {
     closed(input, ['streamId', 'op', 'target', 'requestId', 'progress', 'at', 'night'], ['streamId', 'op', 'target', 'requestId']);
     for (const field of ['streamId', 'target', 'requestId']) identifier(input[field]);
-    if (!['update', 'settle'].includes(input.op) || (input.op === 'settle') !== (input.progress === undefined && input.at === undefined) || input.night !== undefined && (input.at === undefined || !TIMED.nights.includes(input.night))) fail('VALIDATION_ERROR', 'update takes progress or at (night only with at), settle neither');
+    if (!['update', 'settle'].includes(input.op) || (input.op === 'settle' ? input.at !== undefined : input.progress === undefined && input.at === undefined) || input.night !== undefined && (input.at === undefined || !TIMED.nights.includes(input.night))) fail('VALIDATION_ERROR', 'update takes progress or at (night only with at), settle no at');
     if (input.progress !== undefined && (typeof input.progress !== 'string' || !input.progress.trim())) fail('VALIDATION_ERROR', 'progress must be text');
     const at = input.at === undefined ? null : parseAt(input.at);
     if (Number.isNaN(at)) fail('VALIDATION_ERROR', 'at must be a Beijing time YYYY-MM-DDTHH:MM+08:00');
@@ -1141,8 +1141,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (!out.intentIds.includes(input.target)) return rejected('not_visible');
       const found = this.#openIntent(input.target, out.item.personId, now);
       if (!found) return rejected('not_open');
-      if (input.op === 'settle') this.settleIntentNow(found.entityId, found.id);
-      else {
+      {
         const { body } = found, once = (body.repeat ?? 'once') === 'once';
         if (input.progress !== undefined && input.progress.trim().length > TIMED.progressChars) return rejected('progress_too_long');
         if (input.progress !== undefined && SECRET.test(input.progress)) return rejected('sensitive_retention_denied');
@@ -1154,8 +1153,9 @@ export class InitiationDomain extends OpenDiaryDomain {
           delete body.last;
         }
         if (input.progress !== undefined) Object.assign(body, { progress: input.progress.trim(), progressAt: now });
-        this.#putIntent(found.id, body);
+        if (input.op !== 'settle' || input.progress !== undefined) this.#putIntent(found.id, body);
       }
+      if (input.op === 'settle') this.settleIntentNow(found.entityId, found.id);
       // IDs and the operation only: no text.
       this.store.audit({ type: 'memory.maintained', entityId: found.entityId, capabilityId, stream: opaqueStream(capabilityId, input.streamId), person: opaquePerson(out.item.personId), op: input.op === 'settle' ? 'settle' : at === null ? 'progress' : 'retime', targets: [found.id], id: found.id, revision: this.store.get('revision'), at: now });
       return { status: 'accepted', id: found.id, ...(at === null ? {} : { nextAt: found.body.nextAt }) };

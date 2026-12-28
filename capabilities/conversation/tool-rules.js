@@ -3,6 +3,8 @@
 // this table, never define a rule. Name -> function: tools.js runs the rules an action declares, stage by stage
 // (`turn` before the input is looked at, `request` while the content request is built, `call` right before the
 // content service is called, `result` on what it returned) and, within a stage, in the order they are declared.
+import { filesHere } from '../providers/task/limits.js';
+
 const refuse = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 /** The message what follows is filed under: this turn's own, or in a timed turn the one the task was set by, as Authority
@@ -47,10 +49,28 @@ export const TOOL_RULES = Object.freeze({
     }),
   requestBound: rule('request', 'requestId is the execution request\'s own.',
     ({ request, requestId }) => { request.requestId = requestId; }),
+  // Whether the channel can send a file in this turn is the bridge's word (agent.js `input.files`), never the model's.
+  filesHereBound: rule('request', 'files is set only when the channel says it can send a file in this turn; the model cannot name it.',
+    ({ request, turn }) => { if (turn.files === true) request.files = true; }),
+  filesHereSaid: rule('result', 'What tells of work under way or of files made says whether a file can be sent in this turn.',
+    ({ value, turn }) => isObject(value) && (value.status === 'processing' || value.files || value.made) ? { ...value, files_here: filesHere(turn.files === true) } : value),
   neutralizeExternalText: rule('result', 'Memory-hub note delimiters in returned external text (note, text) are neutralized.',
     ({ value, neutralize }) => isObject(value) ? { ...value, ...Object.fromEntries(['note', 'text'].filter(key => typeof value[key] === 'string').map(key => [key, neutralize(value[key])])) } : value),
   derivedNotEvidence: rule('result', 'The result is marked isNewEvidence:false, isVerbatimUserText:false and kept within the tool output limit.',
     ({ value, boundedContent }) => boundedContent(value)),
+  // In words and after the text, where it is read last: the numbers `page` and `pages` alone were passed over. What was read
+  // before this run is not known here, so a run that begins at a later page counts from there.
+  pagesLeftSaid: rule('result', 'A page of a longer text says which page it is, how many are not read yet (counted over this run) and how to read on.',
+    ({ value, declared, input, pagesRead }) => {
+      if (!isObject(value) || !Number.isSafeInteger(value.page) || !(value.pages > 1)) return value;
+      const field = input.url === undefined ? 'ref' : 'url', key = field + ' ' + input[field], read = pagesRead.get(key) ?? new Set();
+      if (value.page <= value.pages) read.add(value.page);
+      pagesRead.set(key, read);
+      const from = Math.min(...read), left = Array.from({ length: value.pages }, (_, index) => index + 1).filter(page => !read.has(page) && !(page < from));
+      if (!left.length) return value;
+      const next = left.find(page => page > value.page) ?? left[0];
+      return { ...value, unread: `${value.page > value.pages ? `没有第 ${value.page} 页，一共 ${value.pages} 页` : `这是第 ${value.page}/${value.pages} 页`}，还没读完：还有 ${left.length} 页没读。接着读用 ${declared.action}，同一个 ${field}，page=${next}。没读完就不要说读完了。` };
+    }),
   queuedNotDelivered: rule('result', 'The result is marked delivered:false: queued for this reply, not sent.',
     ({ value }) => isObject(value) ? { ...value, delivered: false } : value),
 });

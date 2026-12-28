@@ -72,7 +72,7 @@ system、工具定义和落盘格式都不变，所以它之前和之后的请�
 网关记到 `proactive` 类别。
 
 定时的回合另带 `input.timed`（只能跟 `initiated` 一起出现，不能跟 `light`）：这时可以交办 `task`。必须开口的那种再带 `input.mustSpeak`，附注换成
-“现在就跟对方说”、不提 `<不说>`。`input.request`（`{id, sourceEventId?}`，Authority 给的请求，定时的回合和它交出去的活做完的回合才有）让 `remember`
+“这一轮要跟对方说出来”（要读要查的先用工具做完）、不提 `<不说>`。`input.request`（`{id, sourceEventId?}`，Authority 给的请求，定时的回合和它交出去的活做完的回合才有）让 `remember`
 在没有对方消息时凭请求给那一件打算记进度、改下一次或了结；模型看不到也不能指定它。
 
 醒来后的第一个回合（`input.morning`，只由渠道设置，不能和 `initiated`、`wake`、群聊或 `event` 同时出现）：user 消息里是 Authority 拼好的
@@ -105,6 +105,7 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
 `fallback:'voice'`（语音没做成改发的文字）、`marker`（她文字里代表这一段的原样标记）、`description`（渠道手里已有的描述，不为此调用
 任何模型；`machine:true` 表示是模型写的）、`reason:'none'`（没有可发的）、`reason:'newer'`（发之前对方又发来了新消息，桥没发；重放时写“……没有发出，因为发之前对方又发来了新消息”）。
 
+- 附件带文件名（`description`）时，没发出或状态未知的也写名字，一条回复里几个文件分得清。
 - 执行器把它作为会话文件里紧跟该回合的一行（`{v:1, requestId, messages:[], delivery}`，她写的原文不改；不认识这种行的旧版本把它读成
   没有消息的回合，回退不用处理）存下，只收最新一个回合的、只收一次（否则 `DELIVERY_NOT_CURRENT`）。
 - 同一 `requestId` 在送达报告之前再来一次（渠道重启后重跑）时，执行器直接返回已落盘的回复，不调模型、不另起回合。
@@ -159,6 +160,6 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`；
     `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，敏感词 Authority 单个丢掉）；带 `target`/`targets`
     加 `op`（`confirm`/`update`/`fade`/`merge`）是改 recall 给过的、关于对方本人的一条，走 Authority 的 `/v1/memory/maintain`（和整理同一套
-    校验）。`ref` 都必须是本轮证据里对方的话。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
+    校验）。`ref` 都必须是本轮证据里对方的话。按 id 改一条时可以不写 `ref`：这一回合恰好只有对方一条消息，程序就取那一条，Authority 照样核对。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
     `companion_self` 写。
 - 估算：`companion_activity` 的 schema 约 1100 字符，按 4chars/token 约 275 tokens（非 provider 实测）。

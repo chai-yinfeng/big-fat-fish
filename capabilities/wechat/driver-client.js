@@ -7,7 +7,7 @@ export const DRIVER_STATES = ['LOGGED_IN', 'QR_SHOWN', 'CONFIRM_ON_PHONE', 'BANN
 export const SEND_STATUSES = ['sent', 'failed', 'unknown'];
 /** The driver's version (screen/config.py VERSION, `GET /health`) this release was made with. The driver is in an image
  * of its own, so an older one may be running (deploy/wechat/prepare.test.mjs keeps the three in step). */
-export const DRIVER_VERSION = '0.4.1';
+export const DRIVER_VERSION = '0.5.0';
 /** Longest long poll the driver takes (seconds). */
 export const MAX_WAIT_S = 30;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
@@ -19,6 +19,9 @@ const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0
  * when it is still watching the bubble). */
 export const SEND_TIMEOUT_MS = 120000;
 
+/** What POST /send-file takes (screen/outfile.py EXTENSIONS, screen/files.py MAX_BYTES). */
+export const SEND_FILE = Object.freeze({ extensions: Object.freeze(['txt', 'md', 'csv', 'pdf', 'docx', 'xlsx', 'pptx']), maxBytes: 8 * 1024 * 1024 });
+
 /** The bridge's side of the screen driver (DRIVER-API.md): HTTP/1.1 + JSON on a Unix socket. Only these calls; any
  * answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE), except GET /media (a PNG, a file's bytes, or
  * 404). */
@@ -28,7 +31,7 @@ export class DriverClient {
     if (typeof socketPath !== 'string' || !path.isAbsolute(socketPath)) throw fail('WECHAT_DRIVER_CONFIG');
     this.#socketPath = socketPath;
   }
-  #request(method, route, body, timeoutMs, { media = null, signal } = {}) {
+  #request(method, route, body, timeoutMs, { media = null, signal, missing } = {}) {
     const limit = media ? MAX_MEDIA_BYTES : MAX_RESPONSE_BYTES;
     const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body));
     return new Promise((resolve, reject) => {
@@ -47,6 +50,7 @@ export class DriverClient {
             if (media === 'png' && (!String(res.headers['content-type'] ?? '').startsWith('image/png') || !data.subarray(0, 8).equals(PNG_SIGNATURE))) return finish(fail('DRIVER_RESPONSE_INVALID'));
             return finish(null, data);
           }
+          if (res.statusCode === 404 && missing) return finish(null, missing);
           if (res.statusCode !== 200) return finish(fail('DRIVER_UNAVAILABLE'));
           try { finish(null, JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { finish(fail('DRIVER_RESPONSE_INVALID')); }
         });
@@ -77,7 +81,17 @@ export class DriverClient {
   /** -> { sendId, status, reason? }. Throws when there is no usable answer: the caller counts that as `unknown`.
    * checkNewer: the driver reads the chat first and sends nothing when the person said more (`newer_messages`). */
   async send({ account, text, sendId, checkNewer = false }) {
-    const value = await this.#request('POST', '/send', { account, text, sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS);
+    return this.#sent(sendId, await this.#request('POST', '/send', { account, text, sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS));
+  }
+  /** One file (`data`: Buffer), answered as `send`, `in_progress` included. Ask `health().files` first: a driver without
+   * it does not know the call (`failed` with reason `unsupported`, the screen untouched). A file outside SEND_FILE throws
+   * DRIVER_REQUEST_INVALID before anything is asked. */
+  async sendFile({ account, name, data, sendId, checkNewer = false }) {
+    if (typeof name !== 'string' || !SEND_FILE.extensions.includes(name.split('.').at(-1).trim().toLowerCase()) || !Buffer.isBuffer(data) || !data.length || data.length > SEND_FILE.maxBytes) throw fail('DRIVER_REQUEST_INVALID');
+    return this.#sent(sendId, await this.#request('POST', '/send-file', { account, name, data: data.toString('base64'), sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS,
+      { missing: { sendId, status: 'failed', reason: 'unsupported' } }));
+  }
+  #sent(sendId, value) {
     if (value?.sendId !== sendId || !SEND_STATUSES.includes(value.status)) throw fail('DRIVER_RESPONSE_INVALID');
     return { sendId, status: value.status, ...(typeof value.reason === 'string' && /^[a-z_]{1,32}$/.test(value.reason) ? { reason: value.reason } : {}) };
   }
@@ -90,10 +104,10 @@ export class DriverClient {
     if (typeof mediaId !== 'string' || !MEDIA_ID.test(mediaId)) throw fail('DRIVER_REQUEST_INVALID');
     return this.#request('GET', `/media/${mediaId}`, undefined, 10000, { media });
   }
-  /** -> { ok, version }. */
+  /** -> { ok, version, files }. `files`: this driver can send files (sendFile); false when it does not say so. */
   async health() {
     const value = await this.#request('GET', '/health', undefined, 5000);
     if (value?.ok !== true) throw fail('DRIVER_RESPONSE_INVALID');
-    return { ok: true, version: typeof value.version === 'string' ? value.version.slice(0, 64) : null };
+    return { ok: true, version: typeof value.version === 'string' ? value.version.slice(0, 64) : null, files: value.files === true };
   }
 }

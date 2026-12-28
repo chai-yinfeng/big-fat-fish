@@ -2,6 +2,7 @@ import { validDelivery } from './executor.js';
 
 /** The most characters of a part's description shown to her. */
 export const DELIVERY_DESCRIPTION_CHARS = 40;
+const NEWER = '，因为发之前对方又发来了新消息';
 const NOUNS = { sticker: '表情包', image: '图片', attachment: '附件' };
 
 /** A description comes from the channel (often machine text): one short line, no control characters, square
@@ -12,17 +13,19 @@ function brief(description, neutralize) {
 }
 /** What became of one part that is not text or voice. Never "sent" without the platform's receipt. */
 function outcome(part, neutralize) {
-  const noun = NOUNS[part.kind], described = part.description === undefined ? '' : brief(part.description, neutralize);
+  const described = part.description === undefined ? '' : brief(part.description, neutralize);
+  // A file is told apart by its name also when it did not go out: one reply may carry several.
+  const noun = part.kind === 'attachment' && described && part.status !== 'sent' ? `附件 ${described}` : NOUNS[part.kind];
   if (part.status === 'sent') return described ? `${noun}：${described}${part.machine ? '（机器描述）' : ''}` : `${noun}：已发出，没有描述`;
   if (part.status === 'unknown') return `${noun}：发送状态未知，不确定对方有没有收到`;
-  return part.reason === 'none' ? `${noun}：没有挑出能发的，没发出` : `${noun}：没发出`;
+  return part.reason === 'none' ? `${noun}：没有挑出能发的，没发出` : `${noun}：没发出${part.reason === 'newer' ? NEWER : ''}`;
 }
 /** What became of her words, or null when they went out whole as text. Messages are sent in order and sending
  * stops at the first that fails, so the delivered ones are the first ones. */
 function words(parts) {
   const voice = parts.find(part => part.kind === 'voice'), texts = parts.filter(part => part.kind === 'text');
   // Held back because the person said more first (the bridge looked before sending): she is told why.
-  const newer = part => part.status === 'unsent' && part.reason === 'newer', because = '，因为发之前对方又发来了新消息';
+  const newer = part => part.status === 'unsent' && part.reason === 'newer', because = NEWER;
   if (voice) return voice.status === 'sent' ? '这条是用语音发出的' : voice.status === 'unknown' ? '这条用语音发，发送状态未知，不确定对方有没有收到' : '这条的语音没有发出' + (newer(voice) ? because : '');
   if (!texts.length) return null;
   const count = status => texts.filter(part => part.status === status).length, sent = count('sent'), unknown = count('unknown'), unsent = count('unsent');

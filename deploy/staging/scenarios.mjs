@@ -70,6 +70,9 @@ export function scenarioSegments(data, only = null) {
 /** Is `earlier` (message hashes of one request) a prefix of `later`? */
 const extends_ = (later, earlier) => earlier.length <= later.length && earlier.every((hash, index) => later[index] === hash);
 /** Did the history only lose its oldest messages between two requests (system message apart)? */
+/** What the executor's window adds to the system message from its first trim on (capabilities/conversation/window.js; a copy, as this
+ * file runs on the staging host without the project: scenarios.test.mjs holds it to the original). */
+export const WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Look up authoritative long-term memory with recall when needed.';
 const trimmed = (later, earlier) => { for (let k = 1; k < earlier.length - 1; k++) if (extends_(later.slice(1), earlier.slice(1 + k))) return true; return false; };
 /** The logged model requests of this scenario whose typed text contains `userText`, with the fields the prefix steps need. */
 /** Why a wait for her wake-up or work time (`type`) ran out, from the last page seen (GET /initiative) and the model's
@@ -382,14 +385,27 @@ export const STEPS = {
     const code = run.wechatCode(to);
     const message = await run.poll(async () => (await wechat(run, 'GET', '/sent')).sent.find(item => item.account === code && !ctx.matched.has('wechat:' + item.sendId)), timeoutMs, `nothing was typed to ${to} on WeChat`);
     ctx.matched.add('wechat:' + message.sendId);
-    if (contains !== undefined && !message.text.includes(contains)) fail(`${to} got ${JSON.stringify(message.text.slice(0, 80))} on WeChat, expected it to contain ${JSON.stringify(contains)}`);
+    const text = message.text ?? `the file ${message.name}`;
+    if (contains !== undefined && !text.includes(contains)) fail(`${to} got ${JSON.stringify(text.slice(0, 80))} on WeChat, expected it to contain ${JSON.stringify(contains)}`);
   },
   /** After `afterMs`, nothing unmatched was typed on WeChat to `to` (a name, a list or "*"). */
   async wechatExpectSilence(run, ctx, { to, afterMs = 3000 }) {
     await run.sleep(afterMs);
     const codes = to === '*' ? null : list(to).map(name => run.wechatCode(name));
     const extra = (await wechat(run, 'GET', '/sent')).sent.filter(item => !ctx.matched.has('wechat:' + item.sendId) && (!codes || codes.includes(item.account)));
-    if (extra.length) fail(`expected silence on WeChat, but ${extra[0].account} got ${JSON.stringify(extra[0].text.slice(0, 80))}`);
+    if (extra.length) fail(`expected silence on WeChat, but ${extra[0].account} got ${JSON.stringify((extra[0].text ?? `the file ${extra[0].name}`).slice(0, 80))}`);
+  },
+  /** Whether the driver can send files (driver 0.5.0 on); waits until the bridge has read that (it reads the state every 5 s). */
+  async wechatFiles(run, _ctx, { enabled }) {
+    await wechat(run, 'POST', '/files', { files: enabled });
+    await run.poll(async () => (await wechat(run, 'GET', '/sent')).stateReads > 0, 30000, 'the WeChat bridge never read the driver\'s state');
+  },
+  /** The next not-yet-matched thing sent to `to` must be the file `name` with exactly the bytes of `text`. */
+  async wechatExpectFile(run, ctx, { to, name, text, timeoutMs = 60000 }) {
+    const code = run.wechatCode(to), bytes = Buffer.from(text);
+    const file = await run.poll(async () => (await wechat(run, 'GET', '/sent')).sent.find(item => item.account === code && !ctx.matched.has('wechat:' + item.sendId)), timeoutMs, `nothing was sent to ${to} on WeChat`);
+    ctx.matched.add('wechat:' + file.sendId);
+    if (file.name !== name || file.bytes !== bytes.length || file.sha256 !== createHash('sha256').update(bytes).digest('hex')) fail(`${to} got ${file.name === undefined ? 'a text' : `the file ${file.name} (${file.bytes} bytes)`} on WeChat, expected the file ${name} (${bytes.length} bytes)`);
   },
   /** What the driver answers the next new sends: sent, failed or unknown (it never types a sendId twice). */
   async wechatSendResult(run, _ctx, { status }) { await wechat(run, 'POST', '/send-result', { status }); },
@@ -402,7 +418,7 @@ export const STEPS = {
    * are `count`, then (after `afterMs`) there must be exactly `count`, every one typed with `status` when given. A send
    * whose answer was not `sent` asked again would be one more. */
   async wechatExpectSends(run, _ctx, { to, contains, count, status, afterMs = 0, timeoutMs = 60000 }) {
-    const code = run.wechatCode(to), mine = async () => { const value = await wechat(run, 'GET', '/sent'); return { calls: value.calls.filter(item => item.account === code && includes(item.text, { contains })), typed: value.sent.filter(item => item.account === code && includes(item.text, { contains })) }; };
+    const code = run.wechatCode(to), mine = async () => { const value = await wechat(run, 'GET', '/sent'); return { calls: value.calls.filter(item => item.account === code && includes(item.text ?? item.name, { contains })), typed: value.sent.filter(item => item.account === code && includes(item.text ?? item.name, { contains })) }; };
     let seen;
     try { await run.poll(async () => (seen = await mine()).calls.length >= count, timeoutMs, 'timeout'); } catch (error) { if (error.message !== 'timeout') throw error; }
     await run.sleep(afterMs);
@@ -1460,7 +1476,7 @@ export const STEPS = {
    * `before`, every request of the initiated run (an event block marked as not the person's words stands where a
    * message would be, after a note saying nobody wrote), the first request whose typed text contains `after`. Each
    * is the one before it plus new messages, with the same system message; at most `trims` steps may instead have
-   * only lost the oldest messages (a batch trim). No ordinary request carries the note line of an initiated run. */
+   * only lost the oldest messages (a batch trim; the first one ever also ends the system message with its marker). No ordinary request carries the note line of an initiated run. */
   async expectInitiatedPrefix(run, ctx, { before, after, trims = 1 }) {
     const log = run.modelLog(ctx).filter(entry => entry.stream), EVENT = '[后台事件 · 这不是对方发来的话]', NOTE = '这一条不是对方发来的消息';
     if (!log.every(entry => Array.isArray(entry.hashes) && entry.hashes.length > 1 && typeof entry.system === 'string' && typeof entry.context === 'string')) fail('the model request log lacks hashes/system/context');
@@ -1473,8 +1489,9 @@ export const STEPS = {
     let cuts = 0;
     for (let i = 1; i < chain.length; i++) {
       const what = `request ${i + 1} of the chain (${JSON.stringify(chain[i].userText.slice(0, 40))})`;
-      if (chain[i].system !== chain[0].system) fail(`${what} has another system message`);
-      if (extends_(chain[i].hashes, chain[i - 1].hashes) && chain[i].hashes.length > chain[i - 1].hashes.length) continue;
+      const same = chain[i].system === chain[i - 1].system;
+      if (!same && !(chain[i].system === `${chain[i - 1].system}\n\n${WINDOW_MARKER}` && trimmed(chain[i].hashes, chain[i - 1].hashes))) fail(`${what} has another system message`);
+      if (same && extends_(chain[i].hashes, chain[i - 1].hashes) && chain[i].hashes.length > chain[i - 1].hashes.length) continue;
       if (!trimmed(chain[i].hashes, chain[i - 1].hashes)) fail(`${what} does not start with the request before it`);
       if (++cuts > trims) fail(`${what}: the history start moved ${cuts} times in ${chain.length} requests`);
     }

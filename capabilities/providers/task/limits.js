@@ -24,11 +24,17 @@ export const TASK = Object.freeze({
   toolChars: 12000, commandMs: 120000, commandMaxMs: 5 * 60000, pictureBytes: 2 * 1024 ** 2, questionChars: 500,
   /** The full result that is kept, and the note for the person inside the job's short text. */
   resultChars: 100000, noteChars: 800, askedNoteChars: 450,
+  /** Files for the person: how many, how large each (what is kept and what the channel sends), and how many of those not taken are named. */
+  files: 3, fileBytes: 8 * 1024 ** 2, skippedNames: 3,
   /** Reading the result and ending what is left, after the agent stopped. */
   closeMs: 15000,
   /** How long an agent whose model call failed waits for the word that the world is paused. */
   pauseMs: 2500,
 });
+/** What she is told of files where they come up, by what the channel can do in this very turn (its bridge says so). */
+export const filesHere = can => can
+  ? '做好的文件这里现在能发：要发哪个，就用 companion_content 的 attach 带上它的 ref，它会跟在你这次说的话后面发出去；有平台回执才算送到。'
+  : '这里现在发不了文件：活照做，结果用文字告诉对方；别答应发文件，也别说已经发了。';
 /** The five for the next stretch of a task that has used `spent` (with its `ms`). */
 export const remaining = (spent, limits = TASK) => ({ ...limits, ...Object.fromEntries(Object.entries(limits.resume).map(([key, least]) => [key, Math.max(least, limits[key] - spent[key === 'runMs' ? 'ms' : key])])) });
 /** What stopped a task -> its name in the ceiling record (authority/src/ceilings.js) and the word she is told. */

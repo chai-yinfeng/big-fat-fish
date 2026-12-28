@@ -9,8 +9,8 @@ import json
 # 0.2.0: no transcripts, nothing of what a card or file shows, quotes not recognised on the real screen.
 # 0.3.0: takes a typed line ending in 27" for a voice, a light gray picture for a text, "语音未能转换" for a
 # transcript; no files' bytes, no links' addresses. 0.4.0: takes a file that was sent before for an old one, and never
-# gets as far as clicking a link card.
-VERSION = '0.4.1'
+# gets as far as clicking a link card. 0.4.1: sends no files (no /send-file, and no `files` in /health).
+VERSION = '0.5.0'
 
 DEFAULTS = {
     'socket_path': '/run/wxscreen/wxscreen.sock',
@@ -28,6 +28,7 @@ DEFAULTS = {
     'self_nicknames': [],                    # our nicknames in groups, for mentionsSelf
     'files_root': '/home/wx/xwechat_files',  # WeChat's own; files.py reads msg/file in it and nothing else
     'link_dir': '/run/wx/links',             # where the image's xdg-open writes the addresses it is given (links.py)
+    'out_dir': '/run/wx/out',                # tmpfs: a file being sent, while WeChat takes it (outfile.py)
     # thumbnails of the peer's images and stickers, and the peer's files, for GET /media (memory only):
     # each is taken once or dropped after media_ttl seconds; past either cap a new
     # one is not kept (the event still goes out, without mediaId, and is counted)

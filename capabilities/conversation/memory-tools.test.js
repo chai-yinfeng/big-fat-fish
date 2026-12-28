@@ -189,7 +189,7 @@ test('remember with a target: one operation by id sent to Authority with this ru
     assert.equal(told.remembered, false); assert.equal(told.reason, reason);
     assert.ok(told.hint.startsWith('没有改成。') && told.hint.length > 6, reason);
   }
-  assert.match(REMEMBER_HINTS.not_visible, /recall 给的、关于对方本人的/);
+  assert.match(REMEMBER_HINTS.not_visible, /recall 或附注给的、关于对方本人的/);
 });
 
 test('a timed intent that is to be done and spoken of only when needed (`quiet`): set with a time, changed with one, and said back', async () => {
@@ -199,7 +199,7 @@ test('a timed intent that is to be done and spoken of only when needed (`quiet`)
   assert.deepEqual(t.calls.filter(call => call[0] === 'submit').map(([, body]) => body.payload.quiet), [undefined, true]);
   await t.run('remember', { ref: 'obs-1', op: 'update', target: 'i1', at: payload.at, quiet: false });
   assert.deepEqual(t.calls.find(call => call[0] === 'maintain')[1], { streamId: PERSON.streamId, observationId: 'obs-1', op: 'update', target: 'i1', at: payload.at, quiet: false });
-  await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'intent.note', payload: { text: 'x', quote: 'x', quiet: true } }), /quiet、repeat、night 只跟 at 一起用/);
+  await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'intent.note', payload: { text: 'x', quote: 'x', quiet: true, due: '2027-01-15' } }), /payload\.at 没给[^]*把 at 补上[^]*由你定第一次[^]*别把 quiet 删掉[^]*只有 due 的话，到那天不会叫你/);
   await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'intent.note', payload: { ...payload, quiet: 'yes' } }), /quiet 只能是 true 或 false/);
   await assert.rejects(t.run('remember', { ref: 'obs-1', op: 'update', target: 'i1', value: 'x', quiet: true }), /quiet/);
 });
@@ -209,13 +209,15 @@ test('in a turn about a timed intent, `remember` goes by the request and not by 
   const t = chatTools({ seen: [], turn, maintain: body => ({ status: 'accepted', id: body.target, ...(body.at ? { nextAt } : {}) }) });
   assert.deepEqual(await t.run('remember', { op: 'update', target: 'i-1', progress: 'MOCK 还是 900', at }), { status: 'accepted', id: 'i-1', remembered: true, hint: '进度记下了。下一次在北京时间 2027-01-15 20:00。' });
   assert.deepEqual((await t.run('remember', { op: 'settle', target: 'i-1' })).hint, '这件事了结了，不会再到点了。');
+  // Both in one call: noted, then settled.
+  assert.equal((await chatTools({ seen: [], turn, maintain: body => { assert.deepEqual(body, { streamId: PERSON.streamId, requestId: 't-1', op: 'settle', target: 'i-1', progress: 'MOCK 到了' }); return { status: 'accepted', id: 'i-1' }; } }).run('remember', { op: 'settle', target: 'i-1', progress: 'MOCK 到了' })).hint, '进度记下了。这件事了结了，不会再到点了。');
   // A ref she made up in a turn that has none is left out; the request is never in her hands.
   await t.run('remember', { ref: 'obs-1', op: 'update', target: 'i-1', progress: 'MOCK' });
   assert.deepEqual(t.calls.filter(call => call[0] === 'maintain').map(([, body]) => body), [
     { streamId: PERSON.streamId, requestId: 't-1', op: 'update', target: 'i-1', progress: 'MOCK 还是 900', at },
     { streamId: PERSON.streamId, requestId: 't-1', op: 'settle', target: 'i-1' }, { streamId: PERSON.streamId, requestId: 't-1', op: 'update', target: 'i-1', progress: 'MOCK' }]);
   for (const [args, pattern] of [
-    [{ op: 'update', target: 'i-1' }, /op 只能是 update/], [{ op: 'settle', target: 'i-1', progress: 'x' }, /op 只能是 update/], [{ op: 'fade', target: 'i-1' }, /op 只能是 update/],
+    [{ op: 'update', target: 'i-1' }, /op 只能是 update/], [{ op: 'settle', target: 'i-1', progress: 'x', at }, /op 只能是 update/], [{ op: 'fade', target: 'i-1' }, /op 只能是 update/],
     [{ op: 'update', progress: 'x' }, /缺少字段 target/], [{ op: 'update', target: 'i-1', progress: ' ' }, /progress 必须是非空/], [{ op: 'update', target: 'i-1', progress: 'x'.repeat(601) }, /最多 600 个字，没有记下[^]*这次有 601 个字/],
     [{ op: 'update', target: 'i-1', progress: 'x', value: 'y' }, /多余字段 value/], [{ op: 'update', target: 'i-1', progress: 'x', requestId: 't-2' }, /多余字段 requestId/], [{ op: 'update', target: 'i-1', at: '明天' }, /at 必须是北京时间/],
     [{ type: 'intent.note', payload: { text: 'x', quote: 'x' } }, /缺少字段 ref/], [{ ref: 'obs-1', type: 'fact.report', payload: fact }, /UNOBSERVED_EVIDENCE/],
@@ -234,9 +236,25 @@ test('in a turn about a timed intent, `remember` goes by the request and not by 
   for (const other of [{ text: 'MOCK', initiated: false }, { text: '', initiated: true }]) {
     const plain = chatTools({ turn: other });
     await assert.rejects(plain.run('remember', { ref: 'obs-1', op: 'update', target: 'i-1', progress: 'x' }), /progress 只在到点做事的回合/);
-    await assert.rejects(plain.run('remember', { op: 'settle', target: 'i-1' }), /缺少字段 ref/);
     assert.deepEqual(plain.calls.filter(call => call[0] === 'maintain'), []);
   }
+});
+
+test('an operation by id with no ref goes by the one message of theirs in this turn; with several, with none, in a turn of hers, or with a wrong ref it is refused, and a new memory always names one', async () => {
+  const one = chatTools(); assert.equal((await one.run('remember', { op: 'settle', target: 'i-1' })).status, 'accepted');
+  assert.deepEqual(one.calls.find(call => call[0] === 'maintain')[1], { streamId: PERSON.streamId, observationId: 'obs-1', op: 'settle', target: 'i-1' });
+  await assert.rejects(one.run('remember', { ref: 'obs-2', op: 'settle', target: 'i-1' }), /UNOBSERVED_EVIDENCE/);
+  await assert.rejects(one.run('remember', { type: 'intent.note', payload: { text: 'x', quote: 'x' } }), /缺少字段 ref/);
+  const two = [...evidence, { ref: 'obs-9', eventId: 'e-9', role: 'user' }];
+  for (const options of [{ seen: two }, { seen: [] }, { seen: evidence.map(item => ({ ...item, role: 'assistant' })) }, { turn: { text: '', initiated: true } }]) {
+    const t = chatTools(options); await assert.rejects(t.run('remember', { op: 'settle', target: 'i-1' }), /缺少字段 ref/); assert.equal(t.calls.some(call => call[0] === 'maintain'), false);
+  }
+});
+
+test('an intent without a time: accepted, and the answer says nothing will bring her back', async () => {
+  const t = chatTools(), payload = { text: 'MOCK 考试', quote: 'MOCK 我要考试' };
+  assert.match((await t.run('remember', { ref: 'obs-1', type: 'intent.note', payload: { ...payload, due: '2027-01-15' } })).hint, /^已经记住，但没有定时间：到 2027-01-15 那天不会叫你。[^]*update 给 at。$/);
+  assert.match((await t.run('remember', { ref: 'obs-1', type: 'intent.note', payload })).hint, /以后不会叫你/);
 });
 
 test('recall: one way per call, checked before Authority; every result bounded; each failure one log line without the arguments', async () => {
@@ -280,7 +298,7 @@ test('remember a timed intent: at, repeat and night checked before Authority; ac
   assert.deepEqual(t.calls.find(call => call[0] === 'submit')[1].payload, { ...intent, at: '2027-01-15T20:00+08:00', repeat: 'daily' });
   for (const [payload, pattern] of [
     [{ ...intent, at: '2027-01-15 20:00' }, /at 必须是北京时间/], [{ ...intent, at: '2027-01-15T20:00Z' }, /at 必须是北京时间/],
-    [{ ...intent, repeat: 'daily' }, /repeat、night 只跟 at 一起用/], [{ ...intent, at: '2027-01-15T20:00+08:00', repeat: 'hourly' }, /repeat 只能是/],
+    [{ ...intent, repeat: 'daily' }, /payload\.at 没给/], [{ ...intent, at: '2027-01-15T20:00+08:00', repeat: 'hourly' }, /repeat 只能是/],
     [{ ...intent, at: '2027-01-15T20:00+08:00', night: 'maybe' }, /night 只能是/], [{ ...intent, at: '2027-01-15T20:00+08:00', due: '2027-01-15' }, /有 at 就不填 due/],
   ]) await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'intent.note', payload }), pattern, JSON.stringify(payload));
   await assert.rejects(t.run('remember', { ref: 'obs-1', type: 'fact.report', payload: { ...fact, at: '2027-01-15T20:00+08:00' } }), /多余字段 at/);

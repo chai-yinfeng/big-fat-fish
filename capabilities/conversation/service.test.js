@@ -392,10 +392,10 @@ test('a timed turn: only the channel marks it, with `initiated` and never `light
   await f.executor.execute({ scope, requestId: 'qq:init:timed-2', input: { text: '到点了：这是你答应对方去做的事："MOCK 盯票价"', initiated: true, timed: true, request: { id: 't-2' } }, timeoutMs: 10000 });
   const [ordinary, timed, quiet] = f.gateway.state.bodies, said = note(lastUser(timed));
   // One she may keep to herself: the note of any run she starts. What the request is, the model never sees.
-  assert.match(note(lastUser(quiet)), new RegExp(`要不要开口由你决定[^]*只回复 ${DECLINE_MARK}`)); assert.doesNotMatch(note(lastUser(quiet)), /现在就跟对方说/);
+  assert.match(note(lastUser(quiet)), new RegExp(`要不要开口由你决定[^]*只回复 ${DECLINE_MARK}`)); assert.doesNotMatch(note(lastUser(quiet)), /这一轮要跟对方说出来/);
   assert.doesNotMatch(JSON.stringify([timed, quiet]), /t-1|t-2|qq:9/);
   assert.deepEqual([quiet.messages[0].content === ordinary.messages[0].content, JSON.stringify(quiet.tools) === JSON.stringify(ordinary.tools)], [true, true]);
-  assert.ok(said.includes('附注后面是你之前答应在这个时间做的事。现在就跟对方说'));
+  assert.ok(said.includes('附注后面是你之前答应在这个时间做的事。这一轮要跟对方说出来：要先读、先查才说得了的，先用工具做完再说'));
   assert.doesNotMatch(said, new RegExp(`要不要开口由你决定|只回复 ${DECLINE_MARK}`));
   assert.equal(timed.messages[0].content, ordinary.messages[0].content, 'the same system text');
   assert.equal(JSON.stringify(timed.tools), JSON.stringify(ordinary.tools), 'the same tools');
@@ -774,8 +774,8 @@ test('carried event: a background result rides on a real message of the person, 
 // profile says it was put together from earlier chats about this person, not words the person is saying now.
 const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
 const PINNED_SYSTEM_SHA256 = '0fd2c03468b42430f78d846db89472a105a9510bcf41adf4534e52db475d3e7f';
-// The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27).
-const PINNED_ALL_TOOLS_SHA256 = '64f0b89f224516727b1701cf283dc6c0ab159b0093257122be67962c9ab17d86';
+// The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27) and for the files a task makes (12-28).
+const PINNED_ALL_TOOLS_SHA256 = 'f65f83d46bc14888497e72f10cb3f34831d4fe3165bd25c4536040adf1b3e224';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('一'), reply('二'), reply('三'), reply('四'));
@@ -821,6 +821,8 @@ test('delivery record: a sticker marker is replaced by what became of the sticke
   // Not sent: nothing to send for the word, or simply not sent.
   assert.equal(await replayed(t, '太好了[表情:开心]', [sentText(3), sticker({ status: 'unsent', reason: 'none' })]), '太好了[表情包：没有挑出能发的，没发出]');
   assert.equal(await replayed(t, '[表情:开心]太好了[表情:晚安]', [sentText(3), sticker({ status: 'sent', description: 'MOCK 猫', machine: true }), { kind: 'sticker', status: 'unsent', marker: '[表情:晚安]' }]), '[表情包：MOCK 猫（机器描述）]太好了[表情包：没发出]');
+  // A file is named also when it did not go out: a reply may carry several.
+  assert.equal(await replayed(t, '给你', [sentText(2), { kind: 'attachment', status: 'sent', description: 'MOCK a.xlsx' }, { kind: 'attachment', status: 'unknown', description: 'MOCK b.txt' }, { kind: 'attachment', status: 'unsent', reason: 'newer', description: 'MOCK c.txt' }]), '给你\n[送达情况：附件：MOCK a.xlsx]\n[送达情况：附件 MOCK b.txt：发送状态未知，不确定对方有没有收到]\n[送达情况：附件 MOCK c.txt：没发出，因为发之前对方又发来了新消息]');
   // A part without a marker in her text (a queued picture) is a line after it.
   assert.equal(await replayed(t, '给你看', [sentText(3), { kind: 'image', status: 'sent' }, { kind: 'attachment', status: 'unknown' }]), '给你看\n[送达情况：图片：已发出，没有描述]\n[送达情况：附件：发送状态未知，不确定对方有没有收到]');
 });

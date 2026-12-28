@@ -2821,6 +2821,43 @@
       ]
     },
     {
+      "id": "WX10",
+      "title": "wechat-task-file: the owner hands over a piece of work in WeChat; its agent (in the sandbox) leaves a file for the person; she is told of the file and that WeChat can send one now, attaches it, and the driver gets her words and then that file, once; with a driver that cannot send files she is told so when she looks at the work, only her words go out",
+      "model": [
+        { "match": "MOCK-做好WX10-{run}", "content": { "action": "attach", "ref": "@对账 WX10.csv" }, "reply": "MOCK-DONE-WX10-{run} 表好了，发你" },
+        { "match": "MOCK-任务WX10-{run}", "task": [["write", { "path": "deliver/对账 WX10.csv", "content": "MOCK,WX10-{run}\n" }], ["write", { "path": "result.md", "content": "MOCK 对完了" }]], "reply": "MOCK-做好WX10-{run} 都对上了" },
+        { "match": "WX10-{run} 帮我对账", "activity": { "capability": "task", "action": "start", "input": { "task": "MOCK-任务WX10-{run} 对账并存成表" } }, "reply": "MOCK-ACK-WX10-{run} 我来弄" },
+        { "match": "WX10-{run} 做了哪些", "activity": { "capability": "task", "action": "status" }, "reply": "MOCK-NOFILE-WX10-{run} 表在我这，微信这会儿发不了" }
+      ],
+      "steps": [
+        { "noteCompletions": {} },
+        { "wechatFiles": { "enabled": true } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX10-{run} 帮我对账" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-ACK-WX10-{run} 我来弄" } },
+        { "expectToolResult": { "userText": "WX10-{run} 帮我对账", "contains": "\"status\":\"processing\"" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-WX10-{run} 表好了" } },
+        { "wechatExpectFile": { "to": "MOCK-OWNER", "name": "对账 WX10.csv", "text": "MOCK,WX10-{run}\n" } },
+        { "expectPrompt": { "userText": "MOCK-做好WX10-{run}", "contains": "做好的文件：\n- 对账 WX10.csv（1 KB）：media:" } },
+        { "expectPrompt": { "userText": "MOCK-做好WX10-{run}", "contains": "现在能发" } },
+        { "expectToolResult": { "userText": "MOCK-做好WX10-{run}", "contains": "\"queued\":true" } },
+        { "expectCompletions": { "outcomes": ["sent"] } },
+        { "wechatFiles": { "enabled": false } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX10-{run} 做了哪些" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-NOFILE-WX10-{run}" } },
+        { "expectToolResult": { "userText": "WX10-{run} 做了哪些", "contains": "对账 WX10.csv" } },
+        { "expectToolResult": { "userText": "WX10-{run} 做了哪些", "contains": "发不了文件" } },
+        { "expectPrompt": { "userText": "WX10-{run} 做了哪些", "contains": "附件：对账 WX10.csv" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "对账 WX10.csv", "count": 1, "status": "sent" } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "wechatFiles": { "enabled": false } },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
       "id": "CT1",
       "segment": 3,
       "title": "from a chat to something she wants to do (a segment of its own, for fresh daily batches): a chat rolls out into a digest; the private diary is written from it; the reflection's part for that person reads the digest itself, without the line and without the diary, and keeps a want made of it, from chat; forgetting the line removes the digest, the diary and the want",
@@ -2928,7 +2965,7 @@
         {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT1-{run} 衣服该收啦", "timeoutMs": 240000}},
         {"expectReply": {"to": "MOCK-W", "contains": "到点了，你之前让我提醒：MOCK-TT1-{run} 乙 浇花", "timeoutMs": 240000}},
         {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "contains": "这是你答应在这个时间"}},
-        {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "contains": "现在就跟对方说", "in": "context"}},
+        {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "contains": "这一轮要跟对方说出来", "in": "context"}},
         {"expectPrompt": {"userText": "MOCK-TT1-{run} 甲 收衣服", "absent": "浇花"}},
         {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT1-{run} 甲 收衣服", "state": "done", "due": "{day+2m}"}},
         {"expectIntent": {"person": "MOCK-W", "contains": "MOCK-TT1-{run} 乙 浇花", "state": "done", "due": "{day+2m}"}},
@@ -2979,6 +3016,30 @@
         {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT3-{run} 降到 780 啦", "timeoutMs": 300000}},
         {"expectPrompt": {"userText": "MOCK-进度TT3-{run}", "contains": "也没有核实过"}},
         {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT3-{run} 盯票价", "state": "done", "due": "{day+4m}"}},
+        {"expectSilence": {"to": "MOCK-V", "afterMs": 3000}}
+      ]
+    },
+    {
+      "id": "TT4",
+      "title": "what she said she would go on with: she reads the first page of a long web page and, in the turn in which she says she will read on and tell, sets a time a minute or two ahead; at that time, with nobody asking, her turn still holds the address, she reads the second page first (from what was kept, not fetched again) and then speaks, once; the task is done",
+      "model": [
+        {"match": "MOCK-TT4-{run} 接着读", "content": {"action": "read", "url": "https://example.com/MOCK-long-page", "page": 2}, "reply": "MOCK-REPLY-TT4-{run} 后面讲的是灯塔"},
+        {"match": "MOCK-TT4-{run} 看看这篇", "content": {"action": "read", "url": "https://example.com/MOCK-long-page"}, "reply": "MOCK-REPLY-TT4 读了第一页"},
+        {"match": "MOCK-TT4-{run} 读完跟我说", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT4-{run} 接着读那篇长文，从第 2 页起", "quote": "读完跟我说", "at": "{at+2m}"}}, "reply": "MOCK-REPLY-TT4 好，读完跟你说"}
+      ],
+      "steps": [
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT4-{run} 看看这篇 https://example.com/MOCK-long-page"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT4 读了第一页"}},
+        {"expectToolResult": {"userText": "MOCK-TT4-{run} 看看这篇", "contains": "MOCK-LONG-PAGE-HEAD"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT4-{run} 读完跟我说"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT4 好，读完跟你说"}},
+        {"expectToolResult": {"userText": "MOCK-TT4-{run} 读完跟我说", "contains": "定好了：第一次在北京时间"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT4-{run} 后面讲的是灯塔", "timeoutMs": 240000}},
+        {"expectPrompt": {"userText": "MOCK-TT4-{run} 接着读", "contains": "先用工具做完再说", "in": "context"}},
+        {"expectPrompt": {"userText": "MOCK-TT4-{run} 接着读", "contains": "https://example.com/MOCK-long-page"}},
+        {"expectToolResult": {"userText": "MOCK-TT4-{run} 接着读", "contains": "\"page\":2"}},
+        {"expectToolResult": {"userText": "MOCK-TT4-{run} 接着读", "contains": "\"cached\":true"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT4-{run} 接着读", "state": "done", "due": "{day+2m}"}},
         {"expectSilence": {"to": "MOCK-V", "afterMs": 3000}}
       ]
     }

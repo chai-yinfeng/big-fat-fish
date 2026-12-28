@@ -1,7 +1,12 @@
 // What the agent of a task handed over in a chat is told; the loop and the tools are ../../workshop/agent.js.
 import { WORK, instructions } from '../../workshop/agent.js';
+import { DELIVER } from './deliver.js';
+import { TASK } from './limits.js';
 
 export const RESULT = 'result.md';
+/** Only what can be written with what was found there: spreadsheets with openpyxl; a PDF out of pictures (Pillow) or of
+ * pages of other PDFs (pypdfium2), never of set text; Word and PowerPoint have no library here. */
+const kinds = libraries => ['txt, md and csv', ...(libraries.includes('openpyxl') ? ['xlsx with openpyxl'] : []), ...(libraries.includes('Pillow') || libraries.includes('pypdfium2') ? [`pdf only out of ${[...(libraries.includes('Pillow') ? ['pictures (Pillow)'] : []), ...(libraries.includes('pypdfium2') ? ['pages of a PDF you were given (pypdfium2)'] : [])].join(' or ')}, not of written text`] : [])].join('; ');
 /** `about`: the environment's word on its network; `python`, `libraries`: what was found in it. */
 export const system = ({ about, python, libraries }) => instructions({
   about,
@@ -12,7 +17,8 @@ Compute with commands, not in your head. Do not guess what you could not read. W
 Order of work: first go through every file and every page once, in turn, and write each part into ${WORK}/${RESULT} before you look at the next. What cannot be read at that first look: note it there and go on at once. Only when everything has been gone through, come back to those. Count your tries: at most five looks in all at the same page or spot, however you prepare the picture, and no measuring of its pixels in between. After the fifth it counts as unreadable: stop there, whatever budget is left.
 ask is for what only the person can give: a page nobody can read, a file that is missing, a choice that is theirs. When those tries did not get you past such a thing and the task needs it, ask. First finish all the rest and have it in ${WORK}/${RESULT}, with what is open named there; then, in one answer, write the short note (below) on what is done and call ask with the one question that matters most. Never ask for what you can decide yourself, nor to have your work confirmed.
 ${WORK}/${RESULT} (Markdown, plain text) is the full result. The task is cut off when its budget is used up, and only that file is kept. Write long files in several steps.
-When you are done, answer with a short note for the person, in the language of the task, at most about 400 characters: the outcome and what is uncertain or missing. It is read out in a chat: plain sentences, no Markdown (no bold, headings, lists or tables), and no word of paths, your folder or ${RESULT}; the person's own files may be named. No files can be handed over, only that text and ${RESULT}.`,
+When you are done, answer with a short note for the person, in the language of the task, at most about 400 characters: the outcome and what is uncertain or missing. It is read out in a chat: plain sentences, no Markdown (no bold, headings, lists or tables), and no word of paths, your folder or ${RESULT}; the person's own files and those you made for them may be named.
+Handing files over: only when the task asks for one. Put it, finished, directly into ${WORK}/${DELIVER}, at most ${TASK.files} files of at most 8 MiB each, under a short name in the language of the task that says what it is. What you can make: ${kinds(libraries)}${python ? '; a docx or pptx only by changing one you were given (zipfile and its XML)' : ''}. Anything else there is left out. When the task wants a kind you cannot make, make the nearest you can and say so. Open what you made once more and check it before you end. What matters still belongs in ${RESULT}: whether a file can be sent is not known here, so say what you made, never that it was sent.`,
 });
 /** Said once, when most of the budget is used up (TASK.remindAt). */
 export const REMINDER = `The budget for this one task (model calls, tokens or minutes) is nearly used up. Stop looking further: write what you have into ${WORK}/${RESULT} now, say there which parts were not reached and which could not be read, then end with the short note, which says so too. If you give a reason for what was not reached, it is that the budget of this task ran out, not that there was no time.`;

@@ -432,6 +432,15 @@ test('a timed turn (as on QQ): on time she speaks; declined, failed or stopped b
   assert.deepEqual([f.driver.sent.length, f.acks.at(-1), f.requests.at(-1).input.timed, f.requests.at(-1).input.mustSpeak], [sent, { id: 't5', outcome: 'declined' }, true, undefined]);
 });
 
+test('a timed turn that comes while the person is talking waits for the turn on their words, then goes out once, after it', async t => {
+  const f = await fixture(t);
+  f.executor.reply = request => request.input.timed ? 'MOCK 后面讲的是灯塔' : 'MOCK 在读呢';
+  f.say('Z05', 'MOCK 读到哪了'); await f.poll();
+  f.authority.initiations.push({ id: 't9', kind: 'timed', streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: f.now + 600000, event: '[到点了：MOCK 接着读]', remind: 'MOCK 接着读', mustSpeak: true });
+  const polled = f.bridge.pollInitiations(); await f.exchange(); await polled; await f.settle(); await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual([f.driver.sent.map(sent => sent.text), f.requests.map(request => request.input.timed === true), f.acks], [['MOCK 在读呢', 'MOCK 后面讲的是灯塔'], [false, true], [{ id: 't9', outcome: 'sent' }]]);
+});
+
 test('a timed turn she may keep to herself (as on QQ): silence and failures send nothing; one that failed before ends with the line that says it could not be done; no receipt, never sent again', async t => {
   const f = await fixture(t), stuck = { remind: 'MOCK 盯票价', stuck: true };
   const go = async (id, reply, extra = {}) => { f.executor.reply = reply; f.authority.initiations.push({ id, kind: 'timed', streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: f.now + 600000, event: '[到点了：MOCK 盯票价]', sourceEventId: 'wechat:7', ...extra }); await f.bridge.pollInitiations(); await f.settle(); };

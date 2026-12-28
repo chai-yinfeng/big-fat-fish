@@ -14,6 +14,9 @@
 //   driver.sendDelayMs  how long a new send takes before it is answered (0)
 //   driver.newerOnce(event)  the next send that asks `checkNewer` finds `event` (injected then) and answers failed /
 //                    newer_messages, nothing typed (as the driver does when the person said more before it pasted)
+//   driver.files      true: POST /send-file works and GET /health says `files: true` (a driver from 0.5.0 on); otherwise
+//                    neither is there. A file goes by the same ledger and `sendResult` as a text; in `calls` and `sent` it is { account, name, bytes, sha256, sendId }
+//   driver.restarting true: the next GET /state fails, as while the driver is replaced (the bridge then asks /health again)
 //   driver.sent       every message the driver "typed" (one per new sendId): { account, text, sendId, status }
 //   driver.calls      every POST /send it was asked (a repeated sendId too)
 //   driver.polls      how many GET /events are waiting now
@@ -24,10 +27,11 @@
 // As a process (for a scenario runner): node fake-driver.mjs --socket <driver socket> --control <control socket>
 //   [--seq <last seq>]; control (HTTP on its own Unix socket): GET /sent -> { sent, calls, state };
 //   POST /state { state }; POST /inject { event } -> { event }; POST /send-result { status, reason? };
-//   POST /newer-once { event } (driver.newerOnce); POST /media { mediaId, png } (driver.putMedia: `png` base64 of a PNG,
+//   POST /files { files } (driver.files, and a restart; `stateReads` of GET /sent counts the GET /state answered since); POST /newer-once { event } (driver.newerOnce); POST /media { mediaId, png } (driver.putMedia: `png` base64 of a PNG,
 //   at most 64 KiB; a scenario's own made-up picture, so the same mediaId is not looked at from a cache);
 //   POST /reset -> forgets what was typed and asked (not the results of sendIds already asked), sends `sent` again,
-//   state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario).
+//   no file sending, state LOGGED_IN (deploy/staging/scenarios.mjs before each scenario).
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
@@ -49,7 +53,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
   const events = [], sent = [], calls = [], groups = [], results = new Map(), waiters = new Set(), media = new Map();
   const wake = () => { for (const waiter of waiters) waiter(); waiters.clear(); };
   const driver = {
-    sent, calls, events, groups, media, version: 'fake-0', sendDelayMs: 0,
+    sent, calls, events, groups, media, version: 'fake-0', sendDelayMs: 0, files: false, restarting: false, stateReads: 0,
     putMedia(mediaId, png = MOCK_PNG) { media.set(mediaId, png); },
     get seq() { return seq; },
     setState(value) { if (!STATES.includes(value)) throw new Error('FAKE_DRIVER_STATE'); if (value !== state) { state = value; since = new Date(clock()).toISOString(); } },
@@ -70,7 +74,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://driver');
-      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: driver.version });
+      if (req.method === 'GET' && url.pathname === '/health') return answer(res, 200, { ok: true, version: driver.version, ...(driver.files ? { files: true } : {}) });
       const mediaRoute = req.method === 'GET' && /^\/media\/([A-Za-z0-9_-]{8,64})$/.exec(url.pathname);
       if (mediaRoute) {
         const png = media.get(mediaRoute[1]);
@@ -78,7 +82,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         media.delete(mediaRoute[1]);
         res.writeHead(200, { 'content-type': png.subarray(0, 8).equals(MOCK_PNG.subarray(0, 8)) ? 'image/png' : 'application/octet-stream', 'content-length': png.length }); return res.end(png);
       }
-      if (req.method === 'GET' && url.pathname === '/state') return answer(res, 200, { state, since, lastEventSeq: seq, groups });
+      if (req.method === 'GET' && url.pathname === '/state') { if (driver.restarting) { driver.restarting = false; return answer(res, 503, {}); } driver.stateReads += 1; return answer(res, 200, { state, since, lastEventSeq: seq, groups }); }
       if (req.method === 'GET' && url.pathname === '/events') {
         const after = Number(url.searchParams.get('after') ?? 0), wait = Number(url.searchParams.get('wait') ?? 0);
         if (!Number.isSafeInteger(after) || after < 0 || !Number.isInteger(wait) || wait < 0 || wait > 30) return answer(res, 400, { error: 'INVALID_REQUEST' });
@@ -86,9 +90,16 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         if (!pending().length && wait) await new Promise(resolve => { const timer = setTimeout(done, wait * 1000); function done() { clearTimeout(timer); waiters.delete(done); resolve(); } waiters.add(done); res.once('close', done); });
         return answer(res, 200, { events: pending(), lastEventSeq: seq });
       }
-      if (req.method === 'POST' && url.pathname === '/send') {
-        const request = await body(req);
-        if (typeof request.account !== 'string' || typeof request.text !== 'string' || !request.text || typeof request.sendId !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(request.sendId)) return answer(res, 400, { error: 'INVALID_REQUEST' });
+      if (req.method === 'POST' && (url.pathname === '/send' || driver.files && url.pathname === '/send-file')) {
+        const { data, ...request } = await body(req), file = url.pathname === '/send-file';
+        if (file) {
+          const bytes = Buffer.from(typeof data === 'string' ? data : '', 'base64');
+          if (typeof request.name !== 'string' || !/\.(?:txt|md|csv|pdf|docx|xlsx|pptx)$/i.test(request.name)) return answer(res, 400, { error: 'bad_name' });
+          if (!bytes.length) return answer(res, 400, { error: 'bad_data' });
+          if (bytes.length > 8 * 1024 * 1024) return answer(res, 413, { error: 'too_large' });
+          Object.assign(request, { bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') });
+        }
+        if (typeof request.account !== 'string' || !file && (typeof request.text !== 'string' || !request.text) || typeof request.sendId !== 'string' || !/^[A-Za-z0-9_-]{16,64}$/.test(request.sendId)) return answer(res, 400, { error: 'INVALID_REQUEST' });
         calls.push(request);
         // One attempt per sendId, ever: a repeated id gets the first result and nothing is typed. While that result is
         // `in_progress`, asking again gets the result as it stands now (chosen anew), still without typing anything.
@@ -109,7 +120,7 @@ export async function startFakeDriver({ socketPath, seq = 0, clock = () => Date.
         if (chosen === 'hang') { results.set(request.sendId, { sendId: request.sendId, status: 'unknown' }); sent.push({ ...request, status: 'unknown' }); return; }
         const value = { sendId: request.sendId, ...(typeof chosen === 'string' ? { status: chosen } : chosen) };
         results.set(request.sendId, value);
-        if (value.status !== 'failed') sent.push({ account: request.account, text: request.text, sendId: request.sendId, status: value.status });
+        if (value.status !== 'failed') sent.push({ account: request.account, ...(file ? { name: request.name, bytes: request.bytes, sha256: request.sha256 } : { text: request.text }), sendId: request.sendId, status: value.status });
         if (driver.sendDelayMs) await new Promise(resolve => setTimeout(resolve, driver.sendDelayMs));
         return answer(res, 200, value);
       }
@@ -132,11 +143,12 @@ if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import
     const driver = await startFakeDriver({ socketPath: args.socket, seq: Number(args.seq ?? 0) });
     const control = http.createServer(async (req, res) => {
       try {
-        if (req.method === 'GET' && req.url === '/sent') return answer(res, 200, { ok: true, value: { sent: driver.sent, calls: driver.calls, seq: driver.seq } });
+        if (req.method === 'GET' && req.url === '/sent') return answer(res, 200, { ok: true, value: { sent: driver.sent, calls: driver.calls, seq: driver.seq, stateReads: driver.stateReads } });
         const value = await body(req);
         if (req.method === 'POST' && req.url === '/state') { driver.setState(value.state); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/inject') return answer(res, 200, { ok: true, value: { event: driver.inject(value.event) } });
-        if (req.method === 'POST' && req.url === '/reset') { driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.newerOnce(null); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
+        if (req.method === 'POST' && req.url === '/files' && typeof value.files === 'boolean') { driver.files = value.files; driver.restarting = true; driver.stateReads = 0; return answer(res, 200, { ok: true, value: {} }); }
+        if (req.method === 'POST' && req.url === '/reset') { if (driver.files) driver.restarting = true; driver.files = false; driver.sent.length = 0; driver.calls.length = 0; driver.sendResult('sent'); driver.newerOnce(null); driver.setState('LOGGED_IN'); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/newer-once' && value.event && typeof value.event === 'object') { driver.newerOnce(value.event); return answer(res, 200, { ok: true, value: {} }); }
         if (req.method === 'POST' && req.url === '/media' && typeof value.mediaId === 'string' && /^[a-f0-9]{32}$/.test(value.mediaId) && typeof value.png === 'string') {
           const png = Buffer.from(value.png, 'base64');
