@@ -14,8 +14,9 @@ import { prepareMemory } from '../authority/prepare-memory.mjs';
 import { prepareContent } from '../authority/prepare-content.mjs';
 import { prepareWeChat } from '../authority/prepare-wechat.mjs';
 import { createFakeOneBot } from './fake-onebot.mjs';
-import { Runner, STEPS, awayWindow, nightWindow, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY, usesWeChat } from './scenarios.mjs';
+import { Runner, STEPS, WINDOW_MARKER, awayWindow, nightWindow, validateScenarios, scenarioSegments, summaryLine, gatewayCaller, gatewayReader, roomCaller, MOCK_PROVIDER_KEY, usesWeChat } from './scenarios.mjs';
 import { createRoomServer, authorityReader, authorityDiaryReader } from '../../room/serve.mjs';
+import { WINDOW_MARKER as SHIPPED_MARKER } from '../../capabilities/conversation/window.js';
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
 import { MOCK_FEED } from './fake-curl.mjs';
@@ -913,6 +914,15 @@ test('initiation steps: a poke is an empty request about the owner, its outcome 
   write(old, cut, [...cut, she('在忙吗'), user('MOCK 第二句')]);
   await STEPS.expectInitiatedPrefix(run, ctx, { before: 'MOCK 第一句', after: 'MOCK 第二句', trims: 1 });
   await assert.rejects(STEPS.expectInitiatedPrefix(run, ctx, { before: 'MOCK 第一句', after: 'MOCK 第二句', trims: 0 }), /the history start moved 1 times/);
+  // The first trim of a conversation adds the window's marker to the system message, and it stays; the marker without a trim, other words with one, or the marker gone again are not that.
+  assert.equal(WINDOW_MARKER, SHIPPED_MARKER);
+  const marked = messages => [{ role: 'system', content: `${system}\n\n${WINDOW_MARKER}` }, ...messages.slice(1)], last = [...cut, she('在忙吗'), user('MOCK 第二句')];
+  write(old, marked(cut), marked(last));
+  await STEPS.expectInitiatedPrefix(run, ctx, { before: 'MOCK 第一句', after: 'MOCK 第二句', trims: 1 });
+  await assert.rejects(STEPS.expectInitiatedPrefix(run, ctx, { before: 'MOCK 第一句', after: 'MOCK 第二句', trims: 0 }), /the history start moved 1 times/);
+  for (const requests of [[first, marked(started), marked(next)], [old, [{ role: 'system', content: system + ' 另一版' }, ...cut.slice(1)], last], [old, marked(cut), last]]) {
+    write(...requests); await assert.rejects(STEPS.expectInitiatedPrefix(run, ctx, { before: 'MOCK 第一句', after: 'MOCK 第二句' }), /has another system message/);
+  }
 });
 
 test('provider steps: a key is set or cleared through the operator and must be listed so; a job is submitted, polled and fetched', async () => {

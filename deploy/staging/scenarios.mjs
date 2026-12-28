@@ -70,6 +70,9 @@ export function scenarioSegments(data, only = null) {
 /** Is `earlier` (message hashes of one request) a prefix of `later`? */
 const extends_ = (later, earlier) => earlier.length <= later.length && earlier.every((hash, index) => later[index] === hash);
 /** Did the history only lose its oldest messages between two requests (system message apart)? */
+/** What the executor's window adds to the system message from its first trim on (capabilities/conversation/window.js; a copy, as this
+ * file runs on the staging host without the project: scenarios.test.mjs holds it to the original). */
+export const WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Look up authoritative long-term memory with recall when needed.';
 const trimmed = (later, earlier) => { for (let k = 1; k < earlier.length - 1; k++) if (extends_(later.slice(1), earlier.slice(1 + k))) return true; return false; };
 /** The logged model requests of this scenario whose typed text contains `userText`, with the fields the prefix steps need. */
 /** Why a wait for her wake-up or work time (`type`) ran out, from the last page seen (GET /initiative) and the model's
@@ -1473,7 +1476,7 @@ export const STEPS = {
    * `before`, every request of the initiated run (an event block marked as not the person's words stands where a
    * message would be, after a note saying nobody wrote), the first request whose typed text contains `after`. Each
    * is the one before it plus new messages, with the same system message; at most `trims` steps may instead have
-   * only lost the oldest messages (a batch trim). No ordinary request carries the note line of an initiated run. */
+   * only lost the oldest messages (a batch trim; the first one ever also ends the system message with its marker). No ordinary request carries the note line of an initiated run. */
   async expectInitiatedPrefix(run, ctx, { before, after, trims = 1 }) {
     const log = run.modelLog(ctx).filter(entry => entry.stream), EVENT = '[后台事件 · 这不是对方发来的话]', NOTE = '这一条不是对方发来的消息';
     if (!log.every(entry => Array.isArray(entry.hashes) && entry.hashes.length > 1 && typeof entry.system === 'string' && typeof entry.context === 'string')) fail('the model request log lacks hashes/system/context');
@@ -1486,8 +1489,9 @@ export const STEPS = {
     let cuts = 0;
     for (let i = 1; i < chain.length; i++) {
       const what = `request ${i + 1} of the chain (${JSON.stringify(chain[i].userText.slice(0, 40))})`;
-      if (chain[i].system !== chain[0].system) fail(`${what} has another system message`);
-      if (extends_(chain[i].hashes, chain[i - 1].hashes) && chain[i].hashes.length > chain[i - 1].hashes.length) continue;
+      const same = chain[i].system === chain[i - 1].system;
+      if (!same && !(chain[i].system === `${chain[i - 1].system}\n\n${WINDOW_MARKER}` && trimmed(chain[i].hashes, chain[i - 1].hashes))) fail(`${what} has another system message`);
+      if (same && extends_(chain[i].hashes, chain[i - 1].hashes) && chain[i].hashes.length > chain[i - 1].hashes.length) continue;
       if (!trimmed(chain[i].hashes, chain[i - 1].hashes)) fail(`${what} does not start with the request before it`);
       if (++cuts > trims) fail(`${what}: the history start moved ${cuts} times in ${chain.length} requests`);
     }
