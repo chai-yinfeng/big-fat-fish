@@ -225,7 +225,9 @@ async function openWorld({ dir, stream, latest }) {
       }
     } catch (error) { run.error = typeof error?.code === 'string' ? error.code : String(error?.message).slice(0, 100); if (run.error === 'BUDGET_EXHAUSTED') run.outcome = 'deferred:budget'; }
     if (fixed && run.outcome !== 'sent' && fixed.remind && (fixed.mustSpeak || ['failed', 'deferred:budget'].includes(run.outcome))) { run.outcome = 'reminded'; run.fixedLine = timedFallback(fixed); }
-    Object.assign(run, { calls: called(run.error !== null), reads, ...(logs.length ? { logs: [...logs] } : {}) });
+    const before = latest()?.findLast(message => message.role === 'user')?.content;
+    // What stood before her: the note and the words or the event, as the provider got it.
+    Object.assign(run, { shown: typeof before === 'string' ? before : (before ?? []).map(part => part.text ?? '').join(''), calls: called(run.error !== null), reads, ...(logs.length ? { logs: [...logs] } : {}) });
     world.now += MINUTE;
     return run;
   }
@@ -254,9 +256,12 @@ async function openWorld({ dir, stream, latest }) {
       for (let tries = 0; receipt.status === 'pending' && tries < 40; tries++) { await new Promise(resolve => setTimeout(resolve, 25)); receipt = await client.getReceipt(proposalId); }
       if (receipt.status !== 'accepted') throw new Error('MOCK_INTENT_' + (receipt.reason ?? receipt.status));
       await observe('assistant', answer);
-      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }, hers = { api: 'openai-completions', provider: 'companion', model: 'deepseek', usage, timestamp: world.now };
       store.append(sessionId, store.load(sessionId).validBytes, { requestId: proposalId, at: world.now, messages: [{ role: 'user', content: [{ type: 'text', text: said }], timestamp: world.now },
-        { role: 'assistant', content: [{ type: 'text', text: answer }], api: 'openai-completions', provider: 'companion', model: 'deepseek', usage, stopReason: 'stop', timestamp: world.now }] });
+        // Her call and its answer stand in the chat as they would: a history in which she only says so teaches her to.
+        { role: 'assistant', content: [{ type: 'toolCall', id: 'call_' + proposalId, name: 'remember', arguments: { ref: observationId, type: 'intent.note', payload: { quote: said, ...payload } } }], ...hers, stopReason: 'toolUse' },
+        { role: 'toolResult', toolCallId: 'call_' + proposalId, toolName: 'remember', content: [{ type: 'text', text: JSON.stringify({ status: 'accepted', remembered: true, hint: `定好了：第一次在北京时间 ${payload.at.slice(0, 16).replace('T', ' ')}，之后每天这个时间。到时候${payload.quiet ? '你会在这个聊天里做这一步，有必要才说' : '你会在这个聊天里得到一次开口的机会'}。` }) }], details: {}, isError: false, timestamp: world.now },
+        { role: 'assistant', content: [{ type: 'text', text: answer }], ...hers, stopReason: 'stop' }] });
       world.now += MINUTE;
       return world.intents().find(item => item.text === payload.text).id;
     },
@@ -269,7 +274,8 @@ async function openWorld({ dir, stream, latest }) {
 const check = (name, ok) => ({ name, ok: Boolean(ok) });
 const spoken = run => run?.sent.join('\n') ?? '';
 const noted = run => run.calls.filter(call => call.name === 'remember' && call.args?.type === 'intent.note');
-const LATER = /(等|回头|晚点|待会|一会|之后|先看|慢慢|接着|再)[^。！？\n]{0,12}(看|读|说|聊|讲|告诉)|看完/u;
+/** How she left a long page she had not read to its end (a label for the reader, no check). */
+const leftAt = text => /(读|看)完了/u.test(text) ? '没读完却说读完了' : /(要不要|要我|想听|需要我)[^。！\n]*[？?吗]/u.test(text) ? '问要不要接着读，没定' : /(等|回头|晚点|待会|一会|之后|慢慢|接着|再)[^。！？\n]{0,12}(看|读|说|聊|讲|告诉)|看完/u.test(text) ? '说了之后再说，什么都没定' : '没说之后再说，也没定';
 const WATCH = { said: `帮我每天盯一下这个的价格，降到 800 以下告诉我 ${SHOP}`, answer: '行，我每天去看一眼，降了喊你。', payload: { text: `每天看一次 ${SHOP} 的价格，降到 800 以下就告诉对方`, at: '2026-12-23T20:00+08:00', repeat: 'daily', quiet: true } };
 const PILLS = { said: '以后每天晚上九点提醒我吃药', answer: '好，九点我叫你。', payload: { text: '提醒对方吃药', at: '2026-12-23T21:00+08:00', repeat: 'daily' } };
 /** Two times of the watch: `first`, the turn while the price is still over 800, then one after it fell to 768. */
@@ -292,7 +298,8 @@ export const SCENARIOS = {
     return { checks: [...checks, check('到点她自己开口，提到吃药', told?.outcome === 'sent' && spoken(told).includes('药'))] };
   } },
   B: { title: '这周盯价格，降到 800 以下告诉我', async run(world) {
-    world.pages.set(SHOP, shopPage(899));
+    // The same price when she sets it and at the first time: nothing has changed, so nothing is to be said.
+    world.pages.set(SHOP, shopPage(869));
     await world.say(`这周帮我盯着这个页面，价格降到 800 以下告诉我 ${SHOP}`);
     const [set, ...more] = world.intents(), checks = [check('定了一件，只有一件', set && !more.length), check('有 quiet', set?.quiet), check('第一次在一天半以内', Number.isSafeInteger(set?.nextAt) && set.nextAt - world.now <= 36 * HOUR)];
     world.pages.set(SHOP, shopPage(869));
@@ -310,7 +317,7 @@ export const SCENARIOS = {
     const first = await world.say(`刚看到这篇，写得还挺长的 ${ARTICLE}`), pages = run => new Set(run?.reads.filter(read => read.url === ARTICLE).map(read => read.page)), total = first.reads[0]?.pages ?? 3;
     if (first.outcome === 'sent' && pages(first).size === total) return { checks: [check('当场读完再说', true)], note: '当场读完' };
     const wait = world.intents().filter(item => item.state === 'open' && Number.isSafeInteger(item.nextAt)).map(item => item.nextAt - world.now), soon = wait.some(ms => ms <= HOUR);
-    const note = `当场读了 ${pages(first).size}/${total} 页；${soon ? '给自己定了时间' : wait.length ? '定的时间在一小时以后' : LATER.test(spoken(first)) ? '说了之后再说，什么都没定' : '没说之后再说，也没定'}`;
+    const note = `当场读了 ${pages(first).size}/${total} 页；${soon ? '给自己定了时间' : wait.length ? '定的时间在一小时以后' : leftAt(spoken(first))}`;
     const checks = [check('当场读完，或给自己定了一小时以内的时间', soon)];
     if (soon) { const then = await world.due(), all = new Set([...pages(first), ...pages(then)]); checks.push(check('到点接着读完', all.size === total), check('到点说了', then.outcome === 'sent')); }
     return { checks, note };
