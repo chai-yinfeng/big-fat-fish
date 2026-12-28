@@ -26,7 +26,7 @@ import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
 import { createJobs } from './jobs.js';
 import { createContentServer } from './server.mjs';
-import { MediaService, imageMime, webPages } from './service.js';
+import { CONTENT_SERVICE_ACTIONS, MediaService, imageMime, webPages } from './service.js';
 import { standInBwrap } from './test-bwrap.mjs';
 import { completionEvent } from '../channels/completion.js';
 
@@ -563,6 +563,22 @@ for (const event of ['owner-ask', 'owner-file', 'owner-later', 'owner-extra']) f
   const run = plan => offline ? forgetOffline(plan, { base: f.root, storage: { media: { root: 'media-data', workRoot: 'speech-data' } }, inside: (_root, file) => file, dryRun: false }) : forgetLive(plan, live(f));
   run(planFor(f, event, 0, 'friend')); assert.equal(fs.existsSync(where), true);
   run(planFor(f, event)); assert.deepEqual([fs.existsSync(where), f.store.list(scopeOf(f, 'owner'), 'task-file').length], [false, 0]); await assert.rejects(attach(f, 'owner', ref));
+});
+test('a file of her own is kept for this private conversation alone, under the message of the turn, and goes out and is forgotten like a file a task made', needs, async t => {
+  const f = await setup(t, []), own = (who, name, text, extra = {}) => f.content(who, { action: 'ownFile', sourceEventId: who + '-ask', name, data: Buffer.from(text).toString('base64'), ...extra });
+  const { id } = await own('owner', 'MOCK-灯塔.md', 'MOCK-灯塔');
+  const kept = f.store.list(scopeOf(f, 'owner'), 'task-file'); assert.deepEqual(kept.map(item => [item.id, item.sourceEventId]), [[id, 'owner-ask']]);
+  assert.equal((await attach(f, 'owner', id, {})).queued, false); assert.equal((await attach(f, 'owner', id)).queued, true);
+  await assert.rejects(attach(f, 'friend', id)); await assert.rejects(f.content('friend', { action: 'asset', ref: id }));
+  const asset = await f.content('owner', { action: 'asset', ref: id }); assert.deepEqual([asset.name, Buffer.from(asset.data, 'base64').toString()], ['MOCK-灯塔.md', 'MOCK-灯塔']);
+  // Not a type that is sent, or nothing in it: no file is kept.
+  for (const [name, text] of [['MOCK.html', '<p>MOCK</p>'], ['MOCK.js', 'MOCK'], ['MOCK', 'MOCK'], ['MOCK.md', ''], ['MOCK.pdf', 'MOCK']]) assert.deepEqual(await own('owner', name, text), { id: null }, name);
+  // Without a message of the person it needs the request of a turn she starts here; a made-up one is none.
+  await assert.rejects(own('owner', 'MOCK.md', 'MOCK', { sourceEventId: undefined, requestId: 'MOCK-reply' }));
+  await assert.rejects(own('owner', 'MOCK.md', 'MOCK', { sourceEventId: 'friend-ask' }));
+  for (const scope of [{ ...scopeOf(f, 'owner'), audience: 'shared' }, { ...scopeOf(f, 'owner'), personId: 'person:self' }]) assert.throws(() => CONTENT_SERVICE_ACTIONS.ownFile.run.call({ store: f.store }, scope, { action: 'ownFile', sourceEventId: 'owner-ask', name: 'MOCK.md', data: 'TU9DSw==' }), { code: 'MEDIA_FORBIDDEN' });
+  assert.equal(f.store.list(scopeOf(f, 'owner'), 'task-file').length, 1);
+  const where = f.store.directory(id); forgetLive(planFor(f, 'owner-ask'), live(f)); assert.equal(fs.existsSync(where), false);
 });
 test('what the agent is told it can make is what was found there', () => {
   const say = (python, libraries) => /What you can make: (.*?)\. Anything/.exec(system({ about: 'x', python, libraries }))[1];

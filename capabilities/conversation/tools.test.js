@@ -81,7 +81,7 @@ test('an invalid call names the field and the expected shape', async () => {
 
 test('the tool definition says what is remembered and that value is her normalised reading', () => {
   assert.match(REMEMBER_TOOL_SCHEMA.description, /Only status accepted is kept\.$/);
-  assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.description, /fact\.report value is the fact as you understand it, normalised \(a relative date as the concrete date\)\.$/);
+  assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.description, /fact\.report value is the fact as you understand it, normalised \(a relative date as the concrete date\)\. A password, a code, an ID or card number itself is not kept, only that it came up\.$/);
   assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.properties.quote.description, /^The source: copy the words of the evidence message as closely as you can/);
   // No `ref` in a turn about a timed intent: it is asked for in the call itself (see the first test), not by the schema.
   assert.equal(REMEMBER_TOOL_SCHEMA.parameters.required, undefined);

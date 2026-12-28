@@ -775,8 +775,8 @@ test('carried event: a background result rides on a real message of the person, 
 // profile says it was put together from earlier chats about this person, not words the person is saying now.
 const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
 const PINNED_SYSTEM_SHA256 = '9a992331278193e7acfd9e4262208592ee42ccd8a2299926ee10b95363992b44';
-// The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27) and for the files a task makes (12-28).
-const PINNED_ALL_TOOLS_SHA256 = 'f65f83d46bc14888497e72f10cb3f34831d4fe3165bd25c4536040adf1b3e224';
+// The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27), for the files a task makes (12-28), and for what she made herself (`mine`, `own:` refs) and what remember never keeps (12-28).
+const PINNED_ALL_TOOLS_SHA256 = '9cf238b9267719df7cab79e2d84e1097ce54408189c50891830c73b698beb7ee';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('一'), reply('二'), reply('三'), reply('四'));

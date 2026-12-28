@@ -100,8 +100,8 @@ test('only in her work time, and only with a workshop: her wake-up and a convers
   const [first, second] = none.gateway.state.bodies;
   const offered = first.tools[0].function;
   assert.deepEqual([offered.name, offered.description, JSON.stringify(offered.parameters)], [WORK_TOOL_SCHEMA.name, WORK_TOOL_SCHEMA.description, JSON.stringify(WORK_TOOL_SCHEMA.parameters)]);
-  // The definition as it was before there was a workshop: a change here costs the prompt cache of every deployment.
-  assert.equal(createHash('sha256').update(JSON.stringify(WORK_TOOL_SCHEMA)).digest('hex'), 'ba60734a43be187db05daf67a2efc49d3f9f131923ac0602ef6cff2dd4a5e1f7');
+  // The definition without a workshop (changed on purpose 12-28: a file may later be shown to somebody): a change here costs the prompt cache of every deployment.
+  assert.equal(createHash('sha256').update(JSON.stringify(WORK_TOOL_SCHEMA)).digest('hex'), '72a3f606720c9910c3b925f34d4f8908c25425966e9a035526ab30e11d6b67a8');
   assert.doesNotMatch(JSON.stringify(first), /工坊|workshop|"make"/); assert.match(JSON.stringify(second.messages.at(-1)), /action/); assert.equal(none.seen.length, 0);
   assert.deepEqual(WORK_TOOL_SCHEMA.parameters.properties.action.enum, ['list', 'read', 'write', 'edit', 'delete', 'search', 'web_read']);
   // With one: the old fields as they are, and the new ones.

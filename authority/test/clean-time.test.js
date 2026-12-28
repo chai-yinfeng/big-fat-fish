@@ -190,3 +190,25 @@ test('a forget between the wake-up and the turn: what that wake-up was shown goe
   a.setWorldPaused({ paused: false });
   assert.equal(next(), null); assert.equal(a.initiationLog().items.find(item => item.kind === 'proactive').outcome, 'dropped:forgotten');
 });
+
+test('a file of hers is taken for a reply only under the person\'s message of the turn, or in a turn she starts under the request Authority handed out for that very conversation', async t => {
+  const { a, root, clock, say, done, self, manual, files, next } = fixture(t);
+  const token = 'synthetic-content-credential-not-a-real-secret', tokenFile = path.join(root, 'cap.token'), socketPath = path.join(root, 'api.sock'), asked = [];
+  fs.writeFileSync(tokenFile, token, { mode: 0o600 });
+  const app = createAuthorityServer({ authority: a, socketPath, credentials: [{ role: 'capability', capabilityId: 'qq', hash: createHash('sha256').update(token).digest('hex') }], contentControl: async (scope, input) => { asked.push([scope.personId, input.sourceEventId, input.requestId]); return { id: 'media:mock' }; } });
+  await app.start(); t.after(() => app.close());
+  const client = new ContentClient({ socketPath, tokenFile });
+  const bring = extra => client.call({ action: 'ownFile', streamId: stream(A), memoryEpoch: 0, name: 'MOCK.md', data: 'YQ==', ...extra });
+  say(A, 'MOCK 给我看看'); say(B, 'MOCK 在');
+  await bring({ sourceEventId: 'e-1', requestId: 'r' });
+  // No message, a message of somebody else, a request that is not out, or none at all.
+  for (const extra of [{}, { requestId: 'qq:init:made-up' }, { sourceEventId: 'e-2' }, { sourceEventId: 'e-2', requestId: 'qq:init:made-up' }]) await assert.rejects(bring(extra), { code: 'CONTENT_FORBIDDEN' }, JSON.stringify(extra));
+  files(['MOCK.md']);
+  const wake = manual(); self({ reach: [{ label: opaquePerson(person(A)), reason: 'MOCK', about: 'w1' }] }); done(wake.id);
+  const turn = next(), requestId = `qq:init:${turn.id}`;
+  await bring({ requestId });
+  await assert.rejects(bring({ requestId, streamId: stream(B) }), { code: 'CONTENT_FORBIDDEN' });
+  done(turn.id, 'declined');
+  await assert.rejects(bring({ requestId }), { code: 'CONTENT_FORBIDDEN' });
+  assert.deepEqual(asked, [[person(A), 'e-1', 'r'], [person(A), undefined, requestId]]);
+});

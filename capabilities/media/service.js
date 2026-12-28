@@ -5,6 +5,7 @@ import { speechText } from '../speech/text.js';
 import { createStickers, splitTags, STICKER_QUESTION } from './stickers.js';
 import { filesHere } from '../providers/task/limits.js';
 import { FILE, fileName, unreadableNote } from '../providers/file/notes.js';
+import { TYPES, deliveredName } from '../providers/task/deliver.js';
 
 const fail = code => Object.assign(new Error(code), { code });
 export function imageMime(data) {
@@ -252,6 +253,18 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     const artifact = this.store.read(input.ref, scope);
     if (!['image', 'audio', 'sticker', 'task-file'].includes(artifact.meta.kind)) throw fail('MEDIA_KIND_REQUIRED');
     return { ...this.store.info(artifact.meta), data: artifact.data.toString('base64') };
+  } },
+  // Something she made herself in her workspace, brought by the executor to be attached to this very reply: kept like a
+  // file a task made, for an hour, in this private conversation only. Filed under the person's message of the turn, or in a
+  // turn she starts under that turn's request, which Authority has checked (authority/src/server.js). `id: null`: not a
+  // type the channel sends.
+  ownFile: { run(scope, input) {
+    if (scope.audience !== 'private' || scope.personId === SELF) throw fail('MEDIA_FORBIDDEN');
+    const sourceEventId = input.sourceEventId ?? input.requestId;
+    if (typeof input.name !== 'string' || !input.name || input.name.length > 256 || typeof input.data !== 'string' || !/^[A-Za-z0-9+/]*={0,2}$/.test(input.data) || !source(sourceEventId)) throw fail('MEDIA_INPUT_INVALID');
+    const data = Buffer.from(input.data, 'base64'), [mime, is] = TYPES[/\.([A-Za-z]+)$/.exec(input.name)?.[1].toLowerCase()] ?? [];
+    if (!mime || !data.length || !is(data)) return { id: null };
+    return { id: this.store.put({ scope, sourceEventId, kind: 'task-file', mime, data, name: deliveredName(input.name), ttlMs: Math.min(3600000, this.store.ttlMs) }).id };
   } },
   attach: { run: replies },
   pending: { run: replies },

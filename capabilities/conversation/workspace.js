@@ -3,7 +3,8 @@
 // and nothing else: no command runs, no code is executed, nothing leaves it. The executor does every file operation
 // itself, in this process, and only through this module.
 // Layout under the configured root: `files/` is hers (every path she gives is relative to it), `state.json` is this
-// module's own record of which files took in outside content (a web page). Neither name is reachable from a path of
+// module's own record of which files took in outside content (a web page), `own.json` its record of which files rest on
+// nothing of any person (below). None of the three names is reachable from a path of
 // hers: a path names something under `files/` only, and no part of it may begin with a dot.
 // A path is checked as given (relative, plain segments, a bounded character set and length, no `.`/`..`, no hidden
 // name, bounded depth) and then against the disk: every existing part is a real directory (a symbolic link is never
@@ -13,9 +14,14 @@
 // checked after the file is opened and again after the rename, so a directory swapped for a link meanwhile is caught
 // and what was written through it is taken back. Every refusal is a code the tool tells her; nothing here throws past
 // the tool for a refused path.
+// The mark `own`: a file made new in a clean time of hers (Authority's `clean`) by a run that had read no file without the
+// mark. Such a file is the only kind she may later show somebody (tools.js `mine`, `attach`); every other file, and every
+// one of a release before the mark, stays hers alone. It is lost for good when a run that is not clean, or had read an
+// unmarked file, writes the file. The record holds the SHA-256 of the text each mark was given to, in a file of its own:
+// a release that does not know it leaves it alone, and a file changed by one no longer matches and has no mark.
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 
 /** The bounds. `maxBytes` is the most the whole workspace may hold (the operator may set less, never more); a file,
  * the number of files and directories, a path's depth and length, one name, what one call writes and what one read
@@ -24,7 +30,10 @@ export const WORKSPACE = Object.freeze({
   maxBytes: 1024 ** 3, maxFileBytes: 1024 ** 2, maxFiles: 2000, maxDirs: 200, maxDepth: 6,
   nameChars: 64, nameBytes: 255, pathChars: 240, writeChars: 3000, readChars: 3000, listEntries: 200,
 });
-const FILES = 'files', STATE = 'state.json', TEMP = '.wtmp-';
+const FILES = 'files', STATE = 'state.json', OWN = 'own.json', TEMP = '.wtmp-';
+/** The record of own marks: read up to this size (every file marked, with the longest paths, stays under it), and the pieces at the workshop it remembers. */
+const OWN_BYTES = 4 * 1024 ** 2, OWN_JOBS = 16;
+const sha256 = text => createHash('sha256').update(text).digest('hex');
 const fail = code => Object.assign(new Error(code), { code });
 /** A refusal she is told about: `code` is one of REFUSALS' keys. */
 export const refused = code => Object.assign(new Error('WORKSPACE_REFUSED'), { code: 'WORKSPACE_REFUSED', refusal: code });
@@ -161,8 +170,9 @@ export class Workspace {
     entries.sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1));
     return { entries: entries.slice(0, WORKSPACE.listEntries), more: Math.max(0, entries.length - WORKSPACE.listEntries), skipped };
   }
-  /** Every file of hers (path, bytes, time, outside), newest first, at most `limit`: what the operator's page shows. */
-  files(limit = WORKSPACE.listEntries) {
+  /** Every file of hers (path, bytes, time, outside, own), newest first, at most `limit`: what the operator's page shows. `own`:
+   * only the files with that mark. */
+  files(limit = WORKSPACE.listEntries, { own = false } = {}) {
     this.#checkRoot();
     const outside = this.#state().outside, found = [], pending = [[this.#files, []]];
     while (pending.length && found.length < WORKSPACE.maxFiles) {
@@ -178,7 +188,13 @@ export class Workspace {
         }
       }
     }
-    return found.sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1)).slice(0, limit);
+    const marks = this.#ownState().files, kept = [];
+    for (const file of found.sort((a, b) => b.at - a.at || (a.path < b.path ? -1 : 1))) {
+      if (kept.length >= limit) break;
+      const marked = Boolean(marks[file.path]) && this.isOwn(file.path);
+      if (marked || !own) kept.push(marked ? { ...file, own: true } : file);
+    }
+    return kept;
   }
   /** The whole text of one file (UTF-8), checked: a regular file, not through a link, its real path the one asked for. */
   #readWhole(parts) {
@@ -212,8 +228,9 @@ export class Workspace {
     return { path: parts.join('/'), chars: chars.length, from, text, ...(next !== undefined ? { next } : {}), ...(this.#state().outside[parts.join('/')] ? { outside: true } : {}) };
   }
   /** `{ path, text, mode }`: `create` a new file (refused if one is there), `replace` a file's whole text, or `append`
-   * to it (a missing file is created). `outside` marks the file as holding outside content, for good. -> what it holds now. */
-  write(value, text, mode = 'create', { outside = false } = {}) {
+   * to it (a missing file is created). `outside` marks the file as holding outside content, for good. `own`: this run may give or keep
+   * the mark `own` (a new file gets it, one that has it keeps it); without it the file has none. -> what it holds now. */
+  write(value, text, mode = 'create', { outside = false, own = false } = {}) {
     const parts = segments(value);
     if (!['create', 'replace', 'append'].includes(mode)) throw refused('mode');
     if (typeof text !== 'string' || text.includes('\0')) throw refused('text');
@@ -224,7 +241,7 @@ export class Workspace {
     try { old = this.#readWhole(parts); } catch (error) { if (error.refusal !== 'not_found') throw error; }
     if (mode === 'create' && old !== null) throw refused('exists');
     if (mode === 'replace' && old === null) throw refused('not_found');
-    return this.#put(parts, mode === 'append' && old !== null ? old + text : text, old, { outside });
+    return this.#put(parts, mode === 'append' && old !== null ? old + text : text, old, { outside, own });
   }
   /** Is there anything at this path (a file, a folder, or something that is neither)? */
   has(value) {
@@ -236,15 +253,15 @@ export class Workspace {
   /** The whole text of one file, for handing it to the workshop (workshop.js); `read` is what she reads by. */
   whole(value) { const parts = segments(value); this.#checkRoot(); return this.#readWhole(parts); }
   /** One file the workshop made: a new file only, with every check and limit of a write but the length of one call, and
-   * marked as holding outside content. */
-  takeIn(value, text) {
+   * marked as holding outside content (`own` as for a write). */
+  takeIn(value, text, { own = false } = {}) {
     const parts = segments(value);
     if (typeof text !== 'string' || text.includes('\0')) throw refused('text');
     if (this.has(value)) throw refused('exists');
-    return this.#put(parts, text, null, { outside: true });
+    return this.#put(parts, text, null, { outside: true, own });
   }
   /** `{ path, old, new }`: the one place `old` occurs in the file becomes `new` (refused when it occurs no time or more than once). */
-  edit(value, before, after, { outside = false } = {}) {
+  edit(value, before, after, { outside = false, own = false } = {}) {
     const parts = segments(value);
     if (typeof before !== 'string' || !before || typeof after !== 'string' || before.includes('\0') || after.includes('\0')) throw refused('text');
     if ([...before].length + [...after].length > WORKSPACE.writeChars) throw refused('text_too_long');
@@ -252,11 +269,11 @@ export class Workspace {
     const old = this.#readWhole(parts), at = old.indexOf(before);
     if (at < 0) throw refused('no_match');
     if (old.indexOf(before, at + 1) >= 0) throw refused('many_matches');
-    return this.#put(parts, old.slice(0, at) + after + old.slice(at + before.length), old, { outside });
+    return this.#put(parts, old.slice(0, at) + after + old.slice(at + before.length), old, { outside, own });
   }
   /** Writes `text` as the whole file `parts`: the limits, then a new file beside it renamed over it, checked before and after. */
-  #put(parts, text, old, { outside }) {
-    const bytes = Buffer.byteLength(text);
+  #put(parts, text, old, { outside, own }) {
+    const bytes = Buffer.byteLength(text), marked = own && (old === null || this.#ownState().files[parts.join('/')] === sha256(old));
     if (bytes > WORKSPACE.maxFileBytes) throw refused('file_too_big');
     const usage = this.usage();
     if (old === null && usage.files >= WORKSPACE.maxFiles) throw refused('too_many_files');
@@ -296,11 +313,12 @@ export class Workspace {
     if (now.ino !== created.ino || now.dev !== created.dev) { takeBack(target); throw refused('changed'); }
     const rel = parts.join('/');
     if (outside) this.#markOutside(rel);
+    this.#markOwn(rel, marked ? sha256(text) : null);
     return { path: rel, chars: [...text].length, bytes, ...(outside || this.#state().outside[rel] ? { outside: true } : {}), usage: { bytes: usage.bytes - (old === null ? 0 : Buffer.byteLength(old)) + bytes, maxBytes: this.#maxBytes } };
   }
   /** `{ path }`: deletes one regular file (never a directory, nothing recursive, never through a link): the same path
    * checks as a read, and the real path of its directory checked again just before it goes. -> what the workspace
-   * holds now. A file marked as holding outside content loses its mark with it. */
+   * holds now. Its marks go with it. */
   remove(value) {
     const parts = segments(value);
     this.#checkRoot();
@@ -313,12 +331,13 @@ export class Workspace {
     if (this.#exact(parts.slice(0, -1)) !== parent) throw refused('link');
     try { fs.unlinkSync(file); } catch (error) { throw refused(error.code === 'ENOENT' ? 'not_found' : 'changed'); }
     this.#unmarkOutside(parts.join('/'));
+    this.#markOwn(parts.join('/'), null);
     const usage = this.usage();
     return { path: parts.join('/'), deleted: true, usage: { bytes: usage.bytes, maxBytes: this.#maxBytes } };
   }
   /** The operator's clear (Authority `workspaceClear`, run by the executor before the run that carries it): everything
-   * under her files' root goes, the root itself stays; a link is removed as a link and never followed; the record of
-   * outside content starts empty. -> `{ files, dirs }` removed (`files`: everything that is not a directory). A failure
+   * under her files' root goes, the root itself stays; a link is removed as a link and never followed; the records of
+   * marks start empty. -> `{ files, dirs }` removed (`files`: everything that is not a directory). A failure
    * part way throws WORKSPACE_CLEAR_FAILED with what was removed until then. */
   clear() {
     this.#checkRoot();
@@ -330,7 +349,7 @@ export class Workspace {
         else { fs.unlinkSync(full); files++; }
       }
     };
-    try { empty(this.#files); this.#saveOutside({}); }
+    try { empty(this.#files); this.#saveOutside({}); this.#saveOwn({ files: {}, jobs: [] }); }
     catch { throw Object.assign(fail('WORKSPACE_CLEAR_FAILED'), { files, dirs }); }
     return { files, dirs };
   }
@@ -345,6 +364,33 @@ export class Workspace {
   }
   /** Is this file marked as holding outside content? */
   isOutside(value) { try { return this.#state().outside[segments(value).join('/')] === true; } catch { return false; } }
+  /** Has this file the mark `own`: given to exactly the text that is there now? */
+  isOwn(value) { try { const rel = segments(value).join('/'), mark = this.#ownState().files[rel]; return typeof mark === 'string' && mark === sha256(this.whole(rel)); } catch { return false; } }
+  /** Pieces handed to the workshop from which only files with the mark may come (tools.js `make`): remembered by the ID of the
+   * piece until it was taken in (workshop.js). */
+  ownJob(id) { return this.#ownState().jobs.includes(id); }
+  addOwnJob(id) { const state = this.#ownState(); this.#saveOwn({ ...state, jobs: [...state.jobs, id].slice(-OWN_JOBS) }); }
+  dropOwnJob(id) { const state = this.#ownState(); if (state.jobs.includes(id)) this.#saveOwn({ ...state, jobs: state.jobs.filter(item => item !== id) }); }
+  /** The record of own marks; one that is missing or cannot be read means that no file has one. */
+  #ownState() {
+    try {
+      const fd = fs.openSync(path.join(this.#root, OWN), fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+      try {
+        const stat = fs.fstatSync(fd), value = stat.isFile() && stat.size <= OWN_BYTES ? JSON.parse(fs.readFileSync(fd, 'utf8')) : null;
+        if (value?.v === 1 && value.files && typeof value.files === 'object' && Array.isArray(value.jobs)) return { files: { __proto__: null, ...value.files }, jobs: value.jobs };
+      } finally { fs.closeSync(fd); }
+    } catch {}
+    return { files: { __proto__: null }, jobs: [] };
+  }
+  #markOwn(rel, mark) {
+    const state = this.#ownState();
+    if ((state.files[rel] ?? null) === mark) return;
+    if (mark) state.files[rel] = mark; else delete state.files[rel];
+    this.#saveOwn(state);
+  }
+  #saveOwn({ files, jobs }) { this.#saveRecord(OWN, { v: 1, files: Object.fromEntries(this.#still(Object.keys(files)).map(key => [key, files[key]])), jobs }); }
+  /** Of these paths, those that are still files (at most `maxFiles`): a record stays bounded by the files themselves. */
+  #still(paths) { return paths.filter(key => { try { return fs.lstatSync(path.join(this.#files, ...key.split('/'))).isFile(); } catch { return false; } }).slice(-WORKSPACE.maxFiles); }
   #state() {
     const file = path.join(this.#root, STATE);
     try {
@@ -371,12 +417,11 @@ export class Workspace {
     delete state.outside[rel];
     this.#saveOutside(state.outside);
   }
-  #saveOutside(outside) {
-    // Only paths that are still files are kept, so the record stays bounded by the files themselves.
-    const kept = Object.fromEntries(Object.keys(outside).filter(key => { try { return fs.lstatSync(path.join(this.#files, ...key.split('/'))).isFile(); } catch { return false; } }).slice(-WORKSPACE.maxFiles).map(key => [key, true]));
-    const file = path.join(this.#root, STATE), temp = path.join(this.#root, TEMP + randomBytes(8).toString('hex'));
+  #saveOutside(outside) { this.#saveRecord(STATE, { v: 1, outside: Object.fromEntries(this.#still(Object.keys(outside)).map(key => [key, true])) }); }
+  #saveRecord(name, value) {
+    const file = path.join(this.#root, name), temp = path.join(this.#root, TEMP + randomBytes(8).toString('hex'));
     const fd = fs.openSync(temp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_NOFOLLOW, 0o600);
-    try { fs.writeSync(fd, JSON.stringify({ v: 1, outside: kept })); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+    try { fs.writeSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
     fs.renameSync(temp, file);
   }
 }

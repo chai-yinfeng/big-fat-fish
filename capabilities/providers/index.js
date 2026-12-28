@@ -74,10 +74,10 @@ export const ACTIVITIES = frozen(DECLARATIONS.map(item => ({ capability: item.id
 
 // ---- Derived tables. Each is computed from the declarations above and from nothing else. ----
 
-/** Every action a model tool offers: which tool, the content action behind it, the fields the model may give
+/** Every action a model tool offers: which tool, the content action behind it (null: the executor answers it itself), the fields the model may give
  * (`keys`, of which `required`), their declared shape and the named rules that apply (tool-rules.js). */
 export const MODEL_ACTIONS = frozen(DECLARATIONS.flatMap(item => item.actions.filter(action => action.model).map(action => ({
-  tool: action.model.tool, capability: item.id, action: action.name, contentAction: action.content.action,
+  tool: action.model.tool, capability: item.id, action: action.name, contentAction: action.content?.action ?? null,
   keys: Object.keys(action.model.input), required: Object.keys(action.model.input).filter(key => action.model.input[key].required),
   input: action.model.input, rules: action.model.rules,
 }))));

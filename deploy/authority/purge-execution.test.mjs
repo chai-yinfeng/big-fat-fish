@@ -6,7 +6,7 @@ import path from 'node:path';
 import { purgeExecution } from './purge-execution.mjs';
 import { ArtifactStore } from '../../capabilities/media/artifacts.js';
 import { createStickers } from '../../capabilities/media/stickers.js';
-import { conversationSessionId, workSessionId } from '../../capabilities/conversation/sessions.js';
+import { besideSessions, conversationSessionId } from '../../capabilities/conversation/sessions.js';
 import { qqRequestId } from '../../capabilities/qq/worker-route.js';
 import { wechatRequestId } from '../../capabilities/wechat/source.js';
 
@@ -132,17 +132,17 @@ test('WeChat, once prepared: its executor\'s retired sessions go from its own ro
   assert.equal(fs.existsSync(f.sessions.old), true);
 });
 
-test('her own conversation: a retired session goes with its work-time session; her workspace files are not touched', async t => {
+test('her own conversation: a retired session goes with those beside it; her workspace files are not touched', async t => {
   const f = fixture(t), self = 'qq:self';
   const sessionsDir = path.join(f.base, 'conversation-data/sessions');
-  const files = [0, 2].flatMap(epoch => { const id = conversationSessionId(self, epoch); return [id, workSessionId(id)]; }).map(id => path.join(sessionsDir, id + '.jsonl'));
+  const files = [0, 2].flatMap(epoch => { const id = conversationSessionId(self, epoch); return [id, ...besideSessions(id)]; }).map(id => path.join(sessionsDir, id + '.jsonl'));
   for (const file of files) fs.writeFileSync(file, '{}\n', { mode: 0o600 });
   fs.mkdirSync(path.join(f.base, 'workspace/files'), { recursive: true });
   fs.writeFileSync(path.join(f.base, 'workspace/files/note.md'), 'her own file');
   const plan = { ...f.plan, affectedStreams: [{ capabilityId: 'qq', streamId: self }], sourceEvents: [] };
   const result = await purgeExecution({ base: f.base, plan, checkStopped: () => {} });
-  assert.equal(result.executionSessionsRemoved, 2);
-  assert.deepEqual(files.map(file => fs.existsSync(file)), [false, false, true, true]);
+  assert.equal(result.executionSessionsRemoved, 4);
+  assert.deepEqual(files.map(file => fs.existsSync(file)), [false, false, false, false, true, true, true, true]);
   assert.equal(fs.readFileSync(path.join(f.base, 'workspace/files/note.md'), 'utf8'), 'her own file');
 });
 

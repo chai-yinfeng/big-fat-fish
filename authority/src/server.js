@@ -264,6 +264,9 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
           delete scopeInput.sourceEventId; delete body.sourceEventId;
           scope = authority.contentScope(grant.capabilityId, scopeInput);
         }
+        // A file of hers to be sent (`ownFile`) is filed under the person's message of this turn; in a turn she starts, which has
+        // none, under that turn's own request, which must be one Authority handed out for this very conversation.
+        if (body.action === 'ownFile' && body.sourceEventId === undefined && !authority.requestRuns(grant.capabilityId, body)) throw failure('FORBIDDEN');
         // Work handed over in a turn of a timed intent is that intent's (its job keeps the ID; nobody else can name one).
         const intentId = body.action === 'activity' ? authority.requestIntent(grant.capabilityId, body) : null;
         value = await contentControl(intentId ? { ...scope, intentId } : scope, body);
