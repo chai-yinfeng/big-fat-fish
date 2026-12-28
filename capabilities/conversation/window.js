@@ -85,15 +85,18 @@ export const RUN_RESULTS_CHARS = 64000;
 /** The most of one tool result a stored run keeps (as much as any tool but a page read gives, tools.js
  * TOOL_OUTPUT_CHARS), and the least kept of a text before the whole result goes. */
 export const STORED_RESULT_CHARS = 6000;
-const STORED_HEAD_CHARS = 600;
+const STORED_LEAST_CHARS = 600;
 /** In place of a result of the current run that the model was sent before and that no longer fits: not to be read again. */
 export const FOLDED_NOTE = '这条结果你刚才已经看过，这一回合放不下，先收起了。不用再读一遍：接着读下一页，或者照实说。';
 /** In place of one that never fitted (several asked for at once): it was not seen. */
 export const UNSEEN_NOTE = '这条结果这一回合放不下，你还没有看到。先看完手上的，再单独读它；没读到就照实说。';
-/** On a stored result of which only the beginning is kept, a page or anything else; and in place of one that is gone. */
-export const SHORTENED_PAGE_NOTE = '这一页那时已经读过，这里只留了开头；对方问细节再读。';
-export const SHORTENED_NOTE = '这条结果那时已经看过，这里只留了开头；需要细节再查。';
-export const DROPPED_NOTE = '这条结果那时已经看过，内容没有留下；需要细节再查。';
+/** On a stored result of which only the beginning and the end are kept, a page or anything else; and in place of one that
+ * is gone. What she said of it then was said with all of it before her: not to be corrected by what is left. */
+export const SHORTENED_PAGE_NOTE = '这一页那时全部读过，现在只留了头尾。你那时说的以那时看到的为准，别凭剩下的去更正；要核对就重读。';
+export const SHORTENED_NOTE = '这条结果那时全部看过，现在只留了头尾。你那时说的以那时看到的为准，别凭剩下的去更正；要核对就重查。';
+export const DROPPED_NOTE = '这条结果那时全部看过，现在没有留下。你那时说的以那时看到的为准；要核对就重查。';
+/** Stands in a shortened text where its middle was. */
+export const MIDDLE_LEFT_OUT = '\n[……中间略去……]\n';
 
 const sizeOf = messages => messages.reduce((total, message) => total + JSON.stringify(message).length, 0);
 // Copies: `details` stays, it says whether the result was outside content.
@@ -106,15 +109,16 @@ function largest(low, high, fits) {
   while (low < high) { const middle = Math.ceil((low + high) / 2); if (fits(middle)) low = middle; else high = middle - 1; }
   return low;
 }
-/** The text of a tool result that may be cut to its beginning: `cut(chars)` is the message with that much of it, and
- * says so. Null when the result has no such text. */
+/** The text of a tool result that may be shortened: `cut(chars)` is the message with that much of it, two thirds from its
+ * beginning and one from its end, and says so. Null when the result has no such text. */
 function textOf(message) {
   let value;
   try { value = JSON.parse(message.content[0].text); } catch { return null; }
   const key = value !== null && typeof value === 'object' && ['content', 'description', 'text'].find(name => typeof value[name] === 'string');
   if (!key) return null;
   const { shortened, ...rest } = value, text = value[key];
-  const cut = chars => chars >= text.length ? message : withText(message, { ...rest, [key]: text.slice(0, chars).replace(/[\ud800-\udbff]$/, ''), shortened: value.page === undefined ? SHORTENED_NOTE : SHORTENED_PAGE_NOTE });
+  const ends = chars => { const head = Math.ceil(chars * 2 / 3); return text.slice(0, head).replace(/[\ud800-\udbff]$/, '') + MIDDLE_LEFT_OUT + text.slice(text.length - (chars - head)).replace(/^[\udc00-\udfff]/, ''); };
+  const cut = chars => chars >= text.length ? message : withText(message, { ...rest, [key]: ends(chars), shortened: value.page === undefined ? SHORTENED_NOTE : SHORTENED_PAGE_NOTE });
   return { length: text.length, cut };
 }
 
@@ -124,9 +128,9 @@ export const startRun = () => ({ folded: new Map(), sent: new Set(), start: 0 })
 
 /**
  * A run (its user message first) as it is stored, and as it counts for the history window while it is still running:
- * no tool result longer than STORED_RESULT_CHARS, only its beginning is kept and it says so. A run that still does not
+ * no tool result longer than STORED_RESULT_CHARS, its beginning and its end are kept and it says so. A run that still does not
  * fit `limit` is brought down to three quarters of it, so that the run after it can still replay it: its texts, oldest
- * first, keep less of their beginning, then whole results go, oldest first. The person's message, what she said and
+ * first, keep less of both, then whole results go, oldest first. The person's message, what she said and
  * her calls are never touched, and every call keeps its result. Made from the run alone, so the same run always
  * gives the same bytes.
  */
@@ -142,11 +146,11 @@ export function storedRun(messages, run, limit = ACTIVE_CONTEXT_CHARS) {
   if (sizeOf(out) + WINDOW_MARKER_RESERVE <= limit) return out;
   const target = Math.floor(limit * 3 / 4);
   for (const index of results) {
-    const over = sizeOf(out) - target, text = textOf(out[index]);
+    const over = sizeOf(out) - target, text = run.folded.get(messages[index].toolCallId) === false ? null : textOf(messages[index]); // from the whole text, not from what the first step left
     if (over <= 0) break;
-    if (!text || text.length <= STORED_HEAD_CHARS) continue;
+    if (!text || text.length <= STORED_LEAST_CHARS) continue;
     const most = JSON.stringify(out[index]).length - over;
-    out[index] = text.cut(largest(STORED_HEAD_CHARS, text.length, chars => JSON.stringify(text.cut(chars)).length <= most));
+    out[index] = text.cut(largest(STORED_LEAST_CHARS, text.length, chars => JSON.stringify(text.cut(chars)).length <= most));
   }
   for (const index of results) {
     if (sizeOf(out) + WINDOW_MARKER_RESERVE <= limit) break;

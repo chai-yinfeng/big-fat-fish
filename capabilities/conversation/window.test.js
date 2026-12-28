@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
+import { MIDDLE_LEFT_OUT, fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
 
 const system = { role: 'system', content: 'prompt', timestamp: 0 };
 const run = (n, size = 400) => [
@@ -147,7 +147,7 @@ test('a run within the window is sent and stored exactly as before', () => {
   assert.deepEqual(fitRunWindow(long, startRun(), 6000), fitActiveWindow(long, 6000));
 });
 
-test('a long text is whole in the requests of its run, drops only what its stored form drops, and is stored as its beginning', () => {
+test('a long text is whole in the requests of its run, drops only what its stored form drops, and is stored as its beginning and its end', () => {
   const history = [...run(1), ...run(2)], current = [ask, ...page(1, 15000), ...page(2, 8000)], state = startRun();
   const sent = fitRunWindow([system, ...history, ...current], state);
   assert.deepEqual(sent.slice(-current.length), current);
@@ -158,7 +158,9 @@ test('a long text is whole in the requests of its run, drops only what its store
   for (const [index, message] of resultsOf(stored).entries()) {
     const value = told(message);
     assert.ok(message.content[0].text.length <= STORED_RESULT_CHARS && message.content[0].text.length > STORED_RESULT_CHARS - 10);
-    assert.match(value.content, new RegExp(`^${index + 1}+$`));
+    const [head, tail, ...more] = value.content.split(MIDDLE_LEFT_OUT);
+    assert.ok(more.length === 0 && Math.abs(head.length - 2 * tail.length) <= 2);
+    assert.match(head + tail, new RegExp(`^${index + 1}+$`));
     assert.equal(value.shortened, SHORTENED_PAGE_NOTE);
     assert.deepEqual([value.page, value.pages, message.details], [index + 1, 9, { outside: true }]);
   }
@@ -170,6 +172,16 @@ test('a long text is whole in the requests of its run, drops only what its store
   assert.deepEqual(next.slice(0, -1), [...sent.slice(1, -current.length), ...stored]);
 });
 
+test('a shortened text keeps its real beginning and end and never half a character, whatever the length', () => {
+  for (const pad of ['', 'x', 'xx', 'xxx']) for (const chars of [6000, 7001, 15000]) for (const times of [1, 4]) {
+    const text = `头${pad}${'🐟'.repeat(chars / 2)}${pad}尾`, results = Array.from({ length: times }, (_, n) => page(n + 1, 1).map(message => message.role === 'toolResult' ? { ...message, content: [{ type: 'text', text: JSON.stringify({ page: n + 1, content: text }) }] } : message)).flat();
+    for (const message of resultsOf(storedRun([ask, ...results, answer], startRun()))) {
+      const value = told(message), [head, tail] = value.content.split(MIDDLE_LEFT_OUT);
+      assert.ok(value.content.isWellFormed() && text.startsWith(head) && text.endsWith(tail) && head.length > tail.length && tail.length > 100);
+    }
+  }
+});
+
 test('a run whose tool results still do not fit the window is stored at three quarters of it, so the next run replays it; the start never moves back while it lasts', () => {
   const state = startRun(), current = [ask], starts = [];
   for (let n = 1; n <= 4; n++) { current.push(...page(n, 15000)); fitRunWindow([system, ...run(1), ...run(2), ...current], state); starts.push(state.start); }
@@ -178,6 +190,8 @@ test('a run whose tool results still do not fit the window is stored at three qu
   assert.ok(sizeOf(stored) <= ACTIVE_CONTEXT_CHARS * 3 / 4);
   paired(stored);
   assert.ok(resultsOf(stored).every(message => told(message).shortened === SHORTENED_PAGE_NOTE && message.details.outside));
+  // Shortened a second time, still one gap in the middle of the whole text, in the same proportion.
+  for (const message of resultsOf(stored)) { const parts = told(message).content.split(MIDDLE_LEFT_OUT); assert.ok(parts.length === 2 && Math.abs(parts[0].length - 2 * parts[1].length) <= 2); }
   assert.ok(activeDialogue([...stored, { role: 'user', content: [{ type: 'text', text: 'x'.repeat(3000) }] }]).includes(ask));
   // Results without a text to cut go whole, oldest first; the rest and the calls stay.
   const rows = Array.from({ length: 4 }, (_, n) => page(n, 1).map(message => message.role === 'toolResult' ? { ...message, content: [{ type: 'text', text: JSON.stringify({ results: ['r'.repeat(5000)] }) }] } : message)).flat();

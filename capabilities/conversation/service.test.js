@@ -17,7 +17,7 @@ import { createConversationExecutor, neutralizeNoteMarkers, beijingTime, renderN
 import { DECLINE_MARK, reportDelivery, validDelivery } from './executor.js';
 import { createConversationServer } from './server.js';
 import { createConversationClient } from './client.js';
-import { WINDOW_MARKER, FOLDED_NOTE, SHORTENED_PAGE_NOTE } from './window.js';
+import { MIDDLE_LEFT_OUT, WINDOW_MARKER, FOLDED_NOTE, SHORTENED_PAGE_NOTE } from './window.js';
 import { webPages } from '../media/service.js';
 import { tempRoot, tokenFile, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
@@ -1087,7 +1087,7 @@ const readPage = (page, id) => toolCall('companion_content', { action: 'read', u
 const storedMessages = f => JSON.parse(fs.readFileSync(path.join(f.sessionsDir, conversationSessionId(scope.streamId, 0) + '.jsonl'), 'utf8').trim().split('\n').at(-1)).messages;
 const inPages = messages => messages.map(m => JSON.parse(m.content)).filter(value => typeof value.content === 'string' && !value.shortened).map(value => value.content).join('');
 
-test('an article of 13500 characters is read whole in one call; the next run replays its beginning within the window, the same bytes from then on and after a restart', async t => {
+test('an article of 13500 characters is read whole in one call; the next run replays its beginning and end within the window, the same bytes from then on and after a restart', async t => {
   const text = longText(13500), f = await setup(t);
   f.authority.state.content = webOf(text);
   f.gateway.state.script.push(reply('在'), readPage(1, 'a'), reply('看完了'));
@@ -1101,7 +1101,8 @@ test('an article of 13500 characters is read whole in one call; the next run rep
   const stored = storedMessages(f);
   assert.ok(stored.reduce((total, m) => total + JSON.stringify(m).length, 0) <= 16000);
   const kept = JSON.parse(stored.find(m => m.role === 'toolResult').content[0].text);
-  assert.ok(text.startsWith(kept.content) && kept.content.length > 5000);
+  const [head, tail] = kept.content.split(MIDDLE_LEFT_OUT);
+  assert.ok(text.startsWith(head) && text.endsWith(tail) && head.length > 3500 && tail.length > 1700);
   assert.deepEqual([kept.shortened, kept.external, kept.derived, kept.isNewEvidence, kept.isVerbatimUserText], [SHORTENED_PAGE_NOTE, true, true, false, false]);
   // The next request is the last one up to that result, then as stored; the ones after only extend it.
   f.gateway.state.script.push(reply('是'), reply('好'));
