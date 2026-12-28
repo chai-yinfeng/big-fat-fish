@@ -36,7 +36,7 @@ import { stripDeliveryEcho, takeStickerMarker } from '../capabilities/qq/sticker
 import { mockPersona, readKey } from './prompt-cache-bench.mjs';
 
 /** The most this trial may ever cost, all runs and days together (CNY). */
-export const TOTAL_YUAN = 1;
+export const TOTAL_YUAN = 1.38;
 /** No scenario is begun with less left than this: it could not be finished. */
 export const SCENARIO_YUAN = 0.12;
 export const DEFAULT_STATE_DIR = path.join(os.homedir(), '.config', 'big-fat-fish-dev', 'bench-state', 'timed-trial');
