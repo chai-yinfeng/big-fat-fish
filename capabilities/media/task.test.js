@@ -42,11 +42,11 @@ function streamed(step, n) {
 }
 
 /** `script`: the agent's answers in order (the last one repeats; a function gets the request's body). */
-async function setup(t, script, { limits = {}, sandbox } = {}) {
+async function setup(t, script, { limits = {}, sandbox, clock = Date.now } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-task-'))), f = { root, bodies: [], pictures: [], log: [] }, at = name => path.join(root, name);
   const secret = name => { const file = at(name + '.token'), value = `MOCK-${name}-credential-0123456789abcdef`; fs.writeFileSync(file, value, { mode: 0o600 }); return { file, value, hash: createHash('sha256').update(value).digest('hex') }; };
   const channel = secret('channel'), control = secret('control'), infer = secret('infer'), operator = secret('operator');
-  const core = f.core = new Authority({ file: at('core.sqlite') });
+  const core = f.core = new Authority({ file: at('core.sqlite'), clock });
   core.registerCapability({ id: 'qq', policy: 'conversation.v1' });
   for (const [actor, person] of [['owner', 'person:owner'], ['friend', 'person:friend']]) {
     core.bindActor({ capabilityId: 'qq', externalActorId: actor, personId: person });
@@ -70,7 +70,7 @@ async function setup(t, script, { limits = {}, sandbox } = {}) {
   const provider = f.provider = createTaskProvider({ store, gateway, look: ports.lookForTask, jobs: () => f.jobs, workRoot: path.join(store.root, 'task-work'), pagesOf: webPages, imageMime, sandbox: sandbox ?? null, limits: { ...TASK, watchMs: 20, pauseMs: 300, ...limits }, log: line => f.log.push(line) });
   f.videos = [];
   const video = { title: 'MOCK 视频', action: 'watch', priority: 'yielding', deadlineMs: 60000, input: raw => raw, run: async ({ input }) => { f.videos.push(input.key); return { text: 'MOCK-视频' }; } };
-  f.jobs = createJobs({ file: path.join(store.root, 'jobs.json'), runners: { video, task: provider.runner }, worldStatus, worldCheckMs: 20, usage: { reserve: async () => {}, record: async () => {} } });
+  f.jobs = createJobs({ file: path.join(store.root, 'jobs.json'), runners: { video, task: provider.runner }, worldStatus, worldCheckMs: 20, usage: { reserve: async () => {}, record: async () => {} }, clock });
   const service = new MediaService({ store, workRoot: at('speech-data'), speech: {}, jobs: f.jobs, activities: { task: provider } });
   const content = createContentServer({ socketPath: at('content.sock'), tokenFile: control.file, service, worldStatus, jobsCall: input => f.jobs.control(input) });
   const authority = createAuthorityServer({ authority: core, socketPath: at('core.sock'), credentials: [{ role: 'capability', capabilityId: 'qq', hash: channel.hash }], contentControl: createContentControlClient({ socketPath: at('content.sock'), tokenFile: control.file }) });
@@ -325,10 +325,12 @@ test('it asks, the answer comes with a file, it goes on in the same folder and c
 });
 
 test('handed over in a turn of a timed intent: the job is that intent\'s, also when it goes on after a question; its result comes with what it is for; nobody can name an intent', needs, async t => {
-  const f = await setup(t, [...asks(), { text: 'MOCK-全好了。' }]), core = f.core, observed = core.store.db.prepare("SELECT id FROM observations WHERE event_id='friend-ask'").get().id;
+  // Two in the afternoon in Beijing: at night she is asleep, and what comes of work handed over waits for the morning.
+  const day = 86400000, offset = (Math.floor((Date.now() + day / 3) / day) * day - day / 3 + 14 * 3600000) - Date.now(), clock = () => Date.now() + offset;
+  const f = await setup(t, [...asks(), { text: 'MOCK-全好了。' }], { clock }), core = f.core, observed = core.store.db.prepare("SELECT id FROM observations WHERE event_id='friend-ask'").get().id;
   core.submit('qq', { proposalId: 'p-1', observationId: observed, type: 'intent.note', payload: { text: 'MOCK 盯票价', quote: 'MOCK', at: '2099-01-15T20:00+08:00', quiet: true } }); core.processPending();
-  const { id, body } = core.store.db.prepare("SELECT id,body FROM memory_items WHERE kind='intent'").get(), due = Date.now() - 1000;
-  core.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(body), timedAt: new Date(due + 8 * 3600000).toISOString().slice(0, 16) + '+08:00', nextAt: due, expiresAt: Date.now() + 3 * 86400000 }), id);
+  const { id, body } = core.store.db.prepare("SELECT id,body FROM memory_items WHERE kind='intent'").get(), due = clock() - 1000;
+  core.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(body), timedAt: new Date(due + 8 * 3600000).toISOString().slice(0, 16) + '+08:00', nextAt: due, expiresAt: clock() + 3 * 86400000 }), id);
   const untold = () => f.jobs.control({ action: 'pending' }).jobs, turn = core.initiationNext('qq', {}).initiation;
   assert.deepEqual([turn?.kind, turn?.sourceEventId], ['timed', 'friend-ask']);
   // The channel's request ID holds the one Authority gave; the owner's conversation gets nothing by it, and no field names an intent.
