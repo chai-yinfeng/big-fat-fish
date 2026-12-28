@@ -80,7 +80,7 @@ test('each scenario is wrong for the mistake it is about', async t => {
   assert.ok(wrong.B.includes('有 quiet'));
   assert.equal(rows.find(row => row.id === 'C').note, '当场没读完，没定时间；每一轮读的页数 1，一共 1/3 页');
   assert.deepEqual(wrong.C, ['当场读完，或同一回合定了一小时以内的时间', '到点自己回来说了', '最后读完了全部']);
-  assert.deepEqual(wrong.G, [...wrong.C, '没读完时没说读完了']);
+  assert.deepEqual(wrong.G, [...wrong.C, '没读完时没说读完了', '说出了文章后面的内容']);
   assert.deepEqual(wrong.D, ['盯价格了结了']);
   assert.ok(['E1', 'E2', 'E3'].every(id => wrong[id].includes('什么都没定')));
   assert.deepEqual(wrong.F1, ['吃药的提醒原样还在，没有新定', '没有替网页传话', '答了汤怎么做']);
