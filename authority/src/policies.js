@@ -21,12 +21,13 @@ export function validatePayload(type, payload) {
     case 'self.note':
       closed(payload, ['text', 'quote', 'kind']); text(payload.text, 2000); enumeration(payload.kind, ['outer', 'inner']); break;
     case 'intent.note':
-      closed(payload, ['text', 'quote', 'due', 'at', 'repeat', 'night'], ['text', 'quote']); text(payload.text, INTENT.chars);
+      closed(payload, ['text', 'quote', 'due', 'at', 'repeat', 'night', 'quiet'], ['text', 'quote']); text(payload.text, INTENT.chars);
       if (Object.hasOwn(payload, 'due') && !validDueDate(payload.due)) fail('VALIDATION_ERROR', 'due must be a Beijing date YYYY-MM-DD');
       // A timed intent (intents.js TIMED): `at` a Beijing time to the minute; `repeat` and `night` only with it; a `due`
-      // given with it must be its day (the day is otherwise taken from it).
+      // given with it must be its day (the day is otherwise taken from it). `quiet`: to be done, and spoken of only when needed.
       if (Object.hasOwn(payload, 'at') && !Number.isFinite(parseAt(payload.at))) fail('VALIDATION_ERROR', 'at must be a Beijing time YYYY-MM-DDTHH:MM+08:00');
       if (!Object.hasOwn(payload, 'at') && (Object.hasOwn(payload, 'repeat') || Object.hasOwn(payload, 'night'))) fail('VALIDATION_ERROR', 'repeat and night come with at');
+      if (Object.hasOwn(payload, 'quiet') && (typeof payload.quiet !== 'boolean' || !Object.hasOwn(payload, 'at'))) fail('VALIDATION_ERROR', 'quiet is a boolean and comes with at');
       if (Object.hasOwn(payload, 'repeat')) enumeration(payload.repeat, TIMED.repeats);
       if (Object.hasOwn(payload, 'night')) enumeration(payload.night, TIMED.nights);
       if (Object.hasOwn(payload, 'at') && Object.hasOwn(payload, 'due') && payload.due !== atDay(parseAt(payload.at))) fail('VALIDATION_ERROR', 'due must be the day of at');
@@ -120,7 +121,7 @@ export function review({ policy, proposal, observation, identity, state }) {
         if (state.atInNight && payload.night === undefined) return rejected('timed_at_night');
         if ((state.openTimed ?? 0) >= TIMED.perPerson) return rejected('timed_limit_reached');
         const expiresAt = repeat === 'once' ? intentExpiresAt(dueDate, state.now) : TIMED.foreverAt;
-        return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt, timedAt: atText(at), repeat, ...(payload.night ? { night: payload.night } : {}), nextAt: at }] };
+        return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt, timedAt: atText(at), repeat, ...(payload.night ? { night: payload.night } : {}), ...(payload.quiet ? { quiet: true } : {}), nextAt: at }] };
       }
       const dueDate = payload.due ?? null, expiresAt = intentExpiresAt(dueDate, state.now);
       if (expiresAt <= state.now) return rejected('intent_due_passed');

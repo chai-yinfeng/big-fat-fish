@@ -181,3 +181,12 @@ test('a turn taken up again after a restart takes nothing along; without a conte
   bare.say('Z05', 'MOCK 没有内容服务'); await bare.exchange();
   assert.deepEqual([asked, bare.driver.sent.length], [0, 1]);
 });
+
+test('work handed over for a timed task (as on QQ): what it was for follows the result, and the run is given the request, in a turn of its own and riding on a message', async t => {
+  const f = await setup(t), about = 'MOCK 这件活是为你答应对方的一件定时的事做的："MOCK 盯票价"';
+  await f.initiate(f.offer('about-1', 'Z05', { about }));
+  assert.ok(f.requests[0].input.text.endsWith('MOCK-RESULT 固定文本\n\n' + about)); assert.deepEqual([f.requests[0].input.request, f.requests[0].input.timed], [{ id: 'about-1' }, undefined]);
+  f.carry[stream('Z05')] = { ...f.offer('about-2', 'Z05', { about }), carried: true };
+  f.say('Z05', 'MOCK 在吗'); await f.exchange();
+  assert.ok(f.requests[1].input.event.endsWith(about)); assert.deepEqual([f.requests[1].input.request, f.requests[1].input.initiated], [{ id: 'about-2' }, undefined]);
+});

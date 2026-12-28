@@ -3,7 +3,7 @@ import { SELF_PERSON, GROUP_PREFIX, capability, closed, contextScope, enumeratio
 import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens, valueFrom } from './util.js';
-import { memoryContent, heardMark, outsideMark, opaquePerson, originView, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
+import { memoryContent, heardMark, progressMark, outsideMark, opaquePerson, originView, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
 import { SENSITIVE } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
@@ -85,11 +85,11 @@ const publicEntry=entry=>({
 /** A memory item as the memory tool's `read` returns it: what it says, whose (an opaque label), how it ranks, and when.
  * Of its evidence only the quoted words and who said them (marked when they are a voice's transcript), and only when the item is private. Nothing internal (stream,
  * observation, actor, proposal, task or source IDs; `derivedFrom`; revisions). */
-const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','eventAt','recordedAt','dueDate','state','expiresAt','timedAt','repeat','night'];
+const READ_FIELDS=['id','type','kind','key','value','summary','text','attribution','personId','visibility','importance','pinned','eventAt','recordedAt','dueDate','state','expiresAt','timedAt','repeat','night','quiet'];
 const readItem=(entry,visibility)=>({
   ...Object.fromEntries(READ_FIELDS.filter(field=>entry[field]!==undefined).map(field=>[field,entry[field]])),
   ...(visibility!=='public'&&entry.evidence?{evidence:{quote:entry.evidence.quote,role:entry.evidence.role,...heardMark({heard:entry.evidence.transcript})}}:{}),
-  ...heardMark(entry)
+  ...progressMark(entry),...heardMark(entry)
 });
 // Operator listing only: where an item came from (which channel, whose words, which kind of proposal).
 const PROPOSAL_TYPES={facts:'fact.report',experiences:'experience.remember',appraisals:'appraisal.record'};
@@ -904,6 +904,10 @@ export class MemoryDomain {
         }),input.entityId,person);
       }
       this.store.db.prepare('DELETE FROM maintenance_tasks WHERE entity_id=?').run(input.entityId);
+      // How far she got with a timed intent was written in the conversation: it goes with every conversation that restarts.
+      const progress="UPDATE memory_items SET body=json_remove(body,'$.progress','$.progressAt') WHERE entity_id=? AND kind='intent' AND json_extract(body,'$.progress') IS NOT NULL";
+      if(preview.epochScope==='entity')this.store.db.prepare(progress).run(input.entityId);
+      else for(const stream of preview.affectedStreams)this.store.db.prepare(`${progress} AND person_id=(SELECT person_id FROM streams WHERE capability_id=? AND stream_id=?)`).run(input.entityId,stream.capabilityId,stream.streamId);
       // Her private time: the moods, notes and reasons made after reading what is now gone (the same set the preview listed).
       this.forgetInitiativeApply(preview.initiative);
       // Her night: a summary made from a forgotten message is dropped and made again (initiations.js `forgetNight`).

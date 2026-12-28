@@ -38,9 +38,9 @@ const payloadKeys = {
   'self.note': ['text', 'quote', 'kind'],
   'intent.note': ['text', 'quote', 'due'],
 };
-/** What `remember` adds to an intent: a Beijing time to the minute, how it repeats, and her choice when that time is in
- * her night (authority/src/intents.js TIMED). */
-const TIMED_KEYS = ['at', 'repeat', 'night'], TIMED_REPEATS = ['once', 'daily', 'weekly'], TIMED_NIGHTS = ['stay', 'rise'];
+/** What `remember` adds to an intent: a Beijing time to the minute, how it repeats, her choice when that time is in her
+ * night, and whether it is to be done and spoken of only when needed (authority/src/intents.js TIMED). */
+const TIMED_KEYS = ['at', 'repeat', 'night', 'quiet'], TIMED_REPEATS = ['once', 'daily', 'weekly'], TIMED_NIGHTS = ['stay', 'rise'];
 const TIMED_AT = /^\d{4}-\d{2}-\d{2}T([01]\d|2[0-3]):[0-5]\d\+08:00$/;
 const rememberKeys = type => type === 'intent.note' ? [...payloadKeys[type], ...TIMED_KEYS] : payloadKeys[type];
 /** A time she wrote for herself, as Authority takes it (`TIMED_AT`): a blank for the T, seconds of zero and a missing offset
@@ -57,7 +57,8 @@ function timedChecked(fields, what) {
   if (fields.at !== undefined && (typeof fields.at !== 'string' || !TIMED_AT.test(fields.at))) throw invalid(`${what}at 必须是北京时间 YYYY-MM-DDTHH:MM+08:00（如 2026-12-24T20:00+08:00）`);
   if (fields.repeat !== undefined && !TIMED_REPEATS.includes(fields.repeat)) throw invalid(`${what}repeat 只能是 once、daily、weekly`);
   if (fields.night !== undefined && !TIMED_NIGHTS.includes(fields.night)) throw invalid(`${what}night 只能是 stay（晚点睡）或 rise（到点起来一趟）`);
-  if (fields.at === undefined && (fields.repeat !== undefined || fields.night !== undefined)) throw invalid(`${what}repeat、night 只跟 at 一起用`);
+  if (fields.quiet !== undefined && typeof fields.quiet !== 'boolean') throw invalid(`${what}quiet 只能是 true 或 false`);
+  if (fields.at === undefined && ['repeat', 'night', 'quiet'].some(key => fields[key] !== undefined)) throw invalid(`${what}quiet、repeat、night 只跟 at 一起用`);
 }
 /** The payload fields a type cannot do without: all of them, except an intent's date. */
 const requiredKeys = type => payloadKeys[type].filter(key => !(type === 'intent.note' && key === 'due'));
@@ -83,7 +84,10 @@ export const REJECTION_HINTS = {
   timed_at_passed: 'at 这个时间已经过去了。换成以后的北京时间（看记忆中枢里“现在是”那一行）再试。',
   timed_at_night: '这时候你一般睡了：选 night=stay（晚点睡）或 rise（到点起来一趟），加上 night 再调用一次。',
   timed_limit_reached: '给这个人定时的事已经太多了，这件先不定。不要重试；等之前的做完或取消了再定。',
+  timed_too_soon: '你自己定的下一次至少要在一小时以后，换一个晚一点的 at 再试。',
 };
+/** The most characters of `progress` (authority/src/intents.js TIMED.progressChars); a longer one is refused, not cut. */
+const PROGRESS_CHARS = 600;
 /** The same for one operation by id (Authority's memoryMaintain, consolidation.js #applyOps), and for a kind of memory a
  * chat does not keep. */
 export const REMEMBER_HINTS = {
@@ -96,7 +100,10 @@ export const REMEMBER_HINTS = {
   pinned: '这条是固定住的，不能改。不用重试。',
   already_source: '这句话已经记在这条上了。不用重试。',
   already_faded: '这条已经淡下去了。不用重试。',
-  invalid_op: 'op 和字段对不上：confirm、fade、settle 只要 target；update 要 target 和 value（打算改时间则是 target 和 at，可加 repeat、night）；merge 要 targets（2–6 个）和 value；settle 只用于打算。',
+  invalid_op: 'op 和字段对不上：confirm、fade、settle 只要 target；update 要 target 和 value（打算改时间则是 target 和 at，可加 repeat、night、quiet）；merge 要 targets（2–6 个）和 value；settle 只用于打算。',
+  // In a turn of a timed intent, by the request it is for (Authority's timedMaintain).
+  request_closed: '这一回合已经结束了，记不进去。不用重试。',
+  progress_too_long: `progress 最多 ${PROGRESS_CHARS} 个字，没有记下；写短一点再试一次。`,
   ref_unavailable: 'ref 要用这段聊天里对方的一条消息（本轮可引用的聊天证据）。',
   source_forgotten: '那条消息已经被忘掉了，不能当依据。不要重试。',
   source_person_mismatch: 'ref 必须是对方本人说的话。',
@@ -132,11 +139,11 @@ export const RECALL_TOOL_SCHEMA = {
 };
 export const REMEMBER_TOOL_SCHEMA = {
   name: 'remember',
-  description: 'Keep something from this chat in memory, on their words (ref). New: type and payload. Something recall gave back about them: target and op (confirm when said again, update when changed, fade when no longer so, settle when an intent is done or called off), or targets and op merge. An intent with payload.at is timed: at that time you get a turn here to do it; update with at moves it. Only status accepted is kept.',
+  description: 'Keep something from this chat in memory, on their words (ref). New: type and payload. Something recall gave back about them: target and op (confirm: said again; update: changed; fade: no longer so; settle: an intent done or called off), or targets and op merge. An intent with payload.at is timed: you get a turn here then to do it; update with at moves it. In a turn about a timed intent, no ref: its id as target, op update with progress and/or at, or op settle. Only status accepted is kept.',
   parameters: {
-    type: 'object', additionalProperties: false, required: ['ref'],
+    type: 'object', additionalProperties: false,
     properties: {
-      ref: { type: 'string', description: 'The ref of their message in 本轮可引用的聊天证据.' },
+      ref: { type: 'string', description: 'The ref of their message in 本轮可引用的聊天证据. Left out only in a turn about a timed intent.' },
       type: { type: 'string', enum: REMEMBER_TYPES },
       payload: {
         type: 'object', additionalProperties: false,
@@ -147,8 +154,9 @@ export const REMEMBER_TOOL_SCHEMA = {
           at: { type: 'string', maxLength: 40, description: 'intent.note only: the Beijing time to do it, to the minute, YYYY-MM-DDTHH:MM+08:00 (like 2026-12-24T20:00+08:00); only when they asked for it at a time, or you promised a time. No due with it.' },
           repeat: { type: 'string', enum: TIMED_REPEATS, description: 'With at: once (default), daily or weekly.' },
           night: { type: 'string', enum: TIMED_NIGHTS, description: 'With at, when that time is in your night: stay (you stay up for it) or rise (you get up for it and go back to sleep). The answer tells you when it is needed.' },
+          quiet: { type: 'boolean', description: 'With at. Leave out when they want to be reminded or told something at that time: you will then have to speak. true when they want something done: keep an eye on it, check it regularly, do it in several steps. At each time you do a step and speak only if something changed, they must decide, it is finished or it cannot be done; it stays open until settled.' },
         },
-        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; self.note: text,quote,kind; intent.note: text,quote,due? or at,repeat?,night? — only something they explicitly asked you to remember or do, something you promised them in this chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip; due is then required); never daily routine, today\'s plans or a general “ask how it is going”, and most chats have none. due is a Beijing date YYYY-MM-DD, left out when there is none. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
+        description: 'fact.report: key,value,quote; experience.remember: summary,quote; appraisal.record: kind,quote; self.note: text,quote,kind; intent.note: text,quote,due? or at,repeat?,night?,quiet? — only something they explicitly asked you to remember or do, something you promised them in this chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip; due is then required); never daily routine, today\'s plans or a general “ask how it is going”, and most chats have none. due is a Beijing date YYYY-MM-DD, left out when there is none. fact.report value is the fact as you understand it, normalised (a relative date as the concrete date).',
       },
       aliases: { type: 'array', maxItems: REMEMBER_ALIASES.words, items: { type: 'string', maxLength: REMEMBER_ALIASES.chars }, description: 'Optional, with fact.report, update or merge: up to 6 other words someone might use for it later (a nickname, a category, a synonym), each at most 12 characters.' },
       target: { type: 'string', maxLength: 256, description: 'confirm, update, fade, settle: the id recall gave back.' },
@@ -158,6 +166,8 @@ export const REMEMBER_TOOL_SCHEMA = {
       at: { type: 'string', maxLength: 40, description: 'update of an intent: its new Beijing time, YYYY-MM-DDTHH:MM+08:00 (instead of value).' },
       repeat: { type: 'string', enum: TIMED_REPEATS, description: 'With at: once, daily or weekly (left out: as it was).' },
       night: { type: 'string', enum: TIMED_NIGHTS, description: 'With at, when the new time is in your night: stay or rise.' },
+      quiet: { type: 'boolean', description: 'With at, only when they change it: true to do it and speak only when needed, false to speak each time.' },
+      progress: { type: 'string', maxLength: 600, description: 'update of the timed intent this turn is about: how far you got and what you saw, for your next turn on it (≤600 characters, replaces the last one).' },
     },
   },
 };
@@ -378,8 +388,9 @@ export function createRecallTool({ authority, scope, guard, windowed = {}, onOut
  *                  search/read/recall so Authority may return the person's machine digests of dialogue before it
  * @param evidence  [{ref,eventId,role}] observed by the channel for this run
  * @param guard     re-checks Authority pause/entity/epoch before scoped work
- * @param turn      {text, initiated}: what the person wrote in this run (never a background event), and whether she
- *                  started the run herself; decides what companion_activity may do in it
+ * @param turn      {text, initiated, timed?, request?}: what the person wrote in this run (never a background event), and
+ *                  whether she started the run herself; decides what companion_activity may do in it. `timed`, `request`:
+ *                  the executor's `input.timed` and `input.request`
  * @param neutralize the executor's replacement of memory-hub note delimiters, applied to the external text an
  *                  activity returns (a video's title or description can be written by anybody)
  */
@@ -397,12 +408,32 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
     }
     return receipt;
   }
+  /** `remember` in a turn about a timed intent, where the request Authority handed out stands for a message: how far she
+   * got, when she looks again, or that it is finished. Which intent that may be is Authority's to check. */
+  async function progressAction(args) {
+    const what = '参数（这件定时的事）', { ref: _ref, ...rest } = args;
+    closed(rest, ['op', 'target', 'progress', 'at', 'night'], ['op', 'target'], what);
+    if (!['update', 'settle'].includes(rest.op) || (rest.op === 'settle') !== (rest.progress === undefined && rest.at === undefined)) throw invalid('这一回合里 op 只能是 update（给 progress 或 at，或两个都给）或 settle（只给 target）');
+    if (!string(rest.target, 256)) throw invalid('target 要用事件里给的那个 id');
+    if (rest.progress !== undefined && (typeof rest.progress !== 'string' || !rest.progress.trim())) throw invalid('progress 必须是非空的文字');
+    if (rest.progress?.trim().length > PROGRESS_CHARS) throw invalid(`${REMEMBER_HINTS.progress_too_long}这次有 ${rest.progress.trim().length} 个字。`);
+    timedChecked(rest, '');
+    await guard();
+    const answer = await authority.memoryMaintain({ streamId: scope.streamId, requestId: turn.request.id, ...rest });
+    if (!isObject(answer) || !['accepted', 'rejected'].includes(answer.status)) throw fail('MEMORY_RESPONSE_INVALID');
+    if (answer.status === 'rejected') return { status: 'rejected', reason: answer.reason, remembered: false, hint: `没有记下。${answer.reason === 'not_visible' ? '只能记这一回合的那件事：target 用事件里给的 id。' : REMEMBER_HINTS[answer.reason] ?? REJECTION_HINTS[answer.reason] ?? `被拒收（${answer.reason}）。`}` };
+    const next = Number.isSafeInteger(answer.nextAt) ? `下一次在北京时间 ${beijingMinute(answer.nextAt)}。` : '';
+    return { status: 'accepted', id: answer.id, remembered: true, hint: rest.op === 'settle' ? '这件事了结了，不会再到点了。' : `${rest.progress === undefined ? '' : '进度记下了。'}${next}` };
+  }
   /** `remember`: something new (a proposal), or one operation by id on this
    * person's own items (Authority memoryMaintain, the rules of consolidation's operations). The ref is always a message
    * observed in this run; which items it may touch is Authority's. */
   async function rememberAction(args) {
     if (!isObject(args)) throw invalid('参数必须是对象');
     const byId = ['target', 'targets', 'op'].some(key => args[key] !== undefined);
+    // No message of theirs named (or none there is): only the timed intent this turn is about, by Authority's request.
+    if (byId && turn.request && (args.progress !== undefined || !refs.has(args.ref))) return progressAction(args);
+    if (args.progress !== undefined) throw invalid('progress 只在到点做事的回合、或那件事交办的活做完的回合里写');
     if (byId) closed(args, ['ref', 'op', 'target', 'targets', 'value', 'aliases', ...TIMED_KEYS], ['ref', 'op'], '参数（改已有的一条）');
     else closed(args, ['ref', 'type', 'payload', 'aliases'], ['ref', 'type', 'payload'], '参数（记一条新的）');
     if (!refs.has(args.ref)) throw Object.assign(new Error('UNOBSERVED_EVIDENCE: ref 必须是本轮附注“本轮可引用的聊天证据”里的 ref'), { code: 'UNOBSERVED_EVIDENCE' });
@@ -412,7 +443,7 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
       const retime = args.op === 'update' && args.at !== undefined;
       const shapes = { confirm: ['target'], fade: ['target'], settle: ['target'], update: retime ? ['target', 'at'] : ['target', 'value'], merge: ['targets', 'value'] };
       if (!Object.hasOwn(shapes, args.op)) throw invalid('op 必须是 confirm、update、fade、merge、settle 之一');
-      const extra = ['target', 'targets', 'value', 'aliases', ...TIMED_KEYS].filter(key => args[key] !== undefined && !shapes[args.op].includes(key) && !(key === 'aliases' && !retime && !['confirm', 'fade', 'settle'].includes(args.op)) && !(retime && ['repeat', 'night'].includes(key)));
+      const extra = ['target', 'targets', 'value', 'aliases', ...TIMED_KEYS].filter(key => args[key] !== undefined && !shapes[args.op].includes(key) && !(key === 'aliases' && !retime && !['confirm', 'fade', 'settle'].includes(args.op)) && !(retime && ['repeat', 'night', 'quiet'].includes(key)));
       const missing = shapes[args.op].filter(key => args[key] === undefined);
       if (missing.length || extra.length) throw invalid(REMEMBER_HINTS.invalid_op);
       if (args.target !== undefined && !string(args.target, 256)) throw invalid('target 必须是 recall 给过的某一条的 id');
@@ -450,7 +481,7 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
     // Set: when it first goes out, in her words (from `at`, which Authority accepted as it is).
     if (timed && told?.status === 'accepted') {
       const [day, minute] = args.payload.at.slice(0, 16).split('T');
-      told.hint = `定好了：第一次在北京时间 ${day} ${minute}${REPEAT_TOLD[args.payload.repeat ?? 'once']}。到时候你会在这个聊天里得到一次开口的机会。`;
+      told.hint = `定好了：第一次在北京时间 ${day} ${minute}${REPEAT_TOLD[args.payload.repeat ?? 'once']}。到时候${args.payload.quiet ? '你会在这个聊天里做这一步，有必要才说' : '你会在这个聊天里得到一次开口的机会'}。`;
     }
     return told;
   }

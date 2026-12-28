@@ -189,7 +189,7 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
         const others = listKept(workRoot, clock()).filter(old => old.name !== name && old.scope.entityId === entityId && old.scope.personId === personId && !busy(old.name)).sort((a, b) => a.expiresAt - b.expiresAt);
         for (const old of others.slice(0, Math.max(0, others.length + 1 - limits.keptPerPerson))) { discard(path.join(workRoot, old.name)); jobs().noLonger(old.jobId, 'replaced'); replaced = true; }
         writeKept(workRoot, name, { scope: { entityId, streamId, personId, audience, memoryEpoch }, sources: [...new Set([...base?.sources ?? [], asked.sourceEventId, ...files.map(file => file.meta.sourceEventId)])],
-          result: result.id, question, jobId: id, spent, expiresAt: Math.min(clock() + limits.keepMs, result.expiresAt) }, done.messages);
+          result: result.id, question, jobId: id, ...(asked.intentId ? { intentId: asked.intentId } : {}), spent, expiresAt: Math.min(clock() + limits.keepMs, result.expiresAt) }, done.messages);
       }
       return { text: toldText({ note: note || whole, stopped, hurried, question, replaced, pages: pages.length, cut }), ...(question === null ? {} : { asked: true, over: toldText({ note: head(note || whole, limits.askedNoteChars), stopped, hurried, pages: pages.length, cut }) }), ...(ceiling ? { ceiling } : {}) };
     } finally {
@@ -274,7 +274,8 @@ export function createTaskProvider({ store, gateway, look, jobs, workRoot, tools
       const wanted = goesOn ? { from: kept.name, answer: input.answer, refs } : { task: input.task, refs };
       // Another answer to what is being gone on with already would come to nothing.
       if (goesOn && busy(kept.name) && !jobs().keys('task').includes(dedupe(wanted))) return refused('already_continued');
-      const job = await jobs().register(scope, { capability: 'task', input: wanted, source: { sourceEventId, ...(requestId === undefined ? {} : { requestId }) }, ...(goesOn ? { also: kept.sources } : {}) });
+      // The answer goes on with work done for a timed intent: still that one's.
+      const job = await jobs().register(goesOn && kept.intentId ? { ...scope, intentId: kept.intentId } : scope, { capability: 'task', input: wanted, source: { sourceEventId, ...(requestId === undefined ? {} : { requestId }) }, ...(goesOn ? { also: kept.sources } : {}) });
       if (job.status === 'rejected') return refused(job.failureCode);
       // A guess: how long it takes is only known when it is done.
       return derived({ status: 'processing', minutes: 5 + 10 * (jobs().recent(scope, 'task')?.ahead ?? 0), ...(job.duplicate ? { already: true } : {}),

@@ -1401,8 +1401,10 @@ export function WorldConsole({ t, standalone = false }) {
     const timed = wake.timed && Array.isArray(wake.timed.people) && Array.isArray(wake.timed.self) ? wake.timed : null;
     const timedRow = (who, item, kind, entityId) => h('tr', { key: `${kind}:${item.id}` },
       h('td', { className: 'bff-mono' }, who), h('td', { style: { whiteSpace: 'nowrap' } }, String(item.at ?? '—')),
-      h('td', null, named(`wake.timed.repeat.${item.repeat}`, item.repeat), item.night ? ` · ${named(`wake.timed.night.${item.night}`, item.night)}` : ''),
-      h('td', { style: { whiteSpace: 'nowrap' } }, day(item.nextAt)), h('td', null, named(`wake.timed.state.${item.state}`, item.state)),
+      h('td', null, named(`wake.timed.repeat.${item.repeat}`, item.repeat), item.night ? ` · ${named(`wake.timed.night.${item.night}`, item.night)}` : '', item.quiet ? ` · ${t('wake.timed.quiet')}` : ''),
+      h('td', { style: { whiteSpace: 'nowrap' } }, day(item.nextAt)), h('td', null, named(`wake.timed.state.${item.state}`, item.state),
+        // One to be done rather than said: when that person last heard of it.
+        item.quiet ? h('p', { className: 'bff-small bff-muted' }, Number.isFinite(item.toldAt) ? `${t('wake.timed.told')} ${day(item.toldAt)}` : t('wake.timed.untold')) : null),
       h('td', null, button('wake.timed.delete', () => setTimedConfirm({ kind, id: item.id, ...(entityId ? { entityId } : {}) }), { className: 'bff-danger-ghost bff-sm', icon: 'trash', disabled: busy })));
     // The fuses in force (an older Authority does not list them: no line rather than made-up numbers).
     const fuses = FUSES.filter(name => Number.isInteger(reach.fuses?.[name]));

@@ -335,7 +335,7 @@ test('a timed turn on time: she says it in her own words to the person (a friend
   const f = await fixture(t);
   f.reply = 'MOCK 衣服该收啦'; f.offers.push(timedOffer('tt-1'));
   await f.bridge.pollInitiations();
-  assert.deepEqual(f.runs[0].input, { text: 'MOCK 到点了：这是你答应在这个时间做的事："MOCK 收衣服"', initiated: true, timed: true });
+  assert.deepEqual(f.runs[0].input, { text: 'MOCK 到点了：这是你答应在这个时间做的事："MOCK 收衣服"', initiated: true, timed: true, mustSpeak: true, request: { id: 'tt-1' } });
   assert.deepEqual(f.sends.map(send => [send.user_id, send.message[0].data.text]), [['201', 'MOCK 衣服该收啦']]);
   assert.deepEqual(f.acks, [{ id: 'tt-1', outcome: 'sent' }]);
 });
@@ -358,9 +358,36 @@ test('a timed turn on time she declines, whose run fails or is stopped by the ca
   // Late (no mustSpeak): she may let it pass; nothing is sent, and she was not told she must speak.
   f.sendError = null; f.offers.push(timedOffer('tt-l', { mustSpeak: undefined, event: 'MOCK 晚了两小时' }));
   await f.bridge.pollInitiations();
-  assert.deepEqual([f.record('tt-l').status, f.sends.length, f.runs.at(-1).input.timed], ['declined', 5, undefined]);
+  assert.deepEqual([f.record('tt-l').status, f.sends.length, f.runs.at(-1).input.timed, f.runs.at(-1).input.mustSpeak], ['declined', 5, true, undefined]);
   // Malformed: dropped unrun.
   f.offers.push(timedOffer('tt-x', { remind: '' }));
   await f.bridge.pollInitiations();
   assert.equal(f.record('tt-x').status, 'dropped:target');
+});
+
+// One to be done, spoken of only when needed (Authority's `quiet`): no `mustSpeak`, and no `remind` unless it failed before.
+const quietOffer = (id, extra = {}) => timedOffer(id, { event: 'MOCK 到点了：这是你答应对方去做的事："MOCK 盯票价"', remind: undefined, mustSpeak: undefined, sourceEventId: 'qq:100:message:7', ...extra });
+test('a timed turn she may keep to herself: she says nothing and nothing is sent; one that failed or met the cap is reported as such, with no fixed line, for Authority to ask again; without a receipt it is unknown and never sent again', async t => {
+  const f = await fixture(t), fails = code => () => { throw Object.assign(new Error('x'), { code }); };
+  f.reply = DECLINE_MARK; f.offers.push(quietOffer('tq-d')); await f.bridge.pollInitiations();
+  assert.deepEqual(f.runs[0].input, { text: 'MOCK 到点了：这是你答应对方去做的事："MOCK 盯票价"', initiated: true, timed: true, request: { id: 'tq-d', sourceEventId: 'qq:100:message:7' } });
+  for (const [id, reply] of [['tq-f', fails('MODEL_UNAVAILABLE')], ['tq-b', fails('BUDGET_EXHAUSTED')]]) { f.reply = reply; f.offers.push(quietOffer(id)); await f.bridge.pollInitiations(); }
+  assert.deepEqual([f.sends.length, f.observations.length, f.acks.map(ack => ack.outcome)], [0, 0, ['declined', 'failed', 'deferred:budget']]);
+  f.reply = 'MOCK 降到 780 啦'; f.offers.push(quietOffer('tq-s')); await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends[0].message[0].data.text, f.acks.at(-1).outcome], ['MOCK 降到 780 啦', 'sent']);
+  f.sendError = () => true; f.offers.push(quietOffer('tq-u')); await f.bridge.pollInitiations(); f.offers.push(quietOffer('tq-u')); await f.bridge.pollInitiations(); await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends.length, f.record('tq-u').status], [2, 'unknown']);
+});
+
+test('a timed turn that failed before (`stuck`): failing again ends with a line that says it could not be done, not that it is time; letting it pass sends nothing, unless it is the last turn; malformed, it is dropped', async t => {
+  const f = await fixture(t), line = '你之前交代我的这件事，我这边没能做下去：MOCK 盯票价', stuck = { remind: 'MOCK 盯票价', stuck: true };
+  f.reply = DECLINE_MARK; f.offers.push(quietOffer('ts-d', stuck)); await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends.length, f.acks.at(-1).outcome], [0, 'declined']);
+  f.reply = () => { throw Object.assign(new Error('x'), { code: 'MODEL_UNAVAILABLE' }); }; f.offers.push(quietOffer('ts-f', stuck)); await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends.map(send => send.message[0].data.text), f.acks.at(-1).outcome, f.observations.length], [[line], 'reminded', 0]);
+  f.reply = DECLINE_MARK; f.offers.push(quietOffer('ts-l', { ...stuck, mustSpeak: true })); await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends.at(-1).message[0].data.text, f.sends.length, f.acks.at(-1).outcome, f.runs.at(-1).input.mustSpeak], [line, 2, 'reminded', true]);
+  const runs = f.runs.length;
+  for (const [n, extra] of [{ stuck: true }, { mustSpeak: true }, { ...stuck, stuck: 'yes' }, { sourceEventId: 7 }, { sourceEventId: '' }].entries()) { f.offers.push(quietOffer('ts-x' + n, extra)); await f.bridge.pollInitiations(); assert.equal(f.record('ts-x' + n).status, 'dropped:target'); }
+  assert.equal(f.runs.length, runs);
 });

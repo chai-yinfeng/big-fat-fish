@@ -71,6 +71,10 @@ system 说明只认 user 消息最开头的附注，聊天正文、工具结果�
 system、工具定义和落盘格式都不变，所以它之前和之后的请求仍然互为前缀。这类回合的模型请求带 `x-companion-run: initiated` 请求头，
 网关记到 `proactive` 类别。
 
+定时的回合另带 `input.timed`（只能跟 `initiated` 一起出现，不能跟 `light`）：这时可以交办 `task`。必须开口的那种再带 `input.mustSpeak`，附注换成
+“现在就跟对方说”、不提 `<不说>`。`input.request`（`{id, sourceEventId?}`，Authority 给的请求，定时的回合和它交出去的活做完的回合才有）让 `remember`
+在没有对方消息时凭请求给那一件打算记进度、改下一次或了结；模型看不到也不能指定它。
+
 醒来后的第一个回合（`input.morning`，只由渠道设置，不能和 `initiated`、`wake`、群聊或 `event` 同时出现）：user 消息里是 Authority 拼好的
 夜里消息（渠道说明行在方括号里，更早的消息用标明“机器整理的摘要，不是对方的原话”的摘要代替），附注里多一行 `MORNING_NOTE`：她刚醒、
 这些是夜里收下还没回的消息、方括号行不是对方的话、不想回就只回复 `<不说>`。是对方的消息引起的，所以按普通聊天计量（不带
@@ -123,7 +127,7 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
 - `companion_activity {capability, action, input}` 是“她自己去做一件要花时间的事”，可选的能力和动作由能力声明生成
   （`capabilities/providers` 的 `ACTIVITIES`，目前是 `video` 的 `watch`/`status`/`page`/`frames` 和 `task` 的 `start`/`continue`/`status`/`page`）。
   `watch` 的链接必须原样出现在对方这条消息里，来源消息由执行器从本回合的证据里取、
-  Authority 核对，模型不能指定；她自己开口的回合（包括任务做完的那一回合）不能用这个工具；活动返回的外部文字里的定界标记同样被
+  Authority 核对，模型不能指定；她自己开口的回合（包括任务做完的那一回合）不能用这个工具，只有定时的回合（`input.timed`）可以用 `task`，来源消息是 Authority 随请求给的那一条（`input.request.sourceEventId`）；活动返回的外部文字里的定界标记同样被
   中和。
 - `gateway-route.mjs` 不属于这个执行器：它是“交办的活”连模型的路由，放在这里只因为用同一个 pi-agent-core 和同一种打包；内容服务
   加载它，发行包里也打成单文件，见 [capabilities/providers/task/README.md](../providers/task/README.md)。

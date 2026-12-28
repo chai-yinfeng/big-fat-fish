@@ -196,3 +196,17 @@ test('carrying never breaks or redirects the turn: a hand-out for another conver
   await f.bridge.receive(f.message(201, 53));
   assert.deepEqual([f.runs.at(-1).input.event, f.sends.at(-1).user_id, f.acks.length], [undefined, '201', 7]);
 });
+
+test('work handed over for a timed task: what it was for follows the result, and the run is given the request, in a turn of its own, merged and riding on a message', async t => {
+  const f = await fixture(t), about = 'MOCK 这件活是为你答应对方的一件定时的事做的："MOCK 盯票价"';
+  f.offers.push(offer('about-1', 201, { about })); await f.bridge.pollInitiations();
+  assert.ok(f.runs[0].input.text.endsWith('MOCK-RESULT 固定文本\n\n' + about)); assert.deepEqual([f.runs[0].input.request, f.runs[0].input.timed], [{ id: 'about-1' }, undefined]);
+  f.offers.push(offer('about-2', 201, { about, jobRefs: [JOB, OTHER_JOB] })); await f.bridge.pollInitiations();
+  assert.deepEqual([f.runs[1].input.text.split(about).length, f.runs[1].input.text.split('MOCK-RESULT').length, f.runs[1].input.request], [2, 3, { id: 'about-2' }]);
+  f.carry[stream(201)] = { ...offer('about-3', 201, { about }), carried: true };
+  await f.bridge.receive(f.message(201, 90, 'MOCK 在吗'));
+  assert.ok(f.runs[2].input.event.endsWith(about)); assert.deepEqual([f.runs[2].input.request, f.runs[2].input.initiated], [{ id: 'about-3' }, undefined]);
+  // She may let it pass.
+  f.reply = '<不说>'; const sent = f.sends.length; f.offers.push(offer('about-4', 201, { about })); await f.bridge.pollInitiations();
+  assert.deepEqual([f.sends.length, f.acks.at(-1)], [sent, { id: 'about-4', outcome: 'declined' }]);
+});

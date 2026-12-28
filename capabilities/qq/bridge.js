@@ -14,8 +14,8 @@ import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from
 import { replySegments } from './faces.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
-import { JOB_REF, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
-import { timedFallback, timedInput } from '../channels/timed.js';
+import { JOB_REF, aboutOf, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
+import { timedFallback, timedInput, timedTurn } from '../channels/timed.js';
 import { takeStickerMarker, stickerMarkers, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
 
 const identifier = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
@@ -736,7 +736,8 @@ export class QQBridge {
       if (kind === 'wake') return await this.wake({ requestId, item, end, streamId, memoryEpoch, expiresAt, briefing: initiation.briefing, timeoutMs: initiation.timeoutMs, workspaceClear: initiation.workspaceClear === true });
       const target = typeof streamId === 'string' ? /^qq:([1-9]\d{0,19}):private:([1-9]\d{0,19})$/.exec(streamId) : null;
       if (kind === 'morning') return await this.morning({ cfg, initiation, requestId, item, end, target });
-      // `timed`: what she promised this person for this time (capabilities/channels/timed.js).
+      // `timed`: what she promised this person for this time (capabilities/channels/timed.js). `about`: what finished work
+      // was for, when it was handed over in such a turn (completion.js).
       const completion = kind === 'completion', notice = kind === 'notice', reach = kind === 'proactive' && initiation.event !== undefined, timed = kind === 'timed' ? timedInput(initiation) : null;
       const noticed = notice ? noticeText(initiation.notice, initiation.fields) : null;
       if (kind === 'timed' && !timed) return end('dropped:target');
@@ -768,7 +769,7 @@ export class QQBridge {
       // The same with a turn of this person on another channel: the person's turn lease (one ask, no wait).
       const lease = await this.turns.tryLease(streamId, requestId);
       if (!lease) return end('dropped:person_spoke');
-      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(jobRefs ? { jobRefs } : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
+      await this.turns.enqueue(streamId, () => this.initiated({ cfg, kind, requestId, item, streamId, userId: target[2], ...(completion ? { jobRef } : {}), ...(jobRefs ? { jobRefs } : {}), ...(completion || jobRefs ? aboutOf(initiation) : {}), ...(reach ? { event: initiation.event, light: initiation.light === true } : {}) }), undefined, lease);
     } catch { if (['queued', 'processing'].includes(item.status)) end('failed'); }
   }
   /** Her morning turn in one private conversation, as Authority handed it out (`morning`): the person's messages of her
@@ -826,11 +827,11 @@ export class QQBridge {
   /** The initiated run itself, in its conversation's queue: a turn with no message of the person. Her reply is split
    * and sent like any reply, each message with its own receipt; the first that fails or is unknown ends it, and
    * nothing is sent twice. Only delivered messages are observed as hers. */
-  async initiated({ cfg, kind, requestId, item, streamId, userId, jobRef, jobRefs, event: given, light = false, poke = false, morning = null, timed = null }) {
+  async initiated({ cfg, kind, requestId, item, streamId, userId, jobRef, jobRefs, event: given, light = false, poke = false, morning = null, timed = null, about = '', request = null }) {
     const scope = { streamId, memoryEpoch: item.memoryEpoch }, stream = { streamId, text: '' };
     const end = status => { item.status = status; this.save(); };
     // A timed turn she may not let pass ends with the fixed line instead (`reminded`; capabilities/channels/timed.js).
-    const remind = async () => { const sent = await this.fixedLine({ item, streamId, userId, text: timedFallback(timed.remind) }); end(sent === 'sent' ? 'reminded' : sent); };
+    const remind = async () => { const sent = await this.fixedLine({ item, streamId, userId, text: timedFallback(timed) }); end(sent === 'sent' ? 'reminded' : sent); };
     let sending = false, report = null;
     const meant = new Map();
     try {
@@ -844,11 +845,11 @@ export class QQBridge {
         : given ?? (jobRef ? await told(jobRef) : INITIATION_EVENTS[kind]);
       // A sticker marker is taken out and dropped: a run she starts herself sends no sticker yet. Nor does her morning turn.
       await this.turns.renew(streamId);
-      const input = morning ? { ...morning, morning: true } : { text: event, initiated: true, ...(light ? { light: true } : {}), ...(poke ? { poke: true } : {}), ...(timed?.mustSpeak ? { timed: true } : {}) };
+      const input = morning ? { ...morning, morning: true } : { text: about ? `${event}\n\n${about}` : event, initiated: true, ...(light ? { light: true } : {}), ...(poke ? { poke: true } : {}), ...(timed ? timedTurn(timed) : {}), ...(request ? { request } : {}) };
       const reply = await executeConversation(this.executor, { scope, requestId, input }), text = this.sayable(takeStickerMarker(reply).text);
       if (DECLINED.test(text)) return timed?.mustSpeak ? await remind() : end('declined');
       const pieces = splitReply(text).filter(piece => piece.trim());
-      if (timed && !pieces.length) return await remind();
+      if (timed?.remind && !pieces.length) return await remind();
       // What becomes of each message, and of the dropped markers, is reported when the run ends (finally).
       report = [...pieces.map(piece => deliveryPart({ type: 'text', text: piece })), ...markerParts(reply).map(mark => mark.part)];
       pieces.forEach((piece, index) => meant.set(report[index], piece));
@@ -874,8 +875,8 @@ export class QQBridge {
       // Nothing was left to say (only pieces that are never sent): nothing went out.
       end(pieces.length ? 'sent' : 'failed');
     } catch (error) {
-      // A timed turn whose run failed before anything went out (the cap included): the fixed line.
-      if (timed && !sending && !item.receipts?.length && error?.code !== 'WORLD_PAUSED') { await remind(); return; }
+      // A timed turn whose run failed before anything went out (the cap included): the fixed line, when it has one.
+      if (timed?.remind && !sending && !item.receipts?.length && error?.code !== 'WORLD_PAUSED') { await remind(); return; }
       // The daily cap used up: recorded, no notice to the owner from here, nothing retried.
       end(sending ? 'unknown' : item.receipts?.length ? 'partial' : error?.code === 'BUDGET_EXHAUSTED' ? 'deferred:budget' : error?.code === 'WORLD_PAUSED' ? 'dropped:paused' : 'failed');
     } finally {

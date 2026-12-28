@@ -492,9 +492,10 @@ export class ConsolidationDomain extends MemoryDomain {
         if (!(at > now)) return refuse('timed_at_passed');
         if (night === undefined && this.timedInNight(at, repeat)) return refuse('timed_at_night');
         if (found.body.timedAt === undefined && this.openTimedCount(e.id, stream.personId) >= TIMED.perPerson) return refuse('timed_limit_reached');
-        const observationId = words.evidence.observationId, { night: _night, ...rest } = found.body, dueDate = atDay(at);
+        // The person spoke of it just now: what was counted of a `quiet` one starts over.
+        const observationId = words.evidence.observationId, { night: _night, quiet: was, toldAt: _toldAt, failures: _failures, last: _last, ...rest } = found.body, dueDate = atDay(at), quiet = op.quiet ?? was === true;
         db.prepare('INSERT OR IGNORE INTO memory_sources(memory_id,observation_id) VALUES(?,?)').run(found.row.id, observationId);
-        const body = { ...rest, timedAt: atText(at), repeat, ...(night ? { night } : {}), nextAt: at, dueDate, expiresAt: repeat === 'once' ? intentExpiresAt(dueDate, now) : TIMED.foreverAt, valueFrom: [...valueFrom(found.body), [observationId]] };
+        const body = { ...rest, timedAt: atText(at), repeat, ...(night ? { night } : {}), ...(quiet ? { quiet: true, toldAt: now } : {}), nextAt: at, dueDate, expiresAt: repeat === 'once' ? intentExpiresAt(dueDate, now) : TIMED.foreverAt, valueFrom: [...valueFrom(found.body), [observationId]] };
         db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify(body), this.store.nextRevision(), found.row.id);
         counts.retime = (counts.retime ?? 0) + 1;
         return;
@@ -517,13 +518,16 @@ export class ConsolidationDomain extends MemoryDomain {
    * observationId, value?, key?, quote?, aliases?}` -> `{status:'accepted', id}` (the item that now holds it) or
    * `{status:'rejected', reason}`. The new row of an update or a merge is the conversation's, ranked as one it proposed. */
   memoryMaintain(capabilityId, input) {
-    closed(input, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night'], ['streamId', 'op', 'observationId']);
+    // In a turn of a timed intent there is no message of the person to go by: the request itself is (initiations.js).
+    if (input?.requestId !== undefined) return this.timedMaintain(capabilityId, input);
+    closed(input, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night', 'quiet'], ['streamId', 'op', 'observationId']);
     identifier(input.observationId);
     enumeration(input.op, ['confirm', 'update', 'merge', 'fade', 'settle']);
-    // `update` with `at` (and optionally `repeat`, `night`): a new time for an intent (intents.js TIMED).
+    // `update` with `at` (and optionally `repeat`, `night`, `quiet`): a new time for an intent (intents.js TIMED).
     if (input.at !== undefined && !Number.isFinite(parseAt(input.at))) fail('VALIDATION_ERROR', 'at must be a Beijing time YYYY-MM-DDTHH:MM+08:00');
     if (input.repeat !== undefined) enumeration(input.repeat, TIMED.repeats);
     if (input.night !== undefined) enumeration(input.night, TIMED.nights);
+    if (input.quiet !== undefined && typeof input.quiet !== 'boolean') fail('VALIDATION_ERROR', 'quiet must be boolean');
     const policy = this.store.db.prepare('SELECT policy FROM capabilities WHERE id=?').get(capabilityId)?.policy;
     const scope = contextScope(this.store, capabilityId, input.streamId);
     const targets = input.op === 'merge' ? input.targets : [input.target];
@@ -542,8 +546,8 @@ export class ConsolidationDomain extends MemoryDomain {
       const { target: _t, targets: _ts, streamId: _s, observationId: _o, ...fields } = input;
       const retime = input.op === 'update' && input.at !== undefined;
       // A time is only ever given with `update`, and then of an intent and without a value.
-      if (retime ? input.value !== undefined || input.key !== undefined || input.quote !== undefined || input.aliases !== undefined || !refs[0].startsWith('i') : ['at', 'repeat', 'night'].some(key => input[key] !== undefined)) return rejected(refs.some(ref => ref.startsWith('i')) && !retime ? 'not_maintainable' : 'invalid_op');
-      const op = retime ? { op: 'retime', id: refs[0], ref: 'o1', at: input.at, ...(input.repeat ? { repeat: input.repeat } : {}), ...(input.night ? { night: input.night } : {}) } : { ...fields, ...(input.op === 'merge' ? { ids: refs } : { id: refs[0] }), ref: 'o1' };
+      if (retime ? input.value !== undefined || input.key !== undefined || input.quote !== undefined || input.aliases !== undefined || !refs[0].startsWith('i') : ['at', 'repeat', 'night', 'quiet'].some(key => input[key] !== undefined)) return rejected(refs.some(ref => ref.startsWith('i')) && !retime ? 'not_maintainable' : 'invalid_op');
+      const op = retime ? { op: 'retime', id: refs[0], ref: 'o1', at: input.at, ...(input.repeat ? { repeat: input.repeat } : {}), ...(input.night ? { night: input.night } : {}), ...(input.quiet === undefined ? {} : { quiet: input.quiet }) } : { ...fields, ...(input.op === 'merge' ? { ids: refs } : { id: refs[0] }), ref: 'o1' };
       const { ref: _ref, ...shape } = op;
       if (!retime && !validOp(input.op === 'fade' || input.op === 'settle' ? shape : op)) return rejected(refs.some(ref => ref.startsWith('i')) ? 'not_maintainable' : 'invalid_op');
       const task = { capabilityId, items, refs: { o1: input.observationId } }, taskId = createHash('sha256').update(canonical({ capabilityId, ...input })).digest('hex');

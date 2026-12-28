@@ -41,6 +41,12 @@
 //   speech of hers. Later than that (a bridge was down) she is told how late and may say nothing; later than
 //   TIMED.lateMs it is closed as `dropped:late`. A 'once' one is settled when it went out (or may have, or she declined
 //   it late); otherwise it stays open for her to see in the next chat. One that repeats moves on to its next time.
+//   A `quiet` one is something to do, not to say: she speaks only when there is a reason to, it is late for nothing,
+//   speaking does not settle it, a turn that failed or could not go out is tried again an hour later, and the third
+//   failure in a row ends with a fixed line saying so. A 'once' one that would lapse unsettled gets a last turn, in which
+//   she must speak. In any timed turn she may hand work over (the job keeps the intent's ID, `requestIntent`), and in it
+//   and in the turn that tells that work's result she may note how far she got, set her next time or settle it
+//   (`timedMaintain`: that intent only, by the request that is out).
 //   Its own fault guard: TIMED.perDay a Beijing day (`dropped:timed_fuse`), not her reach-outs' fuse.
 // A third kind is handed out through the same `next` and reported through the same `ack`, and reaches nobody:
 // - `wake`: her private wake-up (wake.js). It runs in her own conversation, sends nothing, and is kept apart from the
@@ -70,16 +76,16 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { AuthorityError, capability, closed, enumeration, fail, identifier } from './identity.js';
 import { OpenDiaryDomain } from './open-diary.js';
-import { opaquePerson } from './context.js';
+import { opaquePerson, opaqueStream } from './context.js';
 import { roomProjection } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
-import { SENSITIVE } from './policies.js';
-import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentState, nextOccurrence, parseAt } from './intents.js';
+import { SECRET, SENSITIVE } from './policies.js';
+import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentExpiresAt, intentState, nextOccurrence, parseAt } from './intents.js';
 import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, freshAt, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
 import { recordBody, recordOf, writeRecord } from './self-records.js';
-import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderReachEvent, renderTimedEvent, selfStream, webHost, withOwnTimes } from './wake.js';
+import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderQuietEvent, renderReachEvent, renderTimedAbout, renderTimedEvent, selfStream, webHost, withOwnTimes } from './wake.js';
 
 const MINUTE = 60000, DAY = 24 * 3600000;
 /** The most the operator may set a high fuse to. */
@@ -129,6 +135,11 @@ const OWNER = 'person:owner';
 const timedRequestId = (intentId, fireAt) => 't-' + createHash('sha256').update(`${intentId}\0${fireAt}`).digest('hex').slice(0, 40);
 /** Outcomes of a timed turn after which a 'once' one is settled: it went out, may have, or she declined it (late). */
 const TIMED_DONE = ['sent', 'partial', 'unknown', 'reminded', 'declined'];
+/** Of a `quiet` one: the person heard of it (or may have); the turn came to nothing (she is asked again, and it counts). */
+const TIMED_TOLD = ['sent', 'partial', 'unknown', 'reminded', 'carried'], TIMED_FAILED = ['failed', 'deferred:budget', 'dropped:fuse_messages'];
+/** SQL over memory_items `m`: a `quiet` 'once' intent nobody settled that lapses by the first bound time and has nothing to
+ * come after the second (its last turn not given yet). */
+const LAPSING_SQL = "(json_extract(m.body,'$.state')='open' AND json_extract(m.body,'$.quiet')=1 AND json_extract(m.body,'$.repeat')='once' AND json_extract(m.body,'$.last') IS NULL AND json_extract(m.body,'$.expiresAt')<=? AND COALESCE(json_extract(m.body,'$.nextAt'),0)<=?)";
 /** The ID of a mood or a note. One written by a release before they had IDs is named by its wake-up and its time. */
 const recordId = item => item.id ?? `${item.wakeId}:${item.at}`;
 /** Her own timers a briefing lists (with refs she can change or cancel them by). */
@@ -173,7 +184,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       else if (item.status === 'waiting') { const refusal = item.kind === 'morning' ? this.#morningRefusal(item, now) : this.#refusal(item, world, now); if (refusal) this.#close(item, refusal, now); }
       else continue;
       if (item.status === 'closed' && item.source === 'reach') this.#reachEnded(state, item, now, world);
-      if (item.status === 'closed' && item.kind === 'timed') this.#timedEnded(item);
+      if (item.status === 'closed' && item.intentId) this.#timedEnded(item, now);
     }
   }
   /** The private conversation a person is to be reached in: the one, on any conversation channel where an account
@@ -229,8 +240,27 @@ export class InitiationDomain extends OpenDiaryDomain {
    * the person's next message and on nothing else (nothing is made up for after a pause). */
   #jobHold(job, world, now) {
     if (world.paused || world.revision !== job.worldRevision) return 'dropped:paused';
-    if (now - job.endedAt >= INITIATION.completionMs) return 'dropped:expired';
+    // (One of a `quiet` timed intent still open is told however late: nobody would hear of it otherwise.)
+    if (now - job.endedAt >= INITIATION.completionMs && !this.#jobIntent(job, now)?.body.quiet) return 'dropped:expired';
     return null;
+  }
+  /** The timed intent a job was handed over for (`source.intentId`, put there by the server, see `requestIntent`), as it
+   * stands: still that person's and open. Null otherwise: the job is then told like any other. */
+  #jobIntent(job, now) { return typeof job.source?.intentId === 'string' ? this.#openIntent(job.source.intentId, job.scope.personId, now) : null; }
+  /** An open intent by its ID (of `personId`, when given): `{id,entityId,body}`, or null. */
+  #openIntent(id, personId, now) {
+    const row = this.store.db.prepare("SELECT entity_id AS entityId,body FROM memory_items WHERE id=? AND person_id=COALESCE(?,person_id) AND collection='notes' AND kind='intent' AND status='active'").get(id, personId), body = row && JSON.parse(row.body);
+    return body && intentState(body, now) === 'open' ? { id, entityId: row.entityId, body } : null;
+  }
+  /** What the timed intents behind these handed-out jobs are, for the turn that tells the results (`about`), or null. */
+  #aboutIntents(items, now) {
+    const ids = [...new Set(items.map(item => item.intentId).filter(Boolean))];
+    const blocks = ids.map(id => this.#openIntent(id, items[0].personId, now)).filter(Boolean).map(({ id, body }) => renderTimedAbout({ ...this.#timedFacts(id, body), now }));
+    return blocks.length ? { about: blocks.join('\n\n') } : {};
+  }
+  /** What her turns about a timed intent say of it. */
+  #timedFacts(id, body) {
+    return { id, text: String(body.text ?? ''), repeat: body.repeat ?? 'once', progress: body.progress, progressAt: body.progressAt, toldAt: body.toldAt, setAt: body.evidence?.at, heard: this.store.heard(body) };
   }
   /** The finished jobs of one channel that may still be told, out of what the content service listed as untold. A
    * job is its conversation's, and a conversation is on one channel: a job of another channel is left to that
@@ -282,10 +312,10 @@ export class InitiationDomain extends OpenDiaryDomain {
   #issue(state, job, capabilityId, now, carried, mergedInto = null) {
     const item = {
       id: randomUUID(), kind: 'completion', source: 'job', capabilityId, streamId: job.scope.streamId, personId: job.scope.personId, entityId: job.scope.entityId,
-      memoryEpoch: job.scope.memoryEpoch, jobRef: job.id, keepUntil: job.expiresAt, ...(carried ? { carried: true } : {}), ...(mergedInto ? { mergedInto } : {}), createdAt: now, issuedAt: now, expiresAt: now + INITIATION.ttlMs, status: 'issued',
+      memoryEpoch: job.scope.memoryEpoch, jobRef: job.id, keepUntil: job.expiresAt, ...(this.#jobIntent(job, now) ? { intentId: job.source.intentId } : {}), ...(carried ? { carried: true } : {}), ...(mergedInto ? { mergedInto } : {}), createdAt: now, issuedAt: now, expiresAt: now + INITIATION.ttlMs, status: 'issued',
     };
     state.items.push(item); this.#notices.push({ id: job.id, state: 'issued' });
-    return { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt, jobRef: item.jobRef, ...(carried ? { carried: true } : {}) };
+    return { id: item.id, kind: item.kind, streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: item.expiresAt, jobRef: item.jobRef, ...(carried ? { carried: true } : {}), ...(mergedInto ? {} : this.#aboutIntents([item], now)) };
   }
   #view(item) {
     return { id: item.id, kind: item.kind, source: item.source, person: opaquePerson(item.personId), owner: item.personId === OWNER, status: item.status, outcome: item.outcome ?? null, createdAt: item.createdAt, issuedAt: item.issuedAt ?? null, endedAt: item.endedAt ?? null, ...(item.mergedInto ? { mergedInto: item.mergedInto } : {}) };
@@ -376,13 +406,13 @@ export class InitiationDomain extends OpenDiaryDomain {
             // Merged with finished jobs of the same conversation, the turn is no longer light: it answers what the
             // person asked for, as a completion's turn does.
             const jobRefs = input.merge === true ? this.#merge(state, item, ready, capabilityId, now) : [];
-            if (jobRefs.length) { item.jobRefs = jobRefs; initiation.jobRefs = jobRefs; } else initiation.light = true;
+            if (jobRefs.length) { item.jobRefs = jobRefs; initiation.jobRefs = jobRefs; Object.assign(initiation, this.#aboutIntents(state.items.filter(entry => entry.mergedInto === item.id), now)); } else initiation.light = true;
           }
         } else if (ready.length) {
           initiation = this.#issue(state, ready[0], capabilityId, now, false);
           if (input.merge === true) {
             const primary = state.items.at(-1), jobRefs = this.#merge(state, primary, ready.slice(1), capabilityId, now);
-            if (jobRefs.length) { primary.jobRefs = jobRefs; initiation.jobRefs = [primary.jobRef, ...jobRefs]; }
+            if (jobRefs.length) { primary.jobRefs = jobRefs; initiation.jobRefs = [primary.jobRef, ...jobRefs]; Object.assign(initiation, this.#aboutIntents([primary, ...state.items.filter(entry => entry.mergedInto === primary.id)], now)); }
           }
         }
         // Nothing for anybody: her own wake-up may be due (a request to a person always goes first).
@@ -447,12 +477,12 @@ export class InitiationDomain extends OpenDiaryDomain {
       // The request and every job merged into it end alike: one turn told them all, or none.
       for (const ended of [item, ...state.items.filter(entry => entry.mergedInto === item.id && (entry.status !== 'closed' || entry.unreported))]) {
         this.#close(ended, input.outcome, now); delete ended.unreported;
+        if (ended.intentId) this.#timedEnded(ended, now);
         if (ended.jobRef) this.#notices.push({ id: ended.jobRef, state: SETTLED.includes(input.outcome) ? 'closed' : 'carry', outcome: input.outcome });
       }
       // The gateway's spend cap refused the run (it stops this kind of work first): recorded, nothing is retried.
       if (input.outcome === 'deferred:budget') state.deferredAt = now;
       if (item.source === 'reach') this.#reachEnded(state, item, now, this.worldStatus());
-      if (item.kind === 'timed') this.#timedEnded(item);
       this.#save(state);
       return { status: 'recorded' };
     });
@@ -995,14 +1025,18 @@ export class InitiationDomain extends OpenDiaryDomain {
    * bridge was down past several), and its next time is moved on in the same transaction: none for a 'once' one, the
    * next one to come for one that repeats. Closed at once when it is already later than TIMED.lateMs (`dropped:late`),
    * the person has no private conversation (`dropped:target`) or the day's fault guard of timed turns is hit
-   * (`dropped:timed_fuse`, and the ceiling record). Inside the caller's transaction; the caller saves `state`. */
+   * (`dropped:timed_fuse`, and the ceiling record). A `quiet` one is something to do, so it is never too late for it and
+   * it waits through a pause; a 'once' one about to lapse unsettled, with nothing to come, gets its last turn (`last`).
+   * Inside the caller's transaction; the caller saves `state`. */
   #timedDue(state, world, now) {
     const rows = this.store.db.prepare(`SELECT m.id,m.entity_id AS entityId,m.person_id AS personId,m.body FROM memory_items m WHERE m.collection='notes' AND m.kind='intent' AND m.status='active' AND m.person_id IS NOT NULL
-      AND ${TIMED_SQL} AND json_extract(m.body,'$.nextAt')<=? AND ${OPEN_INTENT_SQL} ORDER BY json_extract(m.body,'$.nextAt'),m.rowid`).all(now, now);
+      AND ${TIMED_SQL} AND (json_extract(m.body,'$.nextAt')<=? AND ${OPEN_INTENT_SQL} OR ${LAPSING_SQL}) ORDER BY json_extract(m.body,'$.nextAt'),m.rowid`).all(now, now, now + TIMED.lastMs, now);
     if (!rows.length) return;
     const own = this.#initiative(), stored = JSON.stringify(own), today = beijingDay(now);
     for (const row of rows) {
-      const body = JSON.parse(row.body), at = parseAt(body.timedAt), repeat = TIMED.repeats.includes(body.repeat) ? body.repeat : 'once';
+      const body = JSON.parse(row.body), at = parseAt(body.timedAt), repeat = TIMED.repeats.includes(body.repeat) ? body.repeat : 'once', quiet = body.quiet === true;
+      if (quiet && world.paused) continue;
+      if (quiet && repeat === 'once' && !body.last && body.expiresAt <= now + TIMED.lastMs) Object.assign(body, { last: true, nextAt: now, dueDate: atDay(now), expiresAt: intentExpiresAt(atDay(now), now) });
       if (!Number.isFinite(at) || !Number.isSafeInteger(body.nextAt)) continue;
       const fireAt = dueOccurrence(at, repeat, body.nextAt, now), next = repeat === 'once' ? null : nextOccurrence(at, repeat, now);
       const moved = { ...body, nextAt: next, ...(next === null ? {} : { dueDate: atDay(next) }) };
@@ -1011,12 +1045,12 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (state.items.some(item => item.id === id)) continue;
       const target = this.#recentStream(row.personId), day = own.timedDay?.day === today ? own.timedDay : { day: today, count: 0 };
       const item = { id, kind: 'timed', source: 'promise', intentId: row.id, personId: row.personId, entityId: row.entityId, ...(target ? { capabilityId: target.capabilityId, streamId: target.streamId } : {}),
-        fireAt, repeat, ...(body.night ? { night: body.night } : {}), worldRevision: world.revision, createdAt: now, expiresAt: fireAt + TIMED.lateMs, status: 'waiting' };
+        fireAt, repeat, ...(body.night ? { night: body.night } : {}), worldRevision: world.revision, createdAt: now, expiresAt: (quiet ? now : fireAt) + TIMED.lateMs, status: 'waiting' };
       const refusal = now >= item.expiresAt ? 'dropped:late' : !target || target.entityId !== row.entityId ? 'dropped:target' : day.count >= TIMED.perDay ? 'dropped:timed_fuse' : null;
       if (refusal === 'dropped:timed_fuse') this.ceilingHit('timed.per_day', { max: TIMED.perDay });
       if (!refusal) { day.count++; own.timedDay = day; }
       state.items.push(item);
-      if (refusal) { this.#close(item, refusal, now); this.#timedEnded(item); }
+      if (refusal) { this.#close(item, refusal, now); this.#timedEnded(item, now); }
     }
     if (JSON.stringify(own) !== stored) this.#saveInitiative(own);
   }
@@ -1034,22 +1068,98 @@ export class InitiationDomain extends OpenDiaryDomain {
   }
   /** A timed request goes out: its event block, built now from the intent as it stands, in the conversation's memory
    * epoch as it stands now. On time (`mustSpeak`) unless it was handed out later than TIMED.onTimeMs after its time.
-   * `remind`: the task's text for the bridge's fixed line. */
+   * `remind`: the task's text for the bridge's fixed line. A `quiet` one must be spoken of only in its last turn, and has
+   * a fixed line (`stuck`: that she could not do it) only then and once it failed TIMED.failures - 1 times in a row.
+   * `sourceEventId`: the message it was set by, when that is in this very conversation: what she hands over in the turn is
+   * filed under it, and is forgotten with it. */
   #timedOut(item, now) {
     const body = JSON.parse(this.store.db.prepare('SELECT body FROM memory_items WHERE id=?').get(item.intentId).body), late = Math.max(0, now - item.fireAt), onTime = late < TIMED.onTimeMs;
     Object.assign(item, { status: 'issued', issuedAt: now, late, memoryEpoch: this.streamEpoch(this.entity(item.entityId), item.capabilityId, item.streamId) });
-    const text = String(body.text ?? '');
+    const text = String(body.text ?? ''), source = this.store.db.prepare(`SELECT o.event_id AS eventId FROM memory_sources s JOIN observations o ON o.id=s.observation_id
+      WHERE s.memory_id=? AND o.capability_id=? AND o.stream_id=? AND o.forgotten=0 ORDER BY o.rowid LIMIT 1`).get(item.intentId, item.capabilityId, item.streamId);
+    const quiet = body.quiet === true, stuck = quiet && (body.last === true || (body.failures ?? 0) >= TIMED.failures - 1);
     return {
       id: item.id, kind: 'timed', streamId: item.streamId, memoryEpoch: item.memoryEpoch, expiresAt: now + INITIATION.ttlMs,
-      event: renderTimedEvent({ text, at: item.fireAt, repeat: item.repeat, late: onTime ? 0 : late, now, heard: this.store.heard(body) }), remind: text,
-      ...(onTime ? { mustSpeak: true } : {}),
+      event: quiet ? renderQuietEvent({ ...this.#timedFacts(item.intentId, body), at: item.fireAt, late: onTime ? 0 : late, last: body.last === true, now })
+        : renderTimedEvent({ text, at: item.fireAt, repeat: item.repeat, late: onTime ? 0 : late, now, heard: this.store.heard(body) }),
+      ...(!quiet || stuck ? { remind: text } : {}), ...(stuck ? { stuck: true } : {}),
+      ...((quiet ? body.last === true : onTime) ? { mustSpeak: true } : {}), ...(source ? { sourceEventId: source.eventId } : {}),
     };
   }
   /** A timed request was closed: a 'once' one is settled when it went out (or may have, or she declined it late);
-   * otherwise it stays open (she sees it in the next chat, until it lapses). One that repeats has moved on already. */
-  #timedEnded(item) {
-    if (item.repeat !== 'once' || !TIMED_DONE.includes(item.outcome)) return;
-    this.settleIntentNow(item.entityId, item.intentId);
+   * otherwise it stays open (she sees it in the next chat, until it lapses). One that repeats has moved on already, and
+   * so has one she gave a next time in that very turn. A `quiet` one is never settled here: a turn that failed, or could
+   * not go out, is tried again after TIMED.againMs, and the failures in a row are counted; any other ending clears them. The
+   * same after a turn that told the result of work handed over for it (`completion`). */
+  #timedEnded(item, now) {
+    const found = this.#openIntent(item.intentId, null, now);
+    if (!found) return;
+    const { body } = found;
+    if (!body.quiet) { if (item.kind === 'timed' && item.repeat === 'once' && TIMED_DONE.includes(item.outcome) && !Number.isSafeInteger(body.nextAt)) this.settleIntentNow(item.entityId, item.intentId); return; }
+    const { failures = 0, ...rest } = body, failed = TIMED_FAILED.includes(item.outcome);
+    let next = rest;
+    if (failed || item.kind === 'timed' && item.outcome.startsWith('dropped:')) {
+      const nextAt = Math.min(body.nextAt ?? Infinity, now + TIMED.againMs);
+      next = { ...rest, nextAt, dueDate: atDay(nextAt), ...(failures + failed ? { failures: failures + failed } : {}) };
+    } else if (TIMED_TOLD.includes(item.outcome) && !item.unreported) next = { ...rest, toldAt: now };
+    if (JSON.stringify(next) !== JSON.stringify(body)) this.#putIntent(found.id, next);
+  }
+  #putIntent(id, body) { this.store.db.prepare('UPDATE memory_items SET body=?,revision=? WHERE id=?').run(JSON.stringify(body), this.store.nextRevision(), id); }
+  /** The intents a request that is out is about: a timed turn's own, or those the finished jobs it tells were handed over
+   * for. Only while it is out (not reported, not past INITIATION.reportMs), on its own channel, in its own conversation,
+   * which is still that person's private one in the same memory epoch. Null when there is no such request. */
+  #requestOut(capabilityId, streamId, id) {
+    const state = this.#state(), item = state.items.find(entry => entry.id === id);
+    if (!item || item.status !== 'issued' || item.mergedInto || item.capabilityId !== capabilityId || item.streamId !== streamId || this.now() - item.issuedAt >= INITIATION.reportMs) return null;
+    const stream = this.store.db.prepare('SELECT person_id AS personId,audience,entity_id AS entityId FROM streams WHERE capability_id=? AND stream_id=?').get(capabilityId, streamId);
+    if (!stream || stream.audience !== 'private' || stream.personId !== item.personId || stream.entityId !== item.entityId || this.streamEpoch(this.entity(item.entityId), capabilityId, streamId) !== item.memoryEpoch) return null;
+    return { item, intentIds: [item, ...state.items.filter(entry => entry.mergedInto === item.id)].map(entry => entry.intentId).filter(Boolean) };
+  }
+  /** For the server: the timed intent whose turn asks the content service for something, by the run's own request ID (the
+   * channel's: its prefix, then the ID Authority gave), or null. Only a timed turn that is out. */
+  requestIntent(capabilityId, { streamId, requestId }) {
+    const out = typeof requestId === 'string' && typeof streamId === 'string' ? this.#requestOut(capabilityId, streamId, requestId.slice(requestId.lastIndexOf(':') + 1)) : null;
+    return out?.item.kind === 'timed' ? out.item.intentId : null;
+  }
+  /** The conversation's `remember` in a turn that has no message of the person to go by: a timed turn, or one that tells
+   * the result of work handed over in one. What it goes by is the request (`requestId`, as `next` or `carry` gave it), and
+   * all it may touch is the intent that request is about: `{op:'update', progress?, at?, night?}` (how far she got; when
+   * she looks again, not sooner than TIMED.selfMinMs, and for one that repeats only as one more time before the next) or
+   * `{op:'settle'}`. Answers like memoryMaintain, which hands it here. */
+  timedMaintain(capabilityId, input) {
+    closed(input, ['streamId', 'op', 'target', 'requestId', 'progress', 'at', 'night'], ['streamId', 'op', 'target', 'requestId']);
+    for (const field of ['streamId', 'target', 'requestId']) identifier(input[field]);
+    if (!['update', 'settle'].includes(input.op) || (input.op === 'settle') !== (input.progress === undefined && input.at === undefined) || input.night !== undefined && (input.at === undefined || !TIMED.nights.includes(input.night))) fail('VALIDATION_ERROR', 'update takes progress or at (night only with at), settle neither');
+    if (input.progress !== undefined && (typeof input.progress !== 'string' || !input.progress.trim())) fail('VALIDATION_ERROR', 'progress must be text');
+    const at = input.at === undefined ? null : parseAt(input.at);
+    if (Number.isNaN(at)) fail('VALIDATION_ERROR', 'at must be a Beijing time YYYY-MM-DDTHH:MM+08:00');
+    return this.store.transaction(() => {
+      const now = this.now(), rejected = reason => ({ status: 'rejected', reason });
+      if (this.worldStatus().paused) return rejected('world_paused');
+      const out = this.#requestOut(capabilityId, input.streamId, input.requestId);
+      if (!out) return rejected('request_closed');
+      if (!out.intentIds.includes(input.target)) return rejected('not_visible');
+      const found = this.#openIntent(input.target, out.item.personId, now);
+      if (!found) return rejected('not_open');
+      if (input.op === 'settle') this.settleIntentNow(found.entityId, found.id);
+      else {
+        const { body } = found, once = (body.repeat ?? 'once') === 'once';
+        if (input.progress !== undefined && input.progress.trim().length > TIMED.progressChars) return rejected('progress_too_long');
+        if (input.progress !== undefined && SECRET.test(input.progress)) return rejected('sensitive_retention_denied');
+        if (at !== null && at < now - now % MINUTE + TIMED.selfMinMs) return rejected('timed_too_soon');
+        if (at !== null && input.night === undefined && this.timedInNight(at)) return rejected('timed_at_night');
+        if (at !== null) {
+          const nextAt = once ? at : Math.min(at, body.nextAt ?? Infinity);
+          Object.assign(body, { nextAt, dueDate: atDay(nextAt), ...(once ? { timedAt: atText(at), expiresAt: intentExpiresAt(atDay(at), now) } : {}), ...(input.night && nextAt === at ? { night: input.night } : {}) });
+          delete body.last;
+        }
+        if (input.progress !== undefined) Object.assign(body, { progress: input.progress.trim(), progressAt: now });
+        this.#putIntent(found.id, body);
+      }
+      // IDs and the operation only: no text.
+      this.store.audit({ type: 'memory.maintained', entityId: found.entityId, capabilityId, stream: opaqueStream(capabilityId, input.streamId), person: opaquePerson(out.item.personId), op: input.op === 'settle' ? 'settle' : at === null ? 'progress' : 'retime', targets: [found.id], id: found.id, revision: this.store.get('revision'), at: now });
+      return { status: 'accepted', id: found.id, ...(at === null ? {} : { nextAt: found.body.nextAt }) };
+    });
   }
   /** Is a time (ms) in her night? In the night drawn already, when it is that night's (within twelve hours of it), else
    * by the two centres of the settings, each moved by the most a night is ever moved (SLEEP.jitterMs). One that
@@ -1770,14 +1880,15 @@ export class InitiationDomain extends OpenDiaryDomain {
     };
   }
   /** The timed intents of each person (opaque labels), open ones and those settled within the last TIMED_VIEW_DAYS, the
-   * soonest first, and her own timers. `{people:[{person,owner,items:[{id,entityId,at,repeat,night,nextAt,state}]}],self:[...]}`. */
+   * soonest first, and her own timers. `{people:[{person,owner,items:[{id,entityId,at,repeat,night,nextAt,state,quiet?,toldAt?}]}],self:[...]}`
+   * (`toldAt`, of a `quiet` one: when the person last heard of it, null when never). */
   #timedView(own, now) {
     const people = new Map();
     for (const row of this.store.db.prepare(`SELECT m.id,m.entity_id AS entityId,m.person_id AS personId,m.body FROM memory_items m WHERE m.collection='notes' AND m.kind='intent' AND m.status='active' AND m.person_id IS NOT NULL AND ${TIMED_SQL} ORDER BY m.rowid`).all()) {
       const body = JSON.parse(row.body), state = intentState(body, now);
       if (state !== 'open' && !(state === 'done' && body.settledAt >= now - TIMED_VIEW_DAYS * DAY)) continue;
       if (!people.has(row.personId)) people.set(row.personId, []);
-      people.get(row.personId).push({ id: row.id, entityId: row.entityId, at: body.timedAt, repeat: body.repeat ?? 'once', night: body.night ?? null, nextAt: state === 'open' ? body.nextAt ?? null : null, state });
+      people.get(row.personId).push({ id: row.id, entityId: row.entityId, at: body.timedAt, repeat: body.repeat ?? 'once', night: body.night ?? null, nextAt: state === 'open' ? body.nextAt ?? null : null, state, ...(body.quiet ? { quiet: true, toldAt: body.toldAt ?? null } : {}) });
     }
     const soonest = (a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity);
     return {

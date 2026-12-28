@@ -12,6 +12,8 @@ import { morningInput } from './turns.js';
 export const JOB_REF = /^job:[a-f0-9-]{36}$/;
 /** The longest text of one turn the executor takes (capabilities/conversation/agent.js, `input.text`). */
 export const MAX_TURN_CHARS = 24000;
+/** The longest event block that rides on a turn (the same, `input.event`). */
+const MAX_EVENT_CHARS = 4000;
 /** What she is told when a background job of this conversation ended, from what the content service returned for it
  * (the result is machine-made text, labelled as such). Throws when that is not a finished job. */
 export function completionEvent(result) {
@@ -22,11 +24,17 @@ export function completionEvent(result) {
   if (['failed', 'expired'].includes(result?.status) && typeof result.failureCode === 'string' && /^[a-z_]{1,32}$/.test(result.failureCode)) return `你之前答应对方去做的事（${title}）没有做成（原因代码：${result.failureCode}）。可以如实告诉对方这次没做成。`;
   throw new Error('CHANNEL_JOB_RESULT');
 }
+/** What Authority adds when finished work was handed over in a turn of a timed intent (`about`): the block after the
+ * result, and what the executor is given of the request (agent.js `input.request`). `{}` for any other job. */
+export function aboutOf(initiation) {
+  const { id, about } = initiation;
+  return typeof about === 'string' && about && about.length <= 12000 ? { about, request: { id } } : {};
+}
 /** As an ordinary turn of `scope` begins: what Authority hands out to ride on it (her morning request of this
  * conversation, else a finished job of it the person was not told about yet), recorded under `prefix` + its id so it is
  * reported once (`reportInitiations`). `read(ref)`: the job's result in this conversation's scope. -> `{ item, morning, night }`
  * (`night`: where each message stands in its text, as Authority sent it),
- * `{ item, event }`, or null. Whatever goes wrong here, the turn itself goes on without it: a hand-out for another
+ * `{ item, event, request? }`, or null. Whatever goes wrong here, the turn itself goes on without it: a hand-out for another
  * conversation or epoch is `dropped:target`, a result that cannot be read `failed`. */
 export async function takeCarried(host, scope, { prefix, read }) {
   if (typeof host.authority.initiationCarry !== 'function') return null;
@@ -43,7 +51,8 @@ export async function takeCarried(host, scope, { prefix, read }) {
         return { item, morning, night: initiation.night };
       }
       if (initiation.kind !== 'completion' || initiation.streamId !== scope.streamId || initiation.memoryEpoch !== scope.memoryEpoch || typeof initiation.jobRef !== 'string' || !JOB_REF.test(initiation.jobRef)) { item.status = 'dropped:target'; host.save(); return null; }
-      return { item, event: completionEvent(await read(initiation.jobRef)) };
+      const told = completionEvent(await read(initiation.jobRef)), { about, request } = aboutOf(initiation), event = about ? `${told}\n\n${about}` : told;
+      return { item, event: event.length <= MAX_EVENT_CHARS ? event : told, ...(request ? { request } : {}) };
     } catch { item.status = 'failed'; host.save(); return null; }
   } catch { return null; }
 }
@@ -57,7 +66,7 @@ export function withCarried(host, carry, input) {
     if (night.text.length + 1 + input.text.length > MAX_TURN_CHARS) { carry.item.status = 'failed'; host.save(); return { input, carry: null }; }
     return { input: { ...input, text: night.text + '\n' + input.text, evidence: [...night.evidence, ...input.evidence], morning: true }, carry };
   }
-  return { input: carry ? { ...input, event: carry.event } : input, carry };
+  return { input: carry ? { ...input, event: carry.event, ...(carry.request ? { request: carry.request } : {}) } : input, carry };
 }
 /** She has it now, in a stored turn: it counts as told, whatever becomes of sending the reply. */
 export function carried(host, carry) {

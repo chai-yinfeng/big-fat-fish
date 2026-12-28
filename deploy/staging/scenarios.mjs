@@ -474,10 +474,10 @@ export const STEPS = {
   },
   /** Her intents in the operator listing (kind 'intent'): `contains` waits for one of that person's whose text has it,
    * with the `state` and `due` day given; `absent` requires that no intent of anybody has the text. */
-  async expectIntent(run, _ctx, { person, contains, state = 'open', due, absent, timeoutMs = 20000 }) {
+  async expectIntent(run, _ctx, { person, contains, state = 'open', due, progress, absent, timeoutMs = 20000 }) {
     const intents = async () => (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.kind === 'intent');
     if (contains !== undefined) {
-      const found = await run.poll(async () => (await intents()).find(item => item.text.includes(contains)) ?? null, timeoutMs, `Authority has no intent containing ${JSON.stringify(contains)}`);
+      const found = await run.poll(async () => (await intents()).find(item => item.text.includes(contains) && (progress === undefined || String(item.progress ?? '').includes(progress))) ?? null, timeoutMs, `Authority has no intent containing ${JSON.stringify(contains)}${progress === undefined ? '' : ` with progress ${JSON.stringify(progress)}`}`);
       if (found.personId !== run.personId(person)) fail(`the intent containing ${JSON.stringify(contains)} is not ${person}'s`);
       if (found.visibility !== 'private' || found.state !== state || found.dueDate !== (due ?? null)) fail(`the intent containing ${JSON.stringify(contains)} is ${found.visibility}, ${found.state}, due ${found.dueDate}; expected private, ${state}, due ${due ?? null}`);
     }

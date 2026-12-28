@@ -416,7 +416,7 @@ test('a timed turn (as on QQ): on time she speaks; declined, failed or stopped b
   f.executor.reply = () => 'MOCK 衣服该收啦';
   f.authority.initiations.push(timed('t1'));
   await f.bridge.pollInitiations(); await f.settle();
-  assert.deepEqual(f.requests.at(-1).input, { text: '[到点了：MOCK 收衣服]', initiated: true, timed: true });
+  assert.deepEqual(f.requests.at(-1).input, { text: '[到点了：MOCK 收衣服]', initiated: true, timed: true, mustSpeak: true, request: { id: 't1' } });
   assert.deepEqual([f.driver.sent.at(-1).account, f.driver.sent.at(-1).text, f.acks.at(-1)], ['Z05', 'MOCK 衣服该收啦', { id: 't1', outcome: 'sent' }]);
   const observed = f.observations.length;
   for (const [id, reply] of [['t2', () => '<不说>'], ['t3', () => { throw Object.assign(new Error('x'), { code: 'MODEL_UNAVAILABLE' }); }], ['t4', () => { throw Object.assign(new Error('x'), { code: 'BUDGET_EXHAUSTED' }); }]]) {
@@ -429,5 +429,20 @@ test('a timed turn (as on QQ): on time she speaks; declined, failed or stopped b
   const sent = f.driver.sent.length;
   f.executor.reply = () => '<不说>'; f.authority.initiations.push(timed('t5', { mustSpeak: undefined }));
   await f.bridge.pollInitiations(); await f.settle();
-  assert.deepEqual([f.driver.sent.length, f.acks.at(-1), f.requests.at(-1).input.timed], [sent, { id: 't5', outcome: 'declined' }, undefined]);
+  assert.deepEqual([f.driver.sent.length, f.acks.at(-1), f.requests.at(-1).input.timed, f.requests.at(-1).input.mustSpeak], [sent, { id: 't5', outcome: 'declined' }, true, undefined]);
+});
+
+test('a timed turn she may keep to herself (as on QQ): silence and failures send nothing; one that failed before ends with the line that says it could not be done; no receipt, never sent again', async t => {
+  const f = await fixture(t), stuck = { remind: 'MOCK 盯票价', stuck: true };
+  const go = async (id, reply, extra = {}) => { f.executor.reply = reply; f.authority.initiations.push({ id, kind: 'timed', streamId: 'wechat:private:Z05', memoryEpoch: 0, expiresAt: f.now + 600000, event: '[到点了：MOCK 盯票价]', sourceEventId: 'wechat:7', ...extra }); await f.bridge.pollInitiations(); await f.settle(); };
+  const fails = code => () => { throw Object.assign(new Error('x'), { code }); };
+  await go('q1', () => '<不说>');
+  assert.deepEqual(f.requests.at(-1).input, { text: '[到点了：MOCK 盯票价]', initiated: true, timed: true, request: { id: 'q1', sourceEventId: 'wechat:7' } });
+  await go('q2', fails('MODEL_UNAVAILABLE')); await go('q3', fails('BUDGET_EXHAUSTED')); await go('q4', () => '<不说>', stuck);
+  assert.deepEqual([f.driver.sent.length, f.acks.map(ack => ack.outcome)], [0, ['declined', 'failed', 'deferred:budget', 'declined']]);
+  await go('q5', fails('MODEL_UNAVAILABLE'), stuck); await go('q6', () => '<不说>', { ...stuck, mustSpeak: true });
+  assert.deepEqual([f.driver.sent.map(sent => sent.text), f.acks.slice(-2).map(ack => ack.outcome), f.observations.length], [Array(2).fill('你之前交代我的这件事，我这边没能做下去：MOCK 盯票价'), ['reminded', 'reminded'], 0]);
+  f.driver.sendResult({ status: 'unknown', reason: 'window_lost' }); await go('q7', () => 'MOCK 降到 780 啦');
+  const calls = f.driver.calls.length; await go('q7', () => 'MOCK 降到 780 啦'); await f.bridge.pollInitiations(); await f.settle();
+  assert.deepEqual([f.acks.at(-1), f.driver.calls.length], [{ id: 'q7', outcome: 'unknown' }, calls]);
 });

@@ -79,10 +79,12 @@ export class AuthorityClient {
     if (!text(value.streamId) || !Number.isSafeInteger(value.fromAt) || !Number.isSafeInteger(value.toAt) || value.fromAt < 0 || value.toAt < value.fromAt) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/memory/recall', value);
   }
-  /** The conversation's `remember` with a target (Authority memoryMaintain): `{status, id|reason}`. */
+  /** The conversation's `remember` with a target (Authority memoryMaintain): `{status, id|reason}`. On a message of the
+   * person (`observationId`), or, in a turn of a timed intent, on the request that turn is for (`requestId`). */
   async memoryMaintain(value) {
-    closed(value, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night'], ['streamId', 'op', 'observationId']);
-    if (!text(value.streamId) || !text(value.observationId) || !['confirm', 'update', 'merge', 'fade', 'settle'].includes(value.op)) throw fail('INVALID_REQUEST');
+    closed(value, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night', 'quiet', 'requestId', 'progress'], ['streamId', 'op']);
+    if ((value.requestId === undefined) === (value.observationId === undefined)) throw fail('INVALID_REQUEST');
+    if (!text(value.streamId) || !text(value.requestId ?? value.observationId) || value.progress !== undefined && (typeof value.progress !== 'string' || value.progress.length > 2000) || value.quiet !== undefined && typeof value.quiet !== 'boolean' || !['confirm', 'update', 'merge', 'fade', 'settle'].includes(value.op)) throw fail('INVALID_REQUEST');
     // A new time for an intent (`update`): a Beijing time, how it repeats, her choice for her night.
     if (['at', 'repeat', 'night'].some(key => value[key] !== undefined && (typeof value[key] !== 'string' || value[key].length > 40))) throw fail('INVALID_REQUEST');
     if (value.op === 'merge' ? !Array.isArray(value.targets) || value.targets.length > 8 || !value.targets.every(id => text(id)) || value.target !== undefined : !text(value.target) || value.targets !== undefined) throw fail('INVALID_REQUEST');

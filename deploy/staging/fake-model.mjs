@@ -4,13 +4,15 @@
 // as fetchImpl. No provider is ever called. Never part of a release or a production unit;
 // the production gateway has no configurable upstream.
 //   node fake-model.mjs --release <release dir> --config <model-gateway.json> --script <rules.json> --log <requests.jsonl>
-// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], usage?: { prompt_tokens, completion_tokens }, delayMs? }]
+// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, maintain?: { op, progress?, at? }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], usage?: { prompt_tokens, completion_tokens }, delayMs? }]
 // `delayMs` (1..10000): every answer of that rule comes that much later (logged as `delayMs`; `at` is when it was asked),
 // so a scenario can tell two turns that overlapped from two that ran one after the other.
 // The first rule whose `match` occurs in the newest user message applies. `propose` makes the
 // first answer a remember tool call (evidence ref taken from the memory-hub note
 // that leads the newest user message); the answer after the tool result is `reply`. `retry` (with `propose`)
 // makes the answer to the first tool result a second remember call; `reply` follows its result.
+// `maintain` makes the first answer a remember call by id with these arguments: its `target` is the ID last given as
+// `target 是 "..."` anywhere in the request (a timed turn's event, this one or an earlier one in the history), and the evidence ref is added when the turn has one.
 // `activity` makes the first answer a companion_activity tool call with exactly these arguments (only when the
 // request offers that tool); the answer after its result is `reply`.
 // A rule with both `propose` and `activity` makes the propose call first and the activity call after its result.
@@ -208,6 +210,10 @@ export function planReply(body, rules = []) {
     if (rule.propose && ref && (!afterTool || rule.retry && tools === 1)) {
       const { type, payload } = afterTool ? rule.retry : rule.propose;
       return { ...base, kind: 'tool', call: { name: 'remember', arguments: { ref, type, payload } } };
+    }
+    if (rule.maintain && !afterTool) {
+      const target = [...messages.map(message => textOf(message?.content)).join('\n').matchAll(/target 是 "([^"]+)"/g)].at(-1)?.[1] ?? 'x999';
+      return { ...base, kind: 'tool', call: { name: 'remember', arguments: { ...(ref ? { ref } : {}), target, ...rule.maintain } } };
     }
   }
   if (base.stream && rule.scope && !afterTool && offers('recall')) {

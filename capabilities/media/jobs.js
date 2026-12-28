@@ -241,7 +241,8 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
     start: kick,
     /** A job for the person of `scope`, as Authority derived it. Returns `{ id, capability, status, failureCode }`:
      * `queued`, or `rejected` with `busy` (the lane's queue or this person's share of it is full; counted in the usage ledger). `also`: more messages of
-     * the conversation it rests on; forgetting any of them takes the record too. */
+     * the conversation it rests on; forgetting any of them takes the record too. `scope.intentId` (Authority's, like the
+     * spend tag): the timed intent this work is for, kept with its source; Authority reads it back from the untold list. */
     register(scope, { capability, input, source, also = [] } = {}) {
       const next = registering.then(async () => {
         const owner = scopeOf(scope), runner = Object.hasOwn(runners, capability) ? runners[capability] : null;
@@ -253,7 +254,7 @@ export function createJobs({ file, runners, gate = createGate(), worldStatus, us
         if (same) return { ...brief(same), duplicate: true };
         const job = {
           id: 'job:' + randomUUID(), capability, action: runner.action, priority: runner.priority, scope: owner,
-          source: { requestId: source?.requestId ?? null, sourceEventId: source?.sourceEventId ?? null }, ...(also.length ? { also } : {}), dedupeKey, input: accepted,
+          source: { requestId: source?.requestId ?? null, sourceEventId: source?.sourceEventId ?? null, ...(text(scope.intentId) ? { intentId: scope.intentId } : {}) }, ...(also.length ? { also } : {}), dedupeKey, input: accepted,
           status: 'queued', attempts: 0, progress: null, createdAt: now, startedAt: null, endedAt: null, deadlineAt: now + runner.deadlineMs,
           result: null, failureCode: null, notice: { state: 'none', at: now },
         };

@@ -2955,6 +2955,32 @@
       "finally": [
         {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证"}}
       ]
+    },
+    {
+      "id": "TT3",
+      "title": "a timed task to be done, spoken of only when needed: at its time she looks, notes how far she got and says nothing; moved by the person, at the next time the turn holds what she noted, something changed, and she says it and settles the task; no fixed line goes out",
+      "model": [
+        {"match": "MOCK-进度TT3-{run}", "maintain": {"op": "settle"}, "reply": "MOCK-REPLY-TT3-{run} 降到 780 啦"},
+        {"match": "MOCK-TT3-{run} 盯票价", "maintain": {"op": "update", "progress": "MOCK-进度TT3-{run} 还是 900"}, "reply": "<不说>"},
+        {"match": "MOCK-TT3-{run} 过会儿再看一次", "maintain": {"op": "update", "at": "{at+4m}"}, "reply": "MOCK-REPLY-TT3 好，过会儿再看"},
+        {"match": "MOCK-TT3-{run} 帮我盯着票价", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT3-{run} 盯票价，降到 800 以下就说", "quote": "帮我盯着票价", "at": "{at+1m}", "quiet": true}}, "reply": "MOCK-REPLY-TT3 好"}
+      ],
+      "steps": [
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT3-{run} 帮我盯着票价，降到 800 以下告诉我"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT3 好"}},
+        {"expectToolResult": {"userText": "MOCK-TT3-{run} 帮我盯着票价", "contains": "有必要才说"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT3-{run} 盯票价", "state": "open", "due": "{day+1m}", "progress": "MOCK-进度TT3-{run} 还是 900", "timeoutMs": 240000}},
+        {"expectSilence": {"to": "MOCK-V", "afterMs": 5000}},
+        {"expectPrompt": {"userText": "MOCK-TT3-{run} 盯票价", "contains": "要不要开口由你决定", "in": "context"}},
+        {"expectToolResult": {"userText": "MOCK-TT3-{run} 盯票价", "contains": "进度记下了"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT3-{run} 过会儿再看一次"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT3 好，过会儿再看"}},
+        {"expectToolResult": {"userText": "MOCK-TT3-{run} 过会儿再看一次", "contains": "时间改好了"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT3-{run} 降到 780 啦", "timeoutMs": 300000}},
+        {"expectPrompt": {"userText": "MOCK-进度TT3-{run}", "contains": "也没有核实过"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT3-{run} 盯票价", "state": "done", "due": "{day+4m}"}},
+        {"expectSilence": {"to": "MOCK-V", "afterMs": 3000}}
+      ]
     }
   ],
   "wechat": { "MOCK-OWNER": "Z00" }

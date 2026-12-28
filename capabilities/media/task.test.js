@@ -329,6 +329,29 @@ test('it asks, the answer comes with a file, it goes on in the same folder and c
   assert.match(f.log.filter(line => line.startsWith('task: ')).join('\n'), /^task: asked .*\ntask: done .* continued=1$/);
 });
 
+test('handed over in a turn of a timed intent: the job is that intent\'s, also when it goes on after a question; its result comes with what it is for; nobody can name an intent', needs, async t => {
+  const f = await setup(t, [...asks(), { text: 'MOCK-全好了。' }]), core = f.core, observed = core.store.db.prepare("SELECT id FROM observations WHERE event_id='friend-ask'").get().id;
+  core.submit('qq', { proposalId: 'p-1', observationId: observed, type: 'intent.note', payload: { text: 'MOCK 盯票价', quote: 'MOCK', at: '2099-01-15T20:00+08:00', quiet: true } }); core.processPending();
+  const { id, body } = core.store.db.prepare("SELECT id,body FROM memory_items WHERE kind='intent'").get(), due = Date.now() - 1000;
+  core.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(body), timedAt: new Date(due + 8 * 3600000).toISOString().slice(0, 16) + '+08:00', nextAt: due, expiresAt: Date.now() + 3 * 86400000 }), id);
+  const untold = () => f.jobs.control({ action: 'pending' }).jobs, turn = core.initiationNext('qq', {}).initiation;
+  assert.deepEqual([turn?.kind, turn?.sourceEventId], ['timed', 'friend-ask']);
+  // The channel's request ID holds the one Authority gave; the owner's conversation gets nothing by it, and no field names an intent.
+  await assert.rejects(f.act('friend', 'start', { task: 'MOCK-TASK' }, { intentId: id }));
+  assert.equal((await f.act('friend', 'start', { task: 'MOCK-TASK' }, { requestId: 'qq:init:' + turn.id, sourceEventId: turn.sourceEventId })).status, 'processing');
+  const first = await f.settled(); assert.deepEqual([untold()[0].source.intentId, untold()[0].source.sourceEventId, keptOf(f).intentId], [id, 'friend-ask', id]);
+  core.initiationAck('qq', { id: turn.id, outcome: 'declined' });
+  const told = core.initiationNext('qq', {}, untold()).initiation;
+  assert.deepEqual([told.kind, told.jobRef], ['completion', first.id]); assert.match(told.about, /MOCK 盯票价/);
+  f.jobs.control({ action: 'notice', id: first.id, state: 'issued' });
+  // The person answers in an ordinary turn: still that intent's.
+  await f.act('friend', 'continue', { answer: 'MOCK-第二页在这' }); await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'gone on');
+  assert.equal(untold().find(job => job.id === f.newest().id).source.intentId, id);
+  // An ordinary piece of work is nobody's.
+  await f.act('owner', 'start', { task: 'MOCK-TASK' }, { requestId: 'qq:init:' + turn.id }); await until(() => f.newest().scope.streamId === 'owner' && f.newest().status === 'done', 'the owner\'s');
+  assert.equal('intentId' in untold().find(job => job.scope.streamId === 'owner').source, false);
+});
+
 for (const event of ['owner-ask', 'owner-file', 'owner-later', 'owner-extra']) for (const offline of [false, true]) test(`forgetting ${event} takes a task that asked again: folder, conversation, results and records (${offline ? 'offline' : 'live'})`, needs, async t => {
   const f = await setup(t, [...asks(), ...asks('MOCK-再问')]), table = await f.file('owner', 'MOCK.txt', 'MOCK');
   await f.act('owner', 'start', { task: 'MOCK', refs: table.id }); const first = await f.settled();

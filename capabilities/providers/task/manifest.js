@@ -10,18 +10,18 @@ export default {
       input: {
         task: { required: true, schema: { type: 'string', maxLength: 4000 }, description: 'what to do and what the result should look like. The helper sees only this and the files, nothing of the conversation, so say everything it needs, without names or private matters it does not.' },
         refs: { required: false, schema: { type: 'string', maxLength: 512 }, description: 'the refs of the files or pictures of this conversation it needs, copied exactly, separated by spaces (at most 8); leave out when it needs none.' },
-      }, rules: ['scopeBound', 'worldGuard', 'notInitiated', 'sourceFromEvidence', 'requestBound', 'neutralizeExternalText', 'derivedNotEvidence'] } },
+      }, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'sourceFromEvidence', 'requestBound', 'neutralizeExternalText', 'derivedNotEvidence'] } },
     { name: 'continue', mode: 'background', content: { action: 'activity', fields: ['capability', 'activity', 'input', 'sourceEventId', 'requestId'], source: 'required' }, model: { tool: 'companion_activity',
       description: 'goes on with the piece of work that stopped to ask something, once the person has answered or sent what was missing (kept for 7 days; if they say never mind, just leave it)',
       input: {
         answer: { required: true, schema: { type: 'string', maxLength: 2000 }, description: 'the person\'s answer, with everything the helper needs from it.' },
         refs: { required: false, schema: { type: 'string', maxLength: 512 }, description: 'the refs of files or pictures they sent for it.' },
-      }, rules: ['scopeBound', 'worldGuard', 'notInitiated', 'sourceFromEvidence', 'requestBound', 'neutralizeExternalText', 'derivedNotEvidence'] } },
+      }, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'sourceFromEvidence', 'requestBound', 'neutralizeExternalText', 'derivedNotEvidence'] } },
     { name: 'status', mode: 'sync', content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' }, model: { tool: 'companion_activity',
-      description: 'tells how the piece of work this conversation handed over last is going', input: {}, rules: ['scopeBound', 'worldGuard', 'notInitiated', 'neutralizeExternalText', 'derivedNotEvidence'] } },
+      description: 'tells how the piece of work this conversation handed over last is going', input: {}, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'neutralizeExternalText', 'derivedNotEvidence'] } },
     { name: 'page', mode: 'sync', content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' }, model: { tool: 'companion_activity',
       description: 'reads the full result of the newest finished piece of work of this conversation, a page at a time',
-      input: { result_page: { required: false, schema: { type: 'integer', minimum: 1 }, description: 'which page, from 1.', max: 999 } }, rules: ['scopeBound', 'worldGuard', 'notInitiated', 'neutralizeExternalText', 'derivedNotEvidence'] } },
+      input: { result_page: { required: false, schema: { type: 'integer', minimum: 1 }, description: 'which page, from 1.', max: 999 } }, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'neutralizeExternalText', 'derivedNotEvidence'] } },
   ],
   // Counted by the gateway: one request per completion of the agent (/v1/chat/completions marked `x-companion-run: task`),
   // under the person who asked. How many tasks there were is in the background jobs, not here.

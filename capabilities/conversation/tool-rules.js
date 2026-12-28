@@ -5,6 +5,9 @@
 // content service is called, `result` on what it returned) and, within a stage, in the order they are declared.
 const refuse = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+/** The message what follows is filed under: this turn's own, or in a timed turn the one the task was set by, as Authority
+ * gave it with the request. Never the model's to name. */
+const sourceEvent = ({ evidence, turn }) => evidence.find(item => item.role === 'user')?.eventId ?? (turn.timed ? turn.request?.sourceEventId : undefined);
 const rule = (stage, text, run) => Object.assign(run, { stage, text });
 export const TOOL_RULES = Object.freeze({
   scopeBound: rule('request', 'streamId and memoryEpoch come from the trusted execution request; no field of the model selects them.',
@@ -15,6 +18,9 @@ export const TOOL_RULES = Object.freeze({
   // more than before can be done in it.
   notInitiated: rule('turn', 'Refused in a turn she started herself (ACTIVITY_UNAVAILABLE).',
     ({ turn }) => { if (turn.initiated) throw refuse('ACTIVITY_UNAVAILABLE', '这一条是你自己开口的回合，不能在这里开始或查看活动。'); }),
+  // A timed turn does what the person asked for (the channel says so, as Authority handed it out): work may be handed over in it.
+  notInitiatedUnlessTimed: rule('turn', 'Refused in a turn she started herself (ACTIVITY_UNAVAILABLE), except a timed one.',
+    context => { if (!context.turn.timed) TOOL_RULES.notInitiated(context); }),
   // Only a link the person sent in this very message: it is not the model's to choose.
   linkFromThisMessage: rule('request', 'input.url must appear, exactly as given, in what the person wrote in this turn, and not start with "-".',
     ({ declared, input, turn }) => {
@@ -22,18 +28,18 @@ export const TOOL_RULES = Object.freeze({
       if (typeof url !== 'string' || !url.length || url.length > declared.input.url.schema.maxLength || url.startsWith('-') || !turn.text.includes(url)) throw refuse('INVALID_REQUEST', 'input.url 必须是对方这条消息里出现的视频链接，原样复制，不能改写或自己找链接');
     }),
   // The message itself is the source of what follows (the note is filed under it, and forgetting it removes the note).
-  sourceFromEvidence: rule('request', 'The source message is the user observation of this turn, taken from the evidence; the model cannot name it.',
-    ({ request, evidence }) => {
-      const asked = evidence.find(item => item.role === 'user');
-      if (!asked) throw refuse('ACTIVITY_UNAVAILABLE', '这一回合没有对方发来的消息可以作为来源。');
-      request.sourceEventId = asked.eventId;
+  sourceFromEvidence: rule('request', 'The source message is the user observation of this turn, taken from the evidence (in a timed turn: the message the task was set by, from Authority); the model cannot name it.',
+    context => {
+      const eventId = sourceEvent(context);
+      if (!eventId) throw refuse('ACTIVITY_UNAVAILABLE', '这一回合没有对方发来的消息可以作为来源。');
+      context.request.sourceEventId = eventId;
     }),
   // The same, where a turn may have no such message (she started it herself, or it is not the bound person's own): the
   // source is then left out, and so is whatever would have been kept under it.
-  sourceFromEvidenceIfAny: rule('request', 'The source message, when this turn has a user observation, is taken from the evidence; the model cannot name it.',
-    ({ request, evidence }) => {
-      const asked = evidence.find(item => item.role === 'user');
-      if (asked) request.sourceEventId = asked.eventId;
+  sourceFromEvidenceIfAny: rule('request', 'The source message, when this turn has a user observation, is taken from the evidence (in a timed turn as above); the model cannot name it.',
+    context => {
+      const eventId = sourceEvent(context);
+      if (eventId) context.request.sourceEventId = eventId;
     }),
   requestBound: rule('request', 'requestId is the execution request\'s own.',
     ({ request, requestId }) => { request.requestId = requestId; }),

@@ -11,9 +11,9 @@ const NAME = /^task-[A-Za-z0-9]{6}$/, KEPT = 'kept.json', TALK = 'talk.json';
 const text = value => typeof value === 'string' && value.length > 0;
 const write = (file, value) => { fs.writeFileSync(file + '.tmp', JSON.stringify(value), { mode: 0o600 }); fs.renameSync(file + '.tmp', file); };
 
-/** -> `{ scope, sources, result, question, jobId, spent, expiresAt, added? }` or null. `sources`: every message of the
+/** -> `{ scope, sources, result, question, jobId, intentId?, spent, expiresAt, added? }` or null. `sources`: every message of the
  * conversation something in it came from (the one that asked, those with the files, the answers so far); `result`: the
- * stored result so far; `jobId`: the job that asked; `added`: `{ jobId, names }`, the files a job that goes on with it put in. */
+ * stored result so far; `jobId`: the job that asked; `intentId`: the timed intent it is for (Authority's); `added`: `{ jobId, names }`, the files a job that goes on with it put in. */
 export function readKept(root, name) {
   if (!NAME.test(name)) return null;
   try {

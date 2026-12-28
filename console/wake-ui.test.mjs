@@ -301,6 +301,18 @@ test('her night: the waking card shows its two centres, tonight\'s times and whe
   assert.ok(!h.nodes(card(h, h.render())).some(node => node.type === 'button' && h.textOf(node).includes('wake.sleep.wakeHer')));
 });
 
+test('timed things: one to be done says so and when the person last heard of it; hers, and one that is only said, have neither; no progress is taken in', async () => {
+  const item = { id: 'i-1', entityId: 'entity:big-fat-fish', at: '2026-11-13T20:00+08:00', repeat: 'daily', night: null, nextAt: AT + 3600000, state: 'open' }, own = { id: 't-1', at: '2026-11-14T03:00+08:00', repeat: 'once', night: null, nextAt: AT + 7200000, state: 'open' };
+  const timed = { people: [{ person: 'p-3d4e5f', owner: false, items: [{ ...item, quiet: true, toldAt: null }, { ...item, id: 'i-2', quiet: true, toldAt: AT - 3 * 86400000 }, { ...item, id: 'i-3' }] }], self: [own] };
+  assert.equal(validWake(view({ timed })), true);
+  for (const extra of [{ quiet: 'yes', toldAt: null }, { quiet: true, toldAt: 'MOCK' }, { quiet: true, toldAt: null, progress: 'MOCK' }]) assert.equal(validWake(view({ timed: { people: [{ ...timed.people[0], items: [{ ...item, ...extra }] }], self: [] } })), false, JSON.stringify(extra));
+  const h = await harness({ token: 'operator-test', input: '', data: world, draft: {}, tab: 'initiative', wake: view({ timed }) }, () => view({ timed }));
+  const zh = h.flattenDictionary(JSON.parse(await readFile(new URL('./locale/zh.json', import.meta.url), 'utf8'))), section = card(h, h.render(key => zh[key] || key), zh['wake.timed.title']);
+  const rows = h.nodes(section).find(node => node.type === 'table').children[1].children.map(row => squeezed(h.textOf(row)));
+  const { quiet, told, untold } = { quiet: zh['wake.timed.quiet'], told: zh['wake.timed.told'], untold: zh['wake.timed.untold'] };
+  assert.deepEqual(rows.map(row => [row.includes(quiet), row.includes(told), row.includes(untold)]), [[true, false, true], [true, true, false], [false, false, false], [false, false, false]], rows.join('\n'));
+});
+
 test('timed things: one table of each person\'s and hers, times and states only; deleting one asks first, then removes it by its own route', async () => {
   const timed = { people: [{ person: 'p-3d4e5f', owner: false, items: [{ id: 'i-1', entityId: 'entity:big-fat-fish', at: '2026-11-13T20:00+08:00', repeat: 'daily', night: null, nextAt: AT + 3600000, state: 'open' }] }],
     self: [{ id: 't-1', at: '2026-11-14T03:00+08:00', repeat: 'once', night: 'rise', nextAt: AT + 7200000, state: 'open' }] };

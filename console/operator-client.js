@@ -289,7 +289,8 @@ export function validWake(value) {
 }
 const count = value => Number.isSafeInteger(value) && value >= 0;
 function validTimed(value) {
-  const item = entry => typeof entry?.id === 'string' && typeof entry.at === 'string' && ['once', 'daily', 'weekly'].includes(entry.repeat) && (entry.nextAt === null || Number.isFinite(entry.nextAt)) && typeof entry.state === 'string' && entry.text === undefined;
+  const item = entry => typeof entry?.id === 'string' && typeof entry.at === 'string' && ['once', 'daily', 'weekly'].includes(entry.repeat) && (entry.nextAt === null || Number.isFinite(entry.nextAt)) && typeof entry.state === 'string' && entry.text === undefined && entry.progress === undefined
+    && (entry.quiet === undefined || entry.quiet === true && (entry.toldAt === null || Number.isFinite(entry.toldAt)));
   return Array.isArray(value?.people) && Array.isArray(value.self) && value.self.every(item)
     && value.people.every(entry => typeof entry?.person === 'string' && /^p-[0-9a-f]{6}$/.test(entry.person) && Array.isArray(entry.items) && entry.items.every(row => item(row) && typeof row.entityId === 'string'));
 }

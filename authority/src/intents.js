@@ -45,6 +45,12 @@ export const OPEN_INTENT_SQL = "(COALESCE(m.kind,'')<>'intent' OR (json_extract(
 // falls in her night) and `nextAt` (ms of the occurrence still to come, null once a 'once' one went out). `dueDate` is
 // the Beijing day of `nextAt` (of `timedAt` once it went out); one that repeats never lapses (`expiresAt` TIMED.foreverAt).
 // Timed intents do not count against INTENT.openPerPerson; they have a fault guard of their own.
+// One that is `quiet` (true, else absent) is something to do rather than to say: at its time she does the step and speaks
+// only when there is a reason to. Speaking does not end it: a 'once' one stays open until she or the person settles it.
+// Of such a one the body also keeps `toldAt` (ms, when the person last heard of it), `failures` (turns in a row that came to
+// nothing) and `last` (true: it had come to its end unsettled and was given one more turn, in which she must speak). Any
+// timed one may carry `progress` and `progressAt`: how far she got, her own machine record written in a turn of that very
+// intent (initiations.js `timedMaintain`), never evidence of anything and never shown to consolidation or the portrait.
 const MINUTE = 60000, HOUR = 60 * MINUTE;
 export const TIMED = Object.freeze({
   /** Unsettled timed intents one person may have (a fault guard, not a limit she plans by): `timed_limit_reached`. */
@@ -59,6 +65,15 @@ export const TIMED = Object.freeze({
   onTimeMs: 10 * MINUTE,
   /** Timed turns started a Beijing day, to anybody (a fault guard of its own: it is not her reach-outs' fuse). */
   perDay: 200,
+  /** Of a `quiet` one. A turn that failed or could not go out is tried again after `againMs`; from the `failures`th failure
+   * in a row the bridge says in a fixed line that it cannot be done. */
+  againMs: HOUR, failures: 3,
+  /** A 'once' one still unsettled this long before it lapses gets its last turn (noon of its last Beijing day). */
+  lastMs: 12 * HOUR,
+  /** The soonest next time she may set herself, in a turn of the intent (a time the person names is not held to it). */
+  selfMinMs: HOUR,
+  /** What she notes of how far she got; longer is refused, never cut. */
+  progressChars: 600,
   /** The text of one of her own timers. */
   selfChars: 200,
   repeats: Object.freeze(['once', 'daily', 'weekly']),

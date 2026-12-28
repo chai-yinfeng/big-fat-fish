@@ -44,9 +44,10 @@ test('declarations: the new fields have one closed shape, and `rules` only picks
       }
       assert.ok(action.model.rules.length && action.model.rules.every(rule => Object.hasOwn(TOOL_RULES, rule)), `${where}: rules must be names of capabilities/conversation/tool-rules.js`);
       assert.equal(new Set(action.model.rules).size, action.model.rules.length, where);
-      // Every model action is bound to the scope and re-checked; an activity is never open in a turn she started.
+      // Every model action is bound to the scope and re-checked; an activity is never open in a turn she started, but work
+      // may be handed over in a timed turn.
       assert.ok(['scopeBound', 'worldGuard', 'derivedNotEvidence'].every(rule => action.model.rules.includes(rule)), where);
-      if (activity) assert.ok(['notInitiated', 'neutralizeExternalText'].every(rule => action.model.rules.includes(rule)), where);
+      if (activity) assert.ok([item.id === 'task' ? 'notInitiatedUnlessTimed' : 'notInitiated', 'neutralizeExternalText'].every(rule => action.model.rules.includes(rule)), where);
     }
     if (item.meter?.via) {
       assert.deepEqual(Object.keys(item.meter.via), ['capability', 'purpose'], item.id);

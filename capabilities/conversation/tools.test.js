@@ -34,7 +34,7 @@ test('a rejected proposal says it was not remembered and how to correct it, for 
     assert.equal(result.status, 'rejected'); assert.equal(result.reason, reason); assert.equal(result.remembered, false);
     assert.equal(result.hint, '没有记住。' + hint, reason);
   }
-  assert.deepEqual(Object.keys(REJECTION_HINTS).sort(), ['authored_text_required', 'conversation_role_required', 'intent_due_passed', 'intent_limit_reached', 'observation_already_appraised', 'ocr_confidence_low', 'private_binding_required', 'real_user_required', 'sensitive_retention_denied', 'sensitive_source', 'timed_at_night', 'timed_at_passed', 'timed_limit_reached', 'unconfirmed_identity', 'world_paused']);
+  assert.deepEqual(Object.keys(REJECTION_HINTS).sort(), ['authored_text_required', 'conversation_role_required', 'intent_due_passed', 'intent_limit_reached', 'observation_already_appraised', 'ocr_confidence_low', 'private_binding_required', 'real_user_required', 'sensitive_retention_denied', 'sensitive_source', 'timed_at_night', 'timed_at_passed', 'timed_limit_reached', 'timed_too_soon', 'unconfirmed_identity', 'world_paused']);
   assert.match(REJECTION_HINTS.real_user_required, /ref 要选 role 为 user 的那条/);
   // A reason without a hint is passed on as its code; a world paused at submit is rejected at once.
   assert.equal((await tools({ review: () => ({ status: 'rejected', reason: 'unknown_kind' }) }).call({ ref: 'obs-1', type: 'fact.report', payload: fact })).hint, '没有记住。被拒收（unknown_kind）。');
@@ -82,14 +82,15 @@ test('the tool definition says what is remembered and that value is her normalis
   assert.match(REMEMBER_TOOL_SCHEMA.description, /Only status accepted is kept\.$/);
   assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.description, /fact\.report value is the fact as you understand it, normalised \(a relative date as the concrete date\)\.$/);
   assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.properties.quote.description, /^The source: copy the words of the evidence message as closely as you can/);
-  assert.deepEqual(REMEMBER_TOOL_SCHEMA.parameters.required, ['ref']);
+  // No `ref` in a turn about a timed intent: it is asked for in the call itself (see the first test), not by the schema.
+  assert.equal(REMEMBER_TOOL_SCHEMA.parameters.required, undefined);
 });
 
 const LINK = 'https://video.mock.invalid/v/MOCK001';
 /** The activity tool over a stand-in content port that records what it is asked. */
-function activity({ text = `MOCK 看看这个 ${LINK} 怎么样`, initiated = false, evidence = [{ ref: 'obs-1', eventId: 'e1', role: 'user' }], answer = { status: 'processing', minutes: 5 }, content = true } = {}) {
+function activity({ text = `MOCK 看看这个 ${LINK} 怎么样`, initiated = false, evidence = [{ ref: 'obs-1', eventId: 'e1', role: 'user' }], answer = { status: 'processing', minutes: 5 }, content = true, timed, request } = {}) {
   const asked = [], guards = [];
-  const made = createCompanionTools({ authority: {}, content: content ? { call: async (request, options) => { asked.push({ request, signal: options.signal }); return typeof answer === 'function' ? answer(request) : answer; } } : undefined, scope, requestId: 'r1', evidence, guard: async () => { guards.push(1); }, turn: { text, initiated } });
+  const made = createCompanionTools({ authority: {}, content: content ? { call: async (request, options) => { asked.push({ request, signal: options.signal }); return typeof answer === 'function' ? answer(request) : answer; } } : undefined, scope, requestId: 'r1', evidence, guard: async () => { guards.push(1); }, turn: { text, initiated, ...(timed ? { timed } : {}), ...(request ? { request } : {}) } });
   const call = async args => JSON.parse((await made[3].execute('call', args, 'MOCK-SIGNAL')).content[0].text);
   return { call, asked, guards, names: made.map(tool => tool.name) };
 }
@@ -312,4 +313,17 @@ test('handing over a piece of work: the source and the scope are the run\'s; not
   for (const args of [{ action: 'start', input: { task: 'MOCK' } }, { action: 'continue', input: { answer: 'MOCK' } }, { action: 'status' }, { action: 'page' }]) await assert.rejects(own.call({ capability: 'task', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
   await assert.rejects(activity({ evidence: [] }).call({ capability: 'task', action: 'start', input: { task: 'MOCK' } }), { code: 'ACTIVITY_UNAVAILABLE' });
   assert.equal(own.asked.length, 0);
+});
+
+test('a timed turn may hand work over, look at it and read it, filed under the message the task was set by, as Authority gave it; no video; without that message nothing is handed over', async () => {
+  const turn = { initiated: true, timed: true, text: '', evidence: [], request: { id: 't-1', sourceEventId: 'e-0' } }, t = activity(turn);
+  for (const args of [{ action: 'start', input: { task: 'MOCK' } }, { action: 'continue', input: { answer: 'MOCK' } }, { action: 'status' }, { action: 'page' }]) await t.call({ capability: 'task', ...args });
+  assert.deepEqual(t.asked.map(({ request }) => [request.activity, request.sourceEventId, request.streamId]), [['start', 'e-0', scope.streamId], ['continue', 'e-0', scope.streamId], ['status', undefined, scope.streamId], ['page', undefined, scope.streamId]]);
+  await assert.rejects(t.call({ capability: 'task', action: 'start', input: { task: 'MOCK', sourceEventId: 'e-9' } }), { code: 'INVALID_REQUEST' });
+  for (const args of [{ action: 'watch', input: { url: LINK } }, { action: 'status' }, { action: 'page', input: { page: 1 } }]) await assert.rejects(t.call({ capability: 'video', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
+  const unsourced = activity({ ...turn, request: { id: 't-1' } });
+  await assert.rejects(unsourced.call({ capability: 'task', action: 'start', input: { task: 'MOCK' } }), { code: 'ACTIVITY_UNAVAILABLE' });
+  // The mark is the channel's: a request alone (the turn that tells a job's result) opens nothing.
+  await assert.rejects(activity({ ...turn, timed: undefined }).call({ capability: 'task', action: 'start', input: { task: 'MOCK' } }), { code: 'ACTIVITY_UNAVAILABLE' });
+  assert.deepEqual([t.asked.length, unsourced.asked.length], [4, 0]);
 });

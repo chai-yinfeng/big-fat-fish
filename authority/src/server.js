@@ -20,7 +20,7 @@ const SCHEMAS = {
   '/v1/memory/search': ['streamId', 'query', 'limit', 'budgetChars', 'windowFromAt'],
   '/v1/memory/read': ['streamId', 'id', 'windowFromAt'],
   '/v1/memory/recall': ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'],
-  '/v1/memory/maintain': ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night'],
+  '/v1/memory/maintain': ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night', 'quiet', 'requestId', 'progress'],
   '/v1/people/admit': ['uid', 'actorId', 'streamId'],
   '/v1/groups': [],
   '/v1/groups/members': ['streamId', 'members', 'complete'],
@@ -264,7 +264,9 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
           delete scopeInput.sourceEventId; delete body.sourceEventId;
           scope = authority.contentScope(grant.capabilityId, scopeInput);
         }
-        value = await contentControl(scope, body);
+        // Work handed over in a turn of a timed intent is that intent's (its job keeps the ID; nobody else can name one).
+        const intentId = body.action === 'activity' ? authority.requestIntent(grant.capabilityId, body) : null;
+        value = await contentControl(intentId ? { ...scope, intentId } : scope, body);
         const current = authority.contentScope(grant.capabilityId, scopeInput);
         if (current.worldRevision !== scope.worldRevision || current.entityId !== scope.entityId || current.personId !== scope.personId || current.audience !== scope.audience) throw failure('CONFLICT');
       } else if (route.startsWith('/v1/maintenance/')) {

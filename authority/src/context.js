@@ -38,6 +38,10 @@ export const HEARD = '来自语音转写，可能听错，不是对方的逐字�
 export const heardMark = entry => entry.heard === true ? { heard: HEARD } : {};
 /** The same inside a line of text. */
 export const heardNote = entry => entry.heard === true ? '（来自语音转写，可能听错）' : '';
+/** How far she got with a timed intent (intents.js), wherever the model reads the intent: marked as what it is. `chars`:
+ * on a card only its beginning (a `recall` of the intent gives the whole). */
+export const PROGRESS_LABEL = '你做这件事时自己记的，不是对方说的话，也没有核实过';
+export const progressMark = (entry, chars = Infinity) => entry.kind === 'intent' && typeof entry.progress === 'string' ? { progress: entry.progress.length > chars ? entry.progress.slice(0, chars).toWellFormed() + '…（没写完，全文用 recall 看）' : entry.progress, progressNote: PROGRESS_LABEL } : {};
 export function memoryContent(entry) {
   return [entry.key, entry.value, entry.summary, entry.text].filter(value => typeof value === 'string').join(' ');
 }
@@ -80,8 +84,8 @@ function memoryLine(entry) {
   // Quoted structured data, never a free-standing instruction contribution.
   // An intent also gives the Beijing day it is due, when it has one.
   // A group digest read in a member's private conversation says which member label is theirs (`you`, set by context()).
-  // A timed one (intents.js TIMED) also its time and how it repeats.
-  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once' } : {}), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry), ...heardMark(entry) });
+  // A timed one (intents.js TIMED) also its time, how it repeats and how far she got.
+  return JSON.stringify({ content, ...(entry.kind === 'intent' && entry.dueDate ? { due: entry.dueDate } : {}), ...(entry.kind === 'intent' && typeof entry.timedAt === 'string' ? { at: entry.timedAt, repeat: entry.repeat ?? 'once', ...(entry.quiet ? { quiet: true } : {}) } : {}), ...progressMark(entry, 240), ...(entry.kind === 'digest' ? beijingDated(at) : dated(at)), ...(typeof entry.you === 'string' ? { you: entry.you } : {}), ...outsideMark(entry), ...heardMark(entry) });
 }
 const validAt = at => Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15;
 const dated = at => validAt(at) ? { date: new Date(at).toISOString().slice(0, 10) } : {};

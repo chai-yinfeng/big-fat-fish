@@ -379,15 +379,22 @@ test('her self document: asked for in a person\'s conversation, between the pers
   assert.equal(f.gateway.state.bodies.length, 3);
 });
 
-test('a timed turn on time: only the channel marks it, with `initiated` and never `light`; its note says to speak now and offers no way to decline; same system and tools', async t => {
+test('a timed turn: only the channel marks it, with `initiated` and never `light`; with `mustSpeak` its note says to speak now and offers no way to decline, else she decides; same system and tools', async t => {
   const f = await setup(t);
-  for (const input of [{ text: 'MOCK', timed: true }, { text: 'MOCK', initiated: true, timed: 'true' }, { text: 'MOCK', initiated: true, light: true, timed: true }, { text: 'MOCK', wake: true, timed: true }])
+  for (const input of [{ text: 'MOCK', timed: true }, { text: 'MOCK', initiated: true, timed: 'true' }, { text: 'MOCK', initiated: true, light: true, timed: true }, { text: 'MOCK', wake: true, timed: true },
+    { text: 'MOCK', initiated: true, mustSpeak: true }, { text: 'MOCK', initiated: true, timed: true, mustSpeak: 'true' }, { text: 'MOCK', request: { id: 't-1' } }, { text: 'MOCK', wake: true, request: { id: 't-1' } }, ...[7, {}, { id: 'a b' }, { id: 't-1', intentId: 'i-1' }, { id: 't-1', sourceEventId: '' }].map(asked => ({ text: 'MOCK', initiated: true, timed: true, request: asked }))])
     await assert.rejects(f.executor.execute({ scope, requestId: 'qq:init:bad', input, timeoutMs: 10000 }), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(input));
   f.gateway.state.script.push(reply('一号'));
   await f.executor.execute(request('平常一句'));
   f.gateway.state.script.push(reply('MOCK 衣服该收啦'));
-  assert.equal(await f.executor.execute({ scope, requestId: 'qq:init:timed-1', input: { text: '到点了：这是你答应在这个时间做的事："MOCK 收衣服"', initiated: true, timed: true }, timeoutMs: 10000 }), 'MOCK 衣服该收啦');
-  const [ordinary, timed] = f.gateway.state.bodies, said = note(lastUser(timed));
+  assert.equal(await f.executor.execute({ scope, requestId: 'qq:init:timed-1', input: { text: '到点了：这是你答应在这个时间做的事："MOCK 收衣服"', initiated: true, timed: true, mustSpeak: true, request: { id: 't-1', sourceEventId: 'qq:9' } }, timeoutMs: 10000 }), 'MOCK 衣服该收啦');
+  f.gateway.state.script.push(reply(DECLINE_MARK));
+  await f.executor.execute({ scope, requestId: 'qq:init:timed-2', input: { text: '到点了：这是你答应对方去做的事："MOCK 盯票价"', initiated: true, timed: true, request: { id: 't-2' } }, timeoutMs: 10000 });
+  const [ordinary, timed, quiet] = f.gateway.state.bodies, said = note(lastUser(timed));
+  // One she may keep to herself: the note of any run she starts. What the request is, the model never sees.
+  assert.match(note(lastUser(quiet)), new RegExp(`要不要开口由你决定[^]*只回复 ${DECLINE_MARK}`)); assert.doesNotMatch(note(lastUser(quiet)), /现在就跟对方说/);
+  assert.doesNotMatch(JSON.stringify([timed, quiet]), /t-1|t-2|qq:9/);
+  assert.deepEqual([quiet.messages[0].content === ordinary.messages[0].content, JSON.stringify(quiet.tools) === JSON.stringify(ordinary.tools)], [true, true]);
   assert.ok(said.includes('附注后面是你之前答应在这个时间做的事。现在就跟对方说'));
   assert.doesNotMatch(said, new RegExp(`要不要开口由你决定|只回复 ${DECLINE_MARK}`));
   assert.equal(timed.messages[0].content, ordinary.messages[0].content, 'the same system text');
@@ -768,7 +775,7 @@ test('carried event: a background result rides on a real message of the person, 
 const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
 const PINNED_SYSTEM_SHA256 = '0fd2c03468b42430f78d846db89472a105a9510bcf41adf4534e52db475d3e7f';
 // The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27).
-const PINNED_ALL_TOOLS_SHA256 = 'd7efd5ac440c381f51138a32c92045f579678df31dd808c1e2c98b07b35dcb86';
+const PINNED_ALL_TOOLS_SHA256 = '64f0b89f224516727b1701cf283dc6c0ab159b0093257122be67962c9ab17d86';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('一'), reply('二'), reply('三'), reply('四'));

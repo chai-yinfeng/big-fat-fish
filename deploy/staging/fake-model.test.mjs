@@ -239,6 +239,14 @@ test('scripted model: `propose` and `retry` are remember calls and `scope` a rec
   assert.deepEqual(look({ action: 'recall', from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' }), { name: 'recall', arguments: { from: '2027-01-01T00:00:00+08:00', to: '2027-01-02T00:00:00+08:00' } });
 });
 
+test('scripted model: `maintain` is a remember call by the ID last given in the request, with a ref only where the turn has evidence', () => {
+  const event = { role: 'user', content: [{ type: 'text', text: 'MOCK-EVENT 盯票价（target 是 "11111111-2222"，不用 ref）' }] }, script = [{ match: '盯票价', maintain: { op: 'update', progress: 'MOCK' }, reply: '<不说>' }, { match: '再看', maintain: { op: 'settle' } }];
+  const plan = messages => planReply({ stream: true, tools, messages: [{ role: 'system', content: system }, ...messages] }, script);
+  assert.deepEqual(plan([event]).call, { name: 'remember', arguments: { target: '11111111-2222', op: 'update', progress: 'MOCK' } });
+  assert.equal(plan([event, { role: 'assistant', tool_calls: [] }, { role: 'tool', content: '{}' }]).text, '<不说>');
+  assert.deepEqual(plan([event, user('再看')]).call.arguments, { ref: 'obs-1', target: '11111111-2222', op: 'settle' });
+});
+
 test('scripted model: `content` is a companion_content call with the scripted arguments, then the reply; the fake web has one long page', async () => {
   const content = { action: 'read', url: MOCK_LONG_PAGE.url, page: 2 };
   const script = [{ match: '读第二页', content, reply: 'MOCK-读完了' }], offered = [...tools, { type: 'function', function: { name: 'companion_content' } }];
