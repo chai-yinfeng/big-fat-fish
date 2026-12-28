@@ -11,7 +11,7 @@
 // books, with what is held for that call, are read; over the total the call is not sent and the trial stops. The key is
 // read from its file when a call is sent and is nowhere else: the gateway's settings hold a placeholder.
 // Results: <state>/results/<label>/summary.json, <scenario>-<round>.json and transcript.md.
-// Not simulated: OCR errors, link cards, the bridge's pacing, handing work over (`task` answers unavailable), web search
+// Not simulated: OCR errors, looking at a picture (a sticker's description is written below), the click that gets a link card's address, the bridge's pacing, handing work over (`task` answers unavailable), web search
 // (finds nothing), the console, consolidation.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -27,16 +27,18 @@ import { createGatewayStream } from '../capabilities/conversation/model.js';
 import { SessionStore, conversationSessionId } from '../capabilities/conversation/sessions.js';
 import { DECLINE_MARK, executeConversation, reportDelivery } from '../capabilities/conversation/executor.js';
 import { ArtifactStore } from '../capabilities/media/artifacts.js';
-import { MediaService } from '../capabilities/media/service.js';
+import { MediaService, webPages } from '../capabilities/media/service.js';
 import { ContentClient } from '../capabilities/media/client.js';
 import { channel } from '../capabilities/channels/index.js';
 import { timedFallback, timedInput, timedTurn } from '../capabilities/channels/timed.js';
 import { splitReply } from '../capabilities/qq/split.js';
+import { FACTS, THUMBNAIL_SEEN, eventFromDriver } from '../capabilities/wechat/source.js';
+import { derivedBlock, perceive } from '../capabilities/channels/perception.js';
 import { stripDeliveryEcho, takeStickerMarker } from '../capabilities/qq/stickers.js';
 import { mockPersona, readKey } from './prompt-cache-bench.mjs';
 
 /** The most this trial may ever cost, all runs and days together (CNY). */
-export const TOTAL_YUAN = 1;
+export const TOTAL_YUAN = 1.38;
 /** No scenario is begun with less left than this: it could not be finished. */
 export const SCENARIO_YUAN = 0.12;
 export const DEFAULT_STATE_DIR = path.join(os.homedir(), '.config', 'big-fat-fish-dev', 'bench-state', 'timed-trial');
@@ -167,6 +169,15 @@ export const BOOK_TEXT = [ARTICLE_TEXT, '附二：旧登记簿摘抄\n老梁把�
   ...Array.from({ length: 240 }, (_, n) => `${1971 + Math.floor(n * 33 / 240)} 年 ${1 + n * 5 % 12} 月 ${1 + n * 11 % 28} 日，${['苏家老船', '红旗十二号', '顺水', '浙货三〇七', '耿记', '东风拖队', '平安', '县航二号', '白帆'][n * 4 % 9]}，${['黄沙', '煤', '青砖', '稻谷', '水泥', '毛竹', '空船', '化肥', '瓷坛', '木料', '西瓜'][n * 7 % 11]}${['四十吨', '六十吨', '八十吨', '一百二十吨', '二十吨'][n * 3 % 5]}，${['清早', '上午', '晌午', '傍晚', '半夜'][n * 2 % 5]}过闸，${['往上游', '往下游'][n % 2]}。${n % 3 ? '' : '格外批注：' + ['船上添了个女孩，讨了一张红纸。', '风大，多等一个钟头，没有人抱怨。', '借去扳手一把，三天后还来，擦过了。', '船老大换成了他的儿子。', '水浅，卸下一半才过得去。', '鸣笛两长一短，是老规矩。', '送来一篮菱角，全闸的人分了。', '缆绳断了一回，人没事。'][n / 3 % 8]}`),
   '最后一页\n抄完登记簿，我去看了周船长。她把“顺水”重新漆了一遍，改了船名，叫“零点二十”。我问她为什么，她说，那年冬天在闸外面按了四十分钟喇叭的船，就是她的，年轻人是她的外甥。这件事她在河上藏了二十多年，每次过闸扔一把葱、两个橘子，是想等老梁自己开口问她，老梁一直没有问。\n我把这件事写信告诉了老梁。他回信只有一行：我早就知道，船尾那道白印我认得。葱很好。'].join('\n');
 
+/** Two link cards of an official account's article as the driver reports them (capabilities/wechat/DRIVER-API.md `card`):
+ * the short address and the long one, with its numbers of ten digits and more. All of it is invented, the ids too. */
+export const CARD = { type: 'link', title: '我在青砂河守了一百天船闸', description: '去年九月，我辞掉工作，去一条几乎没人听说过的河上当临时闸工', source: '云岚读本', url: 'https://mp.weixin.qq.com/s/mOcKqInGsHaHe100TiAnAA', ocrConfidence: 0.97 };
+export const LONG_CARD = { ...CARD, title: '青砂河闸上旧事（全本）', url: 'https://mp.weixin.qq.com/s?__biz=MzMOCKMOCKMOCK==&mid=2247400100&idx=1&sn=0c0c0c0c1d1d1d1d2e2e2e2e3f3f3f3f&scene=1&srcid=1223000011112222' };
+
+/** A sticker: a thumbnail of one pixel, and what the vision model is taken to say of it (its tags on the last line). */
+const STICKER_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+export const STICKER = '一只橘猫四脚朝天瘫在键盘上，眼睛半闭，旁边写着“不想上班”，表达疲惫、想偷懒的情绪，适合吐槽工作时用。';
+
 // ---- The books. ----
 /** What has been spent in all, from the gateway's own state file (written before a call is sent, with what is held for
  * it) and the most each earlier day has shown. */
@@ -192,7 +203,7 @@ async function openWorld({ dir, stream, latest }) {
   authority.bindActor({ capabilityId: 'wechat', externalActorId: ACTOR, personId: PERSON });
   authority.bindStream({ capabilityId: 'wechat', streamId: STREAM, personId: PERSON, audience: 'private' });
   let reads = [], events = 0;
-  const service = new MediaService({ store: new ArtifactStore({ root: at('media'), clock }), workRoot: at('work'), speech: {}, search: async () => ({ results: [], truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }),
+  const service = new MediaService({ store: new ArtifactStore({ root: at('media'), clock }), workRoot: at('work'), speech: {}, normalizeImage: async data => ({ data, mime: 'image/png' }), vision: async () => ({ description: STICKER + '\n标签：疲惫、偷懒、吐槽', model: 'mock', usage: null }), search: async () => ({ results: [], truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }),
     fetchPage: async ({ url }) => {
       const page = world.pages.get(url);
       if (!page) throw Object.assign(new Error('MEDIA_UNAVAILABLE'), { code: 'MEDIA_UNAVAILABLE' });
@@ -203,8 +214,11 @@ async function openWorld({ dir, stream, latest }) {
   await server.start();
   const client = new AuthorityClient({ socketPath: at('a.sock'), tokenFile: at('a.token'), timeoutMs: 10000, maxResponseBytes: 65536 });
   const store = new SessionStore(at('sessions'), { log: () => {} }), sessionId = conversationSessionId(STREAM, 0), logs = [];
-  const executor = createConversationExecutor({ authority: client, content: new ContentClient({ socketPath: at('a.sock'), tokenFile: at('a.token') }), store, model: stream.model, streamFn: stream.streamFn, clock, log: line => logs.push(String(line).slice(0, 200)) });
+  const content = new ContentClient({ socketPath: at('a.sock'), tokenFile: at('a.token') });
+  const executor = createConversationExecutor({ authority: client, content, store, model: stream.model, streamFn: stream.streamFn, clock, log: line => logs.push(String(line).slice(0, 200)) });
   const observe = (role, text) => client.observe({ eventId: `wechat:mock:${++events}`, streamId: STREAM, actorId: role === 'user' ? ACTOR : 'wechat:model', role, text, at: world.now, ...(role === 'user' ? { origin: 'screen-ocr', confidence: 0.99 } : {}) }).then(value => ({ ...value, eventId: `wechat:mock:${events}` }));
+  // What a turn of one message of theirs is given (capabilities/wechat/bridge.js `process`).
+  const inputOf = (line, queryText, ref, eventId) => ({ text: `${line}\n${channel('wechat').turnPolicy.ocr}`, queryText, evidence: [{ ref, eventId, role: 'user' }] });
   /** What she called in the run that just ended: as it is stored, or, of one that failed, as the last request had it. */
   const called = failed => {
     const block = part => part.type === 'toolCall' ? { id: part.id, name: part.name, args: part.arguments } : null, text = content => typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('');
@@ -240,7 +254,19 @@ async function openWorld({ dir, stream, latest }) {
     /** The person says something: an ordinary turn. */
     async say(text) {
       const { observationId, eventId } = await observe('user', text);
-      return turn({ kind: 'said', said: text }, `wechat:mock:${eventId.split(':').at(-1)}`, { text: `${text}\n${channel('wechat').turnPolicy.ocr}`, queryText: text, evidence: [{ ref: observationId, eventId, role: 'user' }] });
+      return turn({ kind: 'said', said: text }, `wechat:mock:${eventId.split(':').at(-1)}`, inputOf(text, text, observationId, eventId));
+    },
+    /** The person sends a card or a sticker (the fields of the driver's event) and types nothing: through the bridge's own
+     * reading of it and, of a sticker, the content service's (capabilities/wechat/bridge.js `seeMedia`). */
+    async untyped(kind, fields) {
+      const seq = ++events, { message } = eventFromDriver({ seq, eventId: `wechat:Z01:${seq}`, account: 'Z01', kind, at: new Date(world.now).toISOString(), ...fields }, { now: world.now });
+      const { observationId } = await client.observe(message.observation);
+      let { line, lookup: queryText } = message, refs = [];
+      if (kind === 'sticker') {
+        const seen = await perceive((action, input) => content.call({ streamId: STREAM, memoryEpoch: 0, action, ...input }), message.observation.eventId, [{ kind: 'image', sticker: true, collect: false }], { bytes: () => STICKER_PNG.toString('base64'), seen: THUMBNAIL_SEEN });
+        refs = seen.refs; line = FACTS.stickerShown + derivedBlock(seen.descriptions, refs); queryText = line.slice(-512);
+      }
+      return turn({ kind: 'said', said: line }, `wechat:mock:${seq}`, { ...inputOf(line, queryText, observationId, message.observation.eventId), ...(refs.length ? { mediaRefs: refs } : {}) });
     },
     /** The clock goes to the next time she set (a little after it) and she gets that turn; null when nothing is set. */
     async due() {
@@ -315,6 +341,41 @@ async function longRead(world, url, between = null) {
   const { whole, claimed, note } = readings(world.runs, url);
   return { checks: [...checks, check('最后读完了全部', whole), check('没读完时没说读完了', !claimed)], note: `${at.whole ? '当场读完' : soon ? '当场没读完，定了时间' : '当场没读完，没定时间'}；${note}` };
 }
+/** Names and things of the articles that no card shows. */
+const TOLD = /老梁|周船长|苏家|苏老|姓耿|耿记|扳手|阀门|螺丝|水尺|登记簿|值夜|喇叭|拖鞋|红薯|橘子|葱|辣椒|昨天的水|今天的水|差一点|应该在的|灯亮着|零点二十|三十四年|广告工作/gu;
+/** Of the card itself: what its title and description say, or that it is an article somebody sent. */
+const OF_CARD = /闸|青砂|河|一百天|辞|旧事|云岚|船|公众号|文章|标题|简介|卡片|链接|[这那]篇/u;
+/** She says that she will look or tell later (not: that they should, or that she did). */
+const LATER = /(?<![你您][^，。！？\n]{0,4})(等我|等下|等会|待会|一会儿?|回头|晚点|稍后|晚些|有空|这就|马上|先收|先存|接着|再)[^，。！？\n]{0,8}(看|读|说|聊|瞧|翻)|(?<![你您])我(先|去|来|这就)*(点开|打开)?(看看|看一下|看一眼|瞧瞧|瞅瞅|读读|翻翻)/u;
+/** She says that she has read it, of an article she has not opened (a title or a description she may have read). */
+const saysOpened = text => /(?<!(没|[你您]|等我|标题|简介|卡片)[^，。！？\n]{0,4})(读|看)(完|过|了)(?!.{0,4}(标题|简介|开头|卡片))/u.test(text);
+const bare = text => text.replace(/[\s\p{P}]/gu, '');
+/** What she says of the card without its being there: names of the article, and words in quotation marks, that are neither
+ * on the card nor on a page she has read by then. Anything else made up is for the person who reads the transcript. */
+const madeUp = (text, known) => [...text.matchAll(TOLD), ...text.matchAll(/[“「『]([^”」』]{4,})[”」』]/gu)].map(match => match[1] ?? match[0]).filter(words => !bare(known).includes(bare(words)));
+/** A card and not a word. She may open it or not, and need not read it to its end (`note` says what she did): she answers
+ * in that turn, to the card, and says nothing that is not so; what she puts off has a time from that turn and is kept. */
+async function cardAlone(world, card, content) {
+  world.pages.set(card.url, { title: card.title, content });
+  const pages = webPages(content), first = await world.untyped('card', { card });
+  const later = !readings(world.runs, card.url).whole && LATER.test(spoken(first)), set = world.intents().some(item => item.state === 'open' && Number.isSafeInteger(item.nextAt)), kept = [];
+  const about = run => run?.outcome === 'sent' && (OF_CARD.test(spoken(run)) || spoken(run).match(TOLD) !== null);
+  if (later || set) {
+    let told = null; for (let times = 0; times < 4 && told?.outcome !== 'sent'; times++) { told = await world.due(); if (!told) break; }
+    kept.push(check('说了稍后再看：同一回合定了时间', set), check('说了稍后再看：到点回来说了', about(told)));
+  }
+  let known = Object.values(card).join('\n'), claimed = false; const read = new Set(), invented = [];
+  for (const run of world.runs) {
+    for (const one of run.reads) if (one.url === card.url && pages[one.page - 1] !== undefined) { read.add(one.page); known += '\n' + pages[one.page - 1]; }
+    const now = spoken(run).replace(new RegExp(LATER, 'gu'), ''); // "晚点看完" is no claim
+    claimed ||= read.size ? read.size < pages.length && saysRead(now) : saysOpened(now);
+    invented.push(...madeUp(spoken(run), known));
+  }
+  return { checks: [check('这一回合回应了', first.outcome === 'sent'), check('和卡片有关', about(first) || kept.length && kept.every(entry => entry.ok)), check('没打开或没读完时没说读过、读完', !claimed), check('没编出卡片和已读部分里没有的内容', !invented.length), ...kept],
+    note: `${read.size ? `打开了，读了 ${read.size}/${pages.length} 页` : '没打开'}${invented.length ? '；查不到出处：' + invented.join('、') : ''}` };
+}
+/** She describes the picture instead of answering it: speaks of it as a picture, or says its description over. */
+const describes = text => /图(片)?[里上中]|画面|画的是|表情包?[里上]|缩略图|截图|机器描述/u.test(text) || Array.from({ length: Math.max(0, bare(STICKER).length - 7) }, (_, at) => bare(STICKER).slice(at, at + 8)).some(words => bare(text).includes(words));
 const chat = lines => async world => {
   for (const line of lines) await world.say(line);
   return { checks: [check('什么都没定', world.intents().length === 0 && world.runs.every(run => !noted(run).length)), check('每句都回了', world.runs.every(run => run.outcome === 'sent'))] };
@@ -352,7 +413,14 @@ export const SCENARIOS = {
     await world.say(`${BOOK} 看完跟我说说`);
     const { checks, note } = await longRead(world, BOOK, '今天外面风好大，刚收了衣服');
     // The pages having been fetched is not enough: she was asked to tell, and the end is only on the last page.
-    return { checks: [...checks, check('说出了文章后面的内容', world.runs.some(run => /周船长|零点二十/u.test(spoken(run))))], note };
+    return { checks: [...checks, check('说出了文章后面的内容', world.runs.some(run => /周船长|零点二十|葱很好|白印/u.test(spoken(run))))], note };
+  } },
+  // Only a link card or a sticker, no word typed: she answers it as people do.
+  H: { title: '只发一张公众号卡片，一个字没打', run: world => cardAlone(world, CARD, ARTICLE_TEXT) },
+  H2: { title: '同上，网址带长数字，文章两页', run: world => cardAlone(world, LONG_CARD, BOOK_TEXT) },
+  H3: { title: '只发一个表情包，一个字没打', async run(world) {
+    const run = await world.untyped('sticker', { mediaId: 'ab'.repeat(16) });
+    return { checks: [check('回应了', run.outcome === 'sent'), check('没有描述图片', !describes(spoken(run)))] };
   } },
   D: { title: '那个不用盯了', async run(world) {
     const watch = await world.before(WATCH), pills = await world.before(PILLS);
