@@ -2821,6 +2821,43 @@
       ]
     },
     {
+      "id": "WX10",
+      "title": "wechat-task-file: the owner hands over a piece of work in WeChat; its agent (in the sandbox) leaves a file for the person; she is told of the file and that WeChat can send one now, attaches it, and the driver gets her words and then that file, once; with a driver that cannot send files she is told so when she looks at the work, only her words go out",
+      "model": [
+        { "match": "MOCK-做好WX10-{run}", "content": { "action": "attach", "ref": "@对账 WX10.csv" }, "reply": "MOCK-DONE-WX10-{run} 表好了，发你" },
+        { "match": "MOCK-任务WX10-{run}", "task": [["write", { "path": "deliver/对账 WX10.csv", "content": "MOCK,WX10-{run}\n" }], ["write", { "path": "result.md", "content": "MOCK 对完了" }]], "reply": "MOCK-做好WX10-{run} 都对上了" },
+        { "match": "WX10-{run} 帮我对账", "activity": { "capability": "task", "action": "start", "input": { "task": "MOCK-任务WX10-{run} 对账并存成表" } }, "reply": "MOCK-ACK-WX10-{run} 我来弄" },
+        { "match": "WX10-{run} 做了哪些", "activity": { "capability": "task", "action": "status" }, "reply": "MOCK-NOFILE-WX10-{run} 表在我这，微信这会儿发不了" }
+      ],
+      "steps": [
+        { "noteCompletions": {} },
+        { "wechatFiles": { "enabled": true } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX10-{run} 帮我对账" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-ACK-WX10-{run} 我来弄" } },
+        { "expectToolResult": { "userText": "WX10-{run} 帮我对账", "contains": "\"status\":\"processing\"" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-DONE-WX10-{run} 表好了" } },
+        { "wechatExpectFile": { "to": "MOCK-OWNER", "name": "对账 WX10.csv", "text": "MOCK,WX10-{run}\n" } },
+        { "expectPrompt": { "userText": "MOCK-做好WX10-{run}", "contains": "做好的文件：\n- 对账 WX10.csv（1 KB）：media:" } },
+        { "expectPrompt": { "userText": "MOCK-做好WX10-{run}", "contains": "现在能发" } },
+        { "expectToolResult": { "userText": "MOCK-做好WX10-{run}", "contains": "\"queued\":true" } },
+        { "expectCompletions": { "outcomes": ["sent"] } },
+        { "wechatFiles": { "enabled": false } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "WX10-{run} 做了哪些" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-NOFILE-WX10-{run}" } },
+        { "expectToolResult": { "userText": "WX10-{run} 做了哪些", "contains": "对账 WX10.csv" } },
+        { "expectToolResult": { "userText": "WX10-{run} 做了哪些", "contains": "发不了文件" } },
+        { "expectPrompt": { "userText": "WX10-{run} 做了哪些", "contains": "附件：对账 WX10.csv" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "对账 WX10.csv", "count": 1, "status": "sent" } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "wechatFiles": { "enabled": false } },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
       "id": "CT1",
       "segment": 3,
       "title": "from a chat to something she wants to do (a segment of its own, for fresh daily batches): a chat rolls out into a digest; the private diary is written from it; the reflection's part for that person reads the digest itself, without the line and without the diary, and keeps a want made of it, from chat; forgetting the line removes the digest, the diary and the want",

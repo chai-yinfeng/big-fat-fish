@@ -382,14 +382,27 @@ export const STEPS = {
     const code = run.wechatCode(to);
     const message = await run.poll(async () => (await wechat(run, 'GET', '/sent')).sent.find(item => item.account === code && !ctx.matched.has('wechat:' + item.sendId)), timeoutMs, `nothing was typed to ${to} on WeChat`);
     ctx.matched.add('wechat:' + message.sendId);
-    if (contains !== undefined && !message.text.includes(contains)) fail(`${to} got ${JSON.stringify(message.text.slice(0, 80))} on WeChat, expected it to contain ${JSON.stringify(contains)}`);
+    const text = message.text ?? `the file ${message.name}`;
+    if (contains !== undefined && !text.includes(contains)) fail(`${to} got ${JSON.stringify(text.slice(0, 80))} on WeChat, expected it to contain ${JSON.stringify(contains)}`);
   },
   /** After `afterMs`, nothing unmatched was typed on WeChat to `to` (a name, a list or "*"). */
   async wechatExpectSilence(run, ctx, { to, afterMs = 3000 }) {
     await run.sleep(afterMs);
     const codes = to === '*' ? null : list(to).map(name => run.wechatCode(name));
     const extra = (await wechat(run, 'GET', '/sent')).sent.filter(item => !ctx.matched.has('wechat:' + item.sendId) && (!codes || codes.includes(item.account)));
-    if (extra.length) fail(`expected silence on WeChat, but ${extra[0].account} got ${JSON.stringify(extra[0].text.slice(0, 80))}`);
+    if (extra.length) fail(`expected silence on WeChat, but ${extra[0].account} got ${JSON.stringify((extra[0].text ?? `the file ${extra[0].name}`).slice(0, 80))}`);
+  },
+  /** Whether the driver can send files (driver 0.5.0 on); waits until the bridge has read that (it reads the state every 5 s). */
+  async wechatFiles(run, _ctx, { enabled }) {
+    await wechat(run, 'POST', '/files', { files: enabled });
+    await run.poll(async () => (await wechat(run, 'GET', '/sent')).stateReads > 0, 30000, 'the WeChat bridge never read the driver\'s state');
+  },
+  /** The next not-yet-matched thing sent to `to` must be the file `name` with exactly the bytes of `text`. */
+  async wechatExpectFile(run, ctx, { to, name, text, timeoutMs = 60000 }) {
+    const code = run.wechatCode(to), bytes = Buffer.from(text);
+    const file = await run.poll(async () => (await wechat(run, 'GET', '/sent')).sent.find(item => item.account === code && !ctx.matched.has('wechat:' + item.sendId)), timeoutMs, `nothing was sent to ${to} on WeChat`);
+    ctx.matched.add('wechat:' + file.sendId);
+    if (file.name !== name || file.bytes !== bytes.length || file.sha256 !== createHash('sha256').update(bytes).digest('hex')) fail(`${to} got ${file.name === undefined ? 'a text' : `the file ${file.name} (${file.bytes} bytes)`} on WeChat, expected the file ${name} (${bytes.length} bytes)`);
   },
   /** What the driver answers the next new sends: sent, failed or unknown (it never types a sendId twice). */
   async wechatSendResult(run, _ctx, { status }) { await wechat(run, 'POST', '/send-result', { status }); },
@@ -402,7 +415,7 @@ export const STEPS = {
    * are `count`, then (after `afterMs`) there must be exactly `count`, every one typed with `status` when given. A send
    * whose answer was not `sent` asked again would be one more. */
   async wechatExpectSends(run, _ctx, { to, contains, count, status, afterMs = 0, timeoutMs = 60000 }) {
-    const code = run.wechatCode(to), mine = async () => { const value = await wechat(run, 'GET', '/sent'); return { calls: value.calls.filter(item => item.account === code && includes(item.text, { contains })), typed: value.sent.filter(item => item.account === code && includes(item.text, { contains })) }; };
+    const code = run.wechatCode(to), mine = async () => { const value = await wechat(run, 'GET', '/sent'); return { calls: value.calls.filter(item => item.account === code && includes(item.text ?? item.name, { contains })), typed: value.sent.filter(item => item.account === code && includes(item.text ?? item.name, { contains })) }; };
     let seen;
     try { await run.poll(async () => (seen = await mine()).calls.length >= count, timeoutMs, 'timeout'); } catch (error) { if (error.message !== 'timeout') throw error; }
     await run.sleep(afterMs);

@@ -1,6 +1,7 @@
 // Taking the finished piece out of a work directory. What ran there is not trusted: a name may be anything, a link may
 // point anywhere. So nothing is followed: directories are walked with lstat, a file is opened with O_NOFOLLOW and judged
-// on what was opened, and by then nothing of the piece runs any more. Only text files come out.
+// on what was opened, and by then nothing of the piece runs any more. Only text files come out of a piece; what a chat's
+// task hands over is taken by ../providers/task/deliver.js, through the same `bytesOf`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { WORKSHOP } from './limits.js';
@@ -9,18 +10,27 @@ import { WORKSHOP } from './limits.js';
 const LEFT_OUT = new Set(['node_modules', '__pycache__']);
 const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
 
-/** The text of one file, or why it is not taken: `link`, `special`, `big` or `not_text`. */
-function textOf(file, limits) {
+/** The bytes of one file, or why it is not taken: `link`, `special` or `big`. */
+export function bytesOf(file, maxBytes) {
   let fd;
   try { fd = fs.openSync(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK); } catch (error) { return { why: ['ELOOP', 'EMLINK'].includes(error.code) ? 'link' : 'special' }; }
   try {
     const stat = fs.fstatSync(fd);
     if (!stat.isFile()) return { why: 'special' };
-    if (stat.size > limits.productFileBytes) return { why: 'big' };
-    const bytes = fs.readFileSync(fd);
-    if (bytes.includes(0)) return { why: 'not_text' };
-    try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), bytes: bytes.length }; } catch { return { why: 'not_text' }; }
+    return stat.size > maxBytes ? { why: 'big' } : { bytes: fs.readFileSync(fd) };
   } finally { fs.closeSync(fd); }
+}
+/** The same as UTF-8 text; `not_text` for anything else. */
+function textOf(file, limits) {
+  const { bytes, why } = bytesOf(file, limits.productFileBytes);
+  if (why) return { why };
+  const text = decoded(bytes);
+  return text === null ? { why: 'not_text' } : { text, bytes: bytes.length };
+}
+/** Bytes as UTF-8 text, or null when they are not text. */
+export function decoded(bytes) {
+  if (bytes.includes(0)) return null;
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes); } catch { return null; }
 }
 
 /** -> `{ files: [{ path, text }], bytes, skipped: [{ path, why }], more, over }`: the text files of `workDir`, in name

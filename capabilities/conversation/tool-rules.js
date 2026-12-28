@@ -3,6 +3,8 @@
 // this table, never define a rule. Name -> function: tools.js runs the rules an action declares, stage by stage
 // (`turn` before the input is looked at, `request` while the content request is built, `call` right before the
 // content service is called, `result` on what it returned) and, within a stage, in the order they are declared.
+import { filesHere } from '../providers/task/limits.js';
+
 const refuse = (code, message) => Object.assign(new Error(`${code}: ${message}`), { code });
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 /** The message what follows is filed under: this turn's own, or in a timed turn the one the task was set by, as Authority
@@ -47,6 +49,11 @@ export const TOOL_RULES = Object.freeze({
     }),
   requestBound: rule('request', 'requestId is the execution request\'s own.',
     ({ request, requestId }) => { request.requestId = requestId; }),
+  // Whether the channel can send a file in this turn is the bridge's word (agent.js `input.files`), never the model's.
+  filesHereBound: rule('request', 'files is set only when the channel says it can send a file in this turn; the model cannot name it.',
+    ({ request, turn }) => { if (turn.files === true) request.files = true; }),
+  filesHereSaid: rule('result', 'What tells of work under way or of files made says whether a file can be sent in this turn.',
+    ({ value, turn }) => isObject(value) && (value.status === 'processing' || value.files || value.made) ? { ...value, files_here: filesHere(turn.files === true) } : value),
   neutralizeExternalText: rule('result', 'Memory-hub note delimiters in returned external text (note, text) are neutralized.',
     ({ value, neutralize }) => isObject(value) ? { ...value, ...Object.fromEntries(['note', 'text'].filter(key => typeof value[key] === 'string').map(key => [key, neutralize(value[key])])) } : value),
   derivedNotEvidence: rule('result', 'The result is marked isNewEvidence:false, isVerbatimUserText:false and kept within the tool output limit.',

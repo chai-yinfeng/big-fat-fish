@@ -3,6 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { speechText } from '../speech/text.js';
 import { createStickers, splitTags, STICKER_QUESTION } from './stickers.js';
+import { filesHere } from '../providers/task/limits.js';
 import { FILE, fileName, unreadableNote } from '../providers/file/notes.js';
 
 const fail = code => Object.assign(new Error(code), { code });
@@ -119,11 +120,13 @@ function replies(scope, input, action) {
   const key = JSON.stringify([scope.entityId, scope.streamId, scope.memoryEpoch, input.requestId]);
   if (action === 'pending') { const row = this.replies.get(key), parts = row?.expiresAt > Date.now() ? row.parts : []; this.replies.delete(key); return { parts }; }
   const artifact = this.store.read(input.ref, scope);
-  if (!['image', 'sticker'].includes(artifact.meta.kind)) throw fail('MEDIA_KIND_REQUIRED');
+  if (!['image', 'sticker', 'task-file'].includes(artifact.meta.kind)) throw fail('MEDIA_KIND_REQUIRED');
+  // A file only where the channel can send one now, as it said itself (`files`); she is told so instead of an error.
+  if (artifact.meta.kind === 'task-file' && input.files !== true) return { queued: false, delivered: false, ref: input.ref, note: filesHere(false) };
   for (const [id, row] of this.replies) if (row.expiresAt <= Date.now()) this.replies.delete(id);
   const row = this.replies.get(key) || { parts: [], expiresAt: Date.now() + 10 * 60000 };
   if (row.parts.length >= 3 || this.replies.size >= 64 && !this.replies.has(key)) throw fail('MEDIA_REPLY_LIMIT');
-  if (!row.parts.some(p => p.ref === input.ref)) row.parts.push({ type: artifact.meta.kind, ref: input.ref });
+  if (!row.parts.some(p => p.ref === input.ref)) row.parts.push({ type: artifact.meta.kind, ref: input.ref, ...(artifact.meta.kind === 'task-file' ? { name: artifact.meta.name } : {}) });
   this.replies.set(key, row);
   return { queued: true, delivered: false, ref: input.ref };
 }
@@ -245,7 +248,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
   } },
   asset: { run(scope, input) {
     const artifact = this.store.read(input.ref, scope);
-    if (!['image', 'audio', 'sticker'].includes(artifact.meta.kind)) throw fail('MEDIA_KIND_REQUIRED');
+    if (!['image', 'audio', 'sticker', 'task-file'].includes(artifact.meta.kind)) throw fail('MEDIA_KIND_REQUIRED');
     return { ...this.store.info(artifact.meta), data: artifact.data.toString('base64') };
   } },
   attach: { run: replies },

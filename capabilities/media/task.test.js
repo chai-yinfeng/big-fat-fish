@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { Authority } from '../../authority/src/engine.js';
@@ -17,28 +18,21 @@ import { createModelGateway } from '../../model-gateway/server.mjs';
 import { ENVIRONMENTS } from '../workshop/environments.js';
 import { sandboxCommand, sandboxReady } from '../workshop/sandbox.js';
 import { createTaskProvider, toldText, workNames } from '../providers/task/provider.js';
+import { delivered, deliveredName } from '../providers/task/deliver.js';
 import { STOPPED, TASK, remaining, usedPart, usedUp } from '../providers/task/limits.js';
+import { system } from '../providers/task/prompt.js';
 import { ArtifactStore } from './artifacts.js';
 import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
 import { createJobs } from './jobs.js';
 import { createContentServer } from './server.mjs';
 import { MediaService, imageMime, webPages } from './service.js';
+import { standInBwrap } from './test-bwrap.mjs';
 import { completionEvent } from '../channels/completion.js';
 
 const needs = fs.existsSync(fileURLToPath(new URL('../conversation/node_modules/@earendil-works/pi-agent-core', import.meta.url))) ? {} : { skip: 'the agent loop is not installed (npm --prefix capabilities/conversation ci)' };
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 const until = async (check, label) => { for (let i = 0; i < 1500; i++) { if (await check()) return; await new Promise(resolve => setTimeout(resolve, 10)); } throw new Error('never: ' + label); };
-const STAND_IN = `#!${process.execPath}
-const { spawnSync } = require('node:child_process');
-const args = process.argv.slice(2), end = args.indexOf('--'), env = {}; let work;
-for (let i = 0; i < end; i++) { if (args[i] === '--setenv') env[args[i + 1]] = args[i + 2]; if (args[i] === '--bind') work = args[i + 1]; }
-if (!args.includes('--unshare-net') || args.includes('/run/egress.sock')) process.exit(99);
-const inner = args.slice(end + 1), limits = inner.indexOf('/usr/bin/prlimit'), argv = inner.slice(inner.indexOf('--', limits) + 1);
-const seen = argv.map(item => item === '/work' || item.startsWith('/work/') ? work + item.slice(5) : item);
-const done = spawnSync(seen[0].replace('/usr/bin/', ''), seen.slice(1), { cwd: work, env: { ...env, HOME: work }, stdio: 'inherit' });
-process.exit(done.status ?? 1);
-`;
 /** The provider's answer to a completion, as DeepSeek streams it. `step`: `{ call: [tool, arguments] }` or `{ text }`. */
 function streamed(step, n) {
   const chunk = (delta, finish = null, usage) => `data: ${JSON.stringify({ id: 'x', object: 'chat.completion.chunk', created: 1, model: 'mock', choices: [{ index: 0, delta, finish_reason: finish }], ...(usage ? { usage } : {}) })}\n\n`;
@@ -72,7 +66,7 @@ async function setup(t, script, { limits = {}, sandbox } = {}) {
   await gatewayServer.start();
   const gateway = { socketPath: at('model/i.sock'), tokenFile: infer.file }, ports = capabilityGateway(gateway);
   const store = f.store = new ArtifactStore({ root: at('media-data') });
-  if (sandbox === undefined && !sandboxReady()) { fs.writeFileSync(at('bwrap'), STAND_IN, { mode: 0o755 }); sandbox = { bwrap: at('bwrap') }; }
+  if (sandbox === undefined && !sandboxReady()) { sandbox = { bwrap: standInBwrap(at('bwrap')) }; }
   const provider = f.provider = createTaskProvider({ store, gateway, look: ports.lookForTask, jobs: () => f.jobs, workRoot: path.join(store.root, 'task-work'), pagesOf: webPages, imageMime, sandbox: sandbox ?? null, limits: { ...TASK, watchMs: 20, pauseMs: 300, ...limits }, log: line => f.log.push(line) });
   f.videos = [];
   const video = { title: 'MOCK 视频', action: 'watch', priority: 'yielding', deadlineMs: 60000, input: raw => raw, run: async ({ input }) => { f.videos.push(input.key); return { text: 'MOCK-视频' }; } };
@@ -131,7 +125,7 @@ for (const who of ['owner', 'friend']) test(`${who}: handed over in a private ch
   // Another conversation's file cannot be handed over, and nothing of the run is left but the result.
   assert.deepEqual([(await f.act(other, 'start', { task: 'MOCK', refs: table.id })).code, fs.readdirSync(f.work)], ['bad_ref', []]);
   // The log: codes and numbers.
-  const line = f.log.find(entry => entry.startsWith('task: ')); assert.match(line, /^task: done ms=\d+ files=2 calls=7 looks=1 uncached=650 input=650 output=80 hurried=0$/);
+  const line = f.log.find(entry => entry.startsWith('task: ')); assert.match(line, /^task: done ms=\d+ files=2 made=0 calls=7 looks=1 uncached=650 input=650 output=80 hurried=0$/);
 });
 const scopeOf = (f, who) => ({ entityId: f.core.health().entityId, streamId: who, personId: 'person:' + who, audience: 'private', memoryEpoch: 0 });
 
@@ -170,8 +164,9 @@ test('a video asked for while a task runs is done before it; the same task twice
   go(); await until(() => f.jobs.control({ action: 'pending' }).jobs.length === 3, 'both tasks');
 });
 
-/** A task stuck in a long command, with what it wrote so far. */
-const stuck = [{ call: ['write', { path: 'result.md', content: 'MOCK-半份' }] }, { call: ['bash', { command: 'touch begun; sleep 30' }] }];
+/** A task stuck in a long command, with what it wrote so far. Its process is there before `begun` is: on macOS a kill of
+ * the group can miss one being forked at that moment (Linux, where this runs, does not). */
+const stuck = [{ call: ['write', { path: 'result.md', content: 'MOCK-半份' }] }, { call: ['bash', { command: 'sleep 30 & : > begun; wait' }] }];
 const begun = f => until(() => fs.readdirSync(f.work).some(name => fs.existsSync(path.join(f.work, name, 'work/begun'))), 'the command began');
 
 test('cancelled or paused in the middle of a command: the command and the work directory are gone before the job is; a paused one starts over', needs, async t => {
@@ -278,7 +273,7 @@ test('an answer cut off at the moment it is told to finish: both in one message'
 test('a result without the mark: one done in good time, and one an earlier release left; an old hurried result is not taken for a newer job\'s', needs, async t => {
   const f = await setup(t, [{ text: 'MOCK-早做完' }]);
   await f.act('owner', 'start', { task: 'MOCK' }); const job = await f.settled(); assert.doesNotMatch(job.result, /收的尾/);
-  const kept = JSON.parse(f.store.read(f.store.latest(scopeOf(f, 'owner'), 'task-result').id, scopeOf(f, 'owner')).data); assert.deepEqual(Object.keys(kept), ['schema', 'complete', 'cut', 'pages']);
+  const kept = JSON.parse(f.store.read(f.store.latest(scopeOf(f, 'owner'), 'task-result').id, scopeOf(f, 'owner')).data); assert.deepEqual(Object.keys(kept), ['schema', 'complete', 'about', 'cut', 'pages']);
   const page = await f.act('owner', 'page'), status = await f.act('owner', 'status');
   assert.deepEqual([page.complete, 'hurried' in page, status.status, 'hurried' in status], [true, false, 'done', false]);
   await new Promise(resolve => setTimeout(resolve, 5));
@@ -429,7 +424,7 @@ test('told late: still waited for, the question as it is; its place taken, too l
 });
 
 test('paused while going on: it stays kept, and starts that step again with the files in once; another answer meanwhile is refused, the same one is the same; a failure before the agent leaves it waiting', needs, async t => {
-  const f = await setup(t, [...asks(), { call: ['bash', { command: 'touch begun; sleep 30' }] }, { call: ['bash', { command: 'ls' }] }, { text: 'MOCK-完' }]);
+  const f = await setup(t, [...asks(), { call: ['bash', { command: 'sleep 30 & : > begun; wait' }] }, { call: ['bash', { command: 'ls' }] }, { text: 'MOCK-完' }]);
   await f.act('owner', 'start', { task: 'MOCK' }); const first = await f.settled();
   const more = await f.file('owner', 'MOCK.txt', 'MOCK'), inside = () => isAsking(f).some(name => fs.existsSync(path.join(f.work, name, 'work/begun')));
   await f.act('owner', 'continue', { answer: 'MOCK-答', refs: more.id }); await until(inside, 'the command began');
@@ -484,7 +479,93 @@ test('names in the work directory and the text she is told', () => {
     ['MOCK_报表_终_.xlsx', 'etc_passwd', 'result-2.md', 'MOCK_报表_终_-2.XLSX', 'image-5.jpg', 'rm_-rf_', '长'.repeat(50) + '.pdf']);
   assert.deepEqual(workNames([{ kind: 'image', mime: 'image/png' }, { kind: 'file', name: 'A.txt' }], ['image-1.png', 'a.TXT']), ['image-1-2.png', 'A-2.txt']);
   assert.ok(toldText({ note: '长'.repeat(2000), stopped: null, hurried: true, question: '问'.repeat(2000), replaced: true, pages: 999, cut: true }).length <= 1200);
+  const files = [1, 2, 3].map(n => ({ id: 'media:' + '0'.repeat(36), name: deliveredName('长'.repeat(200) + n + '.xlsx'), bytes: TASK.fileBytes })), full = toldText({ note: '长'.repeat(2000), stopped: null, hurried: true, pages: 999, cut: true, about: '长'.repeat(40), files, left: '没'.repeat(200) });
+  assert.ok(full.length <= 1200 && files.every(file => full.includes(file.id)) && /长{100}…/.test(full), String(full.length));
   for (const stopped of [null, ...Object.keys(STOPPED)]) assert.ok(toldText({ note: '长😀'.repeat(2000), stopped, hurried: true, pages: 999, cut: true }).length <= 1200);
+});
+
+const XLSX = Buffer.from('PK\u0003\u0004MOCK-表'), PDF = Buffer.from('%PDF-1.7 MOCK');
+test('what is taken out of the folder for the person: at most three, by type and by what the bytes are, up to 8 MiB, no link followed, names made harmless; the rest is named with why', t => {
+  const work = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-deliver-'))), dir = path.join(work, 'deliver');
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  const names = value => [value.files.map(file => file.name), value.skipped.map(({ name, why }) => `${name} ${why}`), value.more];
+  const put = files => { fs.rmSync(dir, { recursive: true, force: true }); fs.mkdirSync(dir); for (const [name, data] of Object.entries(files)) fs.writeFileSync(path.join(dir, name), data); return names(delivered(work, { ...TASK, skippedNames: 20 })); };
+  assert.deepEqual(names(delivered(work)), [[], [], 0]);
+  assert.deepEqual(put({ '1 对账.XLSX': XLSX, '2.md': '# MOCK', '3.pdf': PDF, '4.txt': 'MOCK', '.hidden.txt': 'MOCK' }), [['1 对账.xlsx', '2.md', '3.pdf'], ['4.txt too_many'], 0]);
+  assert.deepEqual(put({ 'a.exe': 'MOCK', 'b': 'MOCK', 'c.txt': Buffer.from([0, 1]), 'd.csv': Buffer.from([0xff, 0xfe, 0x41]), 'e.pdf': 'MOCK', 'f.docx': 'MOCK', 'g.txt': '', 'h.xlsm': XLSX, 'i.txt.sh': 'MOCK' }),
+    [[], ['a.exe type', 'b type', 'c.txt content', 'd.csv content', 'e.pdf content', 'f.docx content', 'g.txt empty', 'h.xlsm type', 'i.txt.sh type'], 0]);
+  // The limit itself is taken, one byte more is not.
+  assert.deepEqual(put({ 'a.txt': Buffer.alloc(TASK.fileBytes, 65), 'b.txt': Buffer.alloc(TASK.fileBytes + 1, 65) }), [['a.txt'], ['b.txt big'], 0]);
+  // Links (to a file outside, inside, nowhere, a folder), a folder, a pipe; and the folder being a link itself.
+  fs.writeFileSync(path.join(work, 'secret.txt'), 'MOCK-SECRET'); put({ 'z.txt': 'MOCK' });
+  for (const [name, target] of [['a.txt', '/etc/hosts'], ['b.txt', path.join(work, 'secret.txt')], ['c.txt', 'z.txt'], ['d.txt', 'gone'], ['e.txt', work]]) fs.symlinkSync(target, path.join(dir, name));
+  fs.mkdirSync(path.join(dir, 'f.txt')); fs.writeFileSync(path.join(dir, 'f.txt/in.txt'), 'MOCK'); assert.equal(spawnSync('mkfifo', [path.join(dir, 'g.txt')]).status, 0);
+  assert.deepEqual(names(delivered(work, { ...TASK, skippedNames: 20 })), [['z.txt'], ['a.txt link', 'b.txt link', 'c.txt link', 'd.txt link', 'e.txt link', 'f.txt folder', 'g.txt special'], 0]);
+  assert.deepEqual(names(delivered(work)), [['z.txt'], ['a.txt link', 'b.txt link', 'c.txt link'], 4]);
+  fs.renameSync(dir, path.join(work, 'real')); fs.symlinkSync('real', dir); assert.deepEqual(names(delivered(work)), [[], ['deliver link'], 0]);
+  // Names: no path, no line, no bracket, no mark that turns the reading round; one each; within what the channel takes.
+  fs.unlinkSync(dir); assert.deepEqual(put({ 'a\n[媒体]\u202egnp.txt': 'MOCK', 'A_媒体_ gnp.TXT': 'MOCK', ':*?"|.md': 'MOCK' })[0], ['_.md', 'A_媒体_ gnp.txt', 'a _媒体_ gnp.txt']);
+  assert.deepEqual([deliveredName('..\\..\\x/y.txt'), deliveredName('  .csv'), deliveredName('A.txt', ['a.txt', 'A-2.txt'])], ['_.._x_y.txt', '文件.csv', 'A-3.txt']);
+  for (const long of ['长'.repeat(84), '😀'.repeat(60), 'x'.repeat(250)]) { const name = deliveredName(long + '.pptx'); assert.ok([...name].length <= 80 && Buffer.byteLength(name) <= 200 && name.endsWith('.pptx') && name.isWellFormed(), name); }
+});
+
+/** A task that makes files, `made` being shell lines run in the folder. */
+const making = (made, note = 'MOCK-做好了。') => [{ call: ['bash', { command: `mkdir -p deliver; cd deliver; ${made}` }] }, { text: note }];
+const attach = (f, who, ref, extra = { files: true }) => f.content(who, { action: 'attach', ref, requestId: 'MOCK-reply', ...extra });
+test('files a finished task made: told by name, size and work, kept in this conversation only, queued for a reply only where the channel can send one, and handed out once with their bytes', needs, async t => {
+  const f = await setup(t, [...making("printf 'a,1' > 对账.csv; printf MOCK > 说明.txt; printf x > no.exe; ln -s /etc/hosts l.txt", 'MOCK-一做好了。'), ...making('printf MOCK-二 > 对账.csv', 'MOCK-二做好了。'), { text: 'MOCK-三没有文件。' }]);
+  await f.act('owner', 'start', { task: 'MOCK 把流水\n对一遍账，另存成表' }); const first = await f.settled();
+  assert.match(first.result, /\nMOCK-一做好了。\n完整结果共 1 页[^\n]*翻看。\n这件（MOCK 把流水 对一遍账，另存成表）做好的文件：\n- 对账\.csv（1 KB）：media:[a-f0-9-]{36}\n- 说明\.txt（1 KB）：media:[a-f0-9-]{36}\n没有收的文件：l\.txt（是链接）、no\.exe（不是能交的类型）。要如实说。$/);
+  f.jobs.control({ action: 'notice', id: first.id, state: 'issued' }); const told = await f.content('owner', { action: 'jobResult', ref: first.id });
+  assert.equal(told.files, 2); assert.match(completionEvent(told, { files: true }), /现在能发[^]*attach/); assert.match(completionEvent(told), /现在发不了文件/);
+  const page = await f.act('owner', 'page'); assert.deepEqual([page.files.map(file => file.name), page.not_taken.includes('no.exe')], [['对账.csv', '说明.txt'], true]);
+  // A second piece of work of the same conversation: each file stays with its own.
+  await new Promise(resolve => setTimeout(resolve, 5)); await f.act('owner', 'start', { task: 'MOCK 第二件' }); await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'the second');
+  const { made } = await f.act('owner', 'status'); assert.deepEqual(made.map(({ work, files }) => [work, files.map(file => file.name)]), [['MOCK 第二件', ['对账.csv']], ['MOCK 把流水 对一遍账，另存成表', ['对账.csv', '说明.txt']]]);
+  const [table, note] = made[1].files.map(file => file.ref);
+  // Not where the channel did not say it can; never from another conversation or person; the result itself is no attachment.
+  const refused = await attach(f, 'owner', table, {}); assert.deepEqual([refused.queued, refused.delivered], [false, false]); assert.match(refused.note, /发不了文件/);
+  assert.deepEqual((await f.content('owner', { action: 'pending', requestId: 'MOCK-reply' })).parts, []);
+  await assert.rejects(attach(f, 'friend', table)); await assert.rejects(f.content('friend', { action: 'asset', ref: table })); assert.equal((await f.act('friend', 'status')).made, undefined);
+  await assert.rejects(attach(f, 'owner', f.store.latest(scopeOf(f, 'owner'), 'task-result').id));
+  for (const ref of [table, note, table]) assert.deepEqual(await attach(f, 'owner', ref), { queued: true, delivered: false, ref });
+  assert.deepEqual((await f.content('friend', { action: 'pending', requestId: 'MOCK-reply' })).parts, []);
+  assert.deepEqual((await f.content('owner', { action: 'pending', requestId: 'MOCK-reply' })).parts, [{ type: 'task-file', ref: table, name: '对账.csv' }, { type: 'task-file', ref: note, name: '说明.txt' }]);
+  assert.deepEqual((await f.content('owner', { action: 'pending', requestId: 'MOCK-reply' })).parts, []);
+  const asset = await f.content('owner', { action: 'asset', ref: table }); assert.deepEqual([asset.name, asset.mime, Buffer.from(asset.data, 'base64').toString()], ['对账.csv', 'text/csv', 'a,1']);
+  // Work without files says so.
+  const second = f.newest(); await f.act('owner', 'start', { task: 'MOCK 第三件' }); await until(() => f.newest().id !== second.id && f.newest().status === 'done', 'the third');
+  assert.match(f.newest().result, /没有可以发给对方的文件，只能用文字说。$/); assert.equal((await f.act('owner', 'page')).files, undefined);
+});
+test('a file of the full 8 MiB goes the whole way through the sockets', needs, async t => {
+  const f = await setup(t, making(`head -c ${TASK.fileBytes} /dev/zero | tr '\\0' A > big.txt`));
+  await f.act('owner', 'start', { task: 'MOCK' }); await f.settled();
+  const [{ files: [file] }] = (await f.act('owner', 'status')).made; assert.equal(file.size, '8.0 MB');
+  assert.equal(Buffer.from((await f.content('owner', { action: 'asset', ref: file.ref })).data, 'base64').length, TASK.fileBytes);
+});
+test('files are taken only of work that is done: not while it asks, not when it was cut off; after the answer they are, and they are still the first task\'s', needs, async t => {
+  const f = await setup(t, [{ call: ['bash', { command: 'mkdir deliver; printf MOCK > deliver/a.txt; printf MOCK > result.md' }] }, { text: 'MOCK-半', call: ['ask', { question: 'MOCK？' }] }, { text: 'MOCK-全好了。' }]);
+  await f.act('owner', 'start', { task: 'MOCK 第一件' }); const first = await f.settled();
+  assert.match(first.result, /现在还没有可以发给对方的文件/); assert.equal((await f.act('owner', 'status')).made, undefined);
+  await f.act('owner', 'continue', { answer: 'MOCK' }); await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'gone on');
+  assert.deepEqual((await f.act('owner', 'status')).made.map(({ work, files }) => [work, files.map(file => file.name)]), [['MOCK 第一件', ['a.txt']]]);
+  const g = await setup(t, [{ call: ['bash', { command: 'mkdir -p deliver; printf MOCK > deliver/a.txt; printf MOCK > result.md' }] }], { limits: { calls: 2 } });
+  await g.act('owner', 'start', { task: 'MOCK' }); assert.match((await g.settled()).result, /没有做完[^]*没有可以发给对方的文件/); assert.equal(g.store.list(scopeOf(g, 'owner'), 'task-file').length, 0);
+});
+for (const event of ['owner-ask', 'owner-file', 'owner-later', 'owner-extra']) for (const offline of [false, true]) test(`forgetting ${event} takes the files that work made (${offline ? 'offline' : 'live'})`, needs, async t => {
+  const f = await setup(t, [...asks(), ...making('printf MOCK > a.txt')]), table = await f.file('owner', 'MOCK.txt', 'MOCK');
+  await f.act('owner', 'start', { task: 'MOCK', refs: table.id }); const first = await f.settled();
+  const more = await f.content('owner', { action: 'ingest', kind: 'file', sourceEventId: 'owner-extra', name: 'MOCK.txt', data: Buffer.from('MOCK').toString('base64') });
+  await f.act('owner', 'continue', { answer: 'MOCK', refs: more.id }); await until(() => f.newest().id !== first.id && f.newest().status === 'done', 'gone on');
+  const [{ files: [{ ref }] }] = (await f.act('owner', 'status')).made, where = f.store.directory(ref); assert.equal(fs.existsSync(where), true);
+  const run = plan => offline ? forgetOffline(plan, { base: f.root, storage: { media: { root: 'media-data', workRoot: 'speech-data' } }, inside: (_root, file) => file, dryRun: false }) : forgetLive(plan, live(f));
+  run(planFor(f, event, 0, 'friend')); assert.equal(fs.existsSync(where), true);
+  run(planFor(f, event)); assert.deepEqual([fs.existsSync(where), f.store.list(scopeOf(f, 'owner'), 'task-file').length], [false, 0]); await assert.rejects(attach(f, 'owner', ref));
+});
+test('what the agent is told it can make is what was found there', () => {
+  const say = (python, libraries) => /What you can make: (.*?)\. Anything/.exec(system({ about: 'x', python, libraries }))[1];
+  assert.equal(say(false, []), 'txt, md and csv'); assert.doesNotMatch(say(true, []), /xlsx with|pdf/);
+  assert.match(say(true, ['pypdfium2', 'openpyxl', 'Pillow']), /^txt, md and csv; xlsx with openpyxl; pdf only out of pictures \(Pillow\) or pages of a PDF you were given \(pypdfium2\), not of written text; a docx or pptx only by changing/);
 });
 
 test('the command line of a task: no network and no way out, whatever is asked; the libraries read-only; bounds of its own', () => {

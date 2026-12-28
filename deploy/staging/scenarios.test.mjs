@@ -19,14 +19,23 @@ import { createRoomServer, authorityReader, authorityDiaryReader } from '../../r
 import { planReply } from './fake-model.mjs';
 import { MOCK_SITE, MOCK_COOKIES } from './fake-ytdlp.mjs';
 import { MOCK_FEED } from './fake-curl.mjs';
+import { sandboxReady } from '../../capabilities/workshop/sandbox.js';
+import { standInBwrap } from '../../capabilities/media/test-bwrap.mjs';
 
 const project = fileURLToPath(new URL('../../', import.meta.url));
 const shipped = () => JSON.parse(fs.readFileSync(new URL('./scenarios.json', import.meta.url), 'utf8'));
 const hash = value => createHash('sha256').update(value).digest('hex');
+/** A module for `--import`: `resolved(specifier, context)` may name another file, `loaded(url, source)` another source. */
+const hooks = body => 'data:text/javascript,' + encodeURIComponent(`import { registerHooks } from 'node:module'; ${body}`);
+/** The content service with a task's sandbox replaced by the stand-in (this host has no bubblewrap): what main.mjs leaves out is filled in. */
+const withSandbox = bwrap => hooks(`registerHooks({ load(url, context, next) { const loaded = next(url, context); if (!url.endsWith('/capabilities/providers/task/provider.js')) return loaded;
+  const source = String(loaded.source), changed = source.replace('sandbox = null, limits', ${JSON.stringify(`sandbox = { bwrap: ${JSON.stringify(bwrap)} }, limits`)}); if (changed === source) throw new Error('no sandbox to replace'); return { ...loaded, source: changed }; } });`);
+/** The WeChat bridge with a driver client that sends files, until the release's own does (driver-client-files.mjs). */
+const DRIVER_CLIENT = hooks(`registerHooks({ resolve: (specifier, context, next) => next(specifier === './driver-client.js' ? ${JSON.stringify(new URL('../../capabilities/wechat/test/driver-client-files.mjs', import.meta.url).href)} : specifier, context) });`);
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX6', 'WX7', 'WX8', 'WX9', 'CT1', 'SR7', 'CT2', 'TT1', 'TT2', 'TT3']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX6', 'WX7', 'WX8', 'WX9', 'WX10', 'CT1', 'SR7', 'CT2', 'TT1', 'TT2', 'TT3']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -732,7 +741,7 @@ async function stack(t) {
     await ready(path.join(base, 'ipc/operator/operator.sock'));
     start(path.join(project, 'deploy/staging/fake-model.mjs'), '--release', project, '--config', path.join(base, 'operator/model-gateway.json'), '--script', files.script, '--log', files.log);
     await ready(path.join(base, 'ipc/model/inference.sock'));
-    start(path.join(project, 'capabilities/media/main.mjs'), '--config', path.join(base, 'operator/content.json'));
+    start(...(sandboxReady() ? [] : ['--import', withSandbox(standInBwrap(path.join(base, 'scenario/bwrap')))]), path.join(project, 'capabilities/media/main.mjs'), '--config', path.join(base, 'operator/content.json'));
     await ready(path.join(base, 'ipc/content/content.sock'));
     start(path.join(project, 'capabilities/conversation/main.mjs'), '--config', path.join(base, 'operator/conversation.json'));
     await ready(path.join(base, 'ipc/conversation/execute.sock'));
@@ -745,7 +754,7 @@ async function stack(t) {
     // WeChat: its own executor (the same entry point, its own configuration), then its bridge.
     start(path.join(project, 'capabilities/conversation/main.mjs'), '--config', path.join(base, 'operator/conversation-wechat.json'), '--idle-without-config');
     await ready(path.join(base, 'ipc/conversation-wechat/execute.sock'));
-    start(path.join(project, 'capabilities/wechat/main.mjs'), '--config', path.join(base, 'operator/wechat-bridge.json'));
+    start('--import', DRIVER_CLIENT, path.join(project, 'capabilities/wechat/main.mjs'), '--config', path.join(base, 'operator/wechat-bridge.json'));
     await ready(path.join(base, 'ipc/wechat-control/control.sock'));
   };
   // The fake WeChat screen driver lives across the restarts below (its event numbers go on, as a real driver's do).
@@ -1157,12 +1166,12 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 // SR4 and SR5 after the SR ones before them), and in the second replay what the whole file did in between: G10 fails
 // there unless S1-M8 ran before it (its absent checks then see the first replay's turn of that conversation, which the persona change of
 // M6 apparently takes out of the replayed history). A new scenario goes into the shard of the scenarios it builds on.
-// (106 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
+// (107 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
 const SHARDS = [
   ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'B1'],
   ['M9', 'M10', 'M12', 'M13', 'D1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3'],
   ['H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'V1', 'V2', 'V3', 'V4', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2'],
-  ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX6'],
+  ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX10', 'WX6'],
   ['D2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
   // CT1 and CT2 have a segment each (and a shard of their own): the last shard must end with SR6, which sets the spend cap back.
   ['CT1', 'CT2'],
@@ -1172,7 +1181,7 @@ const SHARDS = [
 ];
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const data = shipped();
-  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'TT1', 'TT2', 'TT3'];
+  const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX10', 'TT1', 'TT2', 'TT3'];
   const ids = [...first, 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7', 'CT1', 'CT2'];
   assert.deepEqual(scenarioSegments(data), [first, ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7'], ['CT1'], ['CT2']]);
   // Each shard: its segments (lists of IDs, each in file order), in order. Every scenario is in exactly one shard.
@@ -1217,7 +1226,7 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   };
   const summary = await replay({ fresh: true, label: 'first replay' });
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '106/106 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '107/107 passed: ' + ids.map(id => id + ' PASS').join(', '));
   for (const [index, { files, fake, base, call }] of stacks.entries()) {
     // Nothing was ever typed on WeChat to a remark code outside the scenario file.
     const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
@@ -1475,7 +1484,7 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
   }
   // The shipped file: her reflection's scenarios need a day on which nobody else has a new digest,
   // WX6 a day without the fuse W5 leaves hit, and CT1 and CT2 fresh daily batches each after the segment before.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [93, 11, 1, 1]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [94, 11, 1, 1]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7']);
   assert.deepEqual(scenarioSegments(shipped())[2], ['CT1']);
   assert.deepEqual(scenarioSegments(shipped())[3], ['CT2']);

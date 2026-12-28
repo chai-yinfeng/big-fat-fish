@@ -391,3 +391,13 @@ test('scripted model: a list under `self` is one companion_self call after anoth
   const search = async query => (await (await upstream('https://api.deepseek.com/v1/tools/search', { body: JSON.stringify({ query }) })).json()).results.map(row => row.url);
   assert.deepEqual([await search('MOCK-搜一下'), await search(`${MOCK_SELF_QUERY} 星光`)], [['https://example.com/mock'], ['https://example.com/mock', MOCK_LONG_PAGE.url]]);
 });
+
+test('a task\'s agent makes its calls one after another and then answers; an attached file is named by what the turn was told of it', () => {
+  const rules = [{ match: 'MOCK-活', task: [['write', { path: 'deliver/a.txt', content: 'MOCK' }], ['bash', { command: 'ls' }]], reply: 'MOCK 好了' }, { match: 'MOCK-完', content: { action: 'attach', ref: '@a.txt' }, reply: 'MOCK 发你' }];
+  const tools = names => names.map(name => ({ type: 'function', function: { name } })), result = { role: 'tool', content: 'MOCK' };
+  const agent = answered => planReply({ stream: true, tools: tools(['bash', 'write']), messages: [{ role: 'user', content: 'MOCK-活' }, ...Array(answered).fill(result)] }, rules);
+  assert.deepEqual([agent(0).call, agent(1).call.name, agent(2).text], [{ name: 'write', arguments: { path: 'deliver/a.txt', content: 'MOCK' } }, 'bash', 'MOCK 好了']);
+  assert.equal(planReply({ stream: true, tools: tools(['companion_content']), messages: [{ role: 'user', content: 'MOCK-活' }] }, rules).text, 'MOCK 好了');
+  const told = text => planReply({ stream: true, tools: tools(['companion_content']), messages: [{ role: 'user', content: text }] }, rules).call.arguments;
+  assert.deepEqual([told('MOCK-完\n- b.txt（1 KB）：media:b\n- a.txt（1 KB）：media:a'), told('MOCK-完')], [{ action: 'attach', ref: 'media:a' }, { action: 'attach', ref: 'media:none' }]);
+});

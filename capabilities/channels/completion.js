@@ -6,6 +6,7 @@
 // result in that conversation's own scope (content action `jobResult`), so a job of another conversation cannot be read.
 //
 // The bridge is the host: its `authority`, `state.records`, `save`, `reportInitiations` and `carrying` are used here.
+import { filesHere } from '../providers/task/limits.js';
 import { morningInput } from './turns.js';
 
 /** A job reference as Authority hands it out. */
@@ -15,12 +16,13 @@ export const MAX_TURN_CHARS = 24000;
 /** The longest event block that rides on a turn (the same, `input.event`). */
 const MAX_EVENT_CHARS = 4000;
 /** What she is told when a background job of this conversation ended, from what the content service returned for it
- * (the result is machine-made text, labelled as such). Throws when that is not a finished job. */
-export function completionEvent(result) {
+ * (the result is machine-made text, labelled as such). `files`: whether the bridge can send a file with this turn's reply,
+ * said when the result lists any. Throws when that is not a finished job. */
+export function completionEvent(result, { files = false } = {}) {
   const title = typeof result?.title === 'string' && result.title.length <= 40 ? result.title : '后台任务';
   if (result?.status === 'done' && result.asked === true && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做到一处停下了，要先问对方一句。下面是已经做好的部分和要问的问题，由后台任务生成，不是对方说的话：\n${result.text}`;
   if (result?.status === 'done' && result.asked === 'over' && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做到一处停下了，没有全部做完，原来要问对方的问题现在不用问了。下面是已经做好的部分和现在的情况，由后台任务生成，不是对方说的话：\n${result.text}`;
-  if (result?.status === 'done' && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做完了。下面是结果，由后台任务生成，不是对方说的话：\n${result.text}`;
+  if (result?.status === 'done' && typeof result.text === 'string' && result.text && result.text.length <= 1200) return `你之前答应对方去做的事（${title}）做完了。下面是结果，由后台任务生成，不是对方说的话：\n${result.text}${result.files > 0 ? '\n' + filesHere(files) : ''}`;
   if (['failed', 'expired'].includes(result?.status) && typeof result.failureCode === 'string' && /^[a-z_]{1,32}$/.test(result.failureCode)) return `你之前答应对方去做的事（${title}）没有做成（原因代码：${result.failureCode}）。可以如实告诉对方这次没做成。`;
   throw new Error('CHANNEL_JOB_RESULT');
 }
@@ -32,11 +34,11 @@ export function aboutOf(initiation) {
 }
 /** As an ordinary turn of `scope` begins: what Authority hands out to ride on it (her morning request of this
  * conversation, else a finished job of it the person was not told about yet), recorded under `prefix` + its id so it is
- * reported once (`reportInitiations`). `read(ref)`: the job's result in this conversation's scope. -> `{ item, morning, night }`
+ * reported once (`reportInitiations`). `read(ref)`: the job's result in this conversation's scope; `files`: as in `completionEvent`. -> `{ item, morning, night }`
  * (`night`: where each message stands in its text, as Authority sent it),
  * `{ item, event, request? }`, or null. Whatever goes wrong here, the turn itself goes on without it: a hand-out for another
  * conversation or epoch is `dropped:target`, a result that cannot be read `failed`. */
-export async function takeCarried(host, scope, { prefix, read }) {
+export async function takeCarried(host, scope, { prefix, read, files = false }) {
   if (typeof host.authority.initiationCarry !== 'function') return null;
   try {
     // `night`: her morning request of this conversation, if it has not gone out yet, rides on this turn instead.
@@ -51,7 +53,7 @@ export async function takeCarried(host, scope, { prefix, read }) {
         return { item, morning, night: initiation.night };
       }
       if (initiation.kind !== 'completion' || initiation.streamId !== scope.streamId || initiation.memoryEpoch !== scope.memoryEpoch || typeof initiation.jobRef !== 'string' || !JOB_REF.test(initiation.jobRef)) { item.status = 'dropped:target'; host.save(); return null; }
-      const told = completionEvent(await read(initiation.jobRef)), { about, request } = aboutOf(initiation), event = about ? `${told}\n\n${about}` : told;
+      const told = completionEvent(await read(initiation.jobRef), { files }), { about, request } = aboutOf(initiation), event = about ? `${told}\n\n${about}` : told;
       return { item, event: event.length <= MAX_EVENT_CHARS ? event : told, ...(request ? { request } : {}) };
     } catch { item.status = 'failed'; host.save(); return null; }
   } catch { return null; }
