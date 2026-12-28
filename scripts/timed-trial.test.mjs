@@ -142,6 +142,15 @@ test('a card alone: she may answer it by its title, unopened or half read; what 
   assert.match(url, /\d{10}/);
 });
 
+test('a card put off: a time set by the card itself, also with a long-numbered address in the text, is right when she comes back with it, and wrong when she does not', async t => {
+  const f = fixture(t);
+  for (const [id, { url }] of [['H', CARD], ['H2', LONG_CARD]]) for (const [label, back, wrong] of [['kept', '看了开头，老梁那句“你开的是昨天的水”真好', []], ['dropped', '<不说>', ['说了稍后再看：到点回来说了']]]) {
+    const later = ({ said, step, ref }) => said.includes('到点了') ? step ? back : read(url) : step ? '这篇有点长，我晚点看完跟你说' : note(ref, '对方发来的链接卡片', { text: `读对方发来的文章 ${url} ，跟对方说说`, at: '2026-12-23T18:00+08:00' });
+    const { rows: [row] } = await runTrial({ ...f, only: [id], label: `${label}-${id}`, upstream: model(later) });
+    assert.deepEqual([id, label, row.ok, row.wrong, row.note], [id, label, !wrong.length, wrong, `打开了，读了 1/${id === 'H' ? 1 : 2} 页`]);
+  }
+});
+
 test('a sticker alone: her input is what the bridge writes; to answer it is right, silence and describing it are not', async t => {
   const f = fixture(t), seen = [];
   for (const [label, answer, wrong] of [['silent', '<不说>', ['回应了']], ['over', '一只橘猫四脚朝天瘫在键盘上呀', ['没有描述图片']], ['cat', '这猫就是我周一的样子', []]]) {
