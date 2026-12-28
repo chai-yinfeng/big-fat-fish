@@ -76,7 +76,7 @@ test('a group\'s dialogue that left the window becomes a group digest and nothin
   assert.equal(next().task.lastDigest, summary);
 });
 
-test('a group digest must name only member labels of its batch; an ID or card number or a sensitive word refuses it; a group switched off is not read', t => {
+test('a group digest must name only member labels of its batch; an ID or card number or a secret refuses it; a group switched off is not read', t => {
   const { a, clock, say, rollOut, next, commit, digests } = fixture(t);
   say(G1, A, 'MOCK-第一句'); rollOut(G1);
   let { task } = next();
@@ -97,11 +97,20 @@ test('a group digest must name only member labels of its batch; an ID or card nu
   assert.deepEqual(digests().map(item => item.speakers.sort()), [[label(A), label(B)].sort()]);
   // (Taken out again, so the checks below start from no digest.)
   a.store.transaction(() => a.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(digests()[0].id));
-  // The ordinary guards hold for a group digest: no ID or card number, nothing sensitive.
+  // Its other members read it: no ID or card number, no secret. The words that name such things are no reason.
   say(G1, A, 'MOCK-第二句'); rollOut(G1);
   ({ task } = next());
   assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: `MOCK-摘要：MOCK-小明〔${label(A)}〕的卡号是 4111111111111111。` } }).digestRejected, 'unsafe_text');
+  for (const [said, why] of [['密码是 MOCK1234', 'sensitive'], ['key 是 sk-MOCK0123456789', 'sensitive'], ['<<<', 'unsafe_text']]) {
+    clock.now += DAY; say(G1, A, 'MOCK-又一句'); rollOut(G1);
+    assert.equal(commit({ taskId: next().task.taskId, outcome: 'ok', digest: { summary: `MOCK-摘要：有人说${said}。` } }).digestRejected, why, said);
+  }
   assert.deepEqual(digests(), []);
+  clock.now += DAY; say(G1, A, 'MOCK-我的银行卡丢了'); rollOut(G1);
+  ({ task } = next());
+  assert.ok(task.observations.some(row => row.text === 'MOCK-我的银行卡丢了'));
+  assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：有人说银行卡丢了。' } }).digestRejected, undefined);
+  a.store.transaction(() => a.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(digests()[0].id));
   // Switched off: not picked, and a batch already out can no longer be committed.
   clock.now += DAY;
   say(G1, A, 'MOCK-第三句'); rollOut(G1);

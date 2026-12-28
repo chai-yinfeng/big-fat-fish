@@ -174,7 +174,7 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
     Authority 的 `selfReach` 决定能看到什么：她自己的会话能找到自己的心情、随笔、读过看过的和私密日记，工作区时间只有读过看过的；人的聊天
     找不到这些）。每次最多 4 条、1600 字，只读不写。工作区时间里结果有外部内容（读过看过的）时，这一轮之后写的文件同样标成外部内容。
   - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`；
-    `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，敏感词 Authority 单个丢掉）；带 `target`/`targets`
+    `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，含附注定界标记的 Authority 单个丢掉）；带 `target`/`targets`
     加 `op`（`confirm`/`update`/`fade`/`merge`）是改 recall 给过的、关于对方本人的一条，走 Authority 的 `/v1/memory/maintain`（和整理同一套
     校验）。`ref` 都必须是本轮证据里对方的话。按 id 改一条时可以不写 `ref`：这一回合恰好只有对方一条消息，程序就取那一条，Authority 照样核对。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
     `companion_self` 写。

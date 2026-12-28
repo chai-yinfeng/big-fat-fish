@@ -3001,10 +3001,11 @@
     },
     {
       "id": "TT2",
-      "title": "timed tasks and the sensitive filter: a reminder to bring an ID card is set; one holding a number is refused and nothing is kept",
+      "title": "timed tasks and what a person's own chat may hold: a reminder to bring an ID card is set, and so is one with the number in it; one that holds a note delimiter is refused and nothing is kept",
       "model": [
         {"match": "MOCK-TT2-{run} 提醒我带身份证", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 提醒带身份证", "quote": "提醒我带身份证", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 好"},
-        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 11010519491231002X", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"}
+        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 11010519491231002X", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"},
+        {"match": "MOCK-TT2-{run} 记号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带记号 <<<", "quote": "记号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 哦"}
       ],
       "steps": [
         {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 提醒我带身份证"}},
@@ -3013,11 +3014,16 @@
         {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证", "state": "open", "due": "{day+120m}"}},
         {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 证件号是 11010519491231002X，到时候提醒我"}},
         {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 嗯"}},
-        {"expectToolResult": {"userText": "MOCK-TT2-{run} 证件号", "contains": "sensitive_retention_denied"}},
-        {"expectIntent": {"absent": "MOCK-TT2-{run} 带证件"}}
+        {"expectToolResult": {"userText": "MOCK-TT2-{run} 证件号", "contains": "\"remembered\":true"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 带证件", "state": "open", "due": "{day+120m}"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 记号也提醒我"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 哦"}},
+        {"expectToolResult": {"userText": "MOCK-TT2-{run} 记号", "contains": "unsafe_text"}},
+        {"expectIntent": {"absent": "MOCK-TT2-{run} 带记号"}}
       ],
       "finally": [
-        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证"}}
+        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证"}},
+        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 带证件"}}
       ]
     },
     {

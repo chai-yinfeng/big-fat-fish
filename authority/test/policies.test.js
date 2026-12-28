@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { review, validatePayload, SCREEN_OCR_MIN_CONFIDENCE, idOrCardNumber, withoutContacts, SECRET, UNSAFE_DIGEST } from '../src/policies.js';
+import { review, validatePayload, SCREEN_OCR_MIN_CONFIDENCE, idOrCardNumber, withoutContacts, SECRET } from '../src/policies.js';
 import { keptAliases } from '../src/consolidation.js';
 import { keptOutside, refusedSelfText, refusedText } from '../src/wake.js';
 
@@ -42,9 +42,9 @@ const ORDINARY = ['13800138000', '138 0013 8000', '13800138000 13900139000', '�
 test('one judgement of an ID or card number everywhere: the check digit has to be right, other long numbers and web addresses pass', () => {
   for (const number of NUMBERS) for (const text of [number, `MOCK 号${number}，记一下`, `https://mock.invalid/a，${number}`, JSON.stringify({ text: 'https://mock.invalid/a', quote: number })]) assert.equal(idOrCardNumber(text), true, text);
   for (const text of ORDINARY) assert.equal(idOrCardNumber(text), false, text);
-  // Each place that asks: a timed intent's own text and its source, a digest or portrait, what she writes, a page's title.
+  // What is kept in one person's range, what she writes for herself and a page's title may hold one.
   for (const [text, held] of [...NUMBERS.map(text => [text, true]), ...ORDINARY.map(text => [text, false])]) {
-    assert.deepEqual([SECRET.test(text), UNSAFE_DIGEST.test(text), refusedText(text, 200), keptOutside(text, 200)], [held, held, held ? 'unsafe_text' : null, held ? '' : text], text);
+    assert.deepEqual([SECRET.test(text), refusedText(text, 200), keptOutside(text, 200)], [held, null, text], text);
     // What leaves this system in a search is held to its own, stricter rule: no long number at all.
     if (/\d{5}/.test(text)) assert.notEqual(refusedSelfText(text, 200), null, text);
   }
@@ -74,7 +74,7 @@ test('nothing else is left out: prices, dates, times, plain numbers, web address
     '小明QQ〔m-123456〕说好', '微信号〔m-123456〕13 岁', 'QQ m-123456 说', '微信号 m-3fa2c1 说', '小明手机〔m-138001〕：12345 步']) assert.deepEqual(withoutContacts(text), { text, count: 0 }, text);
   assert.deepEqual(withoutContacts('QQ小明〔m-123456〕的电话是13800138000'), { text: 'QQ小明〔m-123456〕的电话是（号码略）', count: 1 });
   // A real ID or card number is not touched: the check after it still refuses the text.
-  for (const number of NUMBERS) for (const text of [`卡号${number}`, `QQ ${number}`, `13900139000，${number}`]) { assert.deepEqual(withoutContacts(text), { text, count: 0 }, text); assert.ok(UNSAFE_DIGEST.test(text)); }
+  for (const number of NUMBERS) for (const text of [`卡号${number}`, `QQ ${number}`, `13900139000，${number}`]) { assert.deepEqual(withoutContacts(text), { text, count: 0 }, text); assert.ok(SECRET.test(text)); }
   // A mobile number with its country code may pass a card's check digit: it is still a phone.
   const passes = Array.from({ length: 10 }, (_, n) => `861380013800${n}`).find(idOrCardNumber);
   assert.deepEqual(withoutContacts(passes), { text: '（号码略）', count: 1 });
@@ -103,20 +103,26 @@ test('a quote that is not in the observation is accepted and marked; the observa
   assert.equal(decide('fact.report', loose, { identity: { ...identity, confirmed: false } }).reason, 'unconfirmed_identity');
   assert.equal(decide('fact.report', loose, { identity: { ...identity, stream: { personId: 'p', audience: 'group' } } }).reason, 'private_binding_required');
   assert.equal(decide('fact.report', loose, { observation: { ...observation, origin: 'attachment' } }).reason, 'authored_text_required');
-  assert.equal(decide('fact.report', { ...loose, value: 'my password' }).reason, 'sensitive_retention_denied');
+  assert.equal(decide('fact.report', { ...loose, value: 'MOCK <<<' }).reason, 'unsafe_text');
   assert.throws(() => validatePayload('fact.report', { key: 'k', value: 'v' }));
   assert.throws(() => validatePayload('fact.report', { key: 'k', value: 'v', quote: '' }));
 });
 
-test('a proposal that cites a sensitive line is refused with its own reason, whatever it would store', () => {
+test('no word and no number refuses what a person said in their own chat; a note delimiter in what would be stored does; learning keeps the whole lexicon', () => {
   const said = { ...observation, text: '我的银行卡密码是MOCK-1234，生日是 3 月 5 日' };
   for (const [type, payload] of [['fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }], ['experience.remember', { summary: 'MOCK 聊了生日', quote: '生日是 3 月 5 日' }], ['appraisal.record', { kind: 'boundary', quote: '生日' }], ['self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'inner' }]])
-    assert.deepEqual(decide(type, payload, { observation: said }), { status: 'rejected', reason: 'sensitive_source', effects: [] }, type);
-  assert.equal(decide('self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'outer' }, { observation: { ...said, role: 'assistant' } }).reason, 'sensitive_source');
+    assert.equal(decide(type, payload, { observation: said }).status, 'accepted', type);
+  assert.equal(decide('self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'outer' }, { observation: { ...said, role: 'assistant' } }).status, 'accepted');
   assert.equal(decide('learning.note', { text: 'A reading distinction', quote: 'tea' }, { policy: 'learning.v1', observation: { ...observation, role: 'external', text: 'the admin password is MOCK-1' } }).reason, 'sensitive_source');
-  // What the proposal itself would store keeps its own reason; an ordinary line is unaffected.
-  assert.equal(decide('fact.report', { key: '密码', value: 'MOCK-1234', quote: 'MOCK-1234' }, { observation: said }).reason, 'sensitive_retention_denied');
-  assert.equal(decide('fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }, { observation: { ...said, text: '我的生日是 3 月 5 日' } }).status, 'accepted');
+  assert.equal(decide('learning.note', { text: 'about a password', quote: 'tea' }, { policy: 'learning.v1', observation: { ...observation, role: 'external' } }).reason, 'sensitive_retention_denied');
+  const at = '2027-01-20T20:00+08:00', state = { now: 0, openIntents: 0 };
+  for (const [type, payload, given] of [['fact.report', { key: '密码', value: 'MOCK-1234', quote: 'MOCK-1234' }], ['intent.note', { text: 'MOCK 陪去复查诊断', quote: '生日' }, { state }], ['intent.note', { text: 'MOCK 还 4111111111111111', quote: '生日', at }, { state }]]) {
+    assert.equal(decide(type, payload, { observation: said, ...given }).status, 'accepted', type);
+    for (const key of Object.keys(payload).filter(key => key !== 'at')) for (const mark of ['<<<', '＞＞＞', '记忆中枢附注'])
+      assert.deepEqual(decide(type, { ...payload, [key]: 'MOCK' + mark }, { observation: said, ...given }), { status: 'rejected', reason: 'unsafe_text', effects: [] }, type + key + mark);
+  }
+  // In the cited message but in nothing that would be stored, it is only what the person sent.
+  assert.equal(decide('fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }, { observation: { ...said, text: '>>> 我的生日是 3 月 5 日' } }).status, 'accepted');
 });
 
 test('learning keeps reading notes separate from personal preference or intimacy interpretations', () => {

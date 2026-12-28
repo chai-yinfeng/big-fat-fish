@@ -79,7 +79,7 @@ import { OpenDiaryDomain } from './open-diary.js';
 import { opaquePerson, opaqueStream } from './context.js';
 import { roomProjection } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
-import { SECRET, SENSITIVE, UNSAFE_DIGEST } from './policies.js';
+import { NOTE_DELIMITER } from './policies.js';
 import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentExpiresAt, intentState, nextOccurrence, parseAt } from './intents.js';
 import { BRIEFING, REFLECTION, freshAt, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
@@ -800,7 +800,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** Maintenance credential: the answer to a summary task. `outcome` `ok` with `summary` (kept on one line, cut to
-   * MORNING.summaryChars; refused, like a digest, when it holds a note delimiter or an ID or card number), or `invalid` /
+   * MORNING.summaryChars; refused, like a digest, when it holds a note delimiter), or `invalid` /
    * `deferred` (the spend cap): then she is told that the earlier messages could not be summarized. One that is no
    * longer wanted (handed out, forgotten, made again) is `skipped`. */
   nightCommit(entityId, input) {
@@ -811,7 +811,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (!item || item.status !== 'waiting' || item.summary?.state !== 'pending' || !item.summary.issuedAt || this.#streamEntity(item) !== entityId) return { status: 'skipped' };
       const text = input.outcome === 'ok' && typeof input.summary === 'string' ? clip(input.summary.replace(/\s+/g, ' ').trim(), MORNING.summaryChars) : '';
       if (text && [...input.summary.replace(/\s+/g, ' ').trim()].length > MORNING.summaryChars) this.ceilingHit('morning.summary', { chars: [...input.summary.replace(/\s+/g, ' ').trim()].length, max: MORNING.summaryChars });
-      const kept = Boolean(text) && !UNSAFE_DIGEST.test(text);
+      const kept = Boolean(text) && !NOTE_DELIMITER.test(text);
       if (kept) Object.assign(item.summary, { state: 'done', text }); else item.summary.state = 'failed';
       delete item.summary.issuedAt;
       this.#save(state);
@@ -953,11 +953,11 @@ export class InitiationDomain extends OpenDiaryDomain {
       if (reason) { excluded[reason] = (excluded[reason] ?? 0) + 1; continue; }
       const digests = [];
       let left = REACH.digestChars, cut = 0;
-      // Machine digests of this person's dialogue: the newest one or two, 200 characters between them; one the
-      // sensitive lexicon matches is left out, as it is from her diary's material.
+      // Machine digests of this person's dialogue: the newest one or two, 200 characters between them; one that
+      // holds a note delimiter is left out, as it is from her diary's material.
       for (const memory of this.recentDigests(entityId, personId, REACH.digests)) {
         const summary = String(memory.summary ?? '');
-        if (!summary || SENSITIVE.test(summary)) continue;
+        if (!summary || NOTE_DELIMITER.test(summary)) continue;
         if (left < 20) { cut++; continue; }
         const shown = clip(summary, left);
         if (shown !== summary) cut++;
@@ -1143,7 +1143,7 @@ export class InitiationDomain extends OpenDiaryDomain {
       {
         const { body } = found, once = (body.repeat ?? 'once') === 'once';
         if (input.progress !== undefined && input.progress.trim().length > TIMED.progressChars) return rejected('progress_too_long');
-        if (input.progress !== undefined && SECRET.test(input.progress)) return rejected('sensitive_retention_denied');
+        if (input.progress !== undefined && NOTE_DELIMITER.test(input.progress)) return rejected('unsafe_text');
         if (at !== null && at < now - now % MINUTE + TIMED.selfMinMs) return rejected('timed_too_soon');
         if (at !== null && input.night === undefined && this.timedInNight(at)) return rejected('timed_at_night');
         if (at !== null) {
@@ -1476,8 +1476,8 @@ export class InitiationDomain extends OpenDiaryDomain {
    * that a read only opens a link a search of this wake-up returned is the executor's rule (tools.js). An item named
    * by `about` is marked used and lives on from now. Of the query and the link nothing is kept but the link's host.
    * `activityResult`: `{id,title?,excerpt?}`, the executor's report that the read `id` of this wake-up was done. The
-   * title (<=80) and an excerpt (<=300) are kept as machine-cut outside content, each dropped when the sensitive lexicon
-   * matches it; a `want` the read was about is done. `recorded`, or `rejected:unknown`. From then on the wake-up is
+   * title (<=80) and an excerpt (<=300) are kept as machine-cut outside content, each dropped when a note
+   * delimiter is in it; a `want` the read was about is done. `recorded`, or `rejected:unknown`. From then on the wake-up is
    * after a read: a mood or a note written in it is marked (`afterRead`; her diary is told so). */
   selfRecord(capabilityId, input) {
     closed(input, ['streamId', 'mood', 'note', 'reach', 'activity', 'activityResult', 'work', 'workspace', 'workspaceCleared', 'timer'], ['streamId']); identifier(input.streamId);

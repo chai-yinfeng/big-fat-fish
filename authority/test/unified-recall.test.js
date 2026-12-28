@@ -129,13 +129,13 @@ test('remember with a target: confirm, update, fade and merge this person\'s own
   assert.ok(a.store.db.prepare('SELECT 1 FROM memory_sources WHERE memory_id=? AND observation_id=?').get(cat, again));
   assert.deepEqual(maintain({ op: 'confirm', target: cat, observationId: again }), { status: 'rejected', reason: 'already_source' });
   const renamed = say(A, '煤球改名叫团子了');
-  const update = maintain({ op: 'update', target: cat, observationId: renamed, value: 'MOCK-团子', aliases: ['橘猫', '密码'] });
+  const update = maintain({ op: 'update', target: cat, observationId: renamed, value: 'MOCK-团子', aliases: ['橘猫', '密码<<<'] });
   assert.equal(update.status, 'accepted');
   assert.deepEqual([row(cat).status, row(cat).superseded_by], ['superseded', update.id]);
   const body = JSON.parse(row(update.id).body);
   assert.deepEqual([body.value, body.via, body.evidence.observationId, body.previousIds], ['MOCK-团子', 'conversation', renamed, [cat]]);
   assert.ok(!body.proposalId.startsWith('cons:'));
-  // Its alias word is a token (the sensitive one is not).
+  // Its alias word is a token (the one with a note delimiter is not).
   assert.equal(a.memorySearch('qq', { streamId: stream(A), query: '橘猫' }).items[0]?.id, update.id);
   assert.equal(a.memorySearch('qq', { streamId: stream(A), query: '密码' }).items.length, 0);
   // The old one is no longer there to change.
@@ -171,10 +171,10 @@ test('remember with a target is refused for anything not this person\'s own, act
   assert.deepEqual(refused({ op: 'update', target: mine, value: 'MOCK-新' }), { status: 'rejected', reason: 'pinned' });
   assert.deepEqual(refused({ op: 'fade', target: mine }), { status: 'rejected', reason: 'pinned' });
   a.setMemoryRetention({ entityId: DEFAULT_ENTITY_ID, id: mine, pinned: false });
-  // The words: of this conversation, the person's own, not her reply, not another person's, not forgotten, nothing sensitive.
+  // The words: of this conversation, the person's own, not her reply, not another person's, not forgotten; no note delimiter in what is written.
   assert.deepEqual(maintain({ op: 'confirm', target: mine, observationId: say(B, '我家猫叫MOCK-煤球') }), { status: 'rejected', reason: 'ref_unavailable' });
   assert.ok(['unconfirmed_identity', 'real_user_required'].includes(maintain({ op: 'fade', target: mine, observationId: say(A, '好的', { she: true }) }).reason));
-  assert.deepEqual(maintain({ op: 'update', target: mine, observationId: say(A, '我的密码是 123'), value: 'MOCK-新' }), { status: 'rejected', reason: 'sensitive_source' });
+  assert.deepEqual(maintain({ op: 'update', target: mine, observationId: say(A, '我的密码是 123'), value: 'MOCK<<<新' }), { status: 'rejected', reason: 'unsafe_text' });
   assert.deepEqual(maintain({ op: 'confirm', target: mine, observationId: 'no-such-observation' }), { status: 'rejected', reason: 'ref_unavailable' });
   // Only in a person's private conversation: not hers, not a group.
   wake(() => {});

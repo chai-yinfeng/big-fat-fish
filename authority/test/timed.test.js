@@ -273,18 +273,18 @@ test('H: every person\'s switch is on unless set off; neither a switch set off n
   assert.equal(typeof f.ask(A, 'MOCK 明天提醒我', { text: 'MOCK 第六个也行', at: at(1, 12) }), 'string');
 });
 
-test('I: a timed task may name a document or a visit; a real number, key or password is refused', t => {
+test('I: a timed task may name a document, a visit, a number or a password: it is the person\'s own; a note delimiter is refused', t => {
   const f = fixture(t);
   assert.equal(typeof f.ask(A, 'MOCK 提醒我下周三带身份证', { text: '提醒我下周三带身份证', at: at(5, 9) }), 'string');
   assert.equal(typeof f.ask(A, 'MOCK 周四去医院复查诊断结果，记得提醒我', { text: '周四医院复查诊断结果', at: at(6, 9) }), 'string');
   assert.equal(typeof f.ask(A, 'MOCK 提醒我还银行卡', { text: '提醒我还银行卡', at: at(6, 10) }), 'string');
-  assert.equal(f.ask(A, 'MOCK 身份证号是 11010519491231002X 记得带', { text: '带身份证 11010519491231002X', at: at(5, 10) }).reason, 'sensitive_retention_denied');
-  assert.equal(f.ask(A, 'MOCK 提醒我改密码', { text: '提醒我 密码是 hunter2', at: at(5, 11) }).reason, 'sensitive_retention_denied');
-  // Its words cited from a message holding a number are refused too.
-  assert.equal(f.intend(f.say(A, 'MOCK 卡号 4111 1111 1111 1111 明天还'), { text: '提醒我还卡', quote: 'MOCK 明天还', at: at(1, 10) }).reason, 'sensitive_source');
-  // Without a time, nothing changed: the whole lexicon holds.
-  assert.equal(f.intend(f.say(A, 'MOCK 下周三带身份证'), { text: '下周三带身份证', quote: 'MOCK 下周三带身份证' }).reason, 'sensitive_retention_denied');
-  // The two guards side by side.
+  assert.equal(f.ask(A, 'MOCK 身份证号是 11010519491231002X 记得带', { text: '带身份证 11010519491231002X', at: at(5, 10) }).reason, undefined);
+  assert.equal(f.ask(A, 'MOCK 提醒我改密码', { text: '提醒我 密码是 hunter2', at: at(5, 11) }).reason, undefined);
+  assert.equal(f.intend(f.say(A, 'MOCK 卡号 4111 1111 1111 1111 明天还'), { text: '提醒我还卡', quote: 'MOCK 明天还', at: at(1, 10) }).status, 'accepted');
+  assert.equal(f.ask(A, 'MOCK 提醒我那件事', { text: 'MOCK <<<提醒', at: at(5, 12) }).reason, 'unsafe_text');
+  // One without a time likewise.
+  assert.equal(f.intend(f.say(A, 'MOCK 下周三带身份证'), { text: '下周三带身份证', quote: 'MOCK 下周三带身份证' }).status, 'accepted');
+  // The two guards of what leaves the person's range, side by side.
   const rows = [['提醒我下周三带身份证', false, true], ['带上身份证 11010519491231002X', true, true], ['银行卡 4111 1111 1111 1111', true, true], ['密码是 hunter2', true, true], ['给 13800138000 回电话，订单 202612281234567', false, false], ['2027-01-20T20:00+08:00 诊断复查', false, true]];
   assert.deepEqual(rows.map(([text]) => [text, SECRET.test(text), SENSITIVE.test(text)]), rows);
 });
@@ -416,7 +416,7 @@ test('K: speaking does not end a once one, only settling does; with no next time
 test('K: in its turn she notes, sets the next time (an hour off or more, her night by the usual rule) or settles; one that repeats keeps its times', t => {
   const f = quiet(t), turn = f.fire(beijing(0, 20));
   const refused = input => f.note(turn.id, input).reason;
-  assert.deepEqual([refused({ at: at(0, 20, 59) }), refused({ at: at(1, 3) }), refused({ progress: 'x'.repeat(601) }), refused({ progress: 'MOCK 对方的密码是 MOCK1234' })], ['timed_too_soon', 'timed_at_night', 'progress_too_long', 'sensitive_retention_denied']);
+  assert.deepEqual([refused({ at: at(0, 20, 59) }), refused({ at: at(1, 3) }), refused({ progress: 'x'.repeat(601) }), refused({ progress: 'MOCK <<<到哪了' })], ['timed_too_soon', 'timed_at_night', 'progress_too_long', 'unsafe_text']);
   for (const input of [{}, { progress: ' ' }, { progress: 7 }, { at: '明天' }, { night: 'stay', progress: 'x' }, { op: 'settle', progress: 'x', at: at(0, 21) }, { op: 'settle', progress: ' ' }, { op: 'fade' }, { progress: 'x', value: 'y' }, { progress: 'x', observationId: f.words }]) assert.throws(() => f.note(turn.id, input), { code: 'VALIDATION_ERROR' }, JSON.stringify(input));
   assert.equal('progress' in f.body(), false);
   assert.deepEqual(f.note(turn.id, { progress: 'x'.repeat(600), at: at(0, 21) }), { status: 'accepted', id: f.id, nextAt: beijing(0, 21) });

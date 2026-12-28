@@ -3,6 +3,7 @@ import { ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, ACTIVITY_TOOL_DEFINITION, MODE
 import { TOOL_RULES } from './tool-rules.js';
 import { WORKSPACE, segments } from './workspace.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
+import { PRIVATE_TEXT } from '../../authority/src/policies.js';
 import { WORKSHOP, CEILING_OF } from '../workshop/limits.js';
 
 // Model-facing tools. Scope (stream, memory epoch, request) is bound by the
@@ -75,8 +76,7 @@ export const REJECTION_HINTS = {
   real_user_required: '这种类型只能用对方说的话作证据：ref 要选 role 为 user 的那条。',
   conversation_role_required: 'self.note 的证据只能是这段对话里对方或你自己说过的话。',
   observation_already_appraised: '这条消息已经记过一次评价，不能再记。不用重试。',
-  sensitive_retention_denied: '内容涉及密码、证件、健康等敏感信息，按规定不保存。不要重试，也不要说已经记下。',
-  sensitive_source: '引用的那句原话涉及密码、证件、健康等敏感信息，由它得出的内容都不保存。这条不要记，不要换说法或换引文重试，也不要说已经记下。',
+  unsafe_text: '内容里有记忆中枢附注的标记，没有记下；去掉以后可以再试一次。',
   authored_text_required: '这条是卡片、文件或附件的转写和描述，不是对方亲手写的文字，不能据此记忆；只有带 at 的 intent.note 能用它的 ref。别的不要重试。',
   ocr_confidence_low: '这条是屏幕识别读出的，把握不够，不能当对方的原话记。不要重试；需要的话可以请对方再说一遍确认。',
   unconfirmed_identity: '对方的身份还没有确认，这条不能记。不要重试。',
@@ -281,8 +281,7 @@ export function linkFromThisRun(found, url) {
 /** Authority's reasons for not keeping a mood or a note (authority/src/wake.js refusedText) as what she can do about them. */
 const SELF_REFUSALS = {
   empty: '是空的，没有记下。', too_long: '太长了，没有记下；写短一点再试。',
-  sensitive: '涉及密码、证件、健康等敏感信息，按规定不保存。不要换说法重试。',
-  unsafe_text: '里面有一长串数字或记忆中枢的标记，没有记下；去掉以后可以再试一次。',
+  unsafe_text: '里面有记忆中枢附注的标记，没有记下；去掉以后可以再试一次。',
 };
 /** A short number of the briefing as she gave it, without the square brackets it stands in there; '' for none. */
 const refOf = value => String(value ?? '').trim().replace(/^[\[［](.*)[\]］]$/u, '$1').slice(0, 64);
@@ -806,7 +805,8 @@ export function createWorkTools({ authority, content, scope, guard, workspace, w
     try { await authority.selfRecord({ streamId: scope.streamId, workspace: summaryOf(workspace) }); }
     catch (error) { try { log(`conversation workspace summary not reported - ${typeof error?.code === 'string' ? error.code : 'ERROR'}`); } catch {} }
   }
-  /** Hands one thing to the workshop: asked of Authority first (which says whether this is her work time, and keeps it as
+  /** Hands one thing to the workshop, which is outside (its model is another provider's): nothing private in it, and
+   * nothing of its text is logged. Asked of Authority first (which says whether this is her work time, and keeps it as
    * something she did), then given what she wrote and the files she named, nothing else. */
   async function make({ name, task, files = [], about }, signal) {
     if (typeof name !== 'string' || [...name].length > WORKSHOP.nameChars || name.includes('/')) throw invalid(`name 是一个短名字，最多 ${WORKSHOP.nameChars} 个字，不带 /`, 'name', 'value');
@@ -818,6 +818,7 @@ export function createWorkTools({ authority, content, scope, guard, workspace, w
     if ([...task].length > WORKSHOP.taskChars) return refusal('task_too_long');
     if (files.length > WORKSHOP.inputFiles) return refusal('too_many_files');
     const handed = files.map(file => ({ path: segments(file).join('/'), text: workspace.whole(file) }));
+    if ([name, task, ...handed.flatMap(file => [file.path, file.text])].some(text => PRIVATE_TEXT.test(text))) return { refused: '没有交成：name、task 或带上的文件里有不该带出去的内容（密码、证件号、卡号，或健康之类的私事）。换成不涉及这些的写法，或者不带那个文件，可以再试一次。' };
     await guard();
     const reserved = await authority.selfRecord({ streamId: scope.streamId, activity: { action: 'make', ...(about === undefined ? {} : { about: about.replace(/^\[|\]$/g, '') }) } });
     if (!isObject(reserved) || typeof reserved.activity !== 'string') throw fail('SELF_RESPONSE_INVALID');

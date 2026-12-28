@@ -22,7 +22,7 @@
 // records, the wake that is out; her moods and notes are rows, self-records.js) and 'initiative.log' (the newest wake-ups
 // and, merged per Beijing day, why one that was due did not happen). The reserved conversation is an ordinary `streams`
 // row.
-import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
+import { NOTE_DELIMITER, PRIVATE_TEXT, SENSITIVE, idOrCardNumber } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { PROGRESS_LABEL, heardNote, outsideMark } from './context.js';
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
@@ -159,17 +159,15 @@ export function nextWake(now, settings, plan, after, random) {
   }
 }
 
-/** Why a mood, a note or a reason for reaching out is not kept (the checks of a machine digest: the sensitive lexicon, a note delimiter, an ID
- * or card number), or null. */
+/** Why a mood, a note or a reason for reaching out is not kept (nothing in it, too long, or a note delimiter), or null. */
 export function refusedText(value, max) {
   if (typeof value !== 'string' || !value.trim()) return 'empty';
   if ([...value].length > max) return 'too_long';
-  if (SENSITIVE.test(value)) return 'sensitive';
-  if (UNSAFE_DIGEST.test(value)) return 'unsafe_text';
+  if (NOTE_DELIMITER.test(value)) return 'unsafe_text';
   return null;
 }
 
-// What a search query of hers may not carry out of this system, beyond the sensitive lexicon: deliberately broad keywords
+// What a search query of hers may not carry out of this system, beyond the sensitive lexicon and real numbers: deliberately broad keywords
 // and patterns, category by category. A query that is refused by mistake costs one search.
 export const REASON_CATEGORIES = Object.freeze([
   ['health', /病|癌|瘤|症|炎|手术|住院|医院|医生|看诊|门诊|急诊|体检|化验|检查结果|确诊|复查|吃药|服药|药物|处方|怀孕|流产|心理咨询|精神科|失眠|hospital|surgery|cancer|pregnan|illness|disease|therap|medication|clinic/iu],
@@ -187,8 +185,12 @@ export function repeatsWords(value, texts, length = 8) {
   const runs = Array.from({ length: wanted.length - length + 1 }, (_, index) => wanted.slice(index, index + length));
   return texts.some(text => { const held = loose(text); return runs.some(run => held.includes(run)); });
 }
+/** May a wonder that came of one person's chats not come up with somebody related to that person (`share`)? Not when it holds
+ * anything of the sensitive lexicon, a secret or a number, or is about health, money, romance or an account. */
+export const unfitToShare = text => PRIVATE_TEXT.test(text) || REASON_CATEGORIES.some(([name, pattern]) => name !== 'quote' && pattern.test(text));
 /** Why a search query she sends out on her own is refused, or null. It leaves this system, so it is about a topic and
- * never about a person: beyond the checks of a mood (`refusedText`) it may not
+ * never about a person: beyond the checks of a mood (`refusedText`) it may not hold anything of the sensitive lexicon
+ * (`sensitive`) or an ID or card number (`unsafe_text`),
  * match a category above (`sensitive:<category>`), hold a person or group-member label (`sensitive:label`), repeat a
  * run of 8 characters of `words` (what people wrote lately: `sensitive:quote`) or contain one of `names` (group cards
  * and name-like fact values of 2 characters or more: `sensitive:name`). A refused text is dropped whole.
@@ -196,6 +198,8 @@ export function repeatsWords(value, texts, length = 8) {
 export function refusedSelfText(value, max, { words = [], names = [] } = {}) {
   const plain = refusedText(value, max);
   if (plain) return plain;
+  if (SENSITIVE.test(value)) return 'sensitive';
+  if (idOrCardNumber(value)) return 'unsafe_text';
   const hit = REASON_CATEGORIES.find(([, pattern]) => pattern.test(value));
   if (hit) return `sensitive:${hit[0]}`;
   if (/[pm]-[0-9a-f]{6}/.test(value)) return 'sensitive:label';
@@ -211,10 +215,10 @@ export function webHost(url) {
   try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname ? parsed.hostname.slice(0, 120) : null; } catch { return null; }
 }
 /** A title or an excerpt of a page she read, as it is kept: on one line, cut to `max`, and dropped whole (the empty
- * string) when the sensitive lexicon or a note delimiter or an ID or card number is in it. Outside content: never evidence. */
+ * string) when a note delimiter is in it. Outside content: never evidence. */
 export function keptOutside(value, max) {
   const text = clip(String(value ?? '').replace(/\s+/g, ' ').trim(), max);
-  return SENSITIVE.test(text) || UNSAFE_DIGEST.test(text) ? '' : text;
+  return NOTE_DELIMITER.test(text) ? '' : text;
 }
 /** The soft facts about one person, as sentences. `stats`: { lastAt|null (either side), lines14, firstAt|null,
  * reachedAt|null, unanswered, reached7 }. Facts only: nothing here tells her what to do. */

@@ -4,7 +4,7 @@ import { DEFAULT_ENTITY_ID } from './store.js';
 import { normalizePersona } from './persona.js';
 import { tokenize, uniqueTokens, valueFrom } from './util.js';
 import { memoryContent, heardMark, progressMark, outsideMark, opaquePerson, originView, opaqueMember, CONTINUATION_ITEMS, DIGEST_LABEL, GROUP_DIGEST_LABEL, RECENT_WEIGHTS, RECENT_ONLY_STANDING, FADED_WEIGHT, beijingDated } from './context.js';
-import { SENSITIVE } from './policies.js';
+import { PRIVATE_TEXT } from './policies.js';
 import { CARD_BOUND_SQL, DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { OPEN_INTENT_SQL, TIMED_SQL, intentState } from './intents.js';
 import { OWN_ORIGIN, SELF_ITEM_KINDS, SELF_ITEM_KINDS_SQL, SELF_RECORD_KINDS, SELF_RECORD_KINDS_SQL, THOUGHT_KINDS, THOUGHT_KINDS_SQL, freshAt, selfItemState } from './self-items.js';
@@ -572,7 +572,7 @@ export class MemoryDomain {
       // Nor anything of her own (self-items.js): it is read in her own conversation and nowhere else.
       // Nor a person's portrait (portrait.js): it stands in that person's own conversation only.
       if(!row||row.kind==='inner'||row.kind==='digest'||row.kind==='intent'||row.collection==='appraisals'||row.collection==='portrait'||row.collection==='relations'||row.person_id===SELF_PERSON||SELF_ITEM_KINDS.includes(row.kind))fail('FORBIDDEN','Not a public material',403);
-      if(SENSITIVE.test(memoryContent(JSON.parse(row.body))))fail('FORBIDDEN','Sensitive material requires a separate explicit process',403);
+      if(PRIVATE_TEXT.test(memoryContent(JSON.parse(row.body))))fail('FORBIDDEN','Sensitive material requires a separate explicit process',403);
       const body={
         ...JSON.parse(row.body),visibility:'public'
       };

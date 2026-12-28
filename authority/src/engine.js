@@ -714,8 +714,8 @@ export class Authority extends PortraitDomain {
     if(input.proposalId.startsWith(BACKGROUND_PROPOSAL))fail('VALIDATION_ERROR','Reserved proposal identifier');
     identifier(input.observationId);
     validated(()=>validatePayload(input.type,input.payload));
-    // A fact's alias words (the conversation's `remember`): within consolidation's bounds, and each word the retention
-    // guard refuses left out alone (none left: no field), so the proposal is reviewed on what it would store.
+    // A fact's alias words (the conversation's `remember`): within consolidation's bounds, and each word that
+    // holds a note delimiter left out alone (none left: no field), so the proposal is reviewed on what it would store.
     if(Object.hasOwn(input.payload,'aliases')){
       if(input.type!=='fact.report'||!validAliases(input.payload.aliases))fail('VALIDATION_ERROR','aliases are out of bounds');
       const{aliases,...rest}=input.payload,kept=[...new Set(keptAliases(aliases))];

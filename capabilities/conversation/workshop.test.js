@@ -119,6 +119,9 @@ test('make: what is out of shape or over a bound goes nowhere; a file outside he
   for (const bad of [{ name: 'a/b' }, { name: 'x'.repeat(WORKSHOP.nameChars + 1) }, { files: 'a.md' }, { files: [1] }, { files: ['a', 'a'] }, { path: 'a' }, { task: '' }]) await assert.rejects(run(bad), { code: 'INVALID_REQUEST' }, JSON.stringify(bad));
   fs.writeFileSync(path.join(root, 'secret'), 'x'); fs.symlinkSync(path.join(root, 'secret'), path.join(root, 'w/files/link'));
   for (const bad of [{ name: '..' }, { files: ['../secret'] }, { files: ['link'] }, { files: ['none.md'] }, { task: 'x'.repeat(WORKSHOP.taskChars + 1) }, { files: Array.from({ length: WORKSHOP.inputFiles + 1 }, (_, n) => `f${n}`) }]) assert.equal(typeof (await run(bad)).refused, 'string', JSON.stringify(bad));
+  // Nothing private leaves with it, in the name, the task or a file; the answer says so and repeats nothing.
+  ws.write('MOCK.md', 'MOCK 对方的诊断'); ws.write('MOCK-2.md', 'MOCK 4111 1111 1111 1111');
+  for (const bad of [{ name: '银行卡' }, { task: 'MOCK 抑郁的事' }, { task: 'MOCK 验证码是 1234' }, { files: ['MOCK.md'] }, { files: ['MOCK-2.md'] }]) assert.match((await run(bad)).refused, /不该带出去/, JSON.stringify(bad));
   assert.deepEqual([calls, asked, hits], [[], [], ['workshop.input', 'workshop.input']]);
   assert.deepEqual(await run({}), { refused: WORKSHOP_REFUSALS.daily_limit });
   assert.deepEqual([calls, hits.at(-1), asked.at(-1).activityResult], [[{ action: 'submit', id: 'mock-activity-1', name: '甲', task: 'a', files: [] }], 'workshop.per_day', { id: 'mock-activity-1', outcome: 'refused' }]);

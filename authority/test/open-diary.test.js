@@ -130,7 +130,7 @@ test('each listed person gets a diary from their own digests only: a word of B i
   assert.equal(diaries('open').filter(diary => diary.personLabel === opaquePerson(person(B))).length, 1);
 });
 
-test('an open diary is held to the private diary\'s checks: shape, 500 characters, usedIds of the request, the sensitive lexicon; three unusable answers give that person\'s day up', t => {
+test('an open diary is held to the private diary\'s checks: shape, 500 characters, usedIds of the request, no note delimiter; three unusable answers give that person\'s day up', t => {
   const { a, clock, chat, next, commit, writePrivate, list, diaries, state } = fixture(t);
   list([A]);
   chat(A, 'MOCK-第0天', 'MOCK-摘要甲第0天'); chat(OWNER, 'MOCK-主人第0天', 'MOCK-摘要主人第0天');
@@ -151,11 +151,11 @@ test('an open diary is held to the private diary\'s checks: shape, 500 character
   const counted = state().calls;
   assert.deepEqual(commit({ taskId: forA.taskId, outcome: 'deferred' }), { status: 'deferred' });
   assert.equal(state().calls, counted - 1);
-  // A text matching the sensitive lexicon is not stored; the day is done all the same.
+  // A text holding a note delimiter is not stored; the day is done all the same.
   const again = next().task;
-  const refused = commit({ taskId: again.taskId, outcome: 'ok', open: { text: 'MOCK-明面：密码是 hunter2。' }, usedIds: ['d1'] });
-  assert.deepEqual(refused, { status: 'committed', day: dayName(0), kind: 'open', openId: null, rejected: 'sensitive' });
-  assert.deepEqual(commit({ taskId: again.taskId, outcome: 'ok', open: { text: 'MOCK-明面：密码是 hunter2。' }, usedIds: ['d1'] }), { status: 'committed', replayed: true });
+  const refused = commit({ taskId: again.taskId, outcome: 'ok', open: { text: 'MOCK-明面：<<<hunter2。' }, usedIds: ['d1'] });
+  assert.deepEqual(refused, { status: 'committed', day: dayName(0), kind: 'open', openId: null, rejected: 'unsafe_text' });
+  assert.deepEqual(commit({ taskId: again.taskId, outcome: 'ok', open: { text: 'MOCK-明面：<<<hunter2。' }, usedIds: ['d1'] }), { status: 'committed', replayed: true });
   assert.deepEqual(diaries('open'), []);
   assert.equal(next().task, null);
   const audit = a.store.db.prepare("SELECT body FROM audit WHERE json_extract(body,'$.type') LIKE 'diary.%'").all().map(row => row.body).join('\n');

@@ -114,22 +114,20 @@ test('confirm: the same fact said again adds a source and writes no row; said ag
   assert.ok(third);
 });
 
-test('validation: an unknown ref, another person\'s item, an item no longer active, a ref that is not their own words or is sensitive are refused one by one; out of shape is unusable', t => {
+test('validation: an unknown ref, another person\'s item, an item no longer active, a ref that is not their own words or a text with a note delimiter are refused one by one; out of shape is unusable', t => {
   const { a, batch, say, rollOut, next, commit, answer, active } = fixture(t);
   batch(A, ['我家的猫叫MOCK-煤球'], () => catFact('o1'));
   batch(B, ['我住在MOCK-乙城'], () => ({ facts: [{ key: '住处', value: 'MOCK-乙城', quote: '我住在MOCK-乙城', ref: 'o1' }] }));
-  // (A line with something sensitive is withheld from the batch: it has no ref to cite.)
-  say(A, '我的猫现在叫MOCK-煤炭'); say(A, '我的银行卡号想记一下'); rollOut(A);
+  say(A, '我的猫现在叫MOCK-煤炭'); rollOut(A);
   let task = next();
   const result = commit(answer(task.taskId, { ops: [
     { op: 'confirm', id: 'f9', ref: 'o1' },
     { op: 'update', id: 'f1', value: 'MOCK-煤炭', ref: 'o9' },
-    { op: 'update', id: 'f1', value: 'MOCK-煤炭', ref: 'o3' },
     { op: 'update', id: 'f1', value: 'MOCK-煤炭', ref: 'o2' },
-    { op: 'update', id: 'f1', value: 'MOCK-银行卡 煤炭', ref: 'o1' },
+    { op: 'update', id: 'f1', value: 'MOCK<<<煤炭', ref: 'o1' },
     { op: 'settle', id: 'i1' },
   ] }));
-  assert.deepEqual(result.dropped.map(row => [row.op, row.reason]), [[0, 'unknown_id'], [1, 'ref_unavailable'], [2, 'unconfirmed_identity'], [3, 'ref_unavailable'], [4, 'sensitive_retention_denied'], [5, 'unknown_id']]);
+  assert.deepEqual(result.dropped.map(row => [row.op, row.reason]), [[0, 'unknown_id'], [1, 'ref_unavailable'], [2, 'unconfirmed_identity'], [3, 'unsafe_text'], [4, 'unknown_id']]);
   assert.deepEqual(active(A).map(item => item.value), ['MOCK-煤球']);
   // Another person's item, or one replaced since the batch was handed out: refused although the ref was offered.
   say(A, '我的猫现在叫MOCK-煤炭'); rollOut(A);
@@ -229,8 +227,8 @@ test('portrait: revised during consolidation by id, citing offered facts or this
   const { a, clock, batch, say, rollOut, next, commit, answer, active } = fixture(t);
   batch(A, ['我家的猫叫MOCK-煤球'], () => ({ ...catFact('o1'), portrait: [{ op: 'add', text: 'MOCK-画像：养了一只猫。', from: ['f1'] }] }));
   assert.equal(a.currentPortrait(DEFAULT_ENTITY_ID, person(A)), null, 'f1 was not offered by that batch (no fact yet)');
-  const { result } = batch(A, ['我周末常去MOCK-海边'], () => ({ portrait: [{ op: 'add', text: 'MOCK-画像：养了一只叫煤球的猫。', from: ['f1'] }, { op: 'add', text: 'MOCK-画像：周末常去海边。', from: ['d'] }, { op: 'add', text: 'MOCK-没有依据', from: [] }, { op: 'add', text: '长'.repeat(121), from: ['f1'] }, { op: 'add', text: 'MOCK-诊断', from: ['f1'] }] }));
-  assert.deepEqual([result.portrait.written, result.portrait.sentences, result.portrait.rejected], ['written', 2, { uncited: 1, length: 1, sensitive: 1 }]);
+  const { result } = batch(A, ['我周末常去MOCK-海边'], () => ({ portrait: [{ op: 'add', text: 'MOCK-画像：养了一只叫煤球的猫。', from: ['f1'] }, { op: 'add', text: 'MOCK-画像：周末常去海边。', from: ['d'] }, { op: 'add', text: 'MOCK-没有依据', from: [] }, { op: 'add', text: '长'.repeat(121), from: ['f1'] }, { op: 'add', text: 'MOCK-诊断<<<', from: ['f1'] }] }));
+  assert.deepEqual([result.portrait.written, result.portrait.sentences, result.portrait.rejected], ['written', 2, { uncited: 1, length: 1, unsafe_text: 1 }]);
   const shown = () => a.portraitShown(DEFAULT_ENTITY_ID, person(A))?.sentences.map(sentence => sentence.text) ?? [];
   assert.deepEqual(shown(), ['MOCK-画像：养了一只叫煤球的猫。', 'MOCK-画像：周末常去海边。']);
   // Updating a fact and the sentence citing it in one batch: the sentence cites the new row.

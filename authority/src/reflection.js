@@ -7,7 +7,8 @@
 //     `want`. Nothing in the request says whose chats they are.
 // People are kept apart by this alone: a part holds one origin, Authority writes that origin on what comes of it
 // (never what an answer says), and memory.js `visibility()` reads it. No text is compared with names, words or topics;
-// what is written passes `refusedText` (wake.js: length, the sensitive lexicon, a note delimiter, an ID or card number).
+// what is written passes `refusedText` (wake.js: length, a note delimiter). Only `share` asks more: a wonder that would
+// come up with somebody related to that person is kept without it when its words are private ones (wake.js `unfitToShare`).
 // Her moods, essays and diaries are of mixed origin and are in no part; nor is anything of a group.
 // A new self document rests on thoughts of her own that came back (each refreshed at least once): what keeps returning to
 // her mind is part of her, what crossed it once is not. While she has none, it is not asked for.
@@ -25,11 +26,11 @@ import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from '.
 import { InitiationDomain } from './initiations.js';
 import { CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
 import { DIARY } from './diary.js';
-import { SENSITIVE } from './policies.js';
+import { NOTE_DELIMITER } from './policies.js';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { opaquePerson, originView } from './context.js';
-import { refusedText } from './wake.js';
+import { refusedText, unfitToShare } from './wake.js';
 import { OWN_ORIGIN, REFLECTION, SELF_ITEMS, THOUGHT_KINDS, THOUGHT_KINDS_SQL, freshAt, selfItemState } from './self-items.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 
@@ -207,7 +208,7 @@ export class ReflectionDomain extends InitiationDomain {
   /** Her own part: machine notes of outside content (learning notes, and the kept title and excerpt of what she read or
    * watched on her own); what comes of them alone is marked so when it is shown (`taint`). */
   #ownRows(e, cardId, now, refs) {
-    const safe = row => !SENSITIVE.test(row.text);
+    const safe = row => !NOTE_DELIMITER.test(row.text);
     const learned = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id IS NULL AND collection='notes' AND kind='learning' AND status='active' ORDER BY revision DESC LIMIT ?").all(e.id, REFLECTION.learning)
       .map(row => this.store.memory(row)).map(item => ({ t: 'learning', id: item.id, at: item.recordedAt ?? 0, kind: 'learning', title: '', text: String(item.text ?? '') })).filter(safe);
     const activities = this.selfRecordList('activity', { cardId, since: now - REFLECTION.seenDays * DAY, done: true })
@@ -328,6 +329,7 @@ export class ReflectionDomain extends InitiationDomain {
         return { status: skipped ? 'skipped' : 'invalid' };
       }
       const counts = { added: 0, refreshed: 0, dropped: 0 }, rejected = {}, refuse = code => { rejected[code] = (rejected[code] ?? 0) + 1; };
+      let unshared = 0;
       const stored = id => {
         const found = this.store.db.prepare('SELECT * FROM memory_items WHERE id=? AND entity_id=? AND person_id=?').get(id, e.id, SELF_PERSON), item = found ? this.store.memory(found) : null;
         return item?.origin === task.origin ? item : null;
@@ -378,10 +380,11 @@ export class ReflectionDomain extends InitiationDomain {
         // The same words as an item of this origin she has, or had and let fade: that item is refreshed instead.
         const same = this.selfItems(e.id, task.cardId).find(item => item.origin === task.origin && THOUGHT_KINDS.includes(item.kind) && item.status === 'active' && selfItemState(item) !== 'done' && fold(item.text) === fold(text));
         if (same) { if (refresh(same, entry.from)) counts.refreshed++; else refuse('no_new_material'); continue; }
-        const id = randomUUID();
+        const id = randomUUID(), asked = !mine && entry.kind === 'wonder' && entry.share === true, share = asked && !unfitToShare(text);
+        if (asked && !share) unshared++;
         this.store.insertMemory(e.id, 'notes', {
           id, kind: entry.kind, text, personId: SELF_PERSON, visibility: 'private', cardId: task.cardId, origin: task.origin, sourceType: mine ? source.seen[0] ?? 'self' : 'chat', taint: source.taint, derivedFrom: source.derivedFrom,
-          ...(!mine && entry.kind === 'wonder' && entry.share === true ? { share: true } : {}),
+          ...(share ? { share: true } : {}),
           ...(entry.kind === 'want' && ['web', 'video'].includes(entry.activity) ? { activity: entry.activity } : {}),
           at: now, refreshedAt: now, refreshCount: 0, state: entry.kind === 'want' ? 'open' : 'active', taskId: input.taskId, via: 'reflection', revision: this.store.nextRevision(),
         }, world.worldNow, { importance: SELF_ITEMS.importance });
@@ -416,10 +419,11 @@ export class ReflectionDomain extends InitiationDomain {
       }
       close(); delete own.deferredAt;
       this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(input.taskId, 'reflection', '', encoding);
-      const result = { day: task.day, ...counts, doc, rejected }, last = reflection.last?.day === task.day ? reflection.last : null;
+      // `unshared`: wonders kept without the `share` they were given (a count only).
+      const result = { day: task.day, ...counts, doc, rejected, ...(unshared ? { unshared } : {}) }, last = reflection.last?.day === task.day ? reflection.last : null;
       // How the last night went, for the operator: counts and reason codes of its parts together, no text.
       reflection.last = !last ? result : { day: task.day, ...Object.fromEntries(Object.keys(counts).map(key => [key, last[key] + counts[key]])), doc: doc ?? last.doc,
-        rejected: Object.entries(rejected).reduce((sum, [code, n]) => ({ ...sum, [code]: (sum[code] ?? 0) + n }), last.rejected) };
+        rejected: Object.entries(rejected).reduce((sum, [code, n]) => ({ ...sum, [code]: (sum[code] ?? 0) + n }), last.rejected), ...(unshared || last.unshared ? { unshared: unshared + (last.unshared ?? 0) } : {}) };
       // The day, the part, the card, counts and reason codes only: no text, no person ID.
       this.store.audit({ type: 'reflection.committed', entityId: e.id, ...result, part: mine ? 'own' : opaquePerson(task.origin), cardId: task.cardId, revision: this.store.nextRevision(), at: now });
       this.saveConsolidationState(all);

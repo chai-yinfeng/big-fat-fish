@@ -63,8 +63,7 @@ test('review: with the field a transcript is a source and its evidence says so; 
   assert.equal('transcript' in review({ policy: 'conversation.v1', proposal: { type: 'fact.report', payload: { key: '猫', value: '煤球', quote: '煤球' } }, observation: { ...observation, origin: undefined, transcript: undefined, text: '煤球' }, identity, state }).effects[0].evidence, false);
   // Rolled back, the code before this field looks at `origin` alone: it stays 'attachment', so the answer is a refusal.
   assert.deepEqual(decide({ transcript: undefined }), { status: 'rejected', reason: 'authored_text_required', effects: [] });
-  assert.equal(decide({ text: voice('我的密码换了') }).reason, 'sensitive_source');
-  assert.equal(decide({}, { key: 'x', value: '银行卡', quote: 'x' }).reason, 'sensitive_retention_denied');
+  assert.equal(decide({}, { key: 'x', value: 'MOCK<<<', quote: 'x' }).reason, 'unsafe_text');
   assert.equal(decide({}, undefined, { identity: { ...identity, confirmed: false } }).reason, 'unconfirmed_identity');
   assert.equal(decide({}, undefined, { identity: { confirmed: true, stream: { personId: PERSON, audience: 'shared' } } }).reason, 'private_binding_required');
 });

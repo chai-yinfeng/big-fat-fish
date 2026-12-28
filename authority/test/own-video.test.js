@@ -168,13 +168,13 @@ test('while she may not wake the note is held, not lost: paused, asleep, the cap
   assert.ok(g.a.initiativeView().log.some(row => row.counts?.watched_missed === 1));
 });
 
-test('a video that could not be watched is recorded with its fixed code and wakes nobody; a sensitive title or excerpt is not kept', t => {
+test('a video that could not be watched is recorded with its fixed code and wakes nobody; a title or excerpt with a note delimiter is not kept', t => {
   const f = fixture(t), failed = f.start();
   assert.equal(f.next([f.job(failed, { status: 'failed', failureCode: 'unavailable', own: { activityId: failed, title: 'MOCK 视频标题', note: null, excerpt: null } })]).initiation, null);
   assert.deepEqual(f.a.selfActivities().items.map(row => [row.status, row.code, row.title]), [['failed', 'unavailable', 'MOCK 视频标题']]);
   assert.deepEqual(f.a.selfRecordList('activity', { done: true }), []);
   const id = f.start();
-  f.next([f.job(id, { own: { activityId: id, title: 'MOCK 我的密码', note: NOTE, excerpt: 'MOCK 编号 4111111111111111' } })]);
+  f.next([f.job(id, { own: { activityId: id, title: 'MOCK <<<标题', note: NOTE, excerpt: 'MOCK 记忆中枢附注' } })]);
   assert.deepEqual(f.a.selfActivities().items.filter(row => row.id === id).map(row => [row.status, row.title, row.excerpt]), [['done', '', '']]);
 });
 
