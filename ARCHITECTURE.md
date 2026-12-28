@@ -290,7 +290,8 @@ companion-conversation QQ delivery adapter → 实际回执
   “心跳”（没人叫她时，隔一阵可能说一句，也可以不说），见 [capabilities/wechat/README.md](capabilities/wechat/README.md)。
 - **看到多少**：没叫到她的群消息只在桥的内存里（不落盘、不发给 Authority、不看图不转写）。被叫到时，她上次说话以来的几句连同叫她的那几句
   一起落成 observation 并交给模型（条数和字数上限见 [capabilities/qq/README.md](capabilities/qq/README.md)“群聊的数值”）。
-- **群里记什么**：只有群摘要（`kind:'digest'`、`scope.kind:'group'`，挂在群作用域键上，人写成“名片〔m-标签〕”，没有她的感受）。群里不接受任何
+- **群里记什么**：只有群摘要（`kind:'digest'`、`scope.kind:'group'`，挂在群作用域键上，人写成“名片〔m-标签〕”，没有她的感受；电话、QQ 号、微信号等
+  联系号码不留，写入前由 `policies.js` `withoutContacts` 换成“（号码略）”）。群里不接受任何
   提案，后台整理时模型即使返回事实或打算也一律丢弃。群回合用自己的固定 system 文字（`GROUP_PROMPT` + 渠道的群段 + 人格），没有档案、没有
   工具，`BASE_PROMPT` 和私聊的工具定义不受群影响。
 - **可见性**（`memory.js` `visibility()`）：群里只读得到主人点过“公开”的素材和这个群自己的群摘要，任何人私聊里的东西都读不到。群摘要另外只

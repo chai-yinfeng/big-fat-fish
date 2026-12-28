@@ -117,6 +117,32 @@ test('a group digest must name only member labels of its batch; an ID or card nu
   assert.equal(digests().length, 1);
 });
 
+test('contact numbers are left out of a group digest and the rest is kept; a private digest keeps them', t => {
+  const { a, say, rollOut, next, commit, digests } = fixture(t), who = `MOCK-QQ小明〔${label(A)}〕`;
+  say(G1, A, 'MOCK-打 13800138000 找我，QQ 99990000'); rollOut(G1);
+  let { task } = next();
+  const summary = `MOCK-摘要：${who}说电话 13800138000、QQ 99990000，周六 10:30 见，每人 120 元。`, long = summary + '长'.repeat(CONSOLIDATION.summaryChars - summary.length);
+  const input = { taskId: task.taskId, outcome: 'ok', digest: { summary: long } }, result = commit(input);
+  assert.deepEqual([result.status, result.digestRejected], ['committed', undefined]);
+  assert.equal(digests()[0].summary, long.replace('13800138000', '（号码略）').replace('99990000', '（号码略）'));
+  assert.ok(digests()[0].summary.length <= CONSOLIDATION.summaryChars && digests()[0].summary.includes(who));
+  // Counted, never written; the same commit again is the same answer; the cursor moved on.
+  const audit = a.snapshot().audit.findLast(entry => entry.type === 'consolidation.committed');
+  assert.equal(audit.contactsLeftOut, 2); assert.doesNotMatch(JSON.stringify(audit), /13800138000|99990000/);
+  assert.equal(commit(input).digestId, result.digestId);
+  assert.equal(next().task, null);
+  say(G1, A, 'MOCK-下一句'); rollOut(G1);
+  ({ task } = next());
+  assert.deepEqual([task.observations.map(row => row.text), task.lastDigest.includes('13800138000')], [['MOCK-下一句', 'MOCK-REPLY 嗯'], false]);
+  commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：说了一句。' } });
+  assert.equal(Object.hasOwn(a.snapshot().audit.findLast(entry => entry.type === 'consolidation.committed'), 'contactsLeftOut'), false);
+  // Her private chat with the same person.
+  say(stream(A), A, 'MOCK-我的手机 13800138000'); rollOut(stream(A));
+  ({ task } = next());
+  assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：对方说手机 13800138000。' }, facts: [], intents: [] }).status, 'committed');
+  assert.ok(digests().some(item => item.summary === 'MOCK-摘要：对方说手机 13800138000。'));
+});
+
 test('private conversations are consolidated before any group, and a group spends the same daily batches', t => {
   const { a, say, rollOut, next, commit } = fixture(t);
   say(G1, A, 'MOCK-群里的一句'); rollOut(G1);

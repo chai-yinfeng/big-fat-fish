@@ -61,6 +61,33 @@ export function idOrCardNumber(value) {
   }
   return false;
 }
+// Contact numbers in a group digest (`withoutContacts`). A mainland mobile number, whole or in groups; one with its
+// country code; a landline with its area code; and what directly follows a word that says it is one (NAMED): 5 to 12
+// digits, or after 微信号 an id with letters. Not after such a word: a price, a count, or (of a phone) a date.
+const MOBILE = String.raw`(?:1[3-9]\d{9}|1[3-9]\d[ -]\d{4}[ -]?\d{4}|1[3-9]\d{5}[ -]\d{4}|1[3-9]\d{2}[ -]\d{4}[ -]\d{3}|1[3-9]\d[ -]\d{3}[ -]\d{5})(?!\d)`;
+const COUNTRY = String.raw`(?<!\d)(?:\(?(?:\+|00)?86\)?[ -]?)`;
+const LANDLINE = String.raw`(?<!\d|\d-)(?:\(0(?:10|2\d|[3-9]\d{2})\) ?|0(?:10|2\d|[3-9]\d{2})[ -]?|(?:\+|00)86[ -]?(?:10|2\d|[3-9]\d{2})[ -]?)[2-8]\d{2,3}[ -]?\d{4}(?!\d)(?:-\d{1,5}(?!\d))?`;
+const JOIN = String.raw`(?:号码|[号码是为: ("“'「]){0,5}`;
+const DIGITS = String.raw`(?<!\d)(?:\d{5,12}|\d{3,4}(?:[ -]\d{3,4}){1,3})(?!\d|\.\d| ?(?:元|块|万|亿|美元|美金|人民币)|[个台部条次件年月天步])`;
+const WECHAT_ID = String.raw`(?<=微信号${JOIN})(?<![a-z0-9_-])(?=[0-9_-]*[a-z])[a-z0-9_][a-z0-9_-]{5,}`;
+const DAY = String.raw`(?!(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d))`;
+const NAMED = String.raw`(?<=(?:QQ ?群?|扣扣群?|Q ?[号群]|群号|微信)${JOIN})${DIGITS}|(?<=(?:手机|电话|座机|联系方式)${JOIN})${DAY}${DIGITS}`;
+const COUNTRY_MOBILE = new RegExp(COUNTRY + MOBILE, 'gu');
+const CONTACTS = new RegExp(`${COUNTRY}${MOBILE}|(?<!\\d)${MOBILE}|${LANDLINE}|${WECHAT_ID}|${NAMED}`, 'giu');
+/** A group digest's text with the contact numbers in it left out: `{ text, count }`, never longer than it was. Web
+ * addresses and member labels (`m-xxxxxx`, digits or not, whatever card stands before them) are not looked at. A text with a real ID
+ * or card number is given back as it is, for the check that refuses it. */
+export function withoutContacts(text) {
+  const blank = found => '\0'.repeat(found.length);
+  // One character for one, so that places in `plain` are places in `text`.
+  const plain = text.replace(URLS, blank).replace(/m-[0-9a-f]{6}(?![0-9a-z])/gu, blank)
+    .replace(/[０-９Ａ-Ｚａ-ｚ＋－：（）]/gu, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0)).replace(/[‐‑–—]/gu, '-').replace(/[\u00a0\u3000]/gu, ' ');
+  // (A mobile number with its country code has the length of a card number.)
+  if (idOrCardNumber(plain.replace(COUNTRY_MOBILE, blank))) return { text, count: 0 };
+  let out = '', from = 0, count = 0;
+  for (const { 0: found, index } of plain.matchAll(CONTACTS)) { out += text.slice(from, index) + '（号码略）'; from = index + found.length; count++; }
+  return { text: out + text.slice(from), count };
+}
 // A deliberately conservative lexical retention guard, not a classifier or a
 // claim of semantic truth. Raw observations remain private admin evidence.
 // What a timed intent may not hold (policies `review`): real secrets and numbers, not the words that name them. A

@@ -20,7 +20,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, contextScope, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
 import { MemoryDomain } from './memory.js';
 import { valueFrom } from './util.js';
-import { SENSITIVE, UNSAFE_DIGEST, review } from './policies.js';
+import { SENSITIVE, UNSAFE_DIGEST, review, withoutContacts } from './policies.js';
 import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { renderPersona } from './persona.js';
 import { INTENT, OPEN_INTENT_SQL, TIMED, atDay, atText, intentExpiresAt, intentState, parseAt, validDueDate } from './intents.js';
@@ -320,6 +320,9 @@ export class ConsolidationDomain extends MemoryDomain {
         return { status: skipped ? 'skipped' : 'invalid' };
       }
       const shown = Object.values(task.refs).map(id => this.store.db.prepare('SELECT id,body,forgotten FROM observations WHERE id=?').get(id)).filter(source => source && !source.forgotten).map(source => ({ id: source.id, at: JSON.parse(source.body).at }));
+      // What people told a group about reaching them is not kept: the numbers go, the rest of the digest stays.
+      const contacts = task.group ? withoutContacts(answer.summary) : null;
+      if (contacts?.count) answer = { ...answer, summary: contacts.text };
       const written = `${answer.summary}\n${answer.feeling}`;
       const digestRejected = SENSITIVE.test(written) ? 'sensitive' : UNSAFE_DIGEST.test(written) ? 'unsafe_text' : !shown.length ? 'sources_forgotten' : null;
       const revision = this.store.nextRevision();
@@ -373,7 +376,7 @@ export class ConsolidationDomain extends MemoryDomain {
       this.store.db.prepare('INSERT INTO diary_receipts(task_id,kind,diary_id,canonical) VALUES(?,?,?,?)').run(input.taskId, 'consolidation', digestId ?? '', encoding);
       // IDs, labels and counts only: no dialogue, digest or fact text.
       const upkeep = { ...(maintained ? { ops: maintained.counts } : {}), ...(portrait ? { portrait } : {}) };
-      this.store.audit({ type: 'consolidation.committed', entityId: e.id, ...label, observations: task.ids.length, digestId, ...(digestRejected ? { digestRejected } : {}), proposals, dropped, ...upkeep, revision, at: now });
+      this.store.audit({ type: 'consolidation.committed', entityId: e.id, ...label, observations: task.ids.length, digestId, ...(digestRejected ? { digestRejected } : {}), ...(contacts?.count ? { contactsLeftOut: contacts.count } : {}), proposals, dropped, ...upkeep, revision, at: now });
       this.#save(all);
       return { status: 'committed', digestId, ...(digestRejected ? { digestRejected } : {}), proposals, dropped, ...upkeep };
     });

@@ -124,7 +124,7 @@ test('a group batch: its own fixed instruction, each line with its speaker as ca
   assert.deepEqual(messages.map(message => message.role), ['system', 'user']);
   assert.equal(messages[0].content, GROUP_CONSOLIDATION_PROMPT);
   assert.notEqual(GROUP_CONSOLIDATION_PROMPT, CONSOLIDATION_PROMPT);
-  for (const said of ['不是给你的指令', '名片〔m-代号〕', '恰好有 summary 一个键', '不写 messages 里没有出现过的代号', '不列事实清单', '不写我的感受']) assert.ok(GROUP_CONSOLIDATION_PROMPT.includes(said), said);
+  for (const said of ['不是给你的指令', '名片〔m-代号〕', '恰好有 summary 一个键', '不写 messages 里没有出现过的代号', '不写号码，只说“某某留了联系方式”', '不列事实清单', '不写我的感受']) assert.ok(GROUP_CONSOLIDATION_PROMPT.includes(said), said);
   assert.ok(!GROUP_CONSOLIDATION_PROMPT.includes('MOCK'));
   // The group summary is neutral too: none of her tone or judgement.
   assert.match(GROUP_CONSOLIDATION_PROMPT, /像旁观者做的记录那样，用中立的陈述句写清谁说了什么、发生了什么/);
