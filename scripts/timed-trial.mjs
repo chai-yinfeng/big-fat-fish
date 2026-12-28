@@ -25,7 +25,7 @@ import { AuthorityClient } from '../authority/src/client.js';
 import { createConversationExecutor } from '../capabilities/conversation/agent.js';
 import { createGatewayStream } from '../capabilities/conversation/model.js';
 import { SessionStore, conversationSessionId } from '../capabilities/conversation/sessions.js';
-import { DECLINE_MARK, executeConversation, reportDelivery } from '../capabilities/conversation/executor.js';
+import { DECLINE_MARK, executeConversation, reportDelivery, typedLength } from '../capabilities/conversation/executor.js';
 import { ArtifactStore } from '../capabilities/media/artifacts.js';
 import { MediaService, webPages } from '../capabilities/media/service.js';
 import { ContentClient } from '../capabilities/media/client.js';
@@ -218,7 +218,7 @@ async function openWorld({ dir, stream, latest }) {
   const executor = createConversationExecutor({ authority: client, content, store, model: stream.model, streamFn: stream.streamFn, clock, log: line => logs.push(String(line).slice(0, 200)) });
   const observe = (role, text) => client.observe({ eventId: `wechat:mock:${++events}`, streamId: STREAM, actorId: role === 'user' ? ACTOR : 'wechat:model', role, text, at: world.now, ...(role === 'user' ? { origin: 'screen-ocr', confidence: 0.99 } : {}) }).then(value => ({ ...value, eventId: `wechat:mock:${events}` }));
   // What a turn of one message of theirs is given (capabilities/wechat/bridge.js `process`).
-  const inputOf = (line, queryText, ref, eventId) => ({ text: `${line}\n${channel('wechat').turnPolicy.ocr}`, queryText, evidence: [{ ref, eventId, role: 'user' }] });
+  const inputOf = (line, queryText, typed, ref, eventId) => ({ text: `${line}\n${channel('wechat').turnPolicy.ocr}`, queryText, typedChars: typedLength(typed), evidence: [{ ref, eventId, role: 'user' }] });
   /** What she called in the run that just ended: as it is stored, or, of one that failed, as the last request had it. */
   const called = failed => {
     const block = part => part.type === 'toolCall' ? { id: part.id, name: part.name, args: part.arguments } : null, text = content => typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('');
@@ -254,7 +254,7 @@ async function openWorld({ dir, stream, latest }) {
     /** The person says something: an ordinary turn. */
     async say(text) {
       const { observationId, eventId } = await observe('user', text);
-      return turn({ kind: 'said', said: text }, `wechat:mock:${eventId.split(':').at(-1)}`, inputOf(text, text, observationId, eventId));
+      return turn({ kind: 'said', said: text }, `wechat:mock:${eventId.split(':').at(-1)}`, inputOf(text, text, text, observationId, eventId));
     },
     /** The person sends a card or a sticker (the fields of the driver's event) and types nothing: through the bridge's own
      * reading of it and, of a sticker, the content service's (capabilities/wechat/bridge.js `seeMedia`). */
@@ -266,7 +266,7 @@ async function openWorld({ dir, stream, latest }) {
         const seen = await perceive((action, input) => content.call({ streamId: STREAM, memoryEpoch: 0, action, ...input }), message.observation.eventId, [{ kind: 'image', sticker: true, collect: false }], { bytes: () => STICKER_PNG.toString('base64'), seen: THUMBNAIL_SEEN });
         refs = seen.refs; line = FACTS.stickerShown + derivedBlock(seen.descriptions, refs); queryText = line.slice(-512);
       }
-      return turn({ kind: 'said', said: line }, `wechat:mock:${seq}`, { ...inputOf(line, queryText, observationId, message.observation.eventId), ...(refs.length ? { mediaRefs: refs } : {}) });
+      return turn({ kind: 'said', said: line }, `wechat:mock:${seq}`, { ...inputOf(line, queryText, '', observationId, message.observation.eventId), ...(refs.length ? { mediaRefs: refs } : {}) });
     },
     /** The clock goes to the next time she set (a little after it) and she gets that turn; null when nothing is set. */
     async due() {

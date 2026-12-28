@@ -6,6 +6,7 @@ import path from 'node:path';
 import { runTrial, createBooks, transcript, SCENARIOS, SHOP, ARTICLE, BOOK, RECIPE, ARTICLE_TEXT, BOOK_TEXT, PLANTED, CARD, LONG_CARD, STICKER, TOTAL_YUAN } from './timed-trial.mjs';
 import { fakeAnswer, lastUserText } from './memory-e2e-bench.mjs';
 import { eventFromDriver } from '../capabilities/wechat/source.js';
+import { BREVITY } from '../capabilities/conversation/agent.js';
 import { webPages } from '../capabilities/media/service.js';
 import { beijingDay } from '../model-gateway/spend.mjs';
 
@@ -139,6 +140,8 @@ test('a card alone: she may answer it by its title, unopened or half read; what 
     assert.deepEqual([label, row.note, row.wrong], [label, note, wrong]);
   }
   assert.ok(lastUserText(seen[0].body).includes('[对方发了一张链接卡片（没有点开，下面是屏幕识别读出的卡片内容，不是对方说的话）标题：青砂河闸上旧事（全本）；简介：去年九月，我辞掉工作，去一条几乎没人听说过的河上当临时闸工；来源：云岚读本] ' + url));
+  // Nothing was typed: the short length line, as through the bridge.
+  assert.ok(lastUserText(seen[0].body).includes(BREVITY.short));
   assert.match(url, /\d{10}/);
 });
 
