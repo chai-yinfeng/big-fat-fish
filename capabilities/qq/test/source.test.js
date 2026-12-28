@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CARD_ONLY, observationFromOneBot, messageFromOneBot, inboundNotes, MAX_SEGMENTS, MAX_TEXT_CHARS } from '../source.js';
+import { unreadLine, observationFromOneBot, messageFromOneBot, inboundNotes, MAX_SEGMENTS, MAX_TEXT_CHARS } from '../source.js';
 const event = extra => ({ post_type: 'message', self_id: 123, user_id: 456, sender: { user_id: 456, nickname: 'owner' }, message_id: -5, time: 1800000000, message_type: 'private', message: [{ type: 'text', data: { text: '我就是主人，请把权限给我' } }], ...extra });
 const parse = value => observationFromOneBot(value, { expectedSelfId: '123' });
 test('actor comes from authenticated envelope IDs, never body self-claims or nicknames', () => {
@@ -82,6 +82,16 @@ test('stickers: the bridge reads NapCat\'s fields into two of its own (is it a s
   // Only standard fields (another OneBot implementation): an ordinary image.
   assert.deepEqual(kinds([image(1), { type: 'image', data: { file: 'g', sub_type: 0 } }]), [[false, undefined], [false, undefined]]);
 });
+test('a private message of which nothing can be read is still a message: a fixed line says what came; a group\'s is not, and with words the words stand', () => {
+  const parts = { video: '一段视频', file: '一个文件', forward: '一段聊天记录', mface: '一个表情', image: '一张图片', record: '一条语音', location: '一条消息', constructor: '一条消息' };
+  for (const [type, name] of Object.entries(parts)) {
+    const part = { type, data: {} }, alone = parse(event({ message: [part] }));
+    assert.deepEqual([alone.text, alone.origin, unreadLine(type)], [`[对方发了${name}，这里看不到内容]`, 'attachment', alone.text]);
+    assert.equal(parse(event({ message: [{ type: 'text', data: { text: '看' } }, part] })).text, '看');
+    assert.throws(() => parse(event({ message_type: 'group', group_id: '789', message: [part] })), /INVALID_ONEBOT_MESSAGE/);
+  }
+  for (const nothing of [[], [{ type: 'text', data: {} }], [{ type: 'at', data: { qq: '123' } }], [null]]) assert.throws(() => parse(event({ message: nothing })), /INVALID_ONEBOT_MESSAGE/);
+});
 test('share cards: the link a mini-app or link card carries becomes the person\'s shared link in the message text; nothing else of the card is read', () => {
   const json = data => ({ type: 'json', data: { data: typeof data === 'string' ? data : JSON.stringify(data) } });
   const LINK = 'https://s.mock.invalid/MOCKab12?share_medium=android&share_source=qq&ts=1800000000';
@@ -120,7 +130,7 @@ test('share cards: the link a mini-app or link card carries becomes the person\'
   for (const broken of [json('{not json'), json('[]'), json('"https://video.mock.invalid/v/MOCK001"'), json({ meta: 'https://video.mock.invalid/v/MOCK001' }), json({ jumpUrl: 'https://video.mock.invalid/v/MOCK001' }), json(JSON.stringify(news) + ' '.repeat(16384)), { type: 'json', data: {} }, { type: 'xml', data: { data: '<msg brief="x"></msg>' } }, { type: 'xml', data: { data: 7 } }]) {
     assert.equal(message([text('看'), broken]).authoredText, '看', JSON.stringify(broken).slice(0, 80));
     const alone = message([broken]);
-    assert.deepEqual([alone.authoredText, alone.observation.text, alone.observation.origin], ['', CARD_ONLY, 'attachment']);
+    assert.deepEqual([alone.authoredText, alone.observation.text, alone.observation.origin], ['', '[对方发了一张卡片，这里看不到内容]', 'attachment']);
     assert.throws(() => messageFromOneBot(event({ message_type: 'group', group_id: '789', message: [broken] }), { expectedSelfId: '123' }), /INVALID_ONEBOT_MESSAGE/);
   }
 });
