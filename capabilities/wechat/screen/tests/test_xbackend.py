@@ -1,4 +1,6 @@
+import subprocess
 import unittest
+from unittest import mock
 
 from health import WindowInfo
 from xbackend import XdotoolBackend
@@ -67,6 +69,12 @@ class XdotoolCommandsTest(unittest.TestCase):
         plain = Recording()
         plain.click(1, 2)
         self.assertEqual(plain.calls, [['xdotool', 'mousemove', '--sync', '1', '2', 'click', '1']])
+
+    def test_a_file_is_offered_by_address_as_one_clipboard_type(self):
+        with mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as run:
+            Recording().set_clipboard_file('/run/wx/out/a b/表#1.xlsx')
+        self.assertEqual(run.call_args.args[0], ['xclip', '-selection', 'clipboard', '-i', '-t', 'text/uri-list'])
+        self.assertEqual(run.call_args.kwargs['input'].decode(), 'file:///run/wx/out/a%20b/%E8%A1%A8%231.xlsx\r\n')
 
 
 if __name__ == '__main__':

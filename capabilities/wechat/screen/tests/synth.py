@@ -165,6 +165,10 @@ class FakeWeChat(XBackend):
         self.scroll_off = 0
         self.input = ''
         self.clipboard = ''
+        self.clipboard_file = None   # the path of a file, as WeChat is offered it
+        self.input_file = None       # (name, bytes) waiting in the input box
+        self.takes_files = True
+        self.shown_name = lambda name: name     # how a card writes a file's name
         self.search = None
         self.select_all = False
         self.alive = True
@@ -173,10 +177,11 @@ class FakeWeChat(XBackend):
         self.keys = []               # every key combo pressed, in order
         self.lines = {}              # id(frame) -> [(box, text, conf)] for FakeOcr.lines (the search popup)
         self.mode = 'main'           # main | qr | confirm | banner
-        self.send_outcome = 'ok'     # ok | spinner | error | vanish
+        self.send_outcome = 'ok'     # ok | spinner | error | vanish (a file: 'odd' too, a mark nobody has seen)
         self.garble_paste = False
         self.emoji_pictures = False  # draw [名称] in the input box and in our sent bubble as pictures
         self.enter_count = 0
+        self.sent_files = []         # [(name, bytes)]
         self.on_enter = None
         self.registry = {}
         self._frames = []
@@ -212,6 +217,11 @@ class FakeWeChat(XBackend):
             self.order.remove(title)
         self.order.insert(0, title)
 
+    def file_card(self, name, data):
+        n = len(data)
+        size = '%dB' % n if n < 1024 else '%.1fK' % (n / 1024) if n < 1024 ** 2 else '%.1fM' % (n / 1024 ** 2)
+        return {'type': 'file', 'title': self.shown_name(name), 'size': size}
+
     # ----- XBackend -----
     def process_alive(self):
         return self.alive
@@ -222,7 +232,10 @@ class FakeWeChat(XBackend):
         return list(self.wins) + ([popup[0]] if popup else [])
 
     def set_clipboard(self, text):
-        self.clipboard = text
+        self.clipboard, self.clipboard_file = text, None
+
+    def set_clipboard_file(self, path):
+        self.clipboard, self.clipboard_file = '', path
 
     def click(self, x, y):
         self._step()
@@ -273,6 +286,10 @@ class FakeWeChat(XBackend):
         elif combo == 'ctrl+v':
             if self.search is not None:
                 self.search = self.clipboard
+            elif self.clipboard_file:
+                if self.takes_files:
+                    with open(self.clipboard_file, 'rb') as f:
+                        self.input_file = (os.path.basename(self.clipboard_file), f.read())
             else:
                 text = self.clipboard
                 if self.garble_paste:
@@ -283,12 +300,21 @@ class FakeWeChat(XBackend):
             return
         elif combo == 'Delete':
             if self.select_all:
-                self.input = ''
+                self.input, self.input_file = '', None
         elif combo == 'End':
             self.scroll_off = 0
         elif combo == 'Return':
             if self.search is not None:
                 self.search = None     # as on 4.1: Enter takes the first suggestion, no chat opens
+            elif self.input_file:
+                self.enter_count += 1
+                (name, data), self.input_file = self.input_file, None
+                if self.send_outcome != 'vanish':
+                    self.chats[self.current].append(Msg('right', 'card', status=self.send_outcome,
+                                                        card=self.file_card(name, data)))
+                    self.sent_files.append((name, data))
+                if self.on_enter:
+                    self.on_enter(self)
             elif self.input:
                 self.enter_count += 1
                 text, self.input = self.input, ''
@@ -476,6 +502,13 @@ class FakeWeChat(XBackend):
                         x += 14 * len(t)
             else:
                 self._text(img, reg, (x0 + 4, y0 + 8, x0 + 4 + 14 * min(60, len(self.input)), y0 + 20), self.input)
+        if self.input_file:          # as measured on 4.1 (calibration 'chip')
+            x0, y0 = cal['regions']['input_text'][0] + 8, cal['regions']['input_text'][1] + 7
+            card = self.file_card(*self.input_file)
+            fill(img, (x0, y0, x0 + 236, y0 + 63), cal['bubbles']['white'])
+            self._file_lines(img, reg, card, x0 + 11, y0 + 11, y0 + 36, card['size'])
+            self._file_icon(img, x0 + 188, y0 + 10, 42, card['title'])
+            fill(img, (x0 + 237, y0 - 2, x0 + 240, y0 + 65), cal['input']['caret'])
 
     def _render_chat(self, img, reg):
         cal, bc = self.cal, self.cal['bubbles']
@@ -604,6 +637,8 @@ class FakeWeChat(XBackend):
     def _draw_card(self, chat, reg, m, x0, y0, w, h):
         """A card as measured on 4.1 (calibration 'card')."""
         c, bc = m.card, self.cal['bubbles']
+        if m.side == 'right':
+            return self._draw_own_file(chat, reg, m, x0, y0, w, h)
         fill(chat, (x0, y0, x0 + w, y0 + h), bc['white'])
         self._tip(chat, x0, y0, h)
 
@@ -633,6 +668,36 @@ class FakeWeChat(XBackend):
             if m.status != 'loading':
                 self._noise(chat, box, c['title'])
             line(126, c.get('source'), GRAY_TEXT)
+
+    def _draw_own_file(self, chat, reg, m, x0, y0, w, h):
+        """A file we sent, as measured on 4.1: the tip at the right; while it goes up 上传中 beside the size and a ring
+        with a pause sign in place of the icon's sign."""
+        bc = self.cal['bubbles']
+        fill(chat, (x0, y0, x0 + w - 6, y0 + h), bc['white'])
+        fill(chat, (x0 + w - 6, y0 + 14, x0 + w, y0 + 22), bc['white'])
+        up = m.status == 'spinner'
+        self._file_lines(chat, reg, m.card, x0 + 11, y0 + 16, y0 + 43, m.card['size'] + ('  上传中' if up else ''))
+        self._text(chat, reg, (x0 + 31, y0 + 74, x0 + 93, y0 + 87), '微信电脑版', GRAY_TEXT)
+        self._file_icon(chat, x0 + 209, y0 + 15, 41, m.card['title'], up)
+        if m.status == 'error':          # not seen: as beside a text
+            disc(chat, x0 - self.cal['marker']['gap'] - 16, y0 + h // 2, 10, RED)
+        elif m.status == 'odd':          # not seen: something else on the icon
+            fill(chat, (x0 + 215, y0 + 25, x0 + 235, y0 + 45), (250, 157, 59))
+
+    def _file_lines(self, img, reg, card, x, name_y, size_y, size):
+        self._text(img, reg, (x, name_y, x + min(170, 7 * len(card['title'])), name_y + 14), card['title'])
+        self._text(img, reg, (x, size_y, x + 9 * len(size), size_y + 11), size, GRAY_TEXT)
+
+    def _file_icon(self, img, x, y, h, name, up=False):
+        color, sign = ((221, 225, 234), (100, 120, 180)) if name.endswith(('txt', 'md')) else ((6, 174, 86), (255, 255, 255))
+        fill(img, (x, y, x + 34, y + h), color)
+        if up:
+            disc(img, x + 17, y + 21, 11, (120, 210, 160), ring=1)
+            fill(img, (x + 14, y + 18, x + 16, y + 24), (255, 255, 255))
+            fill(img, (x + 18, y + 18, x + 20, y + 24), (255, 255, 255))
+        else:
+            for row in (20, 26, 32):
+                fill(img, (x + 9, y + row, x + 25, y + row + 3), sign)
 
     def _tip(self, chat, x0, y0, h):
         """The left edge of a peer's bubble as measured: its first 5 columns are page background but for the tip."""
@@ -784,7 +849,8 @@ def make_config(tmp, state_dir=None):
                hmac_key_path=make_key_file(tmp),
                socket_path=os.path.join(tmp, 's.sock'),
                files_root=os.path.join(tmp, 'xwechat_files'),
-               link_dir=os.path.join(tmp, 'links'))
+               link_dir=os.path.join(tmp, 'links'),
+               out_dir=os.path.join(tmp, 'out'))
     return cfg
 
 

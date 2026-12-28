@@ -298,11 +298,12 @@ def _bubble(band, fgband, x_off, y_off, cal):
     return None
 
 
-def _card_lines(card, cal):
+def card_lines(card, cal, text_dx=None):
     """[(row0, row1, dark, coloured)] of the text lines of a card (its box's
     pixels), seen in the columns left of its thumbnail or icon."""
     bc, cc = cal['bubbles'], cal['card']
-    part = card[:, cc['text_dx'][0]:cc['text_dx'][1]]
+    a, b = text_dx or cc['text_dx']
+    part = card[:, a:b]
     ink = ~fr.near(part, bc['white'], bc['color_tolerance'])
     lum, sat = fr.gray(part), _saturation(part)
     out = []
@@ -319,7 +320,7 @@ def _is_card(card, cal):
     that width is black, its emoji are coloured)."""
     cc = cal['card']
     return (abs(card.shape[1] - cc['w']) <= cc['w_slack'] and card.shape[0] >= cc['min_h']
-            and any(not dark and not coloured for _, _, dark, coloured in _card_lines(card, cal)))
+            and any(not dark and not coloured for _, _, dark, coloured in card_lines(card, cal)))
 
 
 def _non_bubble(blk, fgb, box, cal):
@@ -426,11 +427,17 @@ def _look(img, item, cal):
         ys, xs = np.nonzero(~fr.near(px, bc['white'], bc['color_tolerance']))
         px = px[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
     elif item.kind == 'card':
-        a, b = cal['card']['text_dx']
-        card = fr.crop(img, item.box)
-        px = np.concatenate([card[r0:r1, a:b] for r0, r1, dark, _ in _card_lines(card, cal) if dark] or [card[:0]])
+        return title_pixels(img, item, cal)
     else:
         return None
+    return hashlib.sha256(px.tobytes()).digest() if len(px) else None
+
+
+def title_pixels(img, card, cal):
+    """A digest of the exact pixels of a card's title lines, or None."""
+    a, b = cal['card']['text_dx']
+    px = fr.crop(img, card.box)
+    px = np.concatenate([px[r0:r1, a:b] for r0, r1, dark, _ in card_lines(px, cal) if dark] or [px[:0]])
     return hashlib.sha256(px.tobytes()).digest() if len(px) else None
 
 
@@ -550,7 +557,7 @@ def read_card(item, ocr, cal):
     cc, img = cal['card'], item.frame
     x0, y0, x1, y1 = item.box
     card = fr.crop(img, item.box)
-    lines = _card_lines(card, cal)
+    lines = card_lines(card, cal)
     left_x, right_x = x0 + cc['text_dx'][0], x1 - 5
     text_x = x0 + cc['text_dx'][1]
     confs = []

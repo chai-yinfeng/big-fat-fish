@@ -5,7 +5,9 @@
                                    -> {events: [...], lastEventSeq}
   POST /send {account, text, sendId, checkNewer?} -> {sendId, status, reason?}
                                    (account 'Z01' or 'group:<name>')
-  GET  /health                     -> {ok: true, version}
+  POST /send-file {account, name, data (base64), sendId, checkNewer?}
+                                   -> as /send
+  GET  /health                     -> {ok: true, version, files: true}
   GET  /media/<mediaId>            -> image/png (a file: application/octet-stream),
                                    once (then 404); 404 when
                                    unknown or expired
@@ -14,6 +16,8 @@ The api object (loop.Driver) does the work; this module only parses,
 validates and serialises. Requests are never logged (no paths, no bodies).
 """
 
+import base64
+import binascii
 import json
 import os
 import re
@@ -25,8 +29,10 @@ from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs, urlsplit
 
 from attribution import ACCOUNT, GROUP_ACCOUNT
+from outfile import MAX_BYTES, OutFile, clean_name
 
 MAX_BODY = 64 * 1024
+MAX_FILE_BODY = 4 * ((MAX_BYTES + 2) // 3) + 4096     # the largest file as base64, and the rest
 MAX_TEXT = 2000
 MAX_WAIT = 30.0
 SEND_ID = re.compile(r'^[A-Za-z0-9:_.-]{1,128}$')
@@ -80,13 +86,15 @@ class Handler(BaseHTTPRequestHandler):
         return self._reply(404, {'error': 'not_found'})
 
     def do_POST(self):
-        if urlsplit(self.path).path != '/send':
+        path = urlsplit(self.path).path
+        if path not in ('/send', '/send-file'):
             return self._reply(404, {'error': 'not_found'})
         try:
             length = int(self.headers.get('Content-Length', ''))
         except ValueError:
             return self._reply(411, {'error': 'length_required'})
-        if not 0 < length <= MAX_BODY:
+        if not 0 < length <= (MAX_BODY if path == '/send' else MAX_FILE_BODY):
+            self.close_connection = True         # its body is not read
             return self._reply(413, {'error': 'bad_length'})
         try:
             body = json.loads(self.rfile.read(length).decode('utf-8'))
@@ -94,21 +102,34 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(400, {'error': 'bad_json'})
         if not isinstance(body, dict):
             return self._reply(400, {'error': 'bad_json'})
-        account, text, send_id = body.get('account'), body.get('text'), body.get('sendId')
+        account, send_id = body.get('account'), body.get('sendId')
         if isinstance(account, str) and account.startswith('group:'):
             account = unicodedata.normalize('NFKC', account)     # as titles are read
             if not GROUP_ACCOUNT.match(account):
                 return self._reply(400, {'error': 'bad_account'})
         elif not isinstance(account, str) or not ACCOUNT.match(account):
             return self._reply(400, {'error': 'bad_account'})
-        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
-            return self._reply(400, {'error': 'bad_text'})
+        if path == '/send':
+            what = body.get('text')
+            if not isinstance(what, str) or not what.strip() or len(what) > MAX_TEXT:
+                return self._reply(400, {'error': 'bad_text'})
+        else:
+            name = clean_name(body.get('name'))
+            if name is None:
+                return self._reply(400, {'error': 'bad_name'})
+            try:
+                data = base64.b64decode(body.get('data'), validate=True)
+            except (TypeError, ValueError, binascii.Error):
+                data = b''
+            if not 0 < len(data) <= MAX_BYTES:
+                return self._reply(400, {'error': 'bad_data'})
+            what = OutFile(name, data)
         if not isinstance(send_id, str) or not SEND_ID.match(send_id):
             return self._reply(400, {'error': 'bad_send_id'})
         check_newer = body.get('checkNewer', False)
         if not isinstance(check_newer, bool):
             return self._reply(400, {'error': 'bad_check_newer'})
-        return self._reply(200, self.server.api.send(account, text, send_id, check_newer))
+        return self._reply(200, self.server.api.send(account, what, send_id, check_newer))
 
 
 class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):

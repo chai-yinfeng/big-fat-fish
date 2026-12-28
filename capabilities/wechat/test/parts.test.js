@@ -44,7 +44,7 @@ test('the driver client speaks DRIVER-API.md to a driver and refuses answers of 
   const after = teardown(t), dir = temp(after), socketPath = path.join(dir, 'd.sock'), driver = await startFakeDriver({ socketPath, seq: 5 });
   after(() => driver.close());
   const client = new DriverClient({ socketPath });
-  assert.deepEqual(await client.health(), { ok: true, version: 'fake-0' });
+  assert.deepEqual(await client.health(), { ok: true, version: 'fake-0', files: false });
   assert.equal((await client.state()).lastEventSeq, 5);
   const event = driver.inject({ account: 'Z01', kind: 'image' });
   assert.deepEqual(await client.events({ after: 5, wait: 0 }), { events: [event], lastEventSeq: 6 });

@@ -1,3 +1,4 @@
+import base64
 import http.client
 import json
 import os
@@ -7,6 +8,7 @@ import threading
 import unittest
 
 import server
+from files import MAX_BYTES
 from loop import Api
 from tests.synth import Msg, cal_copy, left, make_driver
 
@@ -74,7 +76,7 @@ class ServerEndToEndTest(unittest.TestCase):
 
     def test_full_interface(self):
         self.assertEqual(stat.S_IMODE(os.stat(self.sock).st_mode), 0o600)
-        self.assertEqual(call(self.sock, 'GET', '/health'), (200, {'ok': True, 'version': '0.4.1'}))
+        self.assertEqual(call(self.sock, 'GET', '/health'), (200, {'ok': True, 'version': '0.5.0', 'files': True}))
         st = self.wait_logged_in()
         self.assertEqual(st['lastEventSeq'], 0)
         self.assertRegex(st['since'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
@@ -124,6 +126,15 @@ class ServerEndToEndTest(unittest.TestCase):
                     {'account': 'Z01', 'text': 'x' * 2001, 'sendId': 'a'},
                     {'account': 'Z01', 'text': 'x', 'sendId': 'a', 'checkNewer': 'yes'}):
             self.assertEqual(call(self.sock, 'POST', '/send', bad)[0], 400)
+        # a file: checked; the largest one still fits the request
+        def file(name='报告.pdf', data=b'x', **kw):
+            return dict({'account': 'Z01', 'name': name, 'data': base64.b64encode(data).decode(), 'sendId': 'file-1'}, **kw)
+        for bad in (file(account='Z1'), file('a.exe'), file(name=None), file(data=b''), file(data=b'x' * (MAX_BYTES + 1)), dict(file(), data='不是'),
+                    dict(file(), data=None), file(sendId='a b'), file(checkNewer=1)):
+            self.assertEqual(call(self.sock, 'POST', '/send-file', bad)[0], 400)
+        self.assertEqual(call(self.sock, 'POST', '/send-file', file(data=b'x' * MAX_BYTES)),
+                         (200, {'sendId': 'file-1', 'status': 'sent'}))
+        self.assertEqual((self.s.enter_count, len(self.s.sent_files[0][1])), (2, MAX_BYTES))
         # a group account is a valid request (there is no such group on this screen)
         self.assertEqual(call(self.sock, 'POST', '/send', {'account': 'group:合成群', 'text': 'x', 'sendId': 'g-1'}),
                          (200, {'sendId': 'g-1', 'status': 'failed', 'reason': 'attribution'}))

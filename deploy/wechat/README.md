@@ -4,7 +4,7 @@
 `open-login.mjs` 在 Mac 上开登录窗口。不同的是镜像：微信驱动镜像由 agent 在开发账号下构建、`docker save` 成文件，主人核对后 `sudo docker load`，
 主机上**从不 pull、从不 build**（compose 里 `pull_policy: never`）。主人首次上线的完整命令按顺序在
 [docs/WECHAT_DRIVER.md](../../docs/WECHAT_DRIVER.md)“微信驱动：构建、首次登录、日常、回退”。
-生产上跑的是 `companion-wechat-driver:0.4.0-wechat4.1.13.29`；`prepare.mjs` 的 `IMAGE` 已是 0.4.1，还没有构建。
+生产上跑的是 `companion-wechat-driver:0.4.1-wechat4.1.13.29`；`prepare.mjs` 的 `IMAGE` 已是 0.5.0（多了发文件），还没有构建。
 
 | 文件 | 作用 |
 |---|---|
@@ -13,6 +13,7 @@
 | `build-image.sh` | agent 在 home-agent-dev 的 rootless daemon 下构建并 `docker save`，打印 tar 的 sha256 和镜像 id |
 | `open-login.mjs` | 主人在 Mac 上开、关登录窗口（`--print` 只打印命令） |
 | `capture.mjs`、`capture.py` | 主人在 Mac 上从正在跑的容器只读地取自己那段聊天的截图，供离线校准（见“真机截图”）；不随发行包 |
+| `file-probe.mjs`、`file_probe.py` | 主人在 Mac 上试真微信怎么接收粘贴的文件（见“试发文件”）；会动屏幕；不随发行包 |
 | `vendor/SHA256SUMS` | 微信 deb 的固定 sha256；deb 本身（232 MB）不进 Git |
 | `calibration/` | 只用于单独的 PoC 容器上的真机校准，见其 README |
 
@@ -74,6 +75,29 @@ node deploy/wechat/capture.mjs Z01        # 主人在她微信里的备注码；
 - **存在哪**：`.data/wechat-capture/<时间>/frame-NNN.png`（Git 忽略；目录 0700、文件 0600）。画面里会带上测试之前的几条聊天。结束时打印存了几张、丢了几张和原因、删除命令；校准完就删，
   不进 `notes/`、提交或任何外部服务；agent 只在主人说可以看时看。
 - 用的是容器里已有的 wxscreen 模块，2026-12-12 的镜像就够。
+
+## 试发文件（主人，会动屏幕）
+
+驱动按 2026-12-28 用它取回的画面发文件（[screen/README.md](../../capabilities/wechat/screen/README.md)“发文件”）。微信换版本或要看别的情况时，用它在主人自己的私聊里再试，把画面取回来。在 Mac 的项目根运行：
+
+```sh
+node deploy/wechat/file-probe.mjs Z01                     # 两个小文件，只粘贴，不发送
+node deploy/wechat/file-probe.mjs Z01 --send --file txt   # 只这一个文件，按一次回车；要写明文件
+node deploy/wechat/file-probe.mjs Z01 --clean             # 上次中断后收拾：关弹窗、清输入框、回停车会话
+```
+
+文件是 `file-test.txt`（一行英文）和 `文件测试.xlsx`（两个格子），以 `text/uri-list` 放上剪贴板：真机只认这种，`x-special/gnome-copied-files` 试过无效。
+每一步打印一行；画面存在 `.data/wechat-capture/<时间>-file/`（权限、删除和“真机截图”一样）。
+
+- **和驱动互斥**：驱动没有暂停的开关，所以每一轮先等它空闲，再用 SIGSTOP 停住它的进程，做完用 SIGCONT 放行。空闲的条件停住之后再核对一遍：
+  停车会话开着、没有正在发的、没有扣住的消息、没有未读角标、它启动的 xdotool 都已结束；登录窗口（x11vnc）开着也不做。等 90 秒还不空闲就什么都不碰。
+  一轮的步骤最多 45 秒，加收拾最多 80 秒；另有一个看守进程，脚本死了就立刻放行驱动，超过 80 秒就先杀脚本再放行，两边不会同时动鼠标。
+  桥等驱动 120 秒，所以这期间她要发的话只是晚到。同时只能跑一个（锁 `/run/wx` 目录，不建文件）。
+- **只在那一个私聊里**：按备注码搜索打开（驱动自己的做法），标题原尺寸和放大一倍各读一次都以 0.9 以上读出这个码、不是群，才粘贴；按回车前再核对一次。输入框里原来有东西就停。
+- **每轮结束都恢复**，不管成败：关掉粘贴后冒出来的窗口，清空输入框并和粘贴前逐像素比，回停车会话，删掉测试文件（在 tmpfs `/run/wx` 下自己的目录里），清剪贴板。
+  没恢复成会明说 `SCREEN NOT RESTORED`，不再做下一轮；这时跑 `--clean`，还不行就开登录窗口看。
+- **离开容器的画面**只有会话列表右边那一块（聊天区和输入框，不含标题），以及粘贴后新冒出来的窗口。
+- 真的发送之后，驱动会把那个文件气泡当成有人在手机上发的（`self_sent_elsewhere`），她会知道有一条不是她发的消息。没有角标时停住的那几十秒里对方来的消息，要等下一条来才会被读到，所以测试时别给她发消息。
 
 ## 镜像：构建、核对、载入
 
