@@ -6,8 +6,8 @@
   POST /send {account, text, sendId, checkNewer?} -> {sendId, status, reason?}
                                    (account 'Z01' or 'group:<name>')
   POST /send-file {account, name, data (base64), sendId, checkNewer?}
-                                   -> as /send; refused for now (outfile.py)
-  GET  /health                     -> {ok: true, version}
+                                   -> as /send
+  GET  /health                     -> {ok: true, version, files: true}
   GET  /media/<mediaId>            -> image/png (a file: application/octet-stream),
                                    once (then 404); 404 when
                                    unknown or expired

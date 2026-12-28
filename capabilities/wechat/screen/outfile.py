@@ -1,11 +1,6 @@
 """A file we send: what may be sent, under which name, and where its bytes lie
-while WeChat takes them.
-
-NOT LIVE. Nobody has seen the real client take a pasted file, so what shows
-that one waits in the input box, or went out, is not known. That knowledge is
-a FileLook, written once deploy/wechat/file-probe.mjs has brought the pictures;
-until loop.main() gives the Driver one, every file is refused as
-failed/not_calibrated before anything touches the screen. No config key opens it.
+while WeChat takes them. What WeChat shows of it is filelook.py, the rules of
+sending it are sender.py.
 """
 
 import contextlib
@@ -69,21 +64,3 @@ def placed(root, file):
         yield path
     finally:
         shutil.rmtree(directory, ignore_errors=True)
-
-
-class FileLook:
-    """What the real client shows of a file being sent. The tests have one for
-    the synthetic WeChat; for the real one there is none yet. Should the real
-    one open a dialog for a pasted file, sender._attempt_file has to learn to
-    confirm and to dismiss it: it knows the input box only."""
-
-    target = None                   # the clipboard type WeChat takes a file from
-
-    def pasted(self, img, file):
-        """Whether exactly this file, and nothing else, waits in the input box."""
-        raise NotImplementedError
-
-    def bubble(self, img, before, file):
-        """Of the new bubble of this file, not there in the frame `before`:
-        'clean', 'spinner' (still going up), 'error', or None (not there)."""
-        raise NotImplementedError

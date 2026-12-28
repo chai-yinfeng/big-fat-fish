@@ -15,8 +15,12 @@ A record still 'attempting' at start-up never reached Enter and becomes
 failed; 'unknown' stays unknown forever. Nothing is ever resent.
 Ledger and logs hold length and HMAC only, never the text.
 
-A file (outfile.OutFile) goes the same way, with what the real client shows of
-one left to a FileLook. There is none yet: files are refused (outfile.py).
+A file (outfile.OutFile) goes the same way, looked at by filelook.py:
+  readback: exactly its card (name, size) waits in the input box, else failed
+  observe:  sent only when its new card at the bottom right says for 3 s in a
+            row that it has gone out; anything else (still going up, a mark
+            nobody has seen yet, not sure it is the new one) -> unknown, after
+            a time that grows with its size. Never failed once Enter is pressed.
 """
 
 import difflib
@@ -28,6 +32,7 @@ import emoji
 import health
 import store
 from dedup import normalize
+from filelook import FileLook
 from ocr import OcrTap, OcrUnavailable
 from outfile import OutFile, placed
 
@@ -109,7 +114,7 @@ def result_of(send_id, rec):
 class Sender:
     def __init__(self, backend, ocr, nav, cal, ledger, own_sends, hasher,
                  check_state, log, clock=time.monotonic, sleep=time.sleep, templates=None,
-                 file_look=None, out_dir=None):
+                 out_dir=None):
         self.x = backend
         self.ocr = ocr
         self.nav = nav
@@ -122,7 +127,7 @@ class Sender:
         self.clock = clock
         self.sleep = sleep
         self.templates = templates if templates is not None else emoji.Templates()
-        self.file_look = file_look       # outfile.FileLook; None: no file is ever sent
+        self.file_look = FileLook(ocr, cal)
         self.out_dir = out_dir
 
     def send(self, account, text, send_id, before_paste=None):
@@ -259,18 +264,21 @@ class Sender:
         return UNKNOWN, 'timeout'
 
     def _attempt_file(self, account, file, digest, send_id, st, before_paste=None):
-        if self.file_look is None:
-            return FAILED, 'not_calibrated'
         refused = self._open(account, st, before_paste)
         if refused:
             return refused
         with placed(self.out_dir, file) as path:
             self.nav.focus_input()
-            self.x.set_clipboard_file(path, self.file_look.target)
+            self.x.set_clipboard_file(path)
             self.x.key('ctrl+v')
-            self.nav.pause(2)
-            img = self.x.capture()
-            if not self.file_look.pasted(img, file):
+            deadline = self.clock() + self.cal['timing']['file_paste']
+            while True:
+                self.nav.pause()
+                img = self.x.capture()
+                pasted = self.file_look.pasted(img, file)
+                if pasted or self.clock() >= deadline:
+                    break
+            if not pasted:
                 reason = 'readback_mismatch'
             elif self.check_state() != health.LOGGED_IN:
                 reason = 'not_logged_in'
@@ -283,22 +291,20 @@ class Sender:
                 return FAILED, reason
             # Commit point, as for a text.
             self.ledger.set(send_id, UNKNOWN, 'pending')
+            self.own.add(account, own_file(self.hasher))
             st['entered'] = True
             self.x.key('Return')
             return self._observe_file(file, img)
 
     def _observe_file(self, file, before):
         t = self.cal['timing']
-        deadline = self.clock() + t['file_observe']
+        deadline = self.clock() + t['file_observe'] + len(file) / t['file_rate']
         clean_since = None
         while self.clock() < deadline:
             self.sleep(t['send_poll'])
             if self.check_state() != health.LOGGED_IN:
                 return UNKNOWN, 'state_lost'
-            seen = self.file_look.bubble(self.x.capture(), before, file)
-            if seen == 'error':
-                return FAILED, 'exclamation'
-            if seen != 'clean':
+            if self.file_look.bubble(self.x.capture(), before, file) != 'clean':
                 clean_since = None
                 continue
             now = self.clock()
@@ -314,6 +320,12 @@ def own_digest(hasher, text):
     bubble's reading: emoji tokens as wildcards (a text without one hashes
     as before)."""
     return hasher.digest(emoji.wildcard(text))
+
+
+def own_file(hasher):
+    """The same for a file: a card's name is not in its entry (dedup), so one
+    sent file accounts for one file card of ours, whichever it is."""
+    return hasher.digest('own file card')
 
 
 def _signature(blocks):

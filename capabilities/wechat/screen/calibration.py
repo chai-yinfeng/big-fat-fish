@@ -157,6 +157,8 @@ CALIBRATION = {
         'min_conf': 0.5,               # a line read below this is left out
         'max_chars': 200,              # per field
         'click': (60, 24),             # where a card is clicked, from its box: on the title
+        # Our own (measured offline, 2026-12-28): the tip is at the right, so everything is 5 px further left.
+        'own_text_dx': (6, 197), 'own_icon_dx': (200, 250),
     },
 
     # --- quote block under a peer's text bubble (bubbles.py) ---
@@ -226,7 +228,21 @@ CALIBRATION = {
     },
 
     # --- the input box ---
-    'input': {'color': (250, 250, 250)},   # measured background, for the readback
+    'input': {'color': (250, 250, 250),    # measured background, for the readback
+              'caret': (0, 195, 117)},     # measured: 3 px wide, 23 high, 67 beside a file
+
+    # --- a file waiting in the input box: one card (filelook.py) ---
+    # Measured offline (2026-12-28, a txt and an xlsx): 237x64 with its light edge, filled like a peer's bubble; the black
+    # name at dx 11, the gray size under it, the icon at dx 188-222, 34x42.
+    'chip': {
+        'w': 236, 'w_slack': 3, 'h': (60, 100),       # a name on two lines would be higher (not seen)
+        'min_fill': 0.6,               # share of it that is the fill (measured 0.81 and up)
+        'text_dx': (6, 182), 'icon_dx': (183, 230),
+        'min_conf': 0.5,               # a line read below this counts as not read
+        # Its icon against the one on the card in the chat (34x41), both averaged over 3x3: pixels further apart than
+        # icon_diff.
+        'icon_diff': 40, 'icon_max_px': 60,
+    },
 
     # --- network banner ---
     'banner': {
@@ -246,7 +262,11 @@ CALIBRATION = {
         'send_observe': 15.0,          # watch for our bubble at most this long
         'send_clean_hold': 3.0,        # no spinner/exclamation for this long -> sent
         'send_poll': 0.5,
-        'file_observe': 60.0,          # the same for a file, which goes up first (loop.SEND_WAIT is longer)
+        'file_paste': 3.0,             # for a pasted file to show in the input box (measured: there after 0.25 s)
+        # The same as send_observe for a file, which goes up first: this and one second for every file_rate bytes. An
+        # xlsx of 1.5K took about 1 s; the rate is a guess on the slow side (0.5 Mbit/s): 8 MiB are given 148 s.
+        'file_observe': 20.0,
+        'file_rate': 64 * 1024,
         'max_scroll_pages': 3,
         # A voice's transcript and a picture still loading are waited for (loop.py), the chat left open meanwhile.
         'transcript_wait': 30.0,       # at most this long after the voice was first seen, then without

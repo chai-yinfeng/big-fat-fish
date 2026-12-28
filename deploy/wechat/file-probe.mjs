@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 // Owner's Mac only: how the real WeChat takes a pasted file, tried in the owner's own chat with her account.
-//   node deploy/wechat/file-probe.mjs Z01                                  paste each file each way, never send
-//   node deploy/wechat/file-probe.mjs Z01 --send --file txt --target uri   paste one file and press Enter once
-//   node deploy/wechat/file-probe.mjs Z01 --clean                          after a run that was cut off: tidy up
-// --file txt|xlsx, --target uri|gnome (text/uri-list, x-special/gnome-copied-files) also narrow the first form.
+//   node deploy/wechat/file-probe.mjs Z01                     paste each file, never send
+//   node deploy/wechat/file-probe.mjs Z01 --send --file txt   paste one file and press Enter once
+//   node deploy/wechat/file-probe.mjs Z01 --clean             after a run that was cut off: tidy up
+// --file txt|xlsx also narrows the first form.
 // As capture.mjs: one remote step, `sudo docker exec` with file_probe.py as an argument, through `ssh -t` on this
 // terminal; sudo asks here, this script never sees the password. file_probe.py says what it does in the container, how
 // it keeps the driver off the mouse meanwhile and how it puts the screen back.
@@ -20,28 +20,27 @@ import { CONTAINER } from './prepare.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const MARK = '@@wxfile@@';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
-const FILES = ['txt', 'xlsx'], TARGETS = ['uri', 'gnome'];
+const FILES = ['txt', 'xlsx'];
 
 export function parseArguments(argv) {
-  const [code, ...rest] = argv, options = { code, mode: 'look', file: 'all', target: 'all' };
+  const [code, ...rest] = argv, options = { code, mode: 'look', file: 'all' };
   if (!/^Z\d{2}$/.test(code ?? '')) throw Error('USAGE');
   while (rest.length) {
     const flag = rest.shift();
     if ((flag === '--send' || flag === '--clean') && options.mode === 'look') options.mode = flag.slice(2);
     else if (flag === '--file' && FILES.includes(rest[0]) && options.file === 'all') options.file = rest.shift();
-    else if (flag === '--target' && TARGETS.includes(rest[0]) && options.target === 'all') options.target = rest.shift();
     else throw Error('USAGE');
   }
-  if (options.mode === 'send' && (options.file === 'all' || options.target === 'all')) throw Error('SEND_NEEDS_ONE_FILE_AND_TARGET');
-  if (options.mode === 'clean' && (options.file !== 'all' || options.target !== 'all')) throw Error('USAGE');
+  if (options.mode === 'send' && options.file === 'all') throw Error('SEND_NEEDS_ONE_FILE');
+  if (options.mode === 'clean' && options.file !== 'all') throw Error('USAGE');
   return options;
 }
 
 /** The remote command, as capture.mjs makes it: the program travels inside it, `-i` only tells it when this side is gone. */
-export function remoteCommand({ code, mode, file, target }) {
-  if (!/^Z\d{2}$/.test(code) || !['look', 'send', 'clean'].includes(mode) || ![...FILES, 'all'].includes(file) || ![...TARGETS, 'all'].includes(target)) throw Error('USAGE');
+export function remoteCommand({ code, mode, file }) {
+  if (!/^Z\d{2}$/.test(code) || !['look', 'send', 'clean'].includes(mode) || ![...FILES, 'all'].includes(file)) throw Error('USAGE');
   const program = fs.readFileSync(path.join(here, 'file_probe.py')).toString('base64');
-  return `sudo -p '${SUDO_PROMPT}' docker exec -i ${CONTAINER} /opt/wxscreen-venv/bin/python -I -B -c 'import base64;exec(compile(base64.b64decode("${program}"),"probe","exec"))' ${code} ${mode} ${file} ${target}`;
+  return `sudo -p '${SUDO_PROMPT}' docker exec -i ${CONTAINER} /opt/wxscreen-venv/bin/python -I -B -c 'import base64;exec(compile(base64.b64decode("${program}"),"probe","exec"))' ${code} ${mode} ${file}`;
 }
 
 /** One picture as file_probe.py reports it -> { label, data }, or null when it is damaged or larger than the screen. */
@@ -109,7 +108,7 @@ export async function main(argv, { tty = process.stdin.isTTY, out = text => proc
     out(summary(result, options) + '\n');
     return result.ok ? 0 : 1;
   } catch (error) {
-    err(`WeChat file probe stopped (${errorCode(error)}). Usage: node deploy/wechat/file-probe.mjs <remark code, e.g. Z01> [--file txt|xlsx] [--target uri|gnome] [--send | --clean]; --send needs both --file and --target.\n`);
+    err(`WeChat file probe stopped (${errorCode(error)}). Usage: node deploy/wechat/file-probe.mjs <remark code, e.g. Z01> [--file txt|xlsx] [--send | --clean]; --send needs --file.\n`);
     return 1;
   }
 }

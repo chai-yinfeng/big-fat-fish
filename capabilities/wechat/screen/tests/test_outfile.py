@@ -1,38 +1,17 @@
-"""Sending a file. The real client has never been seen doing it, so what shows on screen is this test's own FileLook on
-the synthetic WeChat: the rules around it are tested (once per sendId, unknown before Enter, the right chat), not the
-look. The driver as it ships has none and refuses."""
+"""Sending a file, on a synthetic WeChat that draws the input box's card and the chat's as measured on the real client
+(2026-12-28). What a failure looks like there nobody has seen; the marks drawn here for one are invented."""
 import json
 import os
 import stat
 import unittest
+from unittest import mock
 
 import health
-import outfile
 from outfile import MAX_BYTES, OutFile, clean_name, placed
-from tests.synth import FakeWeChat, left, make_driver, temp_dir
+from tests.synth import Msg, left, make_driver, system, temp_dir
 from tests.test_sender import do_send
 
 DATA = '合成的文件内容'.encode()
-
-
-class SyntheticLook(outfile.FileLook):
-    target = 'text/uri-list'
-
-    def __init__(self, screen):
-        self.s = screen
-        self.fails = False
-
-    def pasted(self, img, file):
-        if self.fails:
-            raise RuntimeError('合成故障')
-        self.there = len(self.s.chats[self.s.current])
-        return not self.s.input and self.s.input_file == (file.name, file.data)
-
-    def bubble(self, img, before, file):
-        last = (self.s.chats[self.s.current][self.there:] or [None])[-1]
-        if last is None or last.card['title'] != file.name:
-            return None
-        return 'clean' if last.status == 'ok' else last.status
 
 
 class NameTest(unittest.TestCase):
@@ -59,35 +38,34 @@ class NameTest(unittest.TestCase):
         self.assertEqual(os.listdir(root), [])
 
 
-class ShippedTest(unittest.TestCase):
-    def test_every_file_is_refused_before_anything_touches_the_screen(self):
-        driver, s, clock, logs = make_driver(self)
-        s.add_chat('Z01 妈妈', [left('在吗')])
-        driver.tick()
-        s.keys.clear()
-        refused = {'sendId': 'f1', 'status': 'failed', 'reason': 'not_calibrated'}
-        self.assertEqual(driver.send('Z01', OutFile('报告.pdf', DATA), 'f1'), refused)
-        self.assertEqual(driver.send('Z01', OutFile('报告.pdf', DATA), 'f1'), refused)
-        # Nor by the sender itself.
-        self.assertEqual(driver.sender.send('Z01', OutFile('报告.pdf', DATA), 'f2')[0]['reason'], 'not_calibrated')
-        self.assertTrue(driver.queue.empty())
-        self.assertEqual((s.keys, s.clipboard_file, os.path.exists(driver.cfg['out_dir'])), ([], None, False))
+def kb(n):
+    return b'x' * (n * 1024)
 
 
 class SendFileTest(unittest.TestCase):
     def setUp(self):
-        self.s = FakeWeChat()
-        self.look = SyntheticLook(self.s)
-        self.driver, _, self.clock, self.logs = make_driver(self, screen=self.s, file_look=self.look)
+        self.driver, self.s, self.clock, self.logs = make_driver(self)
+        self.driver.cal['timing']['send_poll'] = 2.5      # fewer frames to draw
         self.s.add_chat('Z01 妈妈', [left('在吗')])
         self.driver.tick()
 
-    def send(self, send_id='f1', account='Z01', **kw):
-        return do_send(self.driver, account, OutFile('报告.pdf', DATA), send_id, **kw)
+    def send(self, send_id='f1', account='Z01', name='报告.pdf', data=DATA, **kw):
+        return do_send(self.driver, account, OutFile(name, data), send_id, **kw)
 
     def assert_nothing_went_out(self):
         self.assertEqual((self.s.enter_count, self.s.sent_files, self.s.input_file), (0, [], None))
         self.assertEqual(self.s.current, self.driver.cal['park_title'])
+
+    def events(self):
+        return [e['kind'] for e in self.driver.events_since(0, 0)['events']]
+
+    def goes_up_for(self, looks, then='ok'):
+        """The next file is still going up for this many looks at the screen."""
+        def entered(s):
+            card = s.chats['Z01 妈妈'][-1]
+            card.status = 'spinner'
+            s.later = [looks, lambda: setattr(card, 'status', then)]
+        self.s.on_enter = entered
 
     def tearDown(self):
         out = self.driver.cfg['out_dir']
@@ -106,6 +84,40 @@ class SendFileTest(unittest.TestCase):
         rec = self.logs.evts('send')[0]
         self.assertEqual((rec['status'], rec['len']), ('sent', len(DATA)))
 
+    def test_every_kind_and_size_and_a_name_cut_short(self):
+        for n, (name, data) in enumerate((('a.txt', b'x'), ('笔记 2.md', kb(1)), ('表.xlsx', kb(66) + b'x' * 800), ('大.pdf', bytes(MAX_BYTES)))):
+            self.assertEqual(self.send('k%d' % n, name=name, data=data)['status'], 'sent', name)
+        self.s.shown_name = lambda name: name[:9] + '…' + name[-7:]
+        self.assertEqual(self.send('k8', name='二〇二六年家里各项开支的整理和说明.docx')['status'], 'sent')
+        self.s.shown_name = lambda name: name[:2] + '…'        # too little to go by
+        self.assertEqual(self.send('k9', name='二〇二六年家里各项开支的整理和说明.docx')['reason'], 'readback_mismatch')
+
+    def test_waits_while_it_goes_up(self):
+        self.goes_up_for(10)
+        t0 = self.clock()
+        self.assertEqual(self.send()['status'], 'sent')
+        self.assertGreater(self.clock() - t0, 10)
+
+    def test_it_is_watched_for_as_long_as_its_size_takes(self):
+        self.s.send_outcome = 'spinner'
+        took = []
+        for n, data in enumerate((DATA, bytes(MAX_BYTES // 4))):
+            t0 = self.clock()
+            self.assertEqual(self.send('w%d' % n, data=data)['reason'], 'timeout')
+            took.append(self.clock() - t0)
+        self.assertTrue(20 < took[0] < 35 and 52 < took[1] < 67, took)
+
+    def test_a_call_that_ends_while_it_still_goes_up_says_so(self):
+        answers = []
+
+        def entered(s):
+            with mock.patch('loop.SEND_WAIT', 0.01):              # the bridge asks again with the same sendId
+                answers.append(self.driver.send('Z01', OutFile('报告.pdf', DATA), 'f1'))
+        self.s.on_enter = entered
+        self.assertEqual(self.send(), {'sendId': 'f1', 'status': 'sent'})
+        self.assertEqual(answers, [{'sendId': 'f1', 'status': 'unknown', 'reason': 'in_progress'}])
+        self.assertEqual(self.s.enter_count, 1)
+
     def test_unknown_is_persisted_before_enter_and_never_sent_again(self):
         seen = {}
 
@@ -119,15 +131,24 @@ class SendFileTest(unittest.TestCase):
         self.assertEqual(first, {'sendId': 'f1', 'status': 'unknown', 'reason': 'timeout'})
         self.s.send_outcome = 'ok'
         self.assertEqual(self.send(), first)
-        again, _, _, _ = make_driver(self, screen=self.s, state_dir=self.driver.cfg['state_dir'], file_look=self.look)
+        again, _, _, _ = make_driver(self, screen=self.s, state_dir=self.driver.cfg['state_dir'])
         self.assertEqual(again.send('Z01', OutFile('报告.pdf', DATA), 'f1'), first)
         self.assertEqual(self.s.enter_count, 1)
 
-    def test_outcomes(self):
-        for n, (outcome, status, reason) in enumerate((('error', 'failed', 'exclamation'), ('vanish', 'unknown', 'timeout'))):
+    def test_whatever_is_not_surely_out_is_unknown(self):
+        for outcome in ('error', 'odd', 'vanish'):
             self.s.send_outcome = outcome
-            r = self.send('o%d' % n)
-            self.assertEqual((r['status'], r['reason']), (status, reason))
+            r = self.send(outcome)
+            self.assertEqual((r['status'], r['reason']), ('unknown', 'timeout'), outcome)
+        self.s.send_outcome = 'ok'
+        refused = system('消息已发出，但被对方拒收了')
+        self.s.on_enter = lambda s: s.chats['Z01 妈妈'].append(refused)
+        self.assertEqual(self.send('refused')['status'], 'unknown')
+        self.s.on_enter = lambda s: setattr(s, 'input', '又有字')
+        self.assertEqual(self.send('input')['status'], 'unknown')
+        self.s.on_enter = lambda s: s.chats['Z01 妈妈'][-1].card.update(title='别的东西.pdf')
+        self.s.input = ''
+        self.assertEqual(self.send('name')['status'], 'unknown')
 
         def crash(s):
             s.alive = False
@@ -135,22 +156,70 @@ class SendFileTest(unittest.TestCase):
         r = self.send('o9')
         self.assertEqual((r['status'], r['reason']), ('unknown', 'state_lost'))
 
+    def test_the_same_file_again_is_not_taken_for_the_old_one(self):
+        # A chat not yet full, then one that moves up with each new card.
+        for n in range(7):
+            if n % 3 == 2:
+                self.s.chats['Z01 妈妈'].append(left('第 %d 次' % n))
+            self.assertEqual(self.send('a%d' % n)['status'], 'sent', n)
+            self.s.send_outcome = 'vanish'
+            self.assertEqual(self.send('b%d' % n)['status'], 'unknown', n)
+            self.s.send_outcome = 'ok'
+        self.assertEqual(len(self.s.sent_files), 7)
+
+    def test_a_screen_full_of_the_same_card_does_not_say_whether_one_more_came(self):
+        self.s.chats['Z01 妈妈'] += [Msg('right', 'card', card=self.s.file_card('报告.pdf', DATA)) for _ in range(6)]
+        self.assertEqual(self.send()['reason'], 'timeout')
+
+    def test_a_message_that_comes_in_meanwhile(self):
+        do_send(self.driver, 'Z01', '先发一条', 's0')
+        self.s.on_enter = lambda s: s.chats['Z01 妈妈'].append(left('收到了吗'))
+        self.assertEqual(self.send()['status'], 'sent')
+        self.assertEqual(self.events(), ['text'])
+
+    def test_its_card_is_ours(self):
+        do_send(self.driver, 'Z01', '先发一条', 's0')
+        self.goes_up_for(5)
+        self.send()
+        self.s.on_enter = None
+        self.s.send_outcome = 'spinner'
+        self.assertEqual(self.send('f2')['status'], 'unknown')
+        self.assertEqual(self.events(), [])
+        # One sent on the phone is not.
+        self.s.chats['Z01 妈妈'].append(Msg('right', 'card', card=self.s.file_card('手机上发的.pdf', DATA)))
+        self.s.incoming('Z01 妈妈', left('这是什么'))
+        self.driver.tick()
+        self.assertEqual(self.events(), ['self_sent_elsewhere', 'text'])
+        # The peer's is theirs, also right after ours.
+        self.s.send_outcome = 'ok'
+        self.assertEqual(self.send('f3')['status'], 'sent')
+        self.s.incoming('Z01 妈妈', Msg('left', 'card', card=self.s.file_card('报告.pdf', DATA)))
+        for _ in range(40):
+            self.driver.tick()
+            self.clock.sleep(1)
+        self.assertEqual(self.events(), ['self_sent_elsewhere', 'text', 'card'])
+
     def test_what_was_not_pasted_as_it_is_does_not_go(self):
-        self.s.file_target = 'x-special/gnome-copied-files'          # this WeChat does not take what it is offered
+        self.s.takes_files = False
         self.assertEqual(self.send()['reason'], 'readback_mismatch')
-        self.s.file_target = 'text/uri-list'
-        self.look.fails = True
-        self.assertEqual(self.send('f2')['reason'], 'error_RuntimeError')
+        self.s.takes_files = True
+        for n, change in enumerate((dict(title='别的.pdf'), dict(size='9.0K'), dict(title='报告1.pdf'))):
+            card = self.s.file_card
+            self.s.file_card = lambda name, data: dict(card(name, data), **change)
+            self.assertEqual(self.send('c%d' % n)['reason'], 'readback_mismatch', change)
+            self.s.file_card = card
+        self.driver.sender.file_look.pasted = lambda *a: 1 / 0
+        self.assertEqual(self.send('f2')['reason'], 'error_ZeroDivisionError')
         self.assert_nothing_went_out()
 
     def test_the_wrong_chat_before_or_after_the_paste(self):
         self.assertEqual(self.send(account='Z05')['reason'], 'attribution')
-        pasted = self.look.pasted
+        pasted = self.driver.sender.file_look.pasted
 
         def moved(img, file):                                       # the title is read again on the frame that shows the file
             self.s.registry[id(img)] = [r for r in self.s.registry[id(img)] if r[2] != 'Z01 妈妈'] + [(400, 58, 'Z02 别人', 0.97)]
             return pasted(img, file)
-        self.look.pasted = moved
+        self.driver.sender.file_look.pasted = moved
         self.assertEqual(self.send('f2')['reason'], 'attribution')
         self.assert_nothing_went_out()
 

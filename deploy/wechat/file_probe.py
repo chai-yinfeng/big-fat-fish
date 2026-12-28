@@ -47,7 +47,6 @@ CARET = 120                # pixels that may differ in the input box: the blinki
 MAX_FRAMES = 40            # a round
 ROOT = '/run/wx'
 DRIVER = '/opt/wxscreen/main.py'
-TARGETS = {'uri': ('text/uri-list', 'file://%s\r\n'), 'gnome': ('x-special/gnome-copied-files', 'copy\nfile://%s')}
 
 
 def xlsx():
@@ -172,11 +171,10 @@ class Guard:
         os.waitpid(self.pid, 0)
 
 
-def offer(env, path, target):
+def offer(env, path):
     """Put the file on the clipboard. -> whether it can be read back."""
-    kind, form = TARGETS[target]
-    data = (form % quote(path)).encode()
-    xclip = ['xclip', '-selection', 'clipboard', '-t', kind]
+    data = ('file://%s\r\n' % quote(path)).encode()
+    xclip = ['xclip', '-selection', 'clipboard', '-t', 'text/uri-list']
     subprocess.run(xclip + ['-i'], env=env, input=data, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10, check=True)
     return subprocess.run(xclip + ['-o'], env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=10).stdout == data
 
@@ -341,7 +339,7 @@ class Probe:
 
     # ---------- one round ----------
 
-    def paste(self, kind, target, send):
+    def paste(self, kind, send):
         r = self.cal['regions']
         self.known = {w.wid for w in self.windows()}
         self.nav.open_account(self.code)
@@ -362,7 +360,7 @@ class Probe:
         path = os.path.join(self.dir, name)
         with open(path, 'xb') as f:
             f.write(data())
-        if not self.offer(path, target):
+        if not self.offer(path):
             raise Stop('clipboard')
         img, new = self.look('before')
         if new or not self.title_ok(img):
@@ -447,12 +445,12 @@ class Probe:
         return (self.nav.park() and not self.new_windows()
                 and self.health.classify(True, self.windows(), self.x.capture(), self.cal) == self.health.LOGGED_IN)
 
-    def round(self, kind, target, send):
+    def round(self, kind, send):
         """-> whether another round may follow."""
         self.reset()
         self.sent = self.changed = False
-        self.say('%s as %s%s' % (kind, TARGETS[target][0], ', and send it' if send else ''))
-        return self._held(lambda: self.paste(kind, target, send)) and not (self.changed and not self.sent)
+        self.say(kind + (', and send it' if send else ''))
+        return self._held(lambda: self.paste(kind, send)) and not (self.changed and not self.sent)
 
     def clean(self):
         """After a run that was cut off: the same restoring, of whatever is there."""
@@ -502,10 +500,10 @@ class Probe:
 
 
 def main(argv):
-    code, mode, kind, target = argv
+    code, mode, kind = argv
     if not (len(code) == 3 and code[0] == 'Z' and code[1:].isdigit() and code.isascii()) or mode not in ('look', 'send', 'clean'):
         raise ValueError('arguments')
-    rounds = [(k, t) for t in TARGETS for k in FILES if kind in (k, 'all') and target in (t, 'all')]
+    rounds = [k for k in FILES if kind in (k, 'all')]
     if not rounds or mode == 'send' and len(rounds) != 1:
         raise ValueError('arguments')
     sys.dont_write_bytecode = True
@@ -556,17 +554,17 @@ def main(argv):
     def watched():
         return subprocess.run(['pgrep', '-x', 'x11vnc'], stdout=subprocess.DEVNULL).returncode == 0
     probe = Probe(code, x, load_engine(cfg['ocr_engine']), CALIBRATION, driver, guard, emit, cfg['state_dir'],
-                  lambda path, t: offer(x.env, path, t), watched, ROOT, stopped=stopped)
+                  lambda path: offer(x.env, path), watched, ROOT, stopped=stopped)
     emit({'ready': True})
     ok = True
     if mode == 'clean':
         ok = probe.clean()
-    for n, (k, t) in enumerate(rounds if mode != 'clean' else []):
+    for n, k in enumerate(rounds if mode != 'clean' else []):
         if n:
             for _ in range(int(GAP * 5)):
                 if not stopped():
                     time.sleep(0.2)
-        ok = not stopped() and probe.round(k, t, mode == 'send')
+        ok = not stopped() and probe.round(k, mode == 'send')
         if not ok:
             break
     guard.close()

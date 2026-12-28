@@ -123,39 +123,69 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
 The bridge writes its own record (`unknown` from the moment it calls) before it calls, counts a message as delivered
 only on `sent`, and never sends again what is `unknown`.
 
-## `POST /send-file` (NOT LIVE)
+## `POST /send-file`
 
-A draft of sending one file. **Every driver so far refuses it**: `failed` with reason `not_calibrated`, before anything
-touches the screen. Nobody has yet seen how the real client shows a pasted file, so there is nothing to tell "it went
-out" by (screen/README.md, 发文件). No configuration opens it. A driver before 0.5.0 answers 404, which
-`driver-client.js` `sendFile` turns into `failed` with reason `unsupported`; both are a sure "not sent".
+One file, sent as a file card. Since 0.5.0, whose image is not in production yet. Ask first: only a driver whose
+`GET /health` says `files: true` can do it; one that does not say so (0.4.1 and older) cannot and answers 404, which
+`driver-client.js` `sendFile` turns into `failed` with reason `unsupported`.
 
 ```json
 { "account": "Z01", "name": "报告.pdf", "data": "<base64>", "sendId": "3f2a…", "checkNewer": true }
 ```
 
-- The answer, `account`, `sendId`, `checkNewer` and every rule of `/send` are the same: one attempt per `sendId`, ever
-  (texts and files share one ledger); `unknown` is on disk before Enter and is never sent again; the chat's title is
-  checked, for a file once more after the paste.
+→ 200 `{ "sendId": "3f2a…", "status": "sent" }`, or with a `reason`:
+
+- `account`, `sendId`, `checkNewer` and every rule of `/send` are the same: one attempt per `sendId`, ever (texts and
+  files share one ledger, so a file and a text never share a `sendId`); `unknown` is on disk before Enter.
 - `data`: 1 byte to 8 MiB, the limit of the files taken in (`screen/files.py` `MAX_BYTES`).
 - `name`: its extension must be one of `txt md csv pdf docx xlsx pptx` (`screen/outfile.py` `EXTENSIONS`). The file is
   sent under a cleaned name: any directory cut off; control and text-direction characters made spaces, `<>:"|?*` made
   `_`; at most 80 characters and 200 bytes, the extension kept.
-- Anything outside this is refused with 400 (`bad_name`, `bad_data`; a body too large: 413) and recorded nowhere.
+
+| `status` | `reason` | What it means |
+|---|---|---|
+| `sent` | – | its own new card appeared at the bottom right, name and size fit, and for 3 s it showed no 上传中, no ring, no other mark, with the input box empty |
+| `failed` | `newer_messages` | only with `checkNewer`, as for `/send` |
+| `failed` | `not_logged_in`, `ocr_unavailable`, `attribution`, `input_not_empty` | as for `/send`; `attribution` also when the title is another one after the paste |
+| `failed` | `readback_mismatch` | the input box did not surely show exactly this file; it was cleared |
+| `failed` | `interrupted_before_enter` | the driver was restarted before Enter |
+| `failed` | `unsupported` (from `driver-client.js`) | the driver has no such call |
+| `unknown` | `in_progress` | after 90 s: still being sent, or waiting its turn. Ask again with the **same** `sendId`; the answer is that send's result |
+| `unknown` | `timeout` | Enter was pressed and no card said surely, in time, that the file has gone out. A failure WeChat shows ends here too: nobody has seen what it looks like |
+| `unknown` | `state_lost`, `pending`, `ocr_unavailable` | Enter was pressed, then the window or the reading was lost, or the driver was restarted |
+
+Every `failed` is a sure "not sent": Enter was not pressed. A `failed` or `unknown` without a `reason` in the client's
+answer is an internal error of the driver before or after Enter. An `unknown` other than `in_progress` is final and never
+sent again, not under a new `sendId` either.
+
+**How long it takes.** After Enter the driver watches the card for at most 20 s + 1 s per 64 KiB (`calibration.py`
+`file_observe`, `file_rate`): 21 s for a small file, 148 s for 8 MiB. With opening the chat, pasting and the closing 3 s a
+call for 8 MiB can need about 170 s, so it answers `in_progress` once, seldom twice. One call lasts at most 90 s, below
+the client's 120 s; with the 3 repeats of `/send` a bridge follows a send for 360 s. The driver does one thing at a
+time: while it watches a file, other sends wait their turn (they answer `in_progress` too) and new messages are read
+afterwards.
+
+A bad request is recorded nowhere and nothing is sent: 400 `bad_account`, `bad_name` (extension or name), `bad_data`
+(not base64, empty, above 8 MiB), `bad_send_id`, `bad_check_newer`, `bad_json`; 411 without and 413 with a wrong
+`content-length`. `driver-client.js` checks extension and size itself (`DRIVER_REQUEST_INVALID`) and throws
+`DRIVER_UNAVAILABLE` for these answers.
+
+The card of a file sent this way is known as ours and gives no `self_sent_elsewhere`, whatever the status was.
 
 ## `GET /health`
 
 ```json
-{ "ok": true, "version": "0.5.0" }
+{ "ok": true, "version": "0.5.0", "files": true }
 ```
 
-Liveness of the driver process only; says nothing about the login (that is `/state`). `version` is `screen/config.py`
+Liveness of the driver process only; says nothing about the login (that is `/state`). `files`: `true` when this driver
+has `/send-file`; without the field it has not (0.4.1 and older), and `driver-client.js` `health()` gives `files: false`. `version` is `screen/config.py`
 `VERSION`; the bridge shows it beside the version its release was made with (`driver-client.js` `DRIVER_VERSION`), since
 the driver's image is released apart. A bridge or driver that is older or newer than the other works: every field
 added since is optional. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
 `0.2.0` no `transcript` and no `card`; `0.3.0` has the same fields and takes some messages for another kind (a typed
 line ending in `27"` for a voice, a light gray picture for a text), no `mediaId` on a file and no
-`url` on a link; `0.4.0` never has a `url`, and no `mediaId` on a file that was sent before; `0.4.1` has no `/send-file`.
+`url` on a link; `0.4.0` never has a `url`, and no `mediaId` on a file that was sent before; `0.4.1` has no `/send-file` and no `files`.
 
 ## Small emoji in a text
 

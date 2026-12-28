@@ -83,9 +83,9 @@ export class DriverClient {
   async send({ account, text, sendId, checkNewer = false }) {
     return this.#sent(sendId, await this.#request('POST', '/send', { account, text, sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS));
   }
-  /** One file (`data`: Buffer), answered as `send`. NOT LIVE: every driver so far refuses it, `failed` with reason
-   * `not_calibrated`; one before 0.5.0 does not know the call, `failed` with reason `unsupported`. Neither touched the
-   * screen. A file outside SEND_FILE throws DRIVER_REQUEST_INVALID before anything is asked. */
+  /** One file (`data`: Buffer), answered as `send`, `in_progress` included. Ask `health().files` first: a driver without
+   * it does not know the call (`failed` with reason `unsupported`, the screen untouched). A file outside SEND_FILE throws
+   * DRIVER_REQUEST_INVALID before anything is asked. */
   async sendFile({ account, name, data, sendId, checkNewer = false }) {
     if (typeof name !== 'string' || !SEND_FILE.extensions.includes(name.split('.').at(-1).trim().toLowerCase()) || !Buffer.isBuffer(data) || !data.length || data.length > SEND_FILE.maxBytes) throw fail('DRIVER_REQUEST_INVALID');
     return this.#sent(sendId, await this.#request('POST', '/send-file', { account, name, data: data.toString('base64'), sendId, ...(checkNewer ? { checkNewer: true } : {}) }, SEND_TIMEOUT_MS,
@@ -104,10 +104,10 @@ export class DriverClient {
     if (typeof mediaId !== 'string' || !MEDIA_ID.test(mediaId)) throw fail('DRIVER_REQUEST_INVALID');
     return this.#request('GET', `/media/${mediaId}`, undefined, 10000, { media });
   }
-  /** -> { ok, version }. */
+  /** -> { ok, version, files }. `files`: this driver can send files (sendFile); false when it does not say so. */
   async health() {
     const value = await this.#request('GET', '/health', undefined, 5000);
     if (value?.ok !== true) throw fail('DRIVER_RESPONSE_INVALID');
-    return { ok: true, version: typeof value.version === 'string' ? value.version.slice(0, 64) : null };
+    return { ok: true, version: typeof value.version === 'string' ? value.version.slice(0, 64) : null, files: value.files === true };
   }
 }

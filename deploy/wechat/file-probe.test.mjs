@@ -12,16 +12,16 @@ const here = path.dirname(fileURLToPath(import.meta.url)), TEST = path.join(here
 const PYTHON = process.env.PYTHON || 'python3';
 const SKIP = spawnSync(PYTHON, ['-I', '-c', 'import numpy'], { stdio: 'ignore' }).status === 0 ? false : `SKIP: ${PYTHON} has no numpy (set PYTHON)`;
 
-test('nothing is sent unless --send names one file and one clipboard type; the command is one docker exec that fits one argument', () => {
-  assert.deepEqual(parseArguments(['Z01']), { code: 'Z01', mode: 'look', file: 'all', target: 'all' });
-  assert.deepEqual(parseArguments(['Z01', '--send', '--target', 'gnome', '--file', 'xlsx']), { code: 'Z01', mode: 'send', file: 'xlsx', target: 'gnome' });
+test('nothing is sent unless --send names one file; the command is one docker exec that fits one argument', () => {
+  assert.deepEqual(parseArguments(['Z01']), { code: 'Z01', mode: 'look', file: 'all' });
+  assert.deepEqual(parseArguments(['Z01', '--send', '--file', 'xlsx']), { code: 'Z01', mode: 'send', file: 'xlsx' });
   assert.equal(parseArguments(['Z01', '--clean']).mode, 'clean');
-  for (const bad of [['Z01', '--send'], ['Z01', '--send', '--file', 'txt'], ['Z01', '--send', '--target', 'uri']]) assert.throws(() => parseArguments(bad), /SEND_NEEDS_ONE_FILE_AND_TARGET/);
+  assert.throws(() => parseArguments(['Z01', '--send']), /SEND_NEEDS_ONE_FILE/);
   for (const bad of [[], ['Z1'], ['Z01; id'], ['Z01', '--clean', '--send'], ['Z01', '--clean', '--file', 'txt'], ['Z01', '--file', 'exe'], ['Z01', '--file'], ['Z01', '--file', 'txt', '--file', 'xlsx'], ['Z01', 'send']]) assert.throws(() => parseArguments(bad), /USAGE/, bad.join(' '));
   const command = remoteCommand(parseArguments(['Z01']));
-  assert.match(command, new RegExp(`^sudo -p '[^']*' docker exec -i ${CONTAINER} /opt/wxscreen-venv/bin/python -I -B -c 'import base64;exec\\(compile\\(base64\\.b64decode\\("[A-Za-z0-9+/=]+"\\),"probe","exec"\\)\\)' Z01 look all all$`));
+  assert.match(command, new RegExp(`^sudo -p '[^']*' docker exec -i ${CONTAINER} /opt/wxscreen-venv/bin/python -I -B -c 'import base64;exec\\(compile\\(base64\\.b64decode\\("[A-Za-z0-9+/=]+"\\),"probe","exec"\\)\\)' Z01 look all$`));
   assert.ok(command.length < 100000);
-  assert.throws(() => remoteCommand({ code: 'Z01', mode: 'send;id', file: 'txt', target: 'uri' }), /USAGE/);
+  assert.throws(() => remoteCommand({ code: 'Z01', mode: 'send;id', file: 'txt' }), /USAGE/);
   assert.equal(pictureOf({ png: 'AAAA', sha256: 'x', label: 'before', ms: 1 }), null); assert.equal(pictureOf({}), null);
 });
 
@@ -55,7 +55,7 @@ sys.exit(p.wait())
   };
   const left = () => JSON.parse(fs.readFileSync(path.join(run, 'left.json'), 'utf8')), TIDY = { current: true, waiting: null, held: false };
 
-  const sent = await go(['Z01', '--send', '--file', 'txt', '--target', 'uri']);
+  const sent = await go(['Z01', '--send', '--file', 'txt']);
   assert.equal(sent.code, 0, sent.said + sent.err);
   assert.deepEqual(left(), { ...TIDY, sent: 1 });
   assert.match(sent.said, /Enter pressed once/); assert.match(sent.out, /Every round left the screen as it was/);
@@ -66,7 +66,7 @@ sys.exit(p.wait())
   assert.deepEqual(fs.readdirSync(run), ['left.json'], 'no test file stays, an old one neither');
 
   fs.rmSync(path.join(run, 'left.json'));
-  const other = await go(['Z09', '--file', 'txt', '--target', 'uri']);
+  const other = await go(['Z09', '--file', 'txt']);
   assert.equal(other.code, 1); assert.match(other.said, /stopped: not_your_chat/); assert.deepEqual(left(), { ...TIDY, sent: 0 });
 
   fs.rmSync(path.join(run, 'left.json'));
@@ -78,5 +78,5 @@ sys.exit(p.wait())
 
   script('docker', 'echo "Error: No such container" >&2; exit 1\n');
   assert.match((await go(['Z01'])).out, /PROBE_NOT_STARTED/);
-  assert.match((await go(['Z01', '--send'])).err, /SEND_NEEDS_ONE_FILE_AND_TARGET/);
+  assert.match((await go(['Z01', '--send'])).err, /SEND_NEEDS_ONE_FILE/);
 });

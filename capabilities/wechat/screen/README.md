@@ -2,7 +2,7 @@
 
 wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
 
-当前状态：生产容器里跑的是 0.4.1：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址。仓库里是 0.5.0，镜像还没有构建：多了发文件的接口 `/send-file`，但还没有在真机上校准，一律拒绝发送（见“发文件（未上线）”）。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
+当前状态：生产容器里跑的是 0.4.1：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址。仓库里是 0.5.0，镜像还没有构建：多了发文件（见“发文件”），画面的判断在真机截图上离线验过，驱动自己还没有在真机上发过文件。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
 
 ## OCR：RapidOCR（本地 CPU）
 
@@ -30,7 +30,8 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `dedup.py` | 尾巴对齐、翻页缝合、gap；HMAC（密钥文件必须是 0600）；`OwnSends` 识别本桥发出的气泡 |
 | `nav.py` | 打开列表行、按备注码搜索、切回停车会话、读输入框 |
 | `sender.py` | 发送状态机和 `SendLedger`（sendId 幂等） |
-| `outfile.py` | 发出去的文件：扩展名白名单、文件名清洗、临时放在 tmpfs；`FileLook`（真机画面的识别，还没有） |
+| `outfile.py` | 发出去的文件：扩展名白名单、文件名清洗、临时放在 tmpfs |
+| `filelook.py` | 发文件时看画面：输入框里是不是这个文件、它的新卡片是不是已经发完 |
 | `events.py` | 事件缓冲；seq 单调递增并持久化 |
 | `server.py` | Unix socket 上的 HTTP/1.1 + JSON |
 | `loop.py` | 单线程主循环 `Driver`，以及 `main()` |
@@ -47,8 +48,8 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `GET /state` → `{state, since, lastEventSeq, groups}`（`groups`：本次启动以来打开读过的群，`{account, title, lastSeen, memberCount?}`）。`state` 取 `LOGGED_IN | QR_SHOWN | CONFIRM_ON_PHONE | BANNER | POPUP | NO_WINDOW | UNKNOWN`；`since` 是 ISO UTC 时间。
 - `GET /events?after=<seq>&wait=<秒, ≤30>` → `{events:[{seq, eventId:'wechat:<account>:<seq>', account, kind, text?, voiceSeconds?, ocrConfidence?, group?, at}], lastEventSeq}`。这是长轮询；`kind` 取 `text | image | voice | card | sticker | recall | self_sent_elsewhere | gap`。群消息的 `account` 是 `group:<群名>`，带 `group: {title, speaker, mentionsSelf, system, memberCount?}`（`system: true` 表示来自群里居中的系统行，如撤回，没有 speaker）（详见 DRIVER-API.md 的群聊增补段）。
 - `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`；`account` 可以是 `group:<群名>`。
-- `POST /send-file {account, name, data（base64）, sendId, checkNewer?}` → 同 `/send`；未上线，一律 `failed/not_calibrated`。
-- `GET /health` → `{ok:true, version}`。
+- `POST /send-file {account, name, data（base64）, sendId, checkNewer?}` → 同 `/send`（返回码见 DRIVER-API.md）。
+- `GET /health` → `{ok:true, version, files:true}`。
 - `GET /media/<mediaId>` → `image/png`，取一次就删；不认识、已取过、过期都是 404。`image`、`sticker` 事件带可选的 `mediaId`，`text` 事件带可选的 `quote: {text, ocrConfidence}`；`/state` 多一个可选的 `media` 计数（详见 DRIVER-API.md 的 "Pictures, stickers and quotes"）。
 
 接口约定之外的几处行为（桥要知道）：
@@ -81,18 +82,21 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 5. 最多观察 15 s。出现红色感叹号或"拒收"系统行，判 `failed`；新的右侧气泡文字相似度 ≥ 0.9 且连续 3 s 没有标记，判 `sent`；其余情况一律判 `unknown`。
 6. 重启时，还处于 `attempting` 的记录（没按过 Enter）改成 `failed/interrupted_before_enter`；`unknown` 保持不变。永不重发。
 
-## 发文件（未上线）
+## 发文件
 
-规则和文字一样，由 `Sender._attempt_file` 执行：同一本 `sends.json`（长度是字节数，HMAC 是内容哈希的），同一个 sendId 只试一次，按回车前先落盘 `unknown`，之后不重发；
-打开会话后核对标题，粘贴后在同一帧上再核对一次；没有确认粘贴对了就清空输入框，判 `failed`。文件写进 `out_dir`（tmpfs）下一个新建的 0700 目录，这次发送结束就删。
+0.5.0 起有，镜像还没有上线。规则和文字一样，由 `Sender._attempt_file` 执行：同一本 `sends.json`（长度是字节数，HMAC 是内容哈希的），同一个 sendId 只试一次，按回车前先落盘 `unknown`，之后不重发。
+文件写进 `out_dir`（tmpfs）下一个新建的 0700 目录，以 `text/uri-list` 放上剪贴板，这次发送结束就删。画面怎么看在 `filelook.py`，数字是 2026-12-28 在真机画面上量的（一个 txt、一个 xlsx 只粘贴，其中 xlsx 真发了一次）：
 
-**开关**：画面上“文件已在输入框里”“气泡在上传、成功、失败”是什么样，由 `outfile.FileLook` 回答，它现在没有实现，`main()` 也不传，所以每个文件都在碰屏幕之前判 `failed/not_calibrated`。没有配置项能打开它。上线前要做的：
+1. **按回车前**：输入框里除了光标只有一张卡片，名字和大小都对得上，标题在同一帧上再核对一次；否则清空输入框，判 `failed`。
+2. **按回车后**只有这些同时成立、并连续 3 s，才判 `sent`：和按回车前那一帧比，原有的气泡整体上移之后，下面新出现了唯一一张右侧卡片；名字和大小对得上，大小旁边没有别的字（“上传中”）；
+   图标和输入框里那张的一样（上传时是带暂停符的进度圈）；卡片左右、下面没有任何标记或系统行；输入框空了。
+3. 其余一律等，等到时限还不成立就是 `unknown`：发送失败在真机上没见过，任何不认得的样子都算在里面。按过回车后不会判 `failed`。
+4. 时限是 20 s 加每 64 KiB 1 s（`file_observe`、`file_rate`）：8 MiB 是 148 s。真机只量过 1.5K 的文件约 1 s；64 KiB/s（0.5 Mbit/s）是往慢里估的上行速度。这期间主循环不做别的事。
 
-1. 主人跑 `deploy/wechat/file-probe.mjs`（[deploy/wechat/README.md](../../../deploy/wechat/README.md)“试发文件”），取回真机画面。
-2. 按画面写 `FileLook`：剪贴板类型、输入框里的样子、气泡的三种状态，数字进 `calibration.py`；在 `main()` 里传给 `Driver`。
-3. 微信如果弹确认窗口，`_attempt_file` 要学会确认和关掉它（现在有窗口就不是 `LOGGED_IN`，会判失败，但不会关窗口）。
-4. 自己发出的文件气泡现在会被 `_emit` 报成 `self_sent_elsewhere`；要让 `OwnSends` 认得它。
-5. 核对 `file_observe`（60 s，估计值）够不够传 8 MiB，以及发完就删临时文件会不会打断上传。
+会判 `unknown`（其实可能发出去了）的几种情况：满屏都是同一张卡片时，多一张和没多分不出；按回车前屏幕上只有图片、语音、表情，没有文字或卡片可以对照；上传比时限还慢。
+长文件名在卡片上怎么省略没有见过：有省略号的按两头比，多行的拼起来比，比不准就在按回车前判 `failed`。
+
+自己发出的文件卡片：按回车前在 `OwnSends` 记一个记号，之后读到的一张右侧文件卡片用掉一个，不报 `self_sent_elsewhere`。记号不分文件名：一次 `unknown` 而卡片一直没出现时，24 小时内在手机上发的下一个文件会被当成它，不报。
 
 ## calibration 中还是估计的值
 
@@ -108,6 +112,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `ocr.*`：标题置信度下限、回读相似度、送达匹配相似度。
 - `emoji.*`：小表情的尺寸、宽高比、彩色占比、模板距离上限和领先幅度。
 - `group.*`：群标题的正则、昵称行的最大高度、和消息之间的间距。
+- `file_rate`、`file_paste`、`chip.h`、`chip.icon_diff`、`icon_max_px`：上传速度、等文件进输入框的时间、卡片高度范围、图标比对的界线（只见过两种图标）。
 - `transcript_wait`、`picture_wait`：只见过一次转写和两张图片的加载时间（最长 11 s）。
 - `quote.min_conf`、`max_chars`，`card.min_conf`、`max_chars`：OCR 置信度下限和长度上限。
 
@@ -130,6 +135,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 语音转写：多行的转写、转写失败那行字的灰度和失败后按钮在不在、微信开着“自动转文字”时的先后、一分钟的长语音要多久、文字是不是一段段出来；很多条语音连在一起、转写后超过一屏时翻页是否对得上。
 - 卡片：名片、视频号、合并转发、位置、红包转账的样子（认不出类型时不带 `type`，形状不符时仍按原来的规则）；小程序封面加载完的样子；没有缩略图的链接；群里的卡片和文件。
 - 文件：是否总会自动下载；点还没下载的卡片（一个 PDF 左键点了界面没有反应）能不能触发下载、会不会弹窗、新窗口关不关得掉；重名时加的后缀；长文件名在卡片上怎么省略。
+- 发出去的文件：发送失败的样子；大文件上传时的进度圈、上传中微信还要不要原来的文件（发完就删，超时也删）；长文件名、别的图标（pdf、docx、pptx）；群里。
 - 链接：驱动自己点一次，微信会不会把同一个网址交两遍（手点时见过两条只隔 0.1 s，可能是连点）；别的卡片（视频号、其他应用）点开是什么样；真弹出窗口时关不关得掉、能不能放到主窗口后面。
 - 图片、表情：图片气泡 PNG 的大小（只记数字），据此核对 `media_max_bytes`；动图表情在帧缓冲里是不是某一帧的静止画面；图片加载失败时的样子。
 - 小表情模板采集：按 `emoji/README.md` 采常用表情；核对 `find_emoji` 会不会把蓝色链接文字、彩色 emoji 字符当成小表情；发出去的文字里含 `[微笑]` 时微信会把它变成表情，发送回读和送达比对要另外处理（目前没做）。

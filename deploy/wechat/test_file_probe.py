@@ -28,7 +28,6 @@ from health import WindowInfo  # noqa: E402
 from ocr import OcrResult  # noqa: E402
 
 OWNER, PARK = 'Z01 合成主人', CAL['park_title']
-URI = 'text/uri-list'
 
 
 class Process:
@@ -48,12 +47,12 @@ class Process:
 
 
 class Screen(synth.FakeWeChat):
-    """Acting on it while the driver is not stopped fails the test. `takes`: the clipboard type it takes a file from."""
+    """Acting on it while the driver is not stopped fails the test. `takes`: whether it takes a pasted file."""
 
     def __init__(self, process, clock):
         super().__init__()
         self.process, self.clock = process, clock
-        self.takes, self.offered, self.waiting = URI, None, None
+        self.takes, self.offered, self.waiting = True, None, None
         self.dialog = None             # 'escape' | 'button': a pasted file opens a window, closed by that
         self.outcome, self.stuck, self.sent, self.pastes = 'ok', False, [], 0
         self.on_paste = lambda: None
@@ -73,10 +72,10 @@ class Screen(synth.FakeWeChat):
         self.offered = None
         super().set_clipboard(text)
 
-    def offer(self, path, target):
+    def offer(self, path):
         self._acts()
         with open(path, 'rb') as f:
-            self.offered = os.path.basename(path), f.read(), file_probe.TARGETS[target][0], path
+            self.offered = os.path.basename(path), f.read(), path
         return True
 
     def _dialog(self):
@@ -99,7 +98,7 @@ class Screen(synth.FakeWeChat):
             return
         if combo == 'ctrl+v' and self.search is None and self.offered:
             self.pastes += 1
-            if self.offered[2] == self.takes:
+            if self.takes:
                 self.waiting = self.offered[:2]
                 if self.dialog:
                     self.wins = self.wins + [WindowInfo(400, 250, 420, 300, wid='dialog')]
@@ -194,17 +193,17 @@ class ProbeTest(unittest.TestCase):
 
     def test_look_never_sends_and_leaves_nothing(self):
         for kind in file_probe.FILES:
-            for target in file_probe.TARGETS:
+            for takes in (True, False):
                 self.rows.clear()
-                self.assertTrue(self.probe().round(kind, target, False), self.said())
-                takes = target == 'uri'
+                self.screen.takes = takes
+                self.assertTrue(self.probe().round(kind, False), self.said())
                 self.assertIn('input box %s, 0 new window(s), chat as before' % ('changed' if takes else 'as before'), self.said())
                 self.assertEqual(self.labels(), ['before'] + ['pasted'] * takes)
                 self.assert_as_before()
         self.assertEqual((self.screen.pastes, self.screen.sent, self.screen.enter_count, len(self.screen.chats[OWNER])), (4, [], 0, 1))
 
     def test_what_leaves_is_the_right_pane_without_list_and_title(self):
-        self.probe().round('txt', 'uri', False)
+        self.probe().round('txt', False)
         for row in self.rows:
             if 'png' in row:
                 data = base64.b64decode(row['png'])
@@ -213,7 +212,7 @@ class ProbeTest(unittest.TestCase):
         self.assertNotIn('合成', json.dumps([r for r in self.rows if 'png' not in r], ensure_ascii=False))
 
     def test_send_presses_enter_once_and_shows_the_bubble_change(self):
-        self.assertTrue(self.probe().round('xlsx', 'uri', True), self.said())
+        self.assertTrue(self.probe().round('xlsx', True), self.said())
         self.assertEqual([name for name, _ in self.screen.sent], ['文件测试.xlsx'])
         with zipfile.ZipFile(io.BytesIO(self.screen.sent[0][1])) as z:
             self.assertIn('xl/worksheets/sheet1.xml', z.namelist())
@@ -225,46 +224,48 @@ class ProbeTest(unittest.TestCase):
         for closes in ('escape', 'button'):
             self.screen.dialog = closes
             self.rows.clear()
-            self.assertTrue(self.probe().round('txt', 'uri', False), self.said())
+            self.assertTrue(self.probe().round('txt', False), self.said())
             self.assertIn('1 new window(s)', self.said())
             self.assertIn('window', self.labels())
             self.assert_as_before()
         self.assertEqual(self.screen.sent, [])
-        self.assertTrue(self.probe().round('txt', 'uri', True), self.said())
+        self.assertTrue(self.probe().round('txt', True), self.said())
         self.assertEqual(len(self.screen.sent), 1)
         self.assert_as_before()
 
     def test_send_does_not_press_enter_when_nothing_was_pasted_or_the_title_changed(self):
-        self.assertFalse(self.probe().round('txt', 'gnome', True))
+        self.screen.takes = False
+        self.assertFalse(self.probe().round('txt', True))
         self.assertIn('stopped: nothing_pasted', self.said())
+        self.screen.takes = True
         self.screen.on_paste = lambda: self.screen._open('Z02 合成他人')
-        self.assertFalse(self.probe().round('txt', 'uri', True))
+        self.assertFalse(self.probe().round('txt', True))
         self.assertIn('stopped: not_your_chat', self.said())
         self.assertEqual((self.screen.sent, self.process.held), ([], False))
 
     def test_any_other_chat_is_not_touched(self):
         for code, doubled in (('Z02', 'Z03 x'), ('Z09', None), ('Z01', 'Z07 合成主人'), ('Z01', 'Z01 合成群(5)')):
             self.ocr.doubled = doubled
-            self.assertFalse(self.probe(code).round('txt', 'uri', True))
+            self.assertFalse(self.probe(code).round('txt', True))
             self.assertIn('stopped: not_your_chat', self.said())
             self.assertEqual((self.screen.pastes, self.screen.sent), (0, []))
             self.assert_as_before()
 
     def test_a_draft_that_was_there_is_not_ours_to_clear(self):
         self.screen.input = '合成草稿'
-        self.assertFalse(self.probe().round('txt', 'uri', True))
+        self.assertFalse(self.probe().round('txt', True))
         self.assertIn('stopped: input_not_empty', self.said())
         self.assertEqual((self.screen.input, self.screen.pastes, self.screen.current), ('合成草稿', 0, PARK))
 
     def test_stopped_at_any_moment_the_screen_is_restored(self):
         start = self.clock()
-        self.assertTrue(self.probe().round('txt', 'uri', True))
+        self.assertTrue(self.probe().round('txt', True))
         took, stopped = self.clock() - start, 0
         self.screen.sent.clear()
         for n in range(1, int(took * 2)):
             self.rows.clear()
             self.stop_at = self.clock() + n * 0.5
-            done = self.probe().round('txt', 'uri', True)
+            done = self.probe().round('txt', True)
             if 'driver paused' in self.said():
                 self.assertIn('screen restored', self.said())
                 self.assert_as_before()
@@ -284,7 +285,7 @@ class ProbeTest(unittest.TestCase):
                     raise RuntimeError('合成故障')
             self.screen._acts = acts
             self.rows.clear()
-            self.probe().round('txt', 'uri', False)
+            self.probe().round('txt', False)
             self.assertFalse(self.process.held)
             if actions[0] < fail_at:
                 break
@@ -297,14 +298,14 @@ class ProbeTest(unittest.TestCase):
 
     def test_out_of_time(self):
         self.screen.on_paste = lambda: self.clock.sleep(60)
-        self.assertFalse(self.probe().round('txt', 'uri', True))
+        self.assertFalse(self.probe().round('txt', True))
         self.assertIn('stopped: out_of_time', self.said())
         self.assertEqual(self.screen.sent, [])
         self.assert_as_before()
 
     def test_an_input_box_that_does_not_clear_is_said(self):
         self.screen.stuck = True
-        self.assertFalse(self.probe().round('txt', 'uri', False))
+        self.assertFalse(self.probe().round('txt', False))
         self.assertIn('SCREEN NOT RESTORED', self.said())
         self.assertFalse(self.process.held)
         # ... and tidied up later, when the driver has long been idle with that chat open.
@@ -324,7 +325,7 @@ class ProbeTest(unittest.TestCase):
     def test_the_driver_is_paused_only_while_idle(self):
         def nothing(why):
             self.rows.clear()
-            self.assertFalse(self.probe().round('txt', 'uri', True))
+            self.assertFalse(self.probe().round('txt', True))
             self.assertIn('not idle (%s): nothing was touched' % why, self.said())
             self.assertEqual((self.process.stops, self.screen.keys, self.screen.pastes), (0, [], 0))
         now = self.clock()
@@ -352,7 +353,7 @@ class ProbeTest(unittest.TestCase):
             f.write('{"a"')
         nothing('unreadable')
         self.state('sends.json', {})
-        self.assertTrue(self.probe().round('txt', 'uri', False), self.said())
+        self.assertTrue(self.probe().round('txt', False), self.said())
 
     def test_what_shows_only_once_it_is_stopped_lets_it_go_on(self):
         stop, looks = self.process.stop, [0]
@@ -366,7 +367,7 @@ class ProbeTest(unittest.TestCase):
         resume = self.process.resume
         self.process.resume = lambda: (resume(), self.screen.unread.update({'Z02 合成他人': 0}))
         self.process.stop = caught
-        self.assertTrue(self.probe().round('txt', 'uri', False), self.said())
+        self.assertTrue(self.probe().round('txt', False), self.said())
         self.assertEqual((self.process.stops, self.guard.said), (3, 'hrhrhr'))
 
 
@@ -470,7 +471,7 @@ def container(args):
     xbackend.XdotoolBackend = lambda display, fb_path, rest: screen
     ocr.load_engine = lambda name: Ocr(screen)
     config.load = lambda path: dict(config.DEFAULTS, state_dir=root)
-    program.update(ROOT=root, GAP=0.2, PASTE_WATCH=0.6, DriverProcess=lambda: process, offer=lambda env, path, target: screen.offer(path, target))
+    program.update(ROOT=root, GAP=0.2, PASTE_WATCH=0.6, DriverProcess=lambda: process, offer=lambda env, path: screen.offer(path))
     program['main'](args[4:])
     with open(os.path.join(root, 'left.json'), 'w') as f:
         json.dump({'current': screen.current == PARK, 'waiting': screen.waiting, 'held': process.held, 'sent': len(screen.sent)}, f)

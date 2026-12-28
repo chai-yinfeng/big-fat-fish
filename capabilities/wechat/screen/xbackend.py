@@ -13,14 +13,6 @@ import frame as fr
 from health import WindowInfo
 
 
-# The two clipboard types a file manager offers a copied file as, and what each holds. Which of them WeChat takes is not
-# known yet (deploy/wechat/file-probe.mjs asks the real client).
-FILE_TARGETS = {
-    'text/uri-list': lambda uri: uri + '\r\n',
-    'x-special/gnome-copied-files': lambda uri: 'copy\n' + uri,
-}
-
-
 class XBackend:
     def capture(self):
         """Current screen as an (H, W, 3) uint8 array."""
@@ -43,8 +35,8 @@ class XBackend:
     def set_clipboard(self, text):
         raise NotImplementedError
 
-    def set_clipboard_file(self, path, target):
-        """Offer one file as the clipboard type `target` (FILE_TARGETS)."""
+    def set_clipboard_file(self, path):
+        """Offer one file, as a file manager does."""
         raise NotImplementedError
 
     def scroll(self, x, y, direction, clicks):
@@ -120,8 +112,9 @@ class XdotoolBackend(XBackend):
     def set_clipboard(self, text):
         self._xclip([], text)
 
-    def set_clipboard_file(self, path, target):
-        self._xclip(['-t', target], FILE_TARGETS[target]('file://' + quote(path)))
+    def set_clipboard_file(self, path):
+        # The one type WeChat takes a file from (tried on the real client, 2026-12-28).
+        self._xclip(['-t', 'text/uri-list'], 'file://' + quote(path) + '\r\n')
 
     def _xclip(self, args, text):
         # xclip forks to own the selection; with captured stdout run() would

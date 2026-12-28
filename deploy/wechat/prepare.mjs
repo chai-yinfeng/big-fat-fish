@@ -22,7 +22,7 @@ import { pathToFileURL } from 'node:url';
  * and this tag together, then record the new IMAGE_CONTENT_SHA256 (prepare.test.mjs computes it and says so). The
  * container that is running keeps the image in its own compose.yaml until `--upgrade` and a recreate. */
 export const IMAGE = 'companion-wechat-driver:0.5.0-wechat4.1.13.29';
-export const IMAGE_CONTENT_SHA256 = '352cdca5d7038985ae0328aff84850aa05419d288711aed5db088fdd20b77cbd';
+export const IMAGE_CONTENT_SHA256 = 'f2681e42182664f5c1dbada57159a530daa4069964b3f4fc8330a46004cb23ed';
 export const PROJECT = 'companion-world-wechat';
 export const CONTAINER = 'companion-wechat-driver';
 export const LOGIN_PORT = 6080;

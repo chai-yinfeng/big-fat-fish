@@ -9,7 +9,7 @@ import json
 # 0.2.0: no transcripts, nothing of what a card or file shows, quotes not recognised on the real screen.
 # 0.3.0: takes a typed line ending in 27" for a voice, a light gray picture for a text, "语音未能转换" for a
 # transcript; no files' bytes, no links' addresses. 0.4.0: takes a file that was sent before for an old one, and never
-# gets as far as clicking a link card. 0.4.1: has no /send-file (0.5.0 has it, and refuses every file: outfile.py).
+# gets as far as clicking a link card. 0.4.1: sends no files (no /send-file, and no `files` in /health).
 VERSION = '0.5.0'
 
 DEFAULTS = {

@@ -4,7 +4,7 @@
 `open-login.mjs` 在 Mac 上开登录窗口。不同的是镜像：微信驱动镜像由 agent 在开发账号下构建、`docker save` 成文件，主人核对后 `sudo docker load`，
 主机上**从不 pull、从不 build**（compose 里 `pull_policy: never`）。主人首次上线的完整命令按顺序在
 [docs/WECHAT_DRIVER.md](../../docs/WECHAT_DRIVER.md)“微信驱动：构建、首次登录、日常、回退”。
-生产上跑的是 `companion-wechat-driver:0.4.1-wechat4.1.13.29`；`prepare.mjs` 的 `IMAGE` 已是 0.5.0（多了发文件的接口草稿，一律拒绝发送），还没有构建。
+生产上跑的是 `companion-wechat-driver:0.4.1-wechat4.1.13.29`；`prepare.mjs` 的 `IMAGE` 已是 0.5.0（多了发文件），还没有构建。
 
 | 文件 | 作用 |
 |---|---|
@@ -78,15 +78,15 @@ node deploy/wechat/capture.mjs Z01        # 主人在她微信里的备注码；
 
 ## 试发文件（主人，会动屏幕）
 
-驱动还不会发文件：没人见过这个微信接受粘贴的文件时是什么样。这个脚本在主人自己的私聊里试，把画面取回来。在 Mac 的项目根运行：
+驱动按 2026-12-28 用它取回的画面发文件（[screen/README.md](../../capabilities/wechat/screen/README.md)“发文件”）。微信换版本或要看别的情况时，用它在主人自己的私聊里再试，把画面取回来。在 Mac 的项目根运行：
 
 ```sh
-node deploy/wechat/file-probe.mjs Z01                                  # 两个小文件 × 两种剪贴板类型，只粘贴，不发送
-node deploy/wechat/file-probe.mjs Z01 --send --file txt --target uri   # 只这一个文件，按一次回车；要写明文件和类型
-node deploy/wechat/file-probe.mjs Z01 --clean                          # 上次中断后收拾：关弹窗、清输入框、回停车会话
+node deploy/wechat/file-probe.mjs Z01                     # 两个小文件，只粘贴，不发送
+node deploy/wechat/file-probe.mjs Z01 --send --file txt   # 只这一个文件，按一次回车；要写明文件
+node deploy/wechat/file-probe.mjs Z01 --clean             # 上次中断后收拾：关弹窗、清输入框、回停车会话
 ```
 
-文件是 `file-test.txt`（一行英文）和 `文件测试.xlsx`（两个格子）；类型 `uri` 是 `text/uri-list`，`gnome` 是 `x-special/gnome-copied-files`。
+文件是 `file-test.txt`（一行英文）和 `文件测试.xlsx`（两个格子），以 `text/uri-list` 放上剪贴板：真机只认这种，`x-special/gnome-copied-files` 试过无效。
 每一步打印一行；画面存在 `.data/wechat-capture/<时间>-file/`（权限、删除和“真机截图”一样）。
 
 - **和驱动互斥**：驱动没有暂停的开关，所以每一轮先等它空闲，再用 SIGSTOP 停住它的进程，做完用 SIGCONT 放行。空闲的条件停住之后再核对一遍：

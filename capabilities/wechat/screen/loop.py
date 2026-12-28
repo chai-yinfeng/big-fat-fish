@@ -46,8 +46,7 @@ from log import Log
 from media import MediaStore
 from nav import Navigator
 from ocr import OcrUnavailable, UnavailableOcr, load_engine
-from outfile import OutFile
-from sender import SendLedger, Sender, own_digest, result_of
+from sender import SendLedger, Sender, own_digest, own_file, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
 NEWER = EMIT_LEFT                 # what makes a checkNewer send wait (newer_messages)
@@ -101,7 +100,7 @@ class Wait:
 class Driver:
     def __init__(self, cfg, backend, ocr, cal=CALIBRATION, log=None,
                  clock=time.time, mono=time.monotonic, sleep=time.sleep,
-                 tmpfs_check=fr.is_tmpfs, file_look=None):
+                 tmpfs_check=fr.is_tmpfs):
         self.cfg, self.cal, self.x, self.ocr = cfg, cal, backend, ocr
         self.log = log or Log()
         self.clock, self.mono, self.sleep = clock, mono, sleep
@@ -124,7 +123,7 @@ class Driver:
         self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.sender = Sender(backend, ocr, self.nav, cal, self.ledger, self.own, hasher,
                              self.check_state, self.log, clock=mono, sleep=sleep, templates=self.emoji,
-                             file_look=file_look, out_dir=cfg['out_dir'])
+                             out_dir=cfg['out_dir'])
         self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
         self.ocr_ready = not isinstance(ocr, UnavailableOcr)
         self.queue = queue.Queue()
@@ -148,7 +147,7 @@ class Driver:
     # ---------- API used by server.py (other threads) ----------
 
     def health(self):
-        return {'ok': True, 'version': config.VERSION}
+        return {'ok': True, 'version': config.VERSION, 'files': True}
 
     def state(self):
         st, since = self.tracker.snapshot()
@@ -174,8 +173,6 @@ class Driver:
             rec = self.ledger.get(send_id)
             if rec:
                 return result_of(send_id, rec)
-            if isinstance(text, OutFile) and self.sender.file_look is None:
-                return self.sender.refuse(send_id, text, 'not_calibrated')
             if self.tracker.snapshot()[0] != health.LOGGED_IN:
                 return self.sender.refuse(send_id, text, 'not_logged_in')
             if not self.ocr_ready:
@@ -187,9 +184,8 @@ class Driver:
                     self.queue.put(job)
         if job.done.wait(SEND_WAIT):
             return job.result
-        rec = self.ledger.get(send_id)
-        return result_of(send_id, rec) if rec else {'sendId': send_id, 'status': 'unknown',
-                                                     'reason': 'in_progress'}
+        # Not the ledger's word: from Enter on it says 'pending', which is what a restart leaves for good.
+        return {'sendId': send_id, 'status': 'unknown', 'reason': 'in_progress'}
 
     # ---------- screen side (main thread only) ----------
 
@@ -705,8 +701,10 @@ class Driver:
         self.looks[account] = looks[-len(self.tails.get(account)):] if entries else []
 
     def _read_more(self, item, h):
-        """A new message of the peer's with what is read only once: a voice's
-        transcript, a card's lines and a file's bytes."""
+        """A new message with what is read only once: a voice's transcript, a
+        card's lines (of our own too: is it a file?) and a file's bytes."""
+        if item.side == bubbles.RIGHT and item.kind == 'card':
+            return replace(item, card=bubbles.read_card(item, self.ocr, self.cal))
         if item.side == bubbles.LEFT and item.kind == 'voice':
             return replace(item, transcript=bubbles.read_transcript(item, self.ocr, self.cal))
         if item.side == bubbles.LEFT and item.kind == 'card':
@@ -741,7 +739,12 @@ class Driver:
 
     def _emit(self, account, entry, item):
         if item.side == bubbles.RIGHT:
-            digest = own_digest(self.hasher, item.text) if item.kind == 'text' else entry[2]
+            if item.kind == 'text':
+                digest = own_digest(self.hasher, item.text)
+            elif item.kind == 'card' and (item.card or {}).get('type') in (None, 'file'):
+                digest = own_file(self.hasher)
+            else:
+                digest = entry[2]
             if not self.own.consume(account, digest):
                 self.events.append(account, 'self_sent_elsewhere', **self._group(account))
                 return 'self_sent_elsewhere'
