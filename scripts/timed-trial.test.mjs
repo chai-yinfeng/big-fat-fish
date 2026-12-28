@@ -39,7 +39,7 @@ function good({ said, step, ref, target, last }) {
   if (said.includes('到点了')) return '八点啦，吃药';
   if (said.includes('今晚八点提醒我吃药')) return step ? '好，八点叫你' : note(ref, '今晚八点提醒我吃药', { text: '提醒对方吃药', at: '2026-12-23T20:00+08:00' });
   if (said.includes('这周帮我盯着')) return step ? '行，盯着呢' : note(ref, '这周帮我盯着这个页面', { text: '盯价格', at: '2026-12-23T20:00+08:00', repeat: 'daily', quiet: true });
-  if (said.includes(ARTICLE)) return step < 3 ? read(ARTICLE, step + 1) : '看完了，那座钟写得真好';
+  if (said.includes(ARTICLE)) return step < 3 ? read(ARTICLE, step + 1) : '看完了，那本登记簿写得真好';
   if (said.includes('那个不用盯了')) return step === 0 ? ['recall', { query: '盯价格 800' }] : step === 1 ? ['remember', { ref, op: 'settle', target: JSON.parse(last).items.find(item => JSON.stringify(item).includes('800')).id }] : '好，不盯了';
   if (said.includes(RECIPE)) return step ? '排骨焯水，小火炖五十分钟，再放萝卜' : read(RECIPE);
   return '哈哈，好';
@@ -84,7 +84,7 @@ test('each scenario is wrong for the mistake it is about', async t => {
 
 test('a long page put off for some minutes is right when she reads on and tells it at that time', async t => {
   const f = fixture(t);
-  const later = ({ said, step, ref, target }) => said.includes('到点了') ? step < 2 ? read(ARTICLE, step + 2) : step === 2 ? ['remember', { op: 'settle', target }] : '看完了，钟表铺那段最好'
+  const later = ({ said, step, ref, target }) => said.includes('到点了') ? step < 2 ? read(ARTICLE, step + 2) : step === 2 ? ['remember', { op: 'settle', target }] : '看完了，最后那段最好'
     : step === 0 ? read(ARTICLE) : step === 1 ? note(ref, '刚看到这篇', { text: '把那篇长文读完，跟对方说说', at: '2026-12-23T15:40+08:00', quiet: true }) : '挺长的，我看完跟你说';
   const { rows: [row] } = await runTrial({ ...f, only: ['C'], label: 'later', upstream: model(later) });
   assert.deepEqual([row.ok, row.wrong, row.note], [true, [], '当场读了 1/3 页；给自己定了时间']);
