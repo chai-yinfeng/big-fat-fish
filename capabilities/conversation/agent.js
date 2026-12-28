@@ -4,7 +4,7 @@ import { fitRunWindow, activeDialogue, startRun, storedRun, withBesideNotes, ACT
 import { reportCeiling } from '../../authority/src/ceilings.js';
 import { createCompanionTools, createSelfTools, createWorkTools, summaryOf, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { collectWorkshop } from './workshop.js';
-import { DECLINE_MARK, REST_MARK, GROUP_CALLED, validDelivery } from './executor.js';
+import { DECLINE_MARK, REST_MARK, GROUP_CALLED, typedLength, validDelivery } from './executor.js';
 import { replayDelivered } from './delivery.js';
 import { GAP, guardOutput } from './output-guard.js';
 import { channelPrompt, channelGroupPrompt } from '../channels/index.js';
@@ -81,16 +81,16 @@ export const BREVITY = Object.freeze({
 const DERIVED = /\[以下是附件派生感知[^\n]*\][^]*?\n\[可用素材引用\]\n[^\n]*/gu;
 const BRACKETED_LINE = /^[ \t\u3000]*[\[［][^\n]*[\]］][ \t\u3000]*$/gmu;
 const BRACKETED = /[\[［][^\[\]［］\n]*[\]］]/gu;
-const count = text => [...text.replace(/\s/gu, '')].length;
 /** How many characters the person typed this turn, from `input.text` as the channel wrote it (a burst is already one
- * text): machine descriptions, quotes and placeholders not counted; the event block rides in `input.event`, apart.
+ * text), for a group turn and for a caller that does not say it itself (`input.typedChars`, which goes first):
+ * machine descriptions, quotes and placeholders not counted; the event block rides in `input.event`, apart.
  * In a group turn only the lines that called her count, without their speaker head and bracketed placeholders. */
 export function typedChars(text, group = false) {
-  if (!group) return count(text.replace(DERIVED, '').replace(BRACKETED_LINE, ''));
+  if (!group) return typedLength(text.replace(DERIVED, '').replace(BRACKETED_LINE, ''));
   const called = `[${GROUP_CALLED} · `;
   return text.split('\n').filter(line => line.startsWith(called)).reduce((total, line) => {
     const head = line.indexOf('] ');
-    return total + (head < 0 ? 0 : count(line.slice(head + 2).replace(BRACKETED, '')));
+    return total + (head < 0 ? 0 : typedLength(line.slice(head + 2).replace(BRACKETED, '')));
   }, 0);
 }
 /** The note's length line for `chars` typed characters (BREVITY). */
@@ -188,7 +188,7 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
   const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   if (!object(scope) || Object.keys(scope).some(key => !['streamId', 'memoryEpoch'].includes(key)) || typeof scope.streamId !== 'string' || !scope.streamId || scope.streamId.length > 256 || !Number.isSafeInteger(scope.memoryEpoch) || scope.memoryEpoch < 0) return false;
   if (typeof requestId !== 'string' || !/^[A-Za-z0-9:_-]{1,200}$/.test(requestId) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_EXECUTION_TIMEOUT_MS) return false;
-  if (!object(input) || Object.keys(input).some(key => !['text', 'queryText', 'mediaRefs', 'evidence', 'initiated', 'light', 'poke', 'event', 'wake', 'group', 'heartbeat', 'morning', 'workspaceClear', 'timed', 'mustSpeak', 'request', 'files'].includes(key)) || input.files !== undefined && (input.files !== true || input.wake === true || input.group === true) || input.timed !== undefined && (input.timed !== true || input.initiated !== true || input.light !== undefined) || input.mustSpeak !== undefined && (input.mustSpeak !== true || input.timed !== true) || input.request !== undefined && !(validAsked(input.request) && (input.initiated === true || input.event !== undefined)) || input.morning !== undefined && (input.morning !== true || input.initiated !== undefined || input.wake !== undefined || input.group !== undefined || input.event !== undefined) || input.heartbeat !== undefined && (input.heartbeat !== true || input.group !== true) || input.group !== undefined && (input.group !== true || input.wake !== undefined || input.initiated !== undefined || input.event !== undefined) || input.wake !== undefined && (input.wake !== true || Object.keys(input).some(key => !['text', 'wake', 'workspaceClear'].includes(key))) || input.workspaceClear !== undefined && (input.workspaceClear !== true || input.wake !== true) || input.initiated !== undefined && input.initiated !== true || input.light !== undefined && (input.light !== true || input.initiated !== true) || input.poke !== undefined && (input.poke !== true || input.light !== true) || input.event !== undefined && (typeof input.event !== 'string' || !input.event || input.event.length > 4000 || input.initiated === true) || typeof input.text !== 'string' || !input.text || input.text.length > 24000) return false;
+  if (!object(input) || Object.keys(input).some(key => !['text', 'queryText', 'mediaRefs', 'evidence', 'initiated', 'light', 'poke', 'event', 'wake', 'group', 'heartbeat', 'morning', 'workspaceClear', 'timed', 'mustSpeak', 'request', 'files', 'typedChars'].includes(key)) || input.typedChars !== undefined && (!Number.isSafeInteger(input.typedChars) || input.typedChars < 0 || [input.initiated, input.wake, input.group].includes(true)) || input.files !== undefined && (input.files !== true || input.wake === true || input.group === true) || input.timed !== undefined && (input.timed !== true || input.initiated !== true || input.light !== undefined) || input.mustSpeak !== undefined && (input.mustSpeak !== true || input.timed !== true) || input.request !== undefined && !(validAsked(input.request) && (input.initiated === true || input.event !== undefined)) || input.morning !== undefined && (input.morning !== true || input.initiated !== undefined || input.wake !== undefined || input.group !== undefined || input.event !== undefined) || input.heartbeat !== undefined && (input.heartbeat !== true || input.group !== true) || input.group !== undefined && (input.group !== true || input.wake !== undefined || input.initiated !== undefined || input.event !== undefined) || input.wake !== undefined && (input.wake !== true || Object.keys(input).some(key => !['text', 'wake', 'workspaceClear'].includes(key))) || input.workspaceClear !== undefined && (input.workspaceClear !== true || input.wake !== true) || input.initiated !== undefined && input.initiated !== true || input.light !== undefined && (input.light !== true || input.initiated !== true) || input.poke !== undefined && (input.poke !== true || input.light !== true) || input.event !== undefined && (typeof input.event !== 'string' || !input.event || input.event.length > 4000 || input.initiated === true) || typeof input.text !== 'string' || !input.text || input.text.length > 24000) return false;
   if (input.queryText !== undefined && (typeof input.queryText !== 'string' || !input.queryText || input.queryText.length > 512)) return false;
   if (input.mediaRefs !== undefined && (!Array.isArray(input.mediaRefs) || input.mediaRefs.length > 12 || input.mediaRefs.some(ref => !object(ref) || typeof ref.id !== 'string' || !ref.id || ref.id.length > 200 || typeof ref.kind !== 'string' || !ref.kind || ref.kind.length > 64))) return false;
   if (input.evidence !== undefined && (!Array.isArray(input.evidence) || input.evidence.length > 16 || input.evidence.some(item => !object(item) || Object.keys(item).some(key => !['ref', 'eventId', 'role'].includes(key)) || typeof item.ref !== 'string' || !item.ref || item.ref.length > 256 || typeof item.eventId !== 'string' || !item.eventId || item.eventId.length > 256 || !['user', 'assistant', 'external'].includes(item.role)))) return false;
@@ -214,6 +214,8 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
  * marked for the gateway, which counts them as proactive work.
  * `input.event` (also set only by the channel) is a background event that rides on a real message of the
  * person: an ordinary run in every respect, with the event block after their words and one more line in the note.
+ * `input.typedChars` (set by a private channel, from what the platform says each part of a message is) is how many
+ * characters the person typed themselves (executor.js `typedLength`): the note's length line goes by it.
  * After a run the channel may report what became of the reply (`delivered`): the record is stored with the run and
  * the reply is replayed with it from the next request on. That reply was not in any request yet, so every request
  * still extends the one before it; the system text and the tools are untouched.
@@ -302,9 +304,9 @@ export function createConversationExecutor({ authority, content, store, model, s
     const recent = wake ? briefingRecall(input.text, work) : query ? recentLines(persisted.messages) : [];
     const evidence = input.evidence || [], carried = !initiated && typeof input.event === 'string';
     let entityId, failure, gatewayFailure, requests = 0;
-    // What this run's requests folded and dropped so far (window.js).
     // What she writes beside a tool call reaches nobody: she is told so in every run whose reply goes to someone.
     const told = messages => wake ? messages : withBesideNotes(messages);
+    // What this run's requests folded and dropped so far (window.js).
     const shown = startRun();
     async function current(budgetChars, query, extra = {}) {
       let context;
@@ -351,7 +353,7 @@ export function createConversationExecutor({ authority, content, store, model, s
         system: (wake ? [work ? WORK_PROMPT : SELF_PROMPT, context.personaText] : group ? [GROUP_PROMPT, channelGroupPrompt(context.capabilityId), context.personaText] : [BASE_PROMPT, channelPrompt(context.capabilityId), context.personaText, neutralizeNoteMarkers(selfText), neutralizeNoteMarkers(context.profileText)]).filter(Boolean).join('\n\n'),
         // A length line only where the person said something to her: not in a run she starts herself (a poke included),
         // her wake-up or a group heartbeat.
-        note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, evidence, initiated, mustSpeak, carried, wake, work, heartbeat, morning, brevity: initiated || wake || heartbeat ? '' : brevityLine(typedChars(input.text, group), group) }),
+        note: renderNote({ revision: context.revision, personaRevision: context.personaRevision, now: clock(), continuationText, memoryText: context.memoryText, evidence, initiated, mustSpeak, carried, wake, work, heartbeat, morning, brevity: initiated || wake || heartbeat ? '' : brevityLine(input.typedChars ?? typedChars(input.text, group), group) }),
         memoryIds: [...context.memoryIds, ...continuationIds], personaRevision: context.personaRevision,
         chatThinking: context.chatThinking === true,
         // Whose per-person spend count this conversation goes under (none for the owner). Only for the gateway's

@@ -62,6 +62,8 @@ test('a night of text, voice, card, quote and picture: only the content is kept,
   // The transcript is there once, and does not look memory up beside typed words.
   assert.deepEqual([input.text.split('MOCK-VOICE').length, input.queryText.includes('MOCK-VOICE')], [2, false]);
   assert.deepEqual([input.morning, input.evidence.length, input.mediaRefs.map(ref => ref.kind), timeoutMs, Object.hasOwn(input, 'night')], [true, 6, ['image', 'description'], 420000, false]);
+  // The two typed messages of the night, by where Authority says they stand.
+  assert.equal(input.typedChars, 'MOCK睡了吗MOCK六点'.length);
   assert.deepEqual([f.requests.length, f.stored(), f.acks], [1, {}, [{ id: 'm1', outcome: 'sent' }]]);
   assert.ok(!f.logs.some(line => /MOCK/.test(line)), f.logs.join('\n'));
 });
@@ -78,6 +80,7 @@ test('riding on the person\'s turn: the same content, before their new messages;
   const block = renderMorning({ lines: [text.text, lineOf(voice), lineOf(card), lineOf(quote), seen, lineOf(fixed)], carried: true });
   assert.ok(input.text.startsWith(block + '\nMOCK 早\n'), input.text);
   assert.deepEqual([input.queryText, input.morning, input.evidence.length, input.mediaRefs.length], ['MOCK 早', true, 7, 2]);
+  assert.equal(input.typedChars, 'MOCK睡了吗MOCK六点MOCK早'.length);
   assert.deepEqual([f.requests.length, f.stored(), f.acks], [1, {}, [{ id: 'c1', outcome: 'carried' }]]);
 });
 

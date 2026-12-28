@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { TURN_LEASE_TTL_MS } from '../../authority/src/turns.js';
+import { typedLength } from '../conversation/executor.js';
 
 /** How many turns in a row of one conversation may be stopped because the person said more before the reply went out;
  * the next one is sent all the same (and the ceiling record `<channel>.newer_retries` says so). */
@@ -21,13 +22,15 @@ export const RECOVER_MS = 10 * 60000;
  * dispatch.pending.json). */
 export const pendingFileOf = stateFile => stateFile.replace(/\.json$/, '') + '.pending.json';
 /** Her morning turn as Authority hands it out (authority/src/initiations.js, kind `morning`, also riding on a turn of
- * the person: `carried`): the executor input it makes (`{text, queryText?, evidence}`, without the `morning` flag), or
- * null when it is not one. Every evidence ref is a message of the person. */
+ * the person: `carried`): the executor input it makes (`{text, queryText?, typedChars?, evidence}`, without the `morning` flag), or
+ * null when it is not one. `typedChars`: of the shown messages, by where Authority says they stand and which were typed
+ * (`night.shown`; left out when it does not say). Every evidence ref is a message of the person. */
 export function morningInput(initiation) {
   const { text, queryText, evidence } = initiation ?? {};
   if (initiation?.kind !== 'morning' || typeof text !== 'string' || !text || text.length > 12000 || queryText !== undefined && (typeof queryText !== 'string' || !queryText.trim() || queryText.length > 512)) return null;
   if (!Array.isArray(evidence) || !evidence.length || evidence.length > 8 || evidence.some(item => typeof item?.ref !== 'string' || !item.ref || item.ref.length > 256 || typeof item.eventId !== 'string' || !item.eventId || item.eventId.length > 256 || item.role !== 'user')) return null;
-  return { text, ...(queryText === undefined ? {} : { queryText }), evidence: evidence.map(({ ref, eventId, role }) => ({ ref, eventId, role })) };
+  const shown = initiation.night?.shown, placed = Array.isArray(shown) && shown.length === evidence.length && shown.every(row => Number.isSafeInteger(row?.at) && Number.isSafeInteger(row.length) && typeof row.typed === 'boolean');
+  return { text, ...(queryText === undefined ? {} : { queryText }), ...(placed ? { typedChars: shown.reduce((total, { at, length, typed }) => total + (typed ? typedLength(text.slice(at, at + length)) : 0), 0) } : {}), evidence: evidence.map(({ ref, eventId, role }) => ({ ref, eventId, role })) };
 }
 
 export class TurnQueue {

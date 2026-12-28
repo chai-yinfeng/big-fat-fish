@@ -7,7 +7,7 @@ import { qqRequestId } from './worker-route.js';
 import { forgetRecords, forgetPending } from './dispatch-forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
-import { executeConversation, reportDelivery, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS, MAX_DELIVERY_DESCRIPTION_CHARS } from '../conversation/executor.js';
+import { executeConversation, reportDelivery, typedLength, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS, MAX_DELIVERY_DESCRIPTION_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { splitReply } from './split.js';
 import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from './pacing.js';
@@ -996,7 +996,7 @@ export class QQBridge {
       // Her morning riding on this turn: the night's messages (and how many earlier ones) before the person's new ones.
       // Too long together: this turn goes without them (reported failed; they are not shown as read).
       let input;
-      ({ input, carry } = withCarried(this, carry, { text: prepared.executionText, ...(prepared.queryText ? { queryText: prepared.queryText } : {}), mediaRefs: prepared.mediaRefs, evidence }));
+      ({ input, carry } = withCarried(this, carry, { text: prepared.executionText, ...(prepared.queryText ? { queryText: prepared.queryText } : {}), typedChars: turn.reduce((total, entry) => total + typedLength(entry.message.typedText ?? ''), 0), mediaRefs: prepared.mediaRefs, evidence }));
       const requestId = said().requestId;
       // `[表情:词]` never reaches the chat: taken out here, its word picks a sticker below.
       await this.turns.renew(scope.streamId);

@@ -9,6 +9,10 @@ export const REST_MARK = '<休息>';
  * executor's group system text explains it. */
 export const GROUP_CALLED = '叫到你的';
 
+/** Characters of a text, white space left out: the measure of `input.typedChars`, how much the person typed themselves
+ * this turn (cards, files, pictures and transcripts are 0). */
+export const typedLength = text => [...text.replace(/\s/gu, '')].length;
+
 /** Text execution port: the backend owns sessions (derived from scope) and its model/tool loop. */
 export async function executeConversation(executor, { scope, requestId, input, timeoutMs = DEFAULT_EXECUTION_TIMEOUT_MS }) {
   if (typeof executor?.execute !== 'function') throw new Error('CONVERSATION_EXECUTOR_REQUIRED');

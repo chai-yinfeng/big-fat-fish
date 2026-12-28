@@ -1061,6 +1061,15 @@ test('length line: chosen by code from what the person typed this turn, three ba
   assert.equal(typedChars(group, true), 8);
 });
 
+test('length line: what the channel says was typed goes before the text; a card with its address is a short turn, words beside it count alone', async t => {
+  const f = await setup(t), card = '[对方发了一张链接卡片（微信里转发的，不是对方打的字）标题：MOCK 一篇标题很长很长很长很长很长很长的文章；来源：MOCK 日报] https://mock.invalid/a/very/long/address?with=parameters&and=more\n';
+  const inputs = [[card, { typedChars: 0 }], [card + '今'.repeat(61), { typedChars: 61 }], ['看看 https://mock.invalid/' + 'a'.repeat(60), {}]];
+  f.gateway.state.script.push(...inputs.map((_, index) => reply('好' + index)));
+  for (const [text, extra] of inputs) await f.executor.execute(request(text, extra));
+  assert.deepEqual(f.gateway.state.bodies.map(body => [BREVITY.short, BREVITY.medium, BREVITY.long].filter(line => note(lastUser(body)).includes(line))), [[BREVITY.short], [BREVITY.long], [BREVITY.long]]);
+  for (const input of [{ typedChars: -1 }, { typedChars: 1.5 }, { typedChars: '3' }, { typedChars: 3, initiated: true }, { typedChars: 3, group: true }]) await assert.rejects(f.executor.execute(request('MOCK', input)), { code: 'INVALID_EXECUTION_REQUEST' }, JSON.stringify(input));
+});
+
 test('length line in the note: in a run with the person\'s words, not in a run she starts herself or a poke; the system text is unchanged', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(...['一', '二', '三', '四', '五', '六'].map(word => reply(word)));
@@ -1114,15 +1123,6 @@ test('an article of 13500 characters is read whole in one call; the next run rep
   assert.ok(next.messages.slice(1).reduce((total, m) => total + JSON.stringify(m).length, 0) <= 16000);
 });
 
-test('a text of 23000 characters is all in the last request of the run, nothing folded', async t => {
-  const text = longText(23000), logs = [], f = await setup(t, { log: line => logs.push(line) });
-  f.authority.state.content = webOf(text);
-  f.gateway.state.script.push(readPage(1, 'a'), readPage(2, 'b'), reply('看完了'));
-  assert.equal(await f.executor.execute(request('看完跟我说说 https://mock.invalid/a')), '看完了');
-  assert.equal(inPages(toolMessages(f.gateway.state.bodies.at(-1))), text);
-  assert.ok(!logs.some(line => line.includes('conversation.tool_results')));
-});
-
 test('words beside a tool call never went out: the result says so, whatever the tool and also when it fails; the reply is the last message alone, and what is stored is replayed as sent', async t => {
   const f = await setup(t), page = webOf('MOCK 文章');
   f.authority.state.content = body => body.url === 'https://mock.invalid/a' ? page(body) : undefined;
@@ -1150,6 +1150,15 @@ test('words beside a tool call never went out: the result says so, whatever the 
   f.gateway.state.script.push(saidWithCall('MOCK 先想想', toolCall('recall', { query: 'MOCK' }, 'r', 'g')), reply('MOCK 在忙吗'));
   await f.executor.execute(initiatedRequest('MOCK-EVENT', 'qq:init:beside'));
   assert.ok(toolMessages(f.gateway.state.bodies.at(-1)).at(-1).content.endsWith(BESIDE_NOTE));
+});
+
+test('a text of 23000 characters is all in the last request of the run, nothing folded', async t => {
+  const text = longText(23000), logs = [], f = await setup(t, { log: line => logs.push(line) });
+  f.authority.state.content = webOf(text);
+  f.gateway.state.script.push(readPage(1, 'a'), readPage(2, 'b'), reply('看完了'));
+  assert.equal(await f.executor.execute(request('看完跟我说说 https://mock.invalid/a')), '看完了');
+  assert.equal(inPages(toolMessages(f.gateway.state.bodies.at(-1))), text);
+  assert.ok(!logs.some(line => line.includes('conversation.tool_results')));
 });
 
 test('over 64000 characters the pages read first are folded, and say they were read; the run goes on to the end and is stored within the window', async t => {

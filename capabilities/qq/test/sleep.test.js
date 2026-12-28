@@ -121,6 +121,8 @@ test('the person writes before her morning turn went out: the night\'s messages 
   assert.deepEqual(f.carries, [{ streamId: stream(201), night: true }]);
   const { input } = f.runs[0];
   assert.deepEqual([input.text, input.morning, input.event, input.evidence.map(item => item.ref)], [carried.text + '\nMOCK 醒了没', true, undefined, ['obs-1', 'obs-2', 'observation-1']]);
+  // Authority did not say where the night's messages stand: how much was typed is not claimed either.
+  assert.equal(Object.hasOwn(input, 'typedChars'), false);
   assert.deepEqual(f.acks, [{ id: 'c-1', outcome: 'carried' }]);
   f.reply = '<不说>';
   f.carry[stream(201)] = { ...carried, id: 'c-2' };

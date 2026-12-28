@@ -188,8 +188,8 @@ export function messageFromOneBot(event, { expectedSelfId }) {
   if (!Number.isSafeInteger(event.time) || event.time < 0 || event.time > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) throw new Error('INVALID_ONEBOT_TIME');
   // Pictures and voice beyond MAX_MEDIA are not fetched; `skippedMedia` counts them, so the model is told.
   const media = [], cut = {}; let authoredText, skippedMedia = 0, audio = 0, replyTo = null, unread = null;
-  // A group message: who it mentions (`at` segments: this bot, everyone, other members) and what the person typed
-  // themselves (text segments only: no card title, no face name). A private message has neither.
+  // What the person typed themselves (text segments only: no card title or link, no face name). In a group also who the
+  // message mentions (`at` segments: this bot, everyone, other members).
   const mentions = []; let mentionsSelf = false, typed = '';
   if (typeof event.message === 'string') authoredText = event.message; // CQ-looking text remains literal text.
   else if (Array.isArray(event.message)) {
@@ -227,7 +227,7 @@ export function messageFromOneBot(event, { expectedSelfId }) {
   if (authoredText.length > MAX_TEXT_CHARS) { cut.text = authoredText.length; authoredText = authoredText.slice(0, MAX_TEXT_CHARS).replace(/[\uD800-\uDBFF]$/, ''); }
   const placeholder = unreadOnly ? unreadLine(unread) : media.length === 1 ? { audio: '[QQ语音消息]', image: '[QQ图片消息]' }[media[0].kind] : '[QQ附件消息]';
   const anonymous = event.anonymous != null;
-  const inGroup = group === null ? {} : { groupId: group, messageId, senderName: cardName(event.sender?.card) || cardName(event.sender?.nickname), mentionsSelf, mentions, typedText: typed, anonymous };
+  const inGroup = group === null ? { typedText: typeof event.message === 'string' ? event.message : typed } : { groupId: group, messageId, senderName: cardName(event.sender?.card) || cardName(event.sender?.nickname), mentionsSelf, mentions, typedText: typed, anonymous };
   return { authoredText, media, skippedMedia, ...(Object.keys(cut).length ? { inboundCut: cut } : {}), ...(replyTo ? { replyTo } : {}), ...inGroup, observation: { eventId: `onebot:v11:message:${messageId}`, streamId: group ? `qq:${self}:group:${group}` : `qq:${self}:private:${sender}`, actorId: anonymous ? `qq:${self}:anonymous` : `qq:${self}:user:${sender}`, role: anonymous ? 'external' : 'user', text: atOnly ? AT_ONLY : authoredText || placeholder, at: event.time * 1000, ...(!authoredText.trim() ? { origin: 'attachment' } : {}) } };
 }
 export function observationFromOneBot(event, config) { return messageFromOneBot(event, config)?.observation || null; }
