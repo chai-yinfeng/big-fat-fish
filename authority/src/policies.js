@@ -40,13 +40,38 @@ export function validatePayload(type, payload) {
   }
   text(payload.quote, 2000);
 }
+const URLS = /(?:https?:\/\/|(?<![a-z0-9.-])(?:[a-z0-9-]+\.)+[a-z]{2,}\/)[\x21\x23-\x3b\x3d\x3f-\x5b\x5d-\x7e]*/giu;
+const ID_NUMBER = /^[1-9]\d{5}(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])\d{3}[\dX]$/;
+const ID_WEIGHTS = [7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2];
+const isIdNumber = run => ID_NUMBER.test(run) && '10X98765432'[ID_WEIGHTS.reduce((sum, weight, index) => sum + weight * run[index], 0) % 11] === run[17];
+const isCardNumber = run => /^\d{13,19}$/.test(run) && [...run].reverse().reduce((sum, digit, index) => sum + (index % 2 ? digit * 2 - (digit > 4 ? 9 : 0) : +digit), 0) % 10 === 0;
+// The lengths of the groups such a number is written in: whole, in fours, a card's 4-6-5 and 6-13, an ID's 6-8-4.
+const GROUPS = /^(?:\d{2}|4(?: 4){2,3}(?: [1-3])?|4 6 5|6 13|6 8 4)$/;
+/** Does `value` hold what really is an ID or card number: an 18-digit mainland ID number whose date and check digit are
+ * right, or 13 to 19 digits that pass the Luhn check, in one run or in groups parted by a space or hyphen? Any other long
+ * number (a phone, an order, an article's id, a date) is none, and the digits of a web address are not looked at. */
+export function idOrCardNumber(value) {
+  const text = String(value).replace(URLS, ' ').normalize('NFKC');
+  for (const [found, digits] of text.matchAll(/(\d+(?:[ -]\d+)*)[xX]?/gu)) for (const written of new Set([digits, found.toUpperCase()])) {
+    const groups = written.split(/[ -]/);
+    for (let from = 0; from < groups.length; from++) for (let to = from + 1; to <= Math.min(groups.length, from + 5); to++) {
+      const taken = groups.slice(from, to), run = taken.join('');
+      if (GROUPS.test(taken.map(group => group.length).join(' ')) && (isIdNumber(run) || isCardNumber(run))) return true;
+    }
+  }
+  return false;
+}
 // A deliberately conservative lexical retention guard, not a classifier or a
 // claim of semantic truth. Raw observations remain private admin evidence.
 // What a timed intent may not hold (policies `review`): real secrets and numbers, not the words that name them. A
 // reminder to take one's ID card or to see a doctor is kept; an ID or card number, a key, or a password with its value is
-// not: 7 or more digits in a row (an ID, card or account number), digits in groups of four (a card number), the shapes of
-// keys, and a password, passcode, key or code followed by its value.
-export const SECRET = /-----BEGIN|\bsk-[a-z0-9]{6,}|bearer\s+[a-z0-9._~+\/-]{8,}|\b\d{3}-\d{2}-\d{4}\b|\d{7,}|\d{17}[xX]|\d{4}(?:[ -]\d{4}){2,}|(?:password|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|private[ _-]?key|密码|口令|密钥|验证码|支付码)\s*(?:是|为|[:：=])\s*\S/iu;
+// not: an ID or card number (`idOrCardNumber`), the shapes of keys, and a password, passcode, key or code followed by its value.
+const SECRET_SHAPES = /-----BEGIN|\bsk-[a-z0-9]{6,}|bearer\s+[a-z0-9._~+\/-]{8,}|\b\d{3}-\d{2}-\d{4}\b|(?:password|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|private[ _-]?key|密码|口令|密钥|验证码|支付码)\s*(?:是|为|[:：=])\s*\S/iu;
+export const SECRET = Object.freeze({ test: value => SECRET_SHAPES.test(value) || idOrCardNumber(value) });
+// Machine text shown to the operator and, later, to the model (a digest, a portrait, a note of hers, a title from outside):
+// no note delimiter, no ID or card number.
+const DELIMITER = /[<＜]{3,}|[>＞]{3,}|记忆中枢附注/u;
+export const UNSAFE_DIGEST = Object.freeze({ test: value => DELIMITER.test(value) || idOrCardNumber(value) });
 export const SENSITIVE = /password|passphrase|api[ _-]?key|secret[ _-]?key|access[ _-]?token|bearer\s+|private[ _-]?key|-----BEGIN|\bsk-[a-z0-9]|\b\d{3}-\d{2}-\d{4}\b|密码|口令|密钥|身份证|银行卡|信用卡|诊断|病历|抑郁|自杀|自残|depression|diagnos|suicid|self[ -]?harm|sexual|sex life|性取向|性生活|宗教信仰|political affiliation|政治立场/iu;
 // Punctuation, symbols and spacing do not make a quote a different sentence (full-width or half-width, a dropped comma).
 const loose = value => value.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '');

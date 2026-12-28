@@ -14,10 +14,9 @@ import { createVideoProvider, VIDEO } from '../providers/video/provider.js';
 import { NOTE, NOTE_HEAD, FRAMES_HEAD, FRAME_QUESTION, plain, clockText, tooLittleSpeech, sectionsOf, pagesOf, summaryRequests, mergeRequest, parseSummary, renderNote, mergeFrames, framesText, ownNote, excerptOf } from '../providers/video/note.js';
 import { LIMITS, SUBTITLES, COOKIES, cookieState, copyCookies, cookieArgs, subtitleArgs, subtitleFile, parseSrt, loadVideoConfig, matchSite, metadataArgs, downloadArgs, videoDownloadArgs, convertArgs, sceneArgs, grabArgs, childCommand, runChild, refusalCode, metadataOf, audioFormat, videoFormat } from '../providers/video/source.js';
 import { PICK, sceneCuts, candidateTimes, averageHash, hashDistance } from '../providers/video/frames.js';
-import { OWN, UNSAFE_TITLE } from '../providers/video/own.js';
+import { OWN } from '../providers/video/own.js';
 import { FEED, CURL, feedArgs, durationOf, readFeed } from '../providers/video/feeds.js';
 import { load as loadFeedsConfig, validate as validateFeeds } from '../providers/video/feeds-config.js';
-import { UNSAFE_DIGEST } from '../../authority/src/consolidation.js';
 import { MOCK_SITE } from '../../deploy/staging/fake-ytdlp.mjs';
 
 // Only the MOCK site and made-up hosts appear here: nothing of a real site belongs in this repository.
@@ -778,9 +777,9 @@ const hers = f => ({ feed: (scope = herself()) => f.provider.own.call(scope, { a
 
 test('she chooses for herself: titles without links, one number starts a job of her own, and its note is handed to Authority and filed nowhere', async t => {
   const f = fixture(t, { speech: { speechMs: 0 } }), own = hers(f);
-  f.follow(); f.answer(page(posted('MOCK001'), posted('MOCK002'), posted('MOCK003', { length: '24:00:00' }), posted('MOCK004', { name: 'MOCK 13800000000' })));
+  f.follow(); f.answer(page(posted('MOCK001'), posted('MOCK002'), posted('MOCK003', { length: '24:00:00' }), posted('MOCK004', { name: 'MOCK 4111111111111111' })));
   const feed = await own.feed();
-  // Not the one that is too long, nor the one whose title carries a long number; never a link, a site or an address.
+  // Not the one that is too long, nor the one whose title carries a card number; never a link, a site or an address.
   assert.deepEqual([feed.status, feed.total, feed.derived, f.provider.own.open], ['done', 2, true, 2]);
   assert.deepEqual(feed.videos, ['MOCK001', 'MOCK002'].map((id, index) => ({ pick: `v${index + 1}`, title: 'MOCK 新发 ' + id, uploader: 'MOCK-关注', minutes: 2 })));
   assert.doesNotMatch(JSON.stringify(feed), /https?:|mock\.invalid/);

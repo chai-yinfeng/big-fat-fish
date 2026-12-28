@@ -33,8 +33,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
 import { ReflectionDomain } from './reflection.js';
-import { CONSOLIDATION, UNSAFE_DIGEST, beijingDay, beijingHour } from './consolidation.js';
-import { SENSITIVE } from './policies.js';
+import { CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
+import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
 import { DIARY } from './diary.js';
 import { heardNote, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';

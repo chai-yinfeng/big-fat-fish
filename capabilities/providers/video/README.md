@@ -86,8 +86,8 @@ Authority 核对它确实是这段对话里的一条观察后才放行。
 
 - 她只在自己的私下时间里、经 `companion_self` 的 `activity` 用到它（内容动作 `activity`，`capability:'video-self'`，只认 `person:self` 的
   私聊作用域）：`feed` 给最多 10 条没看过的 `{pick:'v1',title,uploader,minutes}`，新的在前，**没有链接**；`watch {feed,pick,activityId}` 按
-  编号找回那一条。编号只在给出它的那次回答里有效（1 小时）。超过 `maxDurationSeconds` 的、标题或 UP 主名命中敏感词、定界标记或 7 位
-  以上连续数字的不给她看。别人分享过、公共缓存里有，也不告诉她。
+  编号找回那一条。编号只在给出它的那次回答里有效（1 小时）。超过 `maxDurationSeconds` 的、标题或 UP 主名命中敏感词、定界标记或证件号、
+  卡号的不给她看。别人分享过、公共缓存里有，也不告诉她。
 - 看是单独的后台任务 `video-self`：同一条看视频流程、同一份公共缓存；排在所有别人的任务后面，也不占别人的排队名额。已经在跑的
   不会被后来的任务打断。做完的笔记不建笔记引用，不告诉任何人，随 `POST /jobs {action:'pending'}` 的 `own` 交给 Authority。
 - 她看过的（最近 2000 个视频号）和看不成的（最近 200 个）存在 `media-data/video-own.json`（0600，原子写；坏文件改名 `.invalid` 后从空的

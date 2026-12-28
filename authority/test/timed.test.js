@@ -278,14 +278,14 @@ test('I: a timed task may name a document or a visit; a real number, key or pass
   assert.equal(typeof f.ask(A, 'MOCK 提醒我下周三带身份证', { text: '提醒我下周三带身份证', at: at(5, 9) }), 'string');
   assert.equal(typeof f.ask(A, 'MOCK 周四去医院复查诊断结果，记得提醒我', { text: '周四医院复查诊断结果', at: at(6, 9) }), 'string');
   assert.equal(typeof f.ask(A, 'MOCK 提醒我还银行卡', { text: '提醒我还银行卡', at: at(6, 10) }), 'string');
-  assert.equal(f.ask(A, 'MOCK 身份证号是 110101199003077777 记得带', { text: '带身份证 110101199003077777', at: at(5, 10) }).reason, 'sensitive_retention_denied');
+  assert.equal(f.ask(A, 'MOCK 身份证号是 11010519491231002X 记得带', { text: '带身份证 11010519491231002X', at: at(5, 10) }).reason, 'sensitive_retention_denied');
   assert.equal(f.ask(A, 'MOCK 提醒我改密码', { text: '提醒我 密码是 hunter2', at: at(5, 11) }).reason, 'sensitive_retention_denied');
   // Its words cited from a message holding a number are refused too.
-  assert.equal(f.intend(f.say(A, 'MOCK 卡号 6222 0212 3456 7890 明天还'), { text: '提醒我还卡', quote: 'MOCK 明天还', at: at(1, 10) }).reason, 'sensitive_source');
+  assert.equal(f.intend(f.say(A, 'MOCK 卡号 4111 1111 1111 1111 明天还'), { text: '提醒我还卡', quote: 'MOCK 明天还', at: at(1, 10) }).reason, 'sensitive_source');
   // Without a time, nothing changed: the whole lexicon holds.
   assert.equal(f.intend(f.say(A, 'MOCK 下周三带身份证'), { text: '下周三带身份证', quote: 'MOCK 下周三带身份证' }).reason, 'sensitive_retention_denied');
   // The two guards side by side.
-  const rows = [['提醒我下周三带身份证', false, true], ['带上身份证 110101199003077777', true, true], ['银行卡 6222 0212 3456 7890', true, true], ['密码是 hunter2', true, true], ['2027-01-20T20:00+08:00 诊断复查', false, true]];
+  const rows = [['提醒我下周三带身份证', false, true], ['带上身份证 11010519491231002X', true, true], ['银行卡 4111 1111 1111 1111', true, true], ['密码是 hunter2', true, true], ['给 13800138000 回电话，订单 202612281234567', false, false], ['2027-01-20T20:00+08:00 诊断复查', false, true]];
   assert.deepEqual(rows.map(([text]) => [text, SECRET.test(text), SENSITIVE.test(text)]), rows);
 });
 
@@ -623,9 +623,9 @@ test('M: what she told the person she would go on with, set in the same turn a f
   f.clock.now = beijing(0, 17); const second = f.ask(A, 'MOCK 那篇也读完', { text: 'MOCK 接着读第二篇', at: at(0, 17, 5) });
   assert.equal(f.maintain(A, 'MOCK 读得怎么样了', { op: 'settle', target: second }).status, 'accepted');
   f.clock.now = beijing(0, 17, 6); assert.equal(f.next().initiation, null);
-  // What it can rest on is as before: words the person typed, in a message without a long number (a link may hold one).
-  const link = 'MOCK 读一下 https://mock.invalid/s?mid=2247483647';
-  assert.equal(f.intend(f.say(A, link), { quote: 'MOCK 读一下', text: 'MOCK 接着读', at: at(0, 17, 30) }).reason, 'sensitive_source');
+  // A link's long number is no ID or card number, in the message and in what she writes down.
+  const link = 'https://mock.invalid/s?mid=4111111111111111';
+  assert.equal(f.intend(f.say(A, `MOCK 读一下 ${link}`), { quote: `MOCK 读一下 ${link}`, text: `MOCK 接着读 ${link}`, at: at(0, 17, 30) }).status, 'accepted');
   const card = f.a.observe('qq', { eventId: 'MOCK-card', streamId: stream(A), actorId: `qq:${SELF}:user:${A}`, role: 'user', text: '[对方发了一张链接卡片]', origin: 'attachment', at: f.clock.now }).observationId;
   assert.equal(f.intend(card, { quote: '[对方发了一张链接卡片]', text: 'MOCK 接着读', at: at(0, 17, 30) }).reason, 'authored_text_required');
 });

@@ -7,7 +7,7 @@
 //     `want`. Nothing in the request says whose chats they are.
 // People are kept apart by this alone: a part holds one origin, Authority writes that origin on what comes of it
 // (never what an answer says), and memory.js `visibility()` reads it. No text is compared with names, words or topics;
-// what is written passes `refusedText` (wake.js: length, the sensitive lexicon, a note delimiter, a long number).
+// what is written passes `refusedText` (wake.js: length, the sensitive lexicon, a note delimiter, an ID or card number).
 // Her moods, essays and diaries are of mixed origin and are in no part; nor is anything of a group.
 // A new self document rests on thoughts of her own that came back (each refreshed at least once): what keeps returning to
 // her mind is part of her, what crossed it once is not. While she has none, it is not asked for.

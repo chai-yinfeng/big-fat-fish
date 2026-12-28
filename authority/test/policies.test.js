@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { review, validatePayload, SCREEN_OCR_MIN_CONFIDENCE } from '../src/policies.js';
+import { review, validatePayload, SCREEN_OCR_MIN_CONFIDENCE, idOrCardNumber, SECRET, UNSAFE_DIGEST } from '../src/policies.js';
+import { keptAliases } from '../src/consolidation.js';
+import { keptOutside, refusedSelfText, refusedText } from '../src/wake.js';
 
 const observation = { id: 'o', streamId: 's', actorId: 'a', role: 'user', at: 1, text: 'I like tea and support.' };
 const identity = { confirmed: true, actor: { personId: 'p' }, stream: { personId: 'p', audience: 'private' } };
@@ -31,6 +33,24 @@ test('closed payload schema and bounded evidence for every accepted kind', () =>
   assert.throws(() => validatePayload('fact.report', { key: 'x', value: 'tea', quote: 'x'.repeat(2001) }));
   assert.throws(() => validatePayload('unknown', {}));
   assert.equal(decide('fact.report', cases[0][1], { policy: 'future.v99' }).status, 'rejected');
+});
+
+// Public sample numbers only: the ID number of the standard's own example and card networks' published test cards.
+const NUMBERS = ['11010519491231002X', '11010519491231002x', '110105 19491231 002X', '4111111111111111', '4111 1111 1111 1111', '4111-1111-1111-1111', '378282246310005', '3782 822463 10005', '４１１１ １１１１ １１１１ １１１１'];
+const ORDINARY = ['13800138000', '138 0013 8000', '13800138000 13900139000', '订单 202612281234567', '20261228', '2026-12-28 10-15-30', '99990000', '110105194912310021', '4111 1111 1111 1112',
+  'https://mock.invalid/s?mid=4111111111111111&idx=1', 'mock.invalid/a/11010519491231002X', '看这篇https://mock.invalid/s/2247483647000000001，挺好'];
+test('one judgement of an ID or card number everywhere: the check digit has to be right, other long numbers and web addresses pass', () => {
+  for (const number of NUMBERS) for (const text of [number, `MOCK 号${number}，记一下`, `https://mock.invalid/a，${number}`, JSON.stringify({ text: 'https://mock.invalid/a', quote: number })]) assert.equal(idOrCardNumber(text), true, text);
+  for (const text of ORDINARY) assert.equal(idOrCardNumber(text), false, text);
+  // Each place that asks: a timed intent's own text and its source, a digest or portrait, what she writes, a page's title.
+  for (const [text, held] of [...NUMBERS.map(text => [text, true]), ...ORDINARY.map(text => [text, false])]) {
+    assert.deepEqual([SECRET.test(text), UNSAFE_DIGEST.test(text), refusedText(text, 200), keptOutside(text, 200)], [held, held, held ? 'unsafe_text' : null, held ? '' : text], text);
+    // What leaves this system in a search is held to its own, stricter rule: no long number at all.
+    if (/\d{5}/.test(text)) assert.notEqual(refusedSelfText(text, 200), null, text);
+  }
+  assert.deepEqual(keptAliases(['猫咪', '13800138000', '<<<甲']), ['猫咪', '13800138000']);
+  // The shapes of keys and a password with its value are looked for in an address too.
+  for (const text of ['https://mock.invalid/?k=sk-abcdef123456', 'https://mock.invalid/?password=hunter2', '验证码是 1234', '密码：1234']) assert.equal(SECRET.test(text), true, text);
 });
 
 test('a quote that is not in the observation is accepted and marked; the observation stays the provenance', () => {

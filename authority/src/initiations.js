@@ -79,9 +79,8 @@ import { OpenDiaryDomain } from './open-diary.js';
 import { opaquePerson, opaqueStream } from './context.js';
 import { roomProjection } from './room.js';
 import { DEFAULT_CARD_ID } from './cards.js';
-import { SECRET, SENSITIVE } from './policies.js';
+import { SECRET, SENSITIVE, UNSAFE_DIGEST } from './policies.js';
 import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentExpiresAt, intentState, nextOccurrence, parseAt } from './intents.js';
-import { UNSAFE_DIGEST } from './consolidation.js';
 import { BRIEFING, REFLECTION, freshAt, selfItemState } from './self-items.js';
 import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
 import { recordBody, recordOf, writeRecord } from './self-records.js';
@@ -801,7 +800,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     });
   }
   /** Maintenance credential: the answer to a summary task. `outcome` `ok` with `summary` (kept on one line, cut to
-   * MORNING.summaryChars; refused, like a digest, when it holds a note delimiter or a long number), or `invalid` /
+   * MORNING.summaryChars; refused, like a digest, when it holds a note delimiter or an ID or card number), or `invalid` /
    * `deferred` (the spend cap): then she is told that the earlier messages could not be summarized. One that is no
    * longer wanted (handed out, forgotten, made again) is `skipped`. */
   nightCommit(entityId, input) {

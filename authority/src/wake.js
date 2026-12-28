@@ -22,9 +22,8 @@
 // records, the wake that is out; her moods and notes are rows, self-records.js) and 'initiative.log' (the newest wake-ups
 // and, merged per Beijing day, why one that was due did not happen). The reserved conversation is an ordinary `streams`
 // row.
-import { SENSITIVE } from './policies.js';
+import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
 import { SELF_PERSON } from './identity.js';
-import { UNSAFE_DIGEST } from './consolidation.js';
 import { PROGRESS_LABEL, heardNote, outsideMark } from './context.js';
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
 import { renderReads } from './work.js';
@@ -160,8 +159,8 @@ export function nextWake(now, settings, plan, after, random) {
   }
 }
 
-/** Why a mood, a note or a reason for reaching out is not kept (the checks of a machine digest: the sensitive lexicon, a note delimiter, 7 or
- * more consecutive digits), or null. */
+/** Why a mood, a note or a reason for reaching out is not kept (the checks of a machine digest: the sensitive lexicon, a note delimiter, an ID
+ * or card number), or null. */
 export function refusedText(value, max) {
   if (typeof value !== 'string' || !value.trim()) return 'empty';
   if ([...value].length > max) return 'too_long';
@@ -212,7 +211,7 @@ export function webHost(url) {
   try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname ? parsed.hostname.slice(0, 120) : null; } catch { return null; }
 }
 /** A title or an excerpt of a page she read, as it is kept: on one line, cut to `max`, and dropped whole (the empty
- * string) when the sensitive lexicon or a note delimiter or a long number is in it. Outside content: never evidence. */
+ * string) when the sensitive lexicon or a note delimiter or an ID or card number is in it. Outside content: never evidence. */
 export function keptOutside(value, max) {
   const text = clip(String(value ?? '').replace(/\s+/g, ' ').trim(), max);
   return SENSITIVE.test(text) || UNSAFE_DIGEST.test(text) ? '' : text;

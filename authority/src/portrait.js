@@ -21,8 +21,8 @@
 import { randomUUID } from 'node:crypto';
 import { SELF_PERSON, closed, fail } from './identity.js';
 import { RelationsDomain, relationMaterial } from './relations.js';
-import { UNSAFE_DIGEST, beijingDay } from './consolidation.js';
-import { SENSITIVE } from './policies.js';
+import { beijingDay } from './consolidation.js';
+import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
 import { beijingDated, heardNote, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 

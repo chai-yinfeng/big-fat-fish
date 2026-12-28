@@ -76,7 +76,7 @@ test('a group\'s dialogue that left the window becomes a group digest and nothin
   assert.equal(next().task.lastDigest, summary);
 });
 
-test('a group digest must name only member labels of its batch; an account-like number or a sensitive word refuses it; a group switched off is not read', t => {
+test('a group digest must name only member labels of its batch; an ID or card number or a sensitive word refuses it; a group switched off is not read', t => {
   const { a, clock, say, rollOut, next, commit, digests } = fixture(t);
   say(G1, A, 'MOCK-第一句'); rollOut(G1);
   let { task } = next();
@@ -97,10 +97,10 @@ test('a group digest must name only member labels of its batch; an account-like 
   assert.deepEqual(digests().map(item => item.speakers.sort()), [[label(A), label(B)].sort()]);
   // (Taken out again, so the checks below start from no digest.)
   a.store.transaction(() => a.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(digests()[0].id));
-  // The ordinary guards hold for a group digest: no account-like number, nothing sensitive.
+  // The ordinary guards hold for a group digest: no ID or card number, nothing sensitive.
   say(G1, A, 'MOCK-第二句'); rollOut(G1);
   ({ task } = next());
-  assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: `MOCK-摘要：MOCK-小明〔${label(A)}〕的号码是 9999000001。` } }).digestRejected, 'unsafe_text');
+  assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: `MOCK-摘要：MOCK-小明〔${label(A)}〕的卡号是 4111111111111111。` } }).digestRejected, 'unsafe_text');
   assert.deepEqual(digests(), []);
   // Switched off: not picked, and a batch already out can no longer be committed.
   clock.now += DAY;

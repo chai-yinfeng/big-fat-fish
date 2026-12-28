@@ -167,10 +167,10 @@ test('waking: one morning request per private conversation the person wrote in w
   clock.now = beijing(2, 7);
   a.sleepState('qq');
   const second = a.nightNext(DEFAULT_ENTITY_ID).task;
-  assert.equal(a.nightCommit(DEFAULT_ENTITY_ID, { taskId: second.taskId, outcome: 'ok', summary: '对方的号码是 13800138000' }).status, 'failed');
+  assert.equal(a.nightCommit(DEFAULT_ENTITY_ID, { taskId: second.taskId, outcome: 'ok', summary: '对方的卡号是 4111 1111 1111 1111' }).status, 'failed');
   const fallback = next().initiation;
   assert.ok(fallback.text.includes('[更早还有 2 条，未能概括。]'));
-  assert.ok(!fallback.text.includes('13800138000'));
+  assert.ok(!fallback.text.includes('4111'));
   a.initiationAck('qq', { id: fallback.id, outcome: 'sent' });
   clock.now = beijing(3, 3); for (const text of lines) night(A, text + '·三');
   clock.now = beijing(3, 7); a.sleepState('qq');

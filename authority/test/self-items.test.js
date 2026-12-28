@@ -155,7 +155,7 @@ test('plain functions: the state of an item, and the filter of a text she keeps 
   const words = ['我上周末一个人去看了海边的日出'], names = ['MOCK阿树', '甲'];
   const check = text => refusedSelfText(text, SELF_ITEMS.wonder.chars, { words, names });
   assert.equal(check('MOCK 想多了解深海里的鱼怎么睡觉'), null);
-  assert.deepEqual([check('  '), check('字'.repeat(SELF_ITEMS.wonder.chars + 1)), check('MOCK 密码是 hunter2'), check('MOCK 一串 99990000')], ['empty', 'too_long', 'sensitive', 'unsafe_text']);
+  assert.deepEqual([check('  '), check('字'.repeat(SELF_ITEMS.wonder.chars + 1)), check('MOCK 密码是 hunter2'), check('MOCK 一串 4111111111111111'), check('MOCK 一串 99990000')], ['empty', 'too_long', 'sensitive', 'unsafe_text', 'sensitive:account']);
   assert.deepEqual([check('MOCK 想知道失眠怎么办'), check('MOCK 想学学理财'), check('MOCK 想懂一点恋爱的事'), check('MOCK 想看看 www.example.invalid'), check('MOCK 有人说：天气不错')],
     ['sensitive:health', 'sensitive:finance', 'sensitive:romance', 'sensitive:account', 'sensitive:quote']);
   assert.deepEqual([check('MOCK 想问问 p-0a1b2c 的事'), check('MOCK 群里 m-0a1b2c 提过的书'), check('MOCK 一个人去看了海边的日出是什么感觉'), check('MOCK 想多了解mock阿树喜欢的书')], ['sensitive:label', 'sensitive:label', 'sensitive:quote', 'sensitive:name']);

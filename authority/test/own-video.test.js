@@ -174,7 +174,7 @@ test('a video that could not be watched is recorded with its fixed code and wake
   assert.deepEqual(f.a.selfActivities().items.map(row => [row.status, row.code, row.title]), [['failed', 'unavailable', 'MOCK 视频标题']]);
   assert.deepEqual(f.a.selfRecordList('activity', { done: true }), []);
   const id = f.start();
-  f.next([f.job(id, { own: { activityId: id, title: 'MOCK 我的密码', note: NOTE, excerpt: 'MOCK 编号 12345678' } })]);
+  f.next([f.job(id, { own: { activityId: id, title: 'MOCK 我的密码', note: NOTE, excerpt: 'MOCK 编号 4111111111111111' } })]);
   assert.deepEqual(f.a.selfActivities().items.filter(row => row.id === id).map(row => [row.status, row.title, row.excerpt]), [['done', '', '']]);
 });
 

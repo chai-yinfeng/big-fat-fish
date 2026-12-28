@@ -20,7 +20,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, contextScope, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
 import { MemoryDomain } from './memory.js';
 import { valueFrom } from './util.js';
-import { SENSITIVE, review } from './policies.js';
+import { SENSITIVE, UNSAFE_DIGEST, review } from './policies.js';
 import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { renderPersona } from './persona.js';
 import { INTENT, OPEN_INTENT_SQL, TIMED, atDay, atText, intentExpiresAt, intentState, parseAt, validDueDate } from './intents.js';
@@ -58,8 +58,6 @@ const ITEM_REF = /^[fi]\d{1,3}$/, FACT_REF = /^f\d{1,3}$/, INTENT_REF = /^i\d{1,
 /** Proposal IDs of facts extracted by consolidation. Capabilities cannot submit under this prefix. */
 export const BACKGROUND_PROPOSAL = 'cons:';
 const OMITTED = '[一条内容已省略]', CUT = '…[截断]';
-// A digest is machine text shown to the operator and, later, to the model: no note delimiter, no account-like number.
-export const UNSAFE_DIGEST = /[<＜]{3,}|[>＞]{3,}|记忆中枢附注|\d{7,}/u;
 
 export const beijingDay = at => new Date(at + BEIJING).toISOString().slice(0, 10);
 const beijingMidnight = at => Math.floor((at + BEIJING) / DAY) * DAY - BEIJING;

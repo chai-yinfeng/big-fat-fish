@@ -448,7 +448,7 @@ test('what she writes down: only inside the wake-up that is out, checked like a 
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: 'x'.repeat(WAKE.moodChars + 1) }), { mood: 'rejected:too_long' });
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: '   ' }), { mood: 'rejected:empty' });
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 密码是 hunter2' }), { note: 'rejected:sensitive' });
-  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 号码 99990000' }), { note: 'rejected:unsafe_text' });
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 号码 11010519491231002X' }), { note: 'rejected:unsafe_text' });
   a.setWorldPaused({ paused: true });
   assert.throws(() => a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 暂停中' }), { code: 'CONFLICT' });
   a.setWorldPaused({ paused: false });
@@ -483,8 +483,8 @@ test('reach: a label must be one of this wake-up\'s cards; her reason is kept fo
   assert.deepEqual(reach([A, 'MOCK 一']), ['accepted']);
   // One person a wake-up: a second is refused as a whole.
   assert.throws(() => reach([A, 'MOCK 一'], [B, 'MOCK 二']), { code: 'VALIDATION_ERROR' });
-  // The general floor of what she writes: the old lexicon, a long number, an empty or an over-long one.
-  const refused = { sensitive: 'MOCK 那个诊断的事', unsafe_text: 'MOCK 9999000', empty: '  ', too_long: 'MOCK' + '长'.repeat(REACH.reasonChars) };
+  // The general floor of what she writes: the old lexicon, an ID or card number, an empty or an over-long one.
+  const refused = { sensitive: 'MOCK 那个诊断的事', unsafe_text: 'MOCK 4111 1111 1111 1111', empty: '  ', too_long: 'MOCK' + '长'.repeat(REACH.reasonChars) };
   for (const [why, reason] of Object.entries(refused)) assert.deepEqual(reach([B, reason]), [`rejected:${why}`], reason);
   assert.doesNotMatch(everything(a), /那个诊断的事/);
   // The latest `reach` of a wake-up is the one that counts. B's reason tells what A said, word for word: the owner reads it.
@@ -1075,7 +1075,7 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   assert.deepEqual(metadata(a, 'initiative').out.itemRefs, { i1: 'own-wonder' });
   // A sensitive title or excerpt is dropped whole; a read nobody reported on stays `started`.
   const sensitive = act({ action: 'read', url: 'http://health.example.org/a' });
-  a.selfRecord('qq', { streamId: OWN, activityResult: { id: sensitive.activityId, title: 'MOCK 我的密码是多少', excerpt: 'MOCK 编号 12345678 的页面' } });
+  a.selfRecord('qq', { streamId: OWN, activityResult: { id: sensitive.activityId, title: 'MOCK 我的密码是多少', excerpt: 'MOCK 编号 4111111111111111 的页面' } });
   done(second.id);
   assert.deepEqual(records(a, 'activities').at(-1), { id: sensitive.activityId, at: clock.now, day: '2027-01-15', wakeId: second.id, cardId: 'card:default', kind: 'web', host: 'health.example.org', title: '', excerpt: '', status: 'done', doneAt: clock.now });
   assert.equal(a.selfRecordList('activity', { cardId: 'card:default', done: true }).length, 1);
