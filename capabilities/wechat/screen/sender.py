@@ -14,6 +14,9 @@ A sendId is attempted at most once: a second call returns the first result.
 A record still 'attempting' at start-up never reached Enter and becomes
 failed; 'unknown' stays unknown forever. Nothing is ever resent.
 Ledger and logs hold length and HMAC only, never the text.
+
+A file (outfile.OutFile) goes the same way, with what the real client shows of
+one left to a FileLook. There is none yet: files are refused (outfile.py).
 """
 
 import difflib
@@ -26,6 +29,7 @@ import health
 import store
 from dedup import normalize
 from ocr import OcrTap, OcrUnavailable
+from outfile import OutFile, placed
 
 SENT, FAILED, UNKNOWN = 'sent', 'failed', 'unknown'
 ATTEMPTING = 'attempting'
@@ -104,7 +108,8 @@ def result_of(send_id, rec):
 
 class Sender:
     def __init__(self, backend, ocr, nav, cal, ledger, own_sends, hasher,
-                 check_state, log, clock=time.monotonic, sleep=time.sleep, templates=None):
+                 check_state, log, clock=time.monotonic, sleep=time.sleep, templates=None,
+                 file_look=None, out_dir=None):
         self.x = backend
         self.ocr = ocr
         self.nav = nav
@@ -117,22 +122,26 @@ class Sender:
         self.clock = clock
         self.sleep = sleep
         self.templates = templates if templates is not None else emoji.Templates()
+        self.file_look = file_look       # outfile.FileLook; None: no file is ever sent
+        self.out_dir = out_dir
 
     def send(self, account, text, send_id, before_paste=None):
         """Returns (result dict, opened) where opened says the chat for
         account was opened and attributed (so the caller can read it).
         before_paste (checkNewer): called once the chat is open, before
-        anything is pasted; True -> failed/newer_messages, nothing typed."""
+        anything is pasted; True -> failed/newer_messages, nothing typed.
+        `text` may be an OutFile."""
         rec = self.ledger.get(send_id)
         if rec:
             return result_of(send_id, rec), False
-        digest = self.hasher.digest(text)
+        digest = self._digest(text)
         if not self.ledger.claim(send_id, len(text), digest):
             return result_of(send_id, self.ledger.get(send_id)), False
         t0 = self.clock()
         state = {'entered': False, 'opened': False}
         try:
-            status, reason = self._attempt(account, text, digest, send_id, state, before_paste)
+            attempt = self._attempt_file if isinstance(text, OutFile) else self._attempt
+            status, reason = attempt(account, text, digest, send_id, state, before_paste)
         except OcrUnavailable:
             status, reason = (UNKNOWN, 'ocr_unavailable') if state['entered'] else (FAILED, 'ocr_unavailable')
         except Exception as e:  # never let a crash turn into a resend
@@ -147,11 +156,14 @@ class Sender:
 
     def refuse(self, send_id, text, reason):
         """Record a send that is refused before any screen action."""
-        digest = self.hasher.digest(text)
+        digest = self._digest(text)
         if self.ledger.claim(send_id, len(text), digest):
             self.ledger.set(send_id, FAILED, reason)
             self.log('send', status=FAILED, reason=reason, len=len(text), hmac=digest, ms=0)
         return result_of(send_id, self.ledger.get(send_id))
+
+    def _digest(self, text):
+        return self.hasher.digest(text.fingerprint() if isinstance(text, OutFile) else text)
 
     def _safe_clear(self):
         try:
@@ -159,7 +171,9 @@ class Sender:
         except Exception:
             pass
 
-    def _attempt(self, account, text, digest, send_id, st, before_paste=None):
+    def _open(self, account, st, before_paste):
+        """The chat of this account open and its input box empty -> None, or
+        why not (status, reason)."""
         if self.check_state() != health.LOGGED_IN:
             return FAILED, 'not_logged_in'
         self.nav.open_account(account)
@@ -174,7 +188,12 @@ class Sender:
             self.nav.clear_input()
             if self.nav.input_text(self.x.capture()).text.strip():
                 return FAILED, 'input_not_empty'
+        return None
 
+    def _attempt(self, account, text, digest, send_id, st, before_paste=None):
+        refused = self._open(account, st, before_paste)
+        if refused:
+            return refused
         self.nav.focus_input()
         self.x.set_clipboard(text)
         self.x.key('ctrl+v')
@@ -230,6 +249,56 @@ class Sender:
             if marker == 'error':
                 return FAILED, 'exclamation'
             if marker == 'spinner':
+                clean_since = None
+                continue
+            now = self.clock()
+            if clean_since is None:
+                clean_since = now
+            if now - clean_since >= t['send_clean_hold']:
+                return SENT, None
+        return UNKNOWN, 'timeout'
+
+    def _attempt_file(self, account, file, digest, send_id, st, before_paste=None):
+        if self.file_look is None:
+            return FAILED, 'not_calibrated'
+        refused = self._open(account, st, before_paste)
+        if refused:
+            return refused
+        with placed(self.out_dir, file) as path:
+            self.nav.focus_input()
+            self.x.set_clipboard_file(path, self.file_look.target)
+            self.x.key('ctrl+v')
+            self.nav.pause(2)
+            img = self.x.capture()
+            if not self.file_look.pasted(img, file):
+                reason = 'readback_mismatch'
+            elif self.check_state() != health.LOGGED_IN:
+                reason = 'not_logged_in'
+            elif not self.nav.attribution(img, expect=account).ok:       # a file cannot be read back like a text: look twice
+                reason = 'attribution'
+            else:
+                reason = None
+            if reason:
+                self.nav.clear_input()
+                return FAILED, reason
+            # Commit point, as for a text.
+            self.ledger.set(send_id, UNKNOWN, 'pending')
+            st['entered'] = True
+            self.x.key('Return')
+            return self._observe_file(file, img)
+
+    def _observe_file(self, file, before):
+        t = self.cal['timing']
+        deadline = self.clock() + t['file_observe']
+        clean_since = None
+        while self.clock() < deadline:
+            self.sleep(t['send_poll'])
+            if self.check_state() != health.LOGGED_IN:
+                return UNKNOWN, 'state_lost'
+            seen = self.file_look.bubble(self.x.capture(), before, file)
+            if seen == 'error':
+                return FAILED, 'exclamation'
+            if seen != 'clean':
                 clean_since = None
                 continue
             now = self.clock()

@@ -2,7 +2,7 @@
 
 wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
 
-当前状态：生产容器里跑的是 0.4.0，仓库里是 0.4.1，镜像还没有构建：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址。0.4.0 在真机上（2026-12-26）重发过的文件和链接网址都拿不到，0.4.1 改的就是这两处。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
+当前状态：生产容器里跑的是 0.4.1：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址。仓库里是 0.5.0，镜像还没有构建：多了发文件的接口 `/send-file`，但还没有在真机上校准，一律拒绝发送（见“发文件（未上线）”）。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
 
 ## OCR：RapidOCR（本地 CPU）
 
@@ -30,6 +30,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `dedup.py` | 尾巴对齐、翻页缝合、gap；HMAC（密钥文件必须是 0600）；`OwnSends` 识别本桥发出的气泡 |
 | `nav.py` | 打开列表行、按备注码搜索、切回停车会话、读输入框 |
 | `sender.py` | 发送状态机和 `SendLedger`（sendId 幂等） |
+| `outfile.py` | 发出去的文件：扩展名白名单、文件名清洗、临时放在 tmpfs；`FileLook`（真机画面的识别，还没有） |
 | `events.py` | 事件缓冲；seq 单调递增并持久化 |
 | `server.py` | Unix socket 上的 HTTP/1.1 + JSON |
 | `loop.py` | 单线程主循环 `Driver`，以及 `main()` |
@@ -46,6 +47,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `GET /state` → `{state, since, lastEventSeq, groups}`（`groups`：本次启动以来打开读过的群，`{account, title, lastSeen, memberCount?}`）。`state` 取 `LOGGED_IN | QR_SHOWN | CONFIRM_ON_PHONE | BANNER | POPUP | NO_WINDOW | UNKNOWN`；`since` 是 ISO UTC 时间。
 - `GET /events?after=<seq>&wait=<秒, ≤30>` → `{events:[{seq, eventId:'wechat:<account>:<seq>', account, kind, text?, voiceSeconds?, ocrConfidence?, group?, at}], lastEventSeq}`。这是长轮询；`kind` 取 `text | image | voice | card | sticker | recall | self_sent_elsewhere | gap`。群消息的 `account` 是 `group:<群名>`，带 `group: {title, speaker, mentionsSelf, system, memberCount?}`（`system: true` 表示来自群里居中的系统行，如撤回，没有 speaker）（详见 DRIVER-API.md 的群聊增补段）。
 - `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`；`account` 可以是 `group:<群名>`。
+- `POST /send-file {account, name, data（base64）, sendId, checkNewer?}` → 同 `/send`；未上线，一律 `failed/not_calibrated`。
 - `GET /health` → `{ok:true, version}`。
 - `GET /media/<mediaId>` → `image/png`，取一次就删；不认识、已取过、过期都是 404。`image`、`sticker` 事件带可选的 `mediaId`，`text` 事件带可选的 `quote: {text, ocrConfidence}`；`/state` 多一个可选的 `media` 计数（详见 DRIVER-API.md 的 "Pictures, stickers and quotes"）。
 
@@ -78,6 +80,19 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 4. 落盘 `unknown`（fsync）之后再按 Enter。
 5. 最多观察 15 s。出现红色感叹号或"拒收"系统行，判 `failed`；新的右侧气泡文字相似度 ≥ 0.9 且连续 3 s 没有标记，判 `sent`；其余情况一律判 `unknown`。
 6. 重启时，还处于 `attempting` 的记录（没按过 Enter）改成 `failed/interrupted_before_enter`；`unknown` 保持不变。永不重发。
+
+## 发文件（未上线）
+
+规则和文字一样，由 `Sender._attempt_file` 执行：同一本 `sends.json`（长度是字节数，HMAC 是内容哈希的），同一个 sendId 只试一次，按回车前先落盘 `unknown`，之后不重发；
+打开会话后核对标题，粘贴后在同一帧上再核对一次；没有确认粘贴对了就清空输入框，判 `failed`。文件写进 `out_dir`（tmpfs）下一个新建的 0700 目录，这次发送结束就删。
+
+**开关**：画面上“文件已在输入框里”“气泡在上传、成功、失败”是什么样，由 `outfile.FileLook` 回答，它现在没有实现，`main()` 也不传，所以每个文件都在碰屏幕之前判 `failed/not_calibrated`。没有配置项能打开它。上线前要做的：
+
+1. 主人跑 `deploy/wechat/file-probe.mjs`（[deploy/wechat/README.md](../../../deploy/wechat/README.md)“试发文件”），取回真机画面。
+2. 按画面写 `FileLook`：剪贴板类型、输入框里的样子、气泡的三种状态，数字进 `calibration.py`；在 `main()` 里传给 `Driver`。
+3. 微信如果弹确认窗口，`_attempt_file` 要学会确认和关掉它（现在有窗口就不是 `LOGGED_IN`，会判失败，但不会关窗口）。
+4. 自己发出的文件气泡现在会被 `_emit` 报成 `self_sent_elsewhere`；要让 `OwnSends` 认得它。
+5. 核对 `file_observe`（60 s，估计值）够不够传 8 MiB，以及发完就删临时文件会不会打断上传。
 
 ## calibration 中还是估计的值
 

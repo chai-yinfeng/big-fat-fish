@@ -11,7 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { DriverClient, DRIVER_VERSION } from '../driver-client.js';
+import { DriverClient, DRIVER_VERSION, SEND_FILE } from '../driver-client.js';
 import { eventFromDriver } from '../source.js';
 
 const MAIN = fileURLToPath(new URL('../screen/main.py', import.meta.url));
@@ -171,4 +171,25 @@ test('the Python driver: an image and a sticker carry a mediaId whose PNG is ans
   assert.equal(media.held, 0);
   assert.equal(media.taken, 2);
   assert.ok(!stderr().includes('合成'), 'no text in the driver log');
+});
+
+test('a file: the largest one reaches the Python driver, which refuses it for good without touching the screen; a driver without the call is a sure "not sent"; what may not be sent is not asked', { skip: SKIP }, async t => {
+  const { client, command, dump, stderr } = await startDriver(t);
+  command({ op: 'add_chat', title: 'Z01 测试', msgs: [{ side: 'left', text: '很早以前的合成消息' }] });
+  const file = { account: 'Z01', name: '合成表.xlsx', data: Buffer.alloc(SEND_FILE.maxBytes, 1), sendId: 'file-1' };
+  const refused = { sendId: 'file-1', status: 'failed', reason: 'not_calibrated' };
+  assert.deepEqual(await client.sendFile(file), refused);
+  assert.deepEqual(await client.sendFile({ ...file, data: Buffer.from('x') }), refused);
+  assert.equal((await dump('Z01 测试')).enterCount, 0);
+  for (const bad of [{ name: 'a.exe' }, { name: 'pdf ' + 'x' }, { name: null }, { data: Buffer.alloc(0) }, { data: Buffer.alloc(SEND_FILE.maxBytes + 1) }, { data: 'text' }]) await assert.rejects(client.sendFile({ ...file, ...bad }), { code: 'DRIVER_REQUEST_INVALID' });
+  assert.ok(!stderr().includes('合成'), 'no name in the driver log');
+
+  const old = path.join(fs.mkdtempSync('/tmp/wxo-'), 's.sock'), server = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.statusCode = 404; res.end('{"error":"not_found"}'); }); });
+  await new Promise(resolve => server.listen(old, resolve));
+  t.after(() => { server.close(); fs.rmSync(path.dirname(old), { recursive: true, force: true }); });
+  const before = new DriverClient({ socketPath: old });
+  assert.deepEqual(await before.sendFile({ ...file, data: Buffer.from('x') }), { ...refused, reason: 'unsupported' });
+  await assert.rejects(before.send({ account: 'Z01', text: '好', sendId: 'x' }), { code: 'DRIVER_UNAVAILABLE' });
+  const python = fs.readFileSync(new URL('../screen/outfile.py', import.meta.url), 'utf8');
+  assert.deepEqual([...SEND_FILE.extensions], [.../^EXTENSIONS = \((.*)\)$/m.exec(python)[1].matchAll(/'(\w+)'/g)].map(m => m[1]));
 });

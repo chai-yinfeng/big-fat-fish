@@ -7,9 +7,18 @@ Text for the clipboard goes through xclip's stdin, never argv, so it does not sh
 
 import os
 import subprocess
+from urllib.parse import quote
 
 import frame as fr
 from health import WindowInfo
+
+
+# The two clipboard types a file manager offers a copied file as, and what each holds. Which of them WeChat takes is not
+# known yet (deploy/wechat/file-probe.mjs asks the real client).
+FILE_TARGETS = {
+    'text/uri-list': lambda uri: uri + '\r\n',
+    'x-special/gnome-copied-files': lambda uri: 'copy\n' + uri,
+}
 
 
 class XBackend:
@@ -32,6 +41,10 @@ class XBackend:
         raise NotImplementedError
 
     def set_clipboard(self, text):
+        raise NotImplementedError
+
+    def set_clipboard_file(self, path, target):
+        """Offer one file as the clipboard type `target` (FILE_TARGETS)."""
         raise NotImplementedError
 
     def scroll(self, x, y, direction, clicks):
@@ -105,10 +118,16 @@ class XdotoolBackend(XBackend):
         self._run(['xdotool', 'key', '--clearmodifiers', combo])
 
     def set_clipboard(self, text):
+        self._xclip([], text)
+
+    def set_clipboard_file(self, path, target):
+        self._xclip(['-t', target], FILE_TARGETS[target]('file://' + quote(path)))
+
+    def _xclip(self, args, text):
         # xclip forks to own the selection; with captured stdout run() would
         # wait for that child, so its output goes to /dev/null instead.
         try:
-            r = subprocess.run(['xclip', '-selection', 'clipboard', '-i'], env=self.env,
+            r = subprocess.run(['xclip', '-selection', 'clipboard', '-i'] + args, env=self.env,
                                input=text.encode('utf-8'), stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=20)
         except (OSError, subprocess.TimeoutExpired):

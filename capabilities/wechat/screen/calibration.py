@@ -246,6 +246,7 @@ CALIBRATION = {
         'send_observe': 15.0,          # watch for our bubble at most this long
         'send_clean_hold': 3.0,        # no spinner/exclamation for this long -> sent
         'send_poll': 0.5,
+        'file_observe': 60.0,          # the same for a file, which goes up first (loop.SEND_WAIT is longer)
         'max_scroll_pages': 3,
         # A voice's transcript and a picture still loading are waited for (loop.py), the chat left open meanwhile.
         'transcript_wait': 30.0,       # at most this long after the voice was first seen, then without

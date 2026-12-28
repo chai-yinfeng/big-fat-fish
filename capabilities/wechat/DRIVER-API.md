@@ -123,10 +123,30 @@ value (its persisted seq was lost), the bridge starts again from the driver's va
 The bridge writes its own record (`unknown` from the moment it calls) before it calls, counts a message as delivered
 only on `sent`, and never sends again what is `unknown`.
 
+## `POST /send-file` (NOT LIVE)
+
+A draft of sending one file. **Every driver so far refuses it**: `failed` with reason `not_calibrated`, before anything
+touches the screen. Nobody has yet seen how the real client shows a pasted file, so there is nothing to tell "it went
+out" by (screen/README.md, 发文件). No configuration opens it. A driver before 0.5.0 answers 404, which
+`driver-client.js` `sendFile` turns into `failed` with reason `unsupported`; both are a sure "not sent".
+
+```json
+{ "account": "Z01", "name": "报告.pdf", "data": "<base64>", "sendId": "3f2a…", "checkNewer": true }
+```
+
+- The answer, `account`, `sendId`, `checkNewer` and every rule of `/send` are the same: one attempt per `sendId`, ever
+  (texts and files share one ledger); `unknown` is on disk before Enter and is never sent again; the chat's title is
+  checked, for a file once more after the paste.
+- `data`: 1 byte to 8 MiB, the limit of the files taken in (`screen/files.py` `MAX_BYTES`).
+- `name`: its extension must be one of `txt md csv pdf docx xlsx pptx` (`screen/outfile.py` `EXTENSIONS`). The file is
+  sent under a cleaned name: any directory cut off; control and text-direction characters made spaces, `<>:"|?*` made
+  `_`; at most 80 characters and 200 bytes, the extension kept.
+- Anything outside this is refused with 400 (`bad_name`, `bad_data`; a body too large: 413) and recorded nowhere.
+
 ## `GET /health`
 
 ```json
-{ "ok": true, "version": "0.4.1" }
+{ "ok": true, "version": "0.5.0" }
 ```
 
 Liveness of the driver process only; says nothing about the login (that is `/state`). `version` is `screen/config.py`
@@ -135,7 +155,7 @@ the driver's image is released apart. A bridge or driver that is older or newer 
 added since is optional. `0.1.0` has no `mediaId`, `/media`, `/state` `media` or `quote`;
 `0.2.0` no `transcript` and no `card`; `0.3.0` has the same fields and takes some messages for another kind (a typed
 line ending in `27"` for a voice, a light gray picture for a text), no `mediaId` on a file and no
-`url` on a link; `0.4.0` never has a `url`, and no `mediaId` on a file that was sent before.
+`url` on a link; `0.4.0` never has a `url`, and no `mediaId` on a file that was sent before; `0.4.1` has no `/send-file`.
 
 ## Small emoji in a text
 

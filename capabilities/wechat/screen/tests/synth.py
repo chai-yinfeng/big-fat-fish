@@ -165,6 +165,9 @@ class FakeWeChat(XBackend):
         self.scroll_off = 0
         self.input = ''
         self.clipboard = ''
+        self.clipboard_file = None   # (path, target), as WeChat is offered it
+        self.input_file = None       # (name, bytes) waiting in the input box
+        self.file_target = 'text/uri-list'   # the clipboard type this WeChat takes a file from
         self.search = None
         self.select_all = False
         self.alive = True
@@ -177,6 +180,7 @@ class FakeWeChat(XBackend):
         self.garble_paste = False
         self.emoji_pictures = False  # draw [名称] in the input box and in our sent bubble as pictures
         self.enter_count = 0
+        self.sent_files = []         # [(name, bytes)]
         self.on_enter = None
         self.registry = {}
         self._frames = []
@@ -222,7 +226,10 @@ class FakeWeChat(XBackend):
         return list(self.wins) + ([popup[0]] if popup else [])
 
     def set_clipboard(self, text):
-        self.clipboard = text
+        self.clipboard, self.clipboard_file = text, None
+
+    def set_clipboard_file(self, path, target):
+        self.clipboard, self.clipboard_file = '', (path, target)
 
     def click(self, x, y):
         self._step()
@@ -273,6 +280,11 @@ class FakeWeChat(XBackend):
         elif combo == 'ctrl+v':
             if self.search is not None:
                 self.search = self.clipboard
+            elif self.clipboard_file:
+                path, target = self.clipboard_file
+                if target == self.file_target:
+                    with open(path, 'rb') as f:
+                        self.input_file = (os.path.basename(path), f.read())
             else:
                 text = self.clipboard
                 if self.garble_paste:
@@ -283,12 +295,21 @@ class FakeWeChat(XBackend):
             return
         elif combo == 'Delete':
             if self.select_all:
-                self.input = ''
+                self.input, self.input_file = '', None
         elif combo == 'End':
             self.scroll_off = 0
         elif combo == 'Return':
             if self.search is not None:
                 self.search = None     # as on 4.1: Enter takes the first suggestion, no chat opens
+            elif self.input_file:
+                self.enter_count += 1
+                (name, data), self.input_file = self.input_file, None
+                if self.send_outcome != 'vanish':
+                    self.chats[self.current].append(Msg('right', 'card', status=self.send_outcome,
+                                                        card={'type': 'file', 'title': name, 'size': '%dB' % len(data)}))
+                    self.sent_files.append((name, data))
+                if self.on_enter:
+                    self.on_enter(self)
             elif self.input:
                 self.enter_count += 1
                 text, self.input = self.input, ''
@@ -476,6 +497,9 @@ class FakeWeChat(XBackend):
                         x += 14 * len(t)
             else:
                 self._text(img, reg, (x0 + 4, y0 + 8, x0 + 4 + 14 * min(60, len(self.input)), y0 + 20), self.input)
+        if self.input_file:          # invented: nobody has seen the real one
+            x0, y0, _, _ = cal['regions']['input_text']
+            fill(img, (x0 + 4, y0 + 4, x0 + 200, y0 + 60), (225, 225, 225))
 
     def _render_chat(self, img, reg):
         cal, bc = self.cal, self.cal['bubbles']
@@ -784,11 +808,12 @@ def make_config(tmp, state_dir=None):
                hmac_key_path=make_key_file(tmp),
                socket_path=os.path.join(tmp, 's.sock'),
                files_root=os.path.join(tmp, 'xwechat_files'),
-               link_dir=os.path.join(tmp, 'links'))
+               link_dir=os.path.join(tmp, 'links'),
+               out_dir=os.path.join(tmp, 'out'))
     return cfg
 
 
-def make_driver(test, screen=None, cal=None, state_dir=None, ocr=None):
+def make_driver(test, screen=None, cal=None, state_dir=None, ocr=None, file_look=None):
     from loop import Driver
     cal = cal or cal_copy()
     screen = screen or FakeWeChat(cal)
@@ -797,5 +822,5 @@ def make_driver(test, screen=None, cal=None, state_dir=None, ocr=None):
     logs = LogBuffer()
     driver = Driver(cfg, screen, ocr or FakeOcr(screen), cal, logs.log,
                     clock=clock, mono=clock, sleep=clock.sleep,
-                    tmpfs_check=lambda p: True)
+                    tmpfs_check=lambda p: True, file_look=file_look)
     return driver, screen, clock, logs

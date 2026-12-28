@@ -46,6 +46,7 @@ from log import Log
 from media import MediaStore
 from nav import Navigator
 from ocr import OcrUnavailable, UnavailableOcr, load_engine
+from outfile import OutFile
 from sender import SendLedger, Sender, own_digest, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
@@ -100,7 +101,7 @@ class Wait:
 class Driver:
     def __init__(self, cfg, backend, ocr, cal=CALIBRATION, log=None,
                  clock=time.time, mono=time.monotonic, sleep=time.sleep,
-                 tmpfs_check=fr.is_tmpfs):
+                 tmpfs_check=fr.is_tmpfs, file_look=None):
         self.cfg, self.cal, self.x, self.ocr = cfg, cal, backend, ocr
         self.log = log or Log()
         self.clock, self.mono, self.sleep = clock, mono, sleep
@@ -122,7 +123,8 @@ class Driver:
         self.nav = Navigator(backend, ocr, cal, sleep, known=known, log=self.log)
         self.emoji = emoji.Templates.load(cfg.get('emoji_dir'))
         self.sender = Sender(backend, ocr, self.nav, cal, self.ledger, self.own, hasher,
-                             self.check_state, self.log, clock=mono, sleep=sleep, templates=self.emoji)
+                             self.check_state, self.log, clock=mono, sleep=sleep, templates=self.emoji,
+                             file_look=file_look, out_dir=cfg['out_dir'])
         self.watcher = fr.RegionWatcher(cal['dhash']['size'], cal['dhash']['min_bits'])
         self.ocr_ready = not isinstance(ocr, UnavailableOcr)
         self.queue = queue.Queue()
@@ -165,12 +167,15 @@ class Driver:
         return self.media.take(media_id)
 
     def send(self, account, text, send_id, check_newer=False):
+        """`text`: a string, or an outfile.OutFile."""
         with self.inflight_lock:
             job = self.inflight.get(send_id)       # a duplicate of a running send waits for it
         if job is None:
             rec = self.ledger.get(send_id)
             if rec:
                 return result_of(send_id, rec)
+            if isinstance(text, OutFile) and self.sender.file_look is None:
+                return self.sender.refuse(send_id, text, 'not_calibrated')
             if self.tracker.snapshot()[0] != health.LOGGED_IN:
                 return self.sender.refuse(send_id, text, 'not_logged_in')
             if not self.ocr_ready:

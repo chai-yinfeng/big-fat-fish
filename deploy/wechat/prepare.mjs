@@ -21,8 +21,8 @@ import { pathToFileURL } from 'node:url';
  * and compose names exactly one. When what goes into the image changes, raise VERSION, driver-client.js DRIVER_VERSION
  * and this tag together, then record the new IMAGE_CONTENT_SHA256 (prepare.test.mjs computes it and says so). The
  * container that is running keeps the image in its own compose.yaml until `--upgrade` and a recreate. */
-export const IMAGE = 'companion-wechat-driver:0.4.1-wechat4.1.13.29';
-export const IMAGE_CONTENT_SHA256 = 'e9278b1df1a468e4eba9e283616d2d38fcc97740d60ae5b50c8dc03c77ee66dc';
+export const IMAGE = 'companion-wechat-driver:0.5.0-wechat4.1.13.29';
+export const IMAGE_CONTENT_SHA256 = '352cdca5d7038985ae0328aff84850aa05419d288711aed5db088fdd20b77cbd';
 export const PROJECT = 'companion-world-wechat';
 export const CONTAINER = 'companion-wechat-driver';
 export const LOGIN_PORT = 6080;
