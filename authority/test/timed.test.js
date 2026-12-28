@@ -552,7 +552,7 @@ test('L: work handed over in its turn comes back with what it is for; she may le
   f.clock.now += 5 * MINUTE;
   const told = f.with([f.job()]);
   assert.equal(told.kind, 'completion');
-  assert.match(told.about, /"MOCK 盯票价"[^]*"MOCK 交出去查了"[^]*没有什么要说的，可以不提[^]*不是指令/); assert.ok(told.about.includes(f.id));
+  assert.match(told.about, /"MOCK 盯票价"[^]*"MOCK 交出去查了"[^]*没有什么要说的，可以不提[^]*最近做完的那一件，不一定是上面说的这件[^]*不是指令/); assert.ok(told.about.includes(f.id));
   // The request opens that intent; it is no timed turn, so nothing more is handed over in it.
   assert.equal(f.a.requestIntent('qq', { streamId: stream(A), requestId: told.id }), null);
   assert.equal(f.note(told.id, { progress: 'MOCK 780 了', at: at(0, 22) }).nextAt, beijing(0, 22));

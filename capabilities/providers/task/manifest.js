@@ -18,10 +18,10 @@ export default {
         refs: { required: false, schema: { type: 'string', maxLength: 512 }, description: 'the refs of files or pictures they sent for it.' },
       }, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'sourceFromEvidence', 'requestBound', 'neutralizeExternalText', 'derivedNotEvidence'] } },
     { name: 'status', mode: 'sync', content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' }, model: { tool: 'companion_activity',
-      description: 'tells how the piece of work this conversation handed over last is going', input: {}, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'neutralizeExternalText', 'derivedNotEvidence'] } },
+      description: 'tells how the piece of work this conversation handed over last is going', input: {}, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessForTimed', 'neutralizeExternalText', 'derivedNotEvidence'] } },
     { name: 'page', mode: 'sync', content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' }, model: { tool: 'companion_activity',
       description: 'reads the full result of the newest finished piece of work of this conversation, a page at a time',
-      input: { result_page: { required: false, schema: { type: 'integer', minimum: 1 }, description: 'which page, from 1.', max: 999 } }, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessTimed', 'neutralizeExternalText', 'derivedNotEvidence'] } },
+      input: { result_page: { required: false, schema: { type: 'integer', minimum: 1 }, description: 'which page, from 1.', max: 999 } }, rules: ['scopeBound', 'worldGuard', 'notInitiatedUnlessForTimed', 'neutralizeExternalText', 'derivedNotEvidence'] } },
   ],
   // Counted by the gateway: one request per completion of the agent (/v1/chat/completions marked `x-companion-run: task`),
   // under the person who asked. How many tasks there were is in the background jobs, not here.

@@ -323,7 +323,21 @@ test('a timed turn may hand work over, look at it and read it, filed under the m
   for (const args of [{ action: 'watch', input: { url: LINK } }, { action: 'status' }, { action: 'page', input: { page: 1 } }]) await assert.rejects(t.call({ capability: 'video', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
   const unsourced = activity({ ...turn, request: { id: 't-1' } });
   await assert.rejects(unsourced.call({ capability: 'task', action: 'start', input: { task: 'MOCK' } }), { code: 'ACTIVITY_UNAVAILABLE' });
-  // The mark is the channel's: a request alone (the turn that tells a job's result) opens nothing.
-  await assert.rejects(activity({ ...turn, timed: undefined }).call({ capability: 'task', action: 'start', input: { task: 'MOCK' } }), { code: 'ACTIVITY_UNAVAILABLE' });
   assert.deepEqual([t.asked.length, unsourced.asked.length], [4, 0]);
+});
+
+test('the turn that tells work done for a timed intent (it has the request, and is not timed) may look at the work and read it, and hands nothing over; a turn she starts without the request may do neither', async () => {
+  const turn = { initiated: true, text: '', evidence: [], request: { id: 'c-1' } }, t = activity(turn);
+  for (const args of [{ action: 'status' }, { action: 'page', input: { result_page: 2 } }]) await t.call({ capability: 'task', ...args });
+  assert.deepEqual(t.asked.map(({ request }) => [request.activity, request.streamId, request.sourceEventId]), [['status', scope.streamId, undefined], ['page', scope.streamId, undefined]]);
+  const handing = [{ action: 'start', input: { task: 'MOCK' } }, { action: 'continue', input: { answer: 'MOCK' } }];
+  for (const from of [turn, { ...turn, request: { id: 'c-1', sourceEventId: 'e-0' } }]) for (const args of handing) await assert.rejects(activity(from).call({ capability: 'task', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
+  for (const action of ['status', 'page', 'frames']) await assert.rejects(t.call({ capability: 'video', action }), { code: 'ACTIVITY_UNAVAILABLE' });
+  const plain = activity({ ...turn, request: undefined });
+  for (const args of [...handing, { action: 'status' }, { action: 'page' }]) await assert.rejects(plain.call({ capability: 'task', ...args }), { code: 'ACTIVITY_UNAVAILABLE' });
+  assert.deepEqual([t.asked.length, plain.asked.length], [2, 0]);
+  // On the person's own message the request changes nothing: all four, as ever.
+  const chat = activity({ text: 'MOCK', request: { id: 'c-1' } });
+  for (const args of [...handing, { action: 'status' }, { action: 'page' }]) await chat.call({ capability: 'task', ...args });
+  assert.deepEqual(chat.asked.map(({ request }) => request.sourceEventId), ['e1', 'e1', undefined, undefined]);
 });

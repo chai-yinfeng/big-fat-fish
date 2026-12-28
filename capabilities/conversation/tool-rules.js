@@ -21,6 +21,10 @@ export const TOOL_RULES = Object.freeze({
   // A timed turn does what the person asked for (the channel says so, as Authority handed it out): work may be handed over in it.
   notInitiatedUnlessTimed: rule('turn', 'Refused in a turn she started herself (ACTIVITY_UNAVAILABLE), except a timed one.',
     context => { if (!context.turn.timed) TOOL_RULES.notInitiated(context); }),
+  // Looking only: also in the turn that tells work done for a timed intent still open. Authority gives that turn its request
+  // (agent.js `input.request`), and no other turn she starts has one.
+  notInitiatedUnlessForTimed: rule('turn', 'Refused in a turn she started herself (ACTIVITY_UNAVAILABLE), except a timed one and the one that tells work handed over for a timed intent.',
+    context => { if (!context.turn.request) TOOL_RULES.notInitiatedUnlessTimed(context); }),
   // Only a link the person sent in this very message: it is not the model's to choose.
   linkFromThisMessage: rule('request', 'input.url must appear, exactly as given, in what the person wrote in this turn, and not start with "-".',
     ({ declared, input, turn }) => {

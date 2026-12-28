@@ -334,6 +334,7 @@ export function renderTimedAbout({ id, text, repeat = 'once', progress, progress
     `这件活是为你答应对方的一件定时的事做的：${JSON.stringify(text)}${heardNote({ heard })}`,
     progressLine({ progress, progressAt, now }), toldLine({ toldAt, setAt, now }),
     '结果里有变化、要对方拿主意、做完了或做不下去，就跟对方说；没有什么要说的，可以不提。',
+    '要看全文用 companion_activity 的 task / page，它给的是这个聊天里最近做完的那一件，不一定是上面说的这件（这件可能没做成，也可能一次说了几件）：跟上面的结果对不上，就别当成这件的。',
     OUTSIDE_LINE, recordLine({ id, repeat }),
   ].filter(Boolean).join('\n');
 }
