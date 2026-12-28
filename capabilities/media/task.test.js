@@ -92,7 +92,7 @@ for (const who of ['owner', 'friend']) test(`${who}: handed over in a private ch
     { call: ['bash', { command: 'cat MOCK-a.csv | cut -d, -f2 | paste -sd+ - | bc; pwd; env | sort' }] },
     { call: ['read', { path: 'MOCK-a.csv' }] },
     { call: ['write', { path: 'result.md', content: '# MOCK 对账\n\n合计 3' }] },
-    { call: ['edit', { path: '/work/result.md', old: '合计 3', new: '合计 5\n' + '明细一行\n'.repeat(1500) }] },
+    { call: ['edit', { path: '/work/result.md', old: '合计 3', new: '合计 5\n' + '明细一行\n'.repeat(4500) }] },
     { call: ['look', { path: 'image-2.png', question: '写出上面的字' }] },
     { text: 'MOCK：两列加起来是 5。' },
   ]);

@@ -20,7 +20,8 @@ export const GATEWAY_MODEL = Object.freeze({
   baseUrl: 'http://model-gateway.invalid/v1',
   reasoning: true, input: ['text'],
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-  contextWindow: 65536, maxTokens: 4096,
+  // Never sent: pi lowers `max_tokens` by it when a request comes near. The model's own (as in ./gateway-route.mjs).
+  contextWindow: 1000000, maxTokens: 4096,
   compat: {
     thinkingFormat: 'deepseek', supportsStore: false, supportsDeveloperRole: false, maxTokensField: 'max_tokens',
     requiresReasoningContentOnAssistantMessages: true, supportsReasoningEffort: true, supportsStrictMode: false,

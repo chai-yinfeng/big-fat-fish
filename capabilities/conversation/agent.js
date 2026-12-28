@@ -1,6 +1,6 @@
 import { Agent } from '@earendil-works/pi-agent-core';
 import { conversationSessionId, retiredSessions, workSessionId } from './sessions.js';
-import { fitActiveWindowFolding, activeDialogue, withFolded, ACTIVE_CONTEXT_CHARS } from './window.js';
+import { fitRunWindow, activeDialogue, startRun, storedRun, ACTIVE_CONTEXT_CHARS, RUN_RESULTS_CHARS } from './window.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
 import { createCompanionTools, createSelfTools, createWorkTools, summaryOf, windowHoldsOutside, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
 import { collectWorkshop } from './workshop.js';
@@ -204,7 +204,8 @@ function validRequest({ scope, requestId, input, timeoutMs }) {
  * the standing profile of the person in this conversation), then the persisted
  * dialogue. Each run's note leads its user message and is stored with it
  * (`hub.memoryIds` lists the memory it carries, the continuation block's digests
- * included), so the next request is the previous one plus new messages; a memory
+ * included), so the next request is the previous one plus new messages (a long tool result is stored as its beginning
+ * only, so after such a run the next request differs from there on, once: window.js `storedRun`); a memory
  * already in the window is not retrieved again. `hub.personaRevision` records the persona the run was made
  * under: after a persona change the window keeps only two earlier runs.
  * A run she starts herself (`input.initiated`, set by the channel, never by the model) has no message of
@@ -300,9 +301,9 @@ export function createConversationExecutor({ authority, content, store, model, s
     // herself otherwise asks by what the channel names only, as before.
     const recent = wake ? briefingRecall(input.text, work) : query ? recentLines(persisted.messages) : [];
     const evidence = input.evidence || [], carried = !initiated && typeof input.event === 'string';
-    // `folded`: tool results of this run folded to make it fit its window (window.js); stored folded as they were sent.
     let entityId, failure, gatewayFailure, requests = 0;
-    const folded = new Set();
+    // What this run's requests folded and dropped so far (window.js).
+    const shown = startRun();
     async function current(budgetChars, query, extra = {}) {
       let context;
       try { context = await authority.context({ streamId: scope.streamId, query, budgetChars, ...extra }); }
@@ -378,14 +379,14 @@ export function createConversationExecutor({ authority, content, store, model, s
       streamFn: (m, context, options) => streamFn(m, context, { ...options, gatewayFailure: code => { gatewayFailure = code; }, ...(initiated && input.poke !== true || wake ? { initiated: true } : {}), ...(group ? { group: true } : {}), ...(prompt.person && !wake && !group && (!initiated || input.poke === true) ? { person: prompt.person } : {}) }), sessionId, toolExecution: 'sequential',
       identity: { attribution: null, userAgent: { custom: 'big-fat-fish-conversation' } },
       transformContext: async messages => {
-        const before = folded.size;
-        try { return fitActiveWindowFolding(messages, folded, windowChars); }
+        const before = shown.folded.size;
+        try { return fitRunWindow(messages, shown, windowChars); }
         catch (error) {
           failure = error.code;
-          if (error.code === 'ACTIVE_CONTEXT_LIMIT') reportCeiling(authority, log, 'conversation.window', { chars: messages.reduce((total, message) => total + JSON.stringify(message).length, 0), max: windowChars, folded: folded.size });
+          if (error.code === 'ACTIVE_CONTEXT_LIMIT') reportCeiling(authority, log, 'conversation.window', { chars: messages.reduce((total, message) => total + JSON.stringify(message).length, 0), max: windowChars, folded: shown.folded.size });
           throw error;
         }
-        finally { if (folded.size > before) reportCeiling(authority, log, 'conversation.tool_results', { folded: folded.size - before, max: windowChars }); }
+        finally { if (shown.folded.size > before) reportCeiling(authority, log, 'conversation.tool_results', { folded: shown.folded.size - before, max: RUN_RESULTS_CHARS }); }
       },
       prepareRequest: async ({ context }) => {
         try {
@@ -424,7 +425,9 @@ export function createConversationExecutor({ authority, content, store, model, s
     // A heartbeat she lets pass is not kept: nothing was said, and the group's lines it showed were never recorded
     // (the channel shows them again in a later run). Matched as the channels match it (anywhere in the reply).
     if (heartbeat && DECLINED.test(text)) return text;
-    store.append(sessionId, persisted.validBytes, { requestId, at: Date.now(), messages: withFolded(added.filter(message => message.role !== 'system'), folded).map(withoutThinking) });
+    // Stored within the history window: a long tool result keeps its beginning only (window.js storedRun). From the next
+    // run on it is replayed as stored, so the provider's cached prefix ends there once and never again.
+    store.append(sessionId, persisted.validBytes, { requestId, at: Date.now(), messages: storedRun(added.filter(message => message.role !== 'system').map(withoutThinking), shown, windowChars) });
     return text;
   }
   return {

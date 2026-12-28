@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createCompanionTools, REJECTION_HINTS, REMEMBER_HINTS, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, rulesOf } from './tools.js';
+import { createCompanionTools, REJECTION_HINTS, REMEMBER_HINTS, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, rulesOf, boundedContent, PAGE_OUTPUT_CHARS, TOOL_OUTPUT_CHARS } from './tools.js';
 import { TOOL_RULES } from './tool-rules.js';
 import { neutralizeNoteMarkers } from './agent.js';
 import { filesHere } from '../providers/task/limits.js';
@@ -136,11 +136,14 @@ test('a turn she started herself cannot start or look at an activity; unknown ca
 });
 
 test('status and page carry no source; a page is a bounded machine-made text marked as neither evidence nor the person\'s words', async () => {
-  const t = activity({ answer: request => request.activity === 'page' ? { status: 'done', page: request.input.page ?? 1, pages: 3, text: 'MOCK-PAGE '.repeat(700), derived: true, isNewEvidence: true, isVerbatimUserText: true } : { status: 'processing', stage: 'transcribe', percent: 40, derived: true } });
+  const t = activity({ answer: request => request.activity === 'page' ? { status: 'done', page: request.input.page ?? 1, pages: 3, text: 'MOCK-PAGE '.repeat(request.input.page === 2 ? 2100 : 1500), derived: true, isNewEvidence: true, isVerbatimUserText: true } : { status: 'processing', stage: 'transcribe', percent: 40, derived: true } });
   assert.deepEqual(await t.call({ capability: 'video', action: 'status' }), { status: 'processing', stage: 'transcribe', percent: 40, derived: true, isNewEvidence: false, isVerbatimUserText: false });
   const page = await t.call({ capability: 'video', action: 'page', input: { page: 2 } });
-  assert.deepEqual([page.page, page.pages, page.isNewEvidence, page.isVerbatimUserText, page.truncated, JSON.stringify(page).length <= 6000], [2, 3, false, false, true, true]);
-  assert.equal((await t.call({ capability: 'video', action: 'page' })).page, 1);
+  assert.deepEqual([page.page, page.pages, page.isNewEvidence, page.isVerbatimUserText, page.truncated, JSON.stringify(page).length <= PAGE_OUTPUT_CHARS], [2, 3, false, false, true, true]);
+  // A page of the size the content service makes is whole; anything that is not a page keeps the limit of every tool.
+  const first = await t.call({ capability: 'video', action: 'page' });
+  assert.deepEqual([first.page, first.text.length, first.truncated], [1, 15000, undefined]);
+  assert.ok(JSON.stringify(boundedContent({ text: 'x'.repeat(15000) })).length <= TOOL_OUTPUT_CHARS);
   assert.deepEqual(t.asked.map(item => item.request), [
     { action: 'activity', capability: 'video', activity: 'status', input: {}, streamId: scope.streamId, memoryEpoch: 0 },
     { action: 'activity', capability: 'video', activity: 'page', input: { page: 2 }, streamId: scope.streamId, memoryEpoch: 0 },
@@ -236,6 +239,8 @@ test('a page of a longer text says in words that it is not read to the end, how 
   assert.equal(await read(), '这是第 1/3 页，还没读完：还有 2 页没读。接着读用 read，同一个 url，page=2。没读完就不要说读完了。');
   assert.match(await read(3), /第 3\/3 页，还没读完：还有 1 页没读[^]*page=2/); assert.match(await read(9), /^没有第 9 页，一共 3 页，还没读完：还有 1 页/); assert.equal(await read(2), undefined);
   assert.match(await read(1, { action: 'read', url: 'https://example.com/MOCK-other' }), /还有 2 页/);
+  // A page number from before (the pages were smaller then), first thing in a run: it is told where the text is.
+  assert.match(await run()(9), /^没有第 9 页，一共 3 页，还没读完：还有 3 页没读[^]*page=1/);
   // Going on in a later run: what was read before is not called unread.
   const later = run(); assert.match(await later(2), /第 2\/3 页，还没读完：还有 1 页没读[^]*page=3/); assert.equal(await later(3), undefined);
   assert.match(await run()(0, { action: 'readfile', ref: 'media:1' }), /接着读用 readfile，同一个 ref，page=2/);

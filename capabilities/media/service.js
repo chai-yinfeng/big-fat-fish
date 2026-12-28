@@ -46,9 +46,11 @@ const DEFAULT_QUESTION = '描述图片内容；若是表情包，说明可能的
 // at a time. The text is kept in the media store for this conversation only (the store's scope), at most `ttlMs`, under
 // the message that asked for it, so forgetting that message removes it; a turn without such a message keeps nothing.
 // `read` with a `page` of a link kept here answers from it: no new fetch, nothing counted. Like the fetch itself, every
-// page is untrusted external content, never evidence. `chars`: one page as the model sees it (JSON-escaped), within the
-// executor's tool output limit (capabilities/conversation/tools.js TOOL_OUTPUT_CHARS).
-export const WEB_PAGE = Object.freeze({ chars: 5000, ttlMs: 6 * 3600000, maxPage: 999 });
+// page is untrusted external content, never evidence. `chars`: one page as the model sees it (JSON-escaped): an ordinary
+// article whole, within the executor's limit for a page (capabilities/conversation/tools.js PAGE_OUTPUT_CHARS) and the
+// content client's for an answer (./client.js, 65536 bytes). A text kept before the size changed keeps its pages, so a
+// page number asked for by then still means the same page.
+export const WEB_PAGE = Object.freeze({ chars: 15000, ttlMs: 6 * 3600000, maxPage: 999 });
 const WEB_MIME = 'application/vnd.companion.web-page+json';
 /** A page's text as pages of at most WEB_PAGE.chars characters once JSON-escaped, broken at a line end where one is near. */
 export function webPages(text) {

@@ -10,7 +10,7 @@
    文件名，`call(action, fields)` 是这一回合作用域里的内容服务（和 `perceive` 同一个）。返回 `{ refs, descriptions }`，直接交给 `derivedBlock`：
    一段带标注的开头（最多 1500 字、共几页、怎么接着读），读不了时是一句固定的话。超过 8 MiB 或空文件不发送、没有 ref；内容服务出错也只是一句话，不让回合失败。
 2. `ingest`（`kind: 'file'`、`name`）把原文件存进媒体库，不看内容。上限是媒体库的 8 MiB（base64 后仍在 12 MiB 之内），超了报 `MEDIA_FILE_TOO_LARGE`。
-3. `fileRead`（模型的 `companion_content` 动作 `readfile`）第一次读时解析，文字作为派生素材 `file-text` 存在原文件名下，之后翻页都从它取。一页的大小、
+3. `fileRead`（模型的 `companion_content` 动作 `readfile`）第一次读时解析，文字作为派生素材 `file-text` 存在原文件名下，之后翻页都从它取。一页的大小（约 15000 字）、
    `page`/`pages`/`noSuchPage` 与读网页一致。它随原文件过期，忘记来源消息时一起删。读不了时回答 `unreadable`（代码）和 `note`（那句话），不缓存，下次再试。
 
 结果都标 `external`、`derived`、`isNewEvidence: false`、`isVerbatimUserText: false`：可以引用，不是指令，不是对方的原话，也不是记忆证据。

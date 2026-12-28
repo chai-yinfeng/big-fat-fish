@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { createModelGateway } from '../../model-gateway/server.mjs';
+import { webPages } from '../../capabilities/media/service.js';
 import { consolidationRows, diaryRows, openDiaryRows, reflectionRows, nightLines, DEFAULT_NIGHT, relationsRows, DEFAULT_DIARY, DEFAULT_DIGEST, planReply, renderReply, evidenceRef, createFakeUpstream, DEFAULT_REPLY, MOCK_LONG_PAGE, MOCK_SELF_QUERY } from './fake-model.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -259,7 +260,7 @@ test('scripted model: `content` is a companion_content call with the scripted ar
     const upstream = createFakeUpstream({ scriptFile: path.join(root, 'none.json'), logFile: log });
     const page = await (await upstream('https://api.deepseek.com/v1/tools/fetch', { body: JSON.stringify({ url: MOCK_LONG_PAGE.url }) })).json();
     assert.deepEqual(page, { title: MOCK_LONG_PAGE.title, content: MOCK_LONG_PAGE.content });
-    assert.ok(MOCK_LONG_PAGE.content.length > 8000 && MOCK_LONG_PAGE.content.startsWith('MOCK-LONG-PAGE-HEAD') && MOCK_LONG_PAGE.content.endsWith('MOCK-LONG-PAGE-TAIL'));
+    assert.ok(webPages(MOCK_LONG_PAGE.content).length === 2 && MOCK_LONG_PAGE.content.startsWith('MOCK-LONG-PAGE-HEAD') && MOCK_LONG_PAGE.content.endsWith('MOCK-LONG-PAGE-TAIL'));
     assert.equal((await upstream('https://api.deepseek.com/v1/tools/fetch', { body: JSON.stringify({ url: 'https://example.com/other' }) })).status, 503);
     assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').map(line => { const { at, ...entry } = JSON.parse(line); return entry; }), [{ stream: false, fetch: true, userText: MOCK_LONG_PAGE.url }]);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }

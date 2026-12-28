@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fitActiveWindow, fitActiveWindowFolding, withFolded, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, FOLDED_NOTE } from './window.js';
+import { fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
 
 const system = { role: 'system', content: 'prompt', timestamp: 0 };
 const run = (n, size = 400) => [
@@ -126,25 +126,89 @@ test('persona change: the first run under a new revision keeps two earlier runs;
   assert.equal(fitActiveWindow(short, 32000), short);
 });
 
-test('folding: the current run\'s tool results, oldest first, until it fits; never the person\'s message; still too large is the old error', () => {
-  const big = (n, size) => [
-    { role: 'assistant', content: [{ type: 'toolCall', id: 'big' + n, name: 'recall', arguments: {} }], stopReason: 'toolUse' },
-    { role: 'toolResult', toolCallId: 'big' + n, toolName: 'recall', content: [{ type: 'text', text: 'r'.repeat(size) }], details: { outside: true } },
-  ];
-  const current = [{ role: 'user', content: [{ type: 'text', text: 'MOCK-问' }] }, ...big(1, 3000), ...big(2, 3000), ...big(3, 1000)];
-  const folded = new Set();
-  // Within the window: nothing folded.
-  assert.equal(fitActiveWindowFolding([system, ...run(1), ...current], folded, 32000).length, 2 + run(1).length + current.length - 1);
-  assert.equal(folded.size, 0);
-  const sent = fitActiveWindowFolding([system, ...run(1), ...current], folded, 6000);
-  assert.deepEqual([...folded], ['big1']);
-  const results = sent.filter(m => m.role === 'toolResult' && m.toolCallId.startsWith('big'));
-  assert.deepEqual(JSON.parse(results[0].content[0].text), { truncated: true, folded: true, tool: 'recall', note: FOLDED_NOTE });
-  assert.deepEqual(results[0].details, { outside: true });
-  assert.equal(results[1].content[0].text.length, 3000);
-  assert.equal(sent.find(m => m.role === 'user' && m.content[0].text === 'MOCK-问').content[0].text, 'MOCK-问');
-  // Folded once, folded on every later request of the run; the stored copy is the same.
-  assert.deepEqual(withFolded(current, folded)[2], results[0]);
-  // A person's message alone over the window: folding nothing helps.
-  assert.throws(() => fitActiveWindowFolding([system, { role: 'user', content: [{ type: 'text', text: 'x'.repeat(7000) }] }, ...big(4, 10)], new Set(), 6000), { code: 'ACTIVE_CONTEXT_LIMIT' });
+const page = (n, chars, extra = {}) => [
+  { role: 'assistant', content: [{ type: 'toolCall', id: 'page' + n, name: 'companion_content', arguments: { page: n } }], stopReason: 'toolUse' },
+  { role: 'toolResult', toolCallId: 'page' + n, toolName: 'companion_content', content: [{ type: 'text', text: JSON.stringify({ content: `${n}`.repeat(chars), page: n, pages: 9, isNewEvidence: false }) }], details: { outside: true }, ...extra },
+];
+const ask = { role: 'user', content: [{ type: 'text', text: 'MOCK-问' }] };
+const answer = { role: 'assistant', content: [{ type: 'text', text: 'MOCK-答' }], stopReason: 'stop' };
+const sizeOf = messages => messages.reduce((total, message) => total + JSON.stringify(message).length, 0);
+const told = message => JSON.parse(message.content[0].text);
+const resultsOf = messages => messages.filter(message => message.role === 'toolResult' && message.toolCallId.startsWith('page'));
+const paired = messages => assert.deepEqual(messages.filter(m => m.role === 'toolResult').map(m => m.toolCallId), messages.flatMap(m => m.role === 'assistant' ? m.content.filter(b => b.type === 'toolCall').map(b => b.id) : []));
+
+test('a run within the window is sent and stored exactly as before', () => {
+  const messages = [system, ...run(1), ...run(2), ask, ...page(1, 4000)], state = startRun();
+  assert.deepEqual(fitRunWindow(messages, state), fitActiveWindow(messages));
+  assert.deepEqual(fitRunWindow(messages, state), messages);
+  assert.deepEqual(storedRun(messages.slice(messages.indexOf(ask)), state), messages.slice(messages.indexOf(ask)));
+  // Over the window with the history: the same cut.
+  const long = [system, ...run(1), ...run(2), ...run(3), ...run(4), ask, ...page(1, 4000)];
+  assert.deepEqual(fitRunWindow(long, startRun(), 6000), fitActiveWindow(long, 6000));
+});
+
+test('a long text is whole in the requests of its run, drops only what its stored form drops, and is stored as its beginning', () => {
+  const history = [...run(1), ...run(2)], current = [ask, ...page(1, 15000), ...page(2, 8000)], state = startRun();
+  const sent = fitRunWindow([system, ...history, ...current], state);
+  assert.deepEqual(sent.slice(-current.length), current);
+  assert.equal(state.folded.size, 0);
+  const stored = storedRun([...current, answer], state);
+  assert.ok(sizeOf(stored) <= ACTIVE_CONTEXT_CHARS);
+  paired(stored);
+  for (const [index, message] of resultsOf(stored).entries()) {
+    const value = told(message);
+    assert.ok(message.content[0].text.length <= STORED_RESULT_CHARS && message.content[0].text.length > STORED_RESULT_CHARS - 10);
+    assert.match(value.content, new RegExp(`^${index + 1}+$`));
+    assert.equal(value.shortened, SHORTENED_PAGE_NOTE);
+    assert.deepEqual([value.page, value.pages, message.details], [index + 1, 9, { outside: true }]);
+  }
+  // The same run, the same bytes; and once stored it is not cut again.
+  assert.deepEqual(storedRun([...current, answer], startRun()), stored);
+  assert.deepEqual(storedRun(stored, startRun()), stored);
+  // The next run keeps the history this one's last request had, and this run as stored.
+  const next = activeDialogue([...history, ...stored, { role: 'user', content: [{ type: 'text', text: 'MOCK-再问' }] }]);
+  assert.deepEqual(next.slice(0, -1), [...sent.slice(1, -current.length), ...stored]);
+});
+
+test('a run whose tool results still do not fit the window is stored at three quarters of it, so the next run replays it; the start never moves back while it lasts', () => {
+  const state = startRun(), current = [ask], starts = [];
+  for (let n = 1; n <= 4; n++) { current.push(...page(n, 15000)); fitRunWindow([system, ...run(1), ...run(2), ...current], state); starts.push(state.start); }
+  assert.deepEqual(starts, [...starts].sort((a, b) => a - b));
+  const stored = storedRun([...current, answer], state);
+  assert.ok(sizeOf(stored) <= ACTIVE_CONTEXT_CHARS * 3 / 4);
+  paired(stored);
+  assert.ok(resultsOf(stored).every(message => told(message).shortened === SHORTENED_PAGE_NOTE && message.details.outside));
+  assert.ok(activeDialogue([...stored, { role: 'user', content: [{ type: 'text', text: 'x'.repeat(3000) }] }]).includes(ask));
+  // Results without a text to cut go whole, oldest first; the rest and the calls stay.
+  const rows = Array.from({ length: 4 }, (_, n) => page(n, 1).map(message => message.role === 'toolResult' ? { ...message, content: [{ type: 'text', text: JSON.stringify({ results: ['r'.repeat(5000)] }) }] } : message)).flat();
+  const kept = resultsOf(storedRun([ask, ...rows, answer], startRun())).map(message => told(message).note);
+  assert.deepEqual(kept, [DROPPED_NOTE, DROPPED_NOTE, undefined, undefined]);
+});
+
+test('over the capacity of a run: what she has seen is folded, oldest first, and says not to read it again; what never fitted says it was not seen', () => {
+  const state = startRun(), current = [ask];
+  let sent;
+  for (let n = 1; n <= 6; n++) {
+    current.push(...page(n, 15000)); sent = fitRunWindow([system, ...current], state);
+    assert.ok(sizeOf(resultsOf(sent)) <= RUN_RESULTS_CHARS);
+    // The newest is always there, whole.
+    assert.equal(told(resultsOf(sent).at(-1)).content.length, 15000);
+  }
+  const notes = resultsOf(sent).map(message => told(message).note);
+  assert.deepEqual(notes, [FOLDED_NOTE, FOLDED_NOTE, undefined, undefined, undefined, undefined]);
+  assert.ok(resultsOf(sent).every(message => message.details.outside));
+  assert.doesNotMatch(FOLDED_NOTE, /再调用/);
+  // Asked again with nothing new: the same bytes.
+  assert.deepEqual(fitRunWindow([system, ...current], state), sent);
+  // Six at once: none was seen before, so the last ones wait, and the stored run does not call them read.
+  const batch = startRun(), all = [ask, ...Array.from({ length: 6 }, (_, n) => page(n + 1, 15000)).flat()];
+  assert.deepEqual(resultsOf(fitRunWindow([system, ...all], batch)).map(message => told(message).note), [undefined, undefined, undefined, undefined, UNSEEN_NOTE, UNSEEN_NOTE]);
+  assert.deepEqual(resultsOf(storedRun([...all, answer], batch)).slice(-2).map(message => told(message).note), [UNSEEN_NOTE, UNSEEN_NOTE]);
+  // Then the fifth alone: seen ones make room for it.
+  const again = resultsOf(fitRunWindow([system, ...all, ...page(7, 15000)], batch));
+  assert.deepEqual([told(again[0]).note, told(again.at(-1)).content.length], [FOLDED_NOTE, 15000]);
+});
+
+test('a person\'s message over the window alone is still the old error', () => {
+  assert.throws(() => fitRunWindow([system, { role: 'user', content: [{ type: 'text', text: 'x'.repeat(7000) }] }, ...page(1, 10)], startRun(), 6000), { code: 'ACTIVE_CONTEXT_LIMIT' });
 });

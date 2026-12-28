@@ -63,10 +63,14 @@ function cut(messages, limit, low) {
  */
 export function fitActiveWindow(messages, limit = ACTIVE_CONTEXT_CHARS, low = lowFor(limit)) {
   const { lead, runs, start } = cut(messages, limit, low);
-  if (!start) return messages;
+  return start ? windowed(lead, runs.slice(start).flat(), start) : messages;
+}
+/** The system messages, the first of them ended with the marker once something was cut, and the kept messages. */
+function windowed(lead, kept, start) {
+  if (!start) return [...lead, ...kept];
   const [head, ...rest] = lead;
   if (head?.role !== 'system' || typeof head.content !== 'string') throw fail('ACTIVE_CONTEXT_LIMIT');
-  return [{ ...head, content: head.content + '\n\n' + WINDOW_MARKER }, ...rest, ...runs.slice(start).flat()];
+  return [{ ...head, content: head.content + '\n\n' + WINDOW_MARKER }, ...rest, ...kept];
 }
 
 /** The dialogue messages `fitActiveWindow` keeps for this transcript (no system message needed). */
@@ -75,33 +79,107 @@ export function activeDialogue(messages, limit = ACTIVE_CONTEXT_CHARS, low = low
   return runs.slice(start).flat();
 }
 
-/** What stands in a tool result of the current run that was folded to make the run fit: which tool it was, that it was
- * cut (`truncated`), and that it can be asked for again. */
-export const FOLDED_NOTE = '这条工具结果太长，这一回合放不下，已经收起；需要的话可以再调用一次。';
-/** A folded copy of a tool result message (`details` kept: it says whether the result was outside content). */
-export function foldToolResult(message) {
-  return { ...message, content: [{ type: 'text', text: JSON.stringify({ truncated: true, folded: true, tool: message.toolName, note: FOLDED_NOTE }) }] };
+/** What the tool results of the current run may hold in its requests, in serialized characters: a capacity of its own
+ * beside the replayed history, so a long text can be read to its end within one run. */
+export const RUN_RESULTS_CHARS = 64000;
+/** The most of one tool result a stored run keeps (as much as any tool but a page read gives, tools.js
+ * TOOL_OUTPUT_CHARS), and the least kept of a text before the whole result goes. */
+export const STORED_RESULT_CHARS = 6000;
+const STORED_HEAD_CHARS = 600;
+/** In place of a result of the current run that the model was sent before and that no longer fits: not to be read again. */
+export const FOLDED_NOTE = '这条结果你刚才已经看过，这一回合放不下，先收起了。不用再读一遍：接着读下一页，或者照实说。';
+/** In place of one that never fitted (several asked for at once): it was not seen. */
+export const UNSEEN_NOTE = '这条结果这一回合放不下，你还没有看到。先看完手上的，再单独读它；没读到就照实说。';
+/** On a stored result of which only the beginning is kept, a page or anything else; and in place of one that is gone. */
+export const SHORTENED_PAGE_NOTE = '这一页那时已经读过，这里只留了开头；对方问细节再读。';
+export const SHORTENED_NOTE = '这条结果那时已经看过，这里只留了开头；需要细节再查。';
+export const DROPPED_NOTE = '这条结果那时已经看过，内容没有留下；需要细节再查。';
+
+const sizeOf = messages => messages.reduce((total, message) => total + JSON.stringify(message).length, 0);
+// Copies: `details` stays, it says whether the result was outside content.
+const withText = (message, value) => ({ ...message, content: [{ type: 'text', text: JSON.stringify(value) }] });
+const folded = (message, note) => withText(message, { truncated: true, folded: true, tool: message.toolName, note });
+const isResult = message => message.role === 'toolResult' && typeof message.toolCallId === 'string';
+
+/** The largest number up to `high` that `fits`, at least `low`. */
+function largest(low, high, fits) {
+  while (low < high) { const middle = Math.ceil((low + high) / 2); if (fits(middle)) low = middle; else high = middle - 1; }
+  return low;
 }
-/** `messages` with the tool results whose call IDs are in `folded` folded. */
-export const withFolded = (messages, folded) => messages.map(message => message?.role === 'toolResult' && folded.has(message.toolCallId) ? foldToolResult(message) : message);
+/** The text of a tool result that may be cut to its beginning: `cut(chars)` is the message with that much of it, and
+ * says so. Null when the result has no such text. */
+function textOf(message) {
+  let value;
+  try { value = JSON.parse(message.content[0].text); } catch { return null; }
+  const key = value !== null && typeof value === 'object' && ['content', 'description', 'text'].find(name => typeof value[name] === 'string');
+  if (!key) return null;
+  const { shortened, ...rest } = value, text = value[key];
+  const cut = chars => chars >= text.length ? message : withText(message, { ...rest, [key]: text.slice(0, chars).replace(/[\ud800-\udbff]$/, ''), shortened: value.page === undefined ? SHORTENED_NOTE : SHORTENED_PAGE_NOTE });
+  return { length: text.length, cut };
+}
+
+/** State of one run, kept by the caller while it lasts: the results folded in its requests (call ID -> whether the
+ * model had been sent it before), those it was sent, and where the replayed history starts (it only moves on). */
+export const startRun = () => ({ folded: new Map(), sent: new Set(), start: 0 });
 
 /**
- * `fitActiveWindow`, and when the current run alone does not fit: its tool results, oldest first, folded one at a time
- * (foldToolResult) until it fits. `folded` (a Set of tool call IDs) is kept by the caller for the whole run: a result
- * folded once stays folded on every later request of the run, and the caller stores the run with the same results
- * folded, so what is stored is what the model was sent. The person's message and what she said are never touched.
- * Still too large with every tool result of the run folded: ACTIVE_CONTEXT_LIMIT, as before.
+ * A run (its user message first) as it is stored, and as it counts for the history window while it is still running:
+ * no tool result longer than STORED_RESULT_CHARS, only its beginning is kept and it says so. A run that still does not
+ * fit `limit` is brought down to three quarters of it, so that the run after it can still replay it: its texts, oldest
+ * first, keep less of their beginning, then whole results go, oldest first. The person's message, what she said and
+ * her calls are never touched, and every call keeps its result. Made from the run alone, so the same run always
+ * gives the same bytes.
  */
-export function fitActiveWindowFolding(messages, folded, limit = ACTIVE_CONTEXT_CHARS, low = lowFor(limit)) {
-  let lastUser = -1;
-  messages.forEach((message, index) => { if (message.role === 'user') lastUser = index; });
-  const current = messages.slice(lastUser + 1).filter(message => message.role === 'toolResult' && typeof message.toolCallId === 'string');
-  for (;;) {
-    try { return fitActiveWindow(withFolded(messages, folded), limit, low); }
-    catch (error) {
-      const next = current.find(message => !folded.has(message.toolCallId));
-      if (error?.code !== 'ACTIVE_CONTEXT_LIMIT' || !next) throw error;
-      folded.add(next.toolCallId);
-    }
+export function storedRun(messages, run, limit = ACTIVE_CONTEXT_CHARS) {
+  const out = messages.map(message => {
+    if (!isResult(message)) return message;
+    if (run.folded.get(message.toolCallId) === false) return folded(message, UNSEEN_NOTE);
+    if (message.content[0]?.type !== 'text' || message.content[0].text.length <= STORED_RESULT_CHARS) return message;
+    const text = textOf(message);
+    return text ? text.cut(largest(0, text.length, chars => text.cut(chars).content[0].text.length <= STORED_RESULT_CHARS)) : folded(message, DROPPED_NOTE);
+  });
+  const results = out.flatMap((message, index) => isResult(message) ? [index] : []);
+  if (sizeOf(out) + WINDOW_MARKER_RESERVE <= limit) return out;
+  const target = Math.floor(limit * 3 / 4);
+  for (const index of results) {
+    const over = sizeOf(out) - target, text = textOf(out[index]);
+    if (over <= 0) break;
+    if (!text || text.length <= STORED_HEAD_CHARS) continue;
+    const most = JSON.stringify(out[index]).length - over;
+    out[index] = text.cut(largest(STORED_HEAD_CHARS, text.length, chars => JSON.stringify(text.cut(chars)).length <= most));
   }
+  for (const index of results) {
+    if (sizeOf(out) + WINDOW_MARKER_RESERVE <= limit) break;
+    out[index] = folded(out[index], DROPPED_NOTE);
+  }
+  return out;
+}
+
+/** The current run as this request sends it: whole, unless its tool results are over RUN_RESULTS_CHARS together. Then
+ * those the model was sent before are folded, oldest first, and stay folded for the rest of the run; if that is not
+ * enough (many asked for at once), of the new ones the last. */
+function sentRun(messages, run, capacity) {
+  const results = messages.filter(isResult);
+  const shape = message => run.folded.has(message.toolCallId) ? folded(message, run.folded.get(message.toolCallId) ? FOLDED_NOTE : UNSEEN_NOTE) : message;
+  while (sizeOf(results.map(shape)) > capacity) {
+    const open = results.filter(message => !run.folded.has(message.toolCallId)), seen = open.find(message => run.sent.has(message.toolCallId));
+    if (open.length < 2) break;
+    run.folded.set((seen ?? open.at(-1)).toolCallId, Boolean(seen));
+  }
+  for (const message of results) if (!run.folded.has(message.toolCallId)) run.sent.add(message.toolCallId);
+  return messages.map(message => isResult(message) ? shape(message) : message);
+}
+
+/**
+ * The messages of one request of a run: the replayed history as `fitActiveWindow` cuts it, with the current run counted
+ * as it will be stored (`storedRun`), then the current run with its tool results whole up to `capacity` (`sentRun`). So
+ * reading something long drops no more of the history than its stored form will, and an ordinary run is sent exactly
+ * as `fitActiveWindow` alone would. Only when the run does not fit even with every tool result gone: ACTIVE_CONTEXT_LIMIT.
+ */
+export function fitRunWindow(messages, run, limit = ACTIVE_CONTEXT_CHARS, low = lowFor(limit), capacity = RUN_RESULTS_CHARS) {
+  const at = messages.findLastIndex(message => message.role === 'user');
+  if (at < 0) return fitActiveWindow(messages, limit, low);
+  const current = messages.slice(at), { lead, runs, start } = cut([...messages.slice(0, at), ...storedRun(current, run, limit)], limit, low);
+  run.start = Math.max(run.start, start);
+  return windowed(lead, [...runs.slice(run.start, -1).flat(), ...sentRun(current, run, capacity)], run.start);
 }

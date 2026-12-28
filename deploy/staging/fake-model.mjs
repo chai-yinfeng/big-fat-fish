@@ -259,8 +259,8 @@ export function renderReply(plan) {
   return chunks.map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n';
 }
 
-/** The one page the fake web has: two pages of a read and longer than the 8000 characters the gateway once cut it to, its first and last lines marked. */
-export const MOCK_LONG_PAGE = Object.freeze({ url: 'https://example.com/MOCK-long-page', title: 'MOCK-LONG-PAGE', content: ['MOCK-LONG-PAGE-HEAD', ...Array.from({ length: 130 }, (_, n) => `MOCK-LONG-PAGE-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(40)), 'MOCK-LONG-PAGE-TAIL'].join('\n') });
+/** The one page the fake web has: two pages of a read (capabilities/media/service.js WEB_PAGE), its first and last lines marked. */
+export const MOCK_LONG_PAGE = Object.freeze({ url: 'https://example.com/MOCK-long-page', title: 'MOCK-LONG-PAGE', content: ['MOCK-LONG-PAGE-HEAD', ...Array.from({ length: 260 }, (_, n) => `MOCK-LONG-PAGE-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(40)), 'MOCK-LONG-PAGE-TAIL'].join('\n') });
 /** A search whose query contains this also finds that page (what she looks up on her own reads a link of her own search). */
 export const MOCK_SELF_QUERY = 'MOCK-自查';
 /** fetch stand-in. Every request is appended to `logFile`; anything but chat completions, web search and reading the

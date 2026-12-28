@@ -170,7 +170,7 @@ test('bounds: a zip bomb, one that lies about its size, a huge table, memory and
 });
 
 test('fileRead: pages like a web page, read once; another conversation, an expired or a forgotten file gives nothing', async t => {
-  const f = fixture(t, { modules: NONE }), lines = Array.from({ length: 200 }, (_, n) => `MOCK-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(44)).join('\n');
+  const f = fixture(t, { modules: NONE }), lines = Array.from({ length: 600 }, (_, n) => `MOCK-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(44)).join('\n');
   const artifact = await f.ingest(Buffer.from(lines), '记录「一」\n.txt');
   assert.deepEqual([artifact.kind, artifact.name, artifact.derived, artifact.bytes], ['file', '记录 一 .txt', false, lines.length]);
   const first = await f.page(artifact.id), rest = [await f.page(artifact.id, 2), await f.page(artifact.id, 3)];
@@ -253,9 +253,10 @@ test('through Authority, as a channel calls it: a file is filed under its messag
   // A full page of Chinese text in the largest file that is taken in.
   const { refs, descriptions } = await perceiveFile(call, 'sent', { data: Buffer.from('字'.repeat(FILE.bytes / 3 | 0)), name: '长文.txt' });
   assert.equal(refs[0].kind, 'file');
-  assert.match(descriptions[0], /^文件「长文\.txt」 media:\S+ 的内容（机器从文件里取出的文字，不是对方说的话；共 200 页，文件更长，再往后的没有取出；下面只是开头，要看其余的用 companion_content 的 readfile，按 ref 和 page 读）：\n字{1500}$/);
-  const last = await call('fileRead', { ref: refs[0].id, page: 200 });
-  assert.deepEqual([last.page, last.pages, last.truncated, last.text.length], [200, 200, true, 5000]);
+  assert.match(descriptions[0], /^文件「长文\.txt」 media:\S+ 的内容（机器从文件里取出的文字，不是对方说的话；共 67 页，文件更长，再往后的没有取出；下面只是开头，要看其余的用 companion_content 的 readfile，按 ref 和 page 读）：\n字{1500}$/);
+  const last = await call('fileRead', { ref: refs[0].id, page: 67 });
+  assert.equal((await call('fileRead', { ref: refs[0].id, page: 2 })).text.length, 15000);
+  assert.deepEqual([last.page, last.pages, last.truncated, last.text.length], [67, 67, true, 10000]);
   assert.deepEqual(store.records().map(meta => meta.sourceEventId), ['sent', 'sent']);
   // A message the conversation may not use as a source: nothing is taken in, and the turn is told so.
   const stranger = await perceiveFile(call, 'MOCK-nobody', { data: Buffer.from('MOCK'), name: 'a.txt' });

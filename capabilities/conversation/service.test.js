@@ -17,7 +17,8 @@ import { createConversationExecutor, neutralizeNoteMarkers, beijingTime, renderN
 import { DECLINE_MARK, reportDelivery, validDelivery } from './executor.js';
 import { createConversationServer } from './server.js';
 import { createConversationClient } from './client.js';
-import { WINDOW_MARKER, FOLDED_NOTE } from './window.js';
+import { WINDOW_MARKER, FOLDED_NOTE, SHORTENED_PAGE_NOTE } from './window.js';
+import { webPages } from '../media/service.js';
 import { tempRoot, tokenFile, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const scope = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
@@ -1079,30 +1080,64 @@ test('length line in the note: in a run with the person\'s words, not in a run s
   for (let n = 1; n < bodies.length; n++) assert.equal(JSON.stringify(bodies[n].messages.slice(1, bodies[n - 1].messages.length)), JSON.stringify(bodies[n - 1].messages.slice(1)), `request ${n + 1} extends request ${n}`);
 });
 
-test('a run too long for its window by its own tool results: the oldest are folded, as sent so stored, and replayed the same', async t => {
-  const logs = [];
-  const f = await setup(t, { limit: 9000, log: line => logs.push(line) });
-  f.authority.state.search = () => ({ items: [{ id: 'm1', excerpt: '茶'.repeat(5000) }], text: '' });
-  f.gateway.state.script.push(toolCall('recall', { query: '茶' }, 'r', 'a'), toolCall('recall', { query: '茶' }, 'r', 'b'), reply('查到了'));
-  assert.equal(await f.executor.execute(request('帮我查查')), '查到了');
-  // The third request carries the first result folded (which tool, cut, may be asked again); the second as it was.
-  const sent = toolMessages(f.gateway.state.bodies[2]);
-  assert.equal(sent.length, 2);
-  assert.deepEqual(JSON.parse(sent[0].content), { truncated: true, folded: true, tool: 'recall', note: FOLDED_NOTE });
-  assert.ok(sent[1].content.length > 5000);
-  // The person's message is untouched.
-  assert.equal(said(lastUser(f.gateway.state.bodies[2])), '帮我查查');
-  // Stored as sent.
-  const file = path.join(f.sessionsDir, conversationSessionId(scope.streamId, 0) + '.jsonl');
-  const stored = JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\n').at(-1)).messages.filter(m => m.role === 'toolResult');
-  assert.deepEqual(stored.map(m => m.content[0].text === sent[0].content), [true, false]);
+/** A content service whose web holds one text of `chars` characters, answered in pages as the real one does. */
+const longText = chars => Array.from({ length: Math.ceil(chars / 100) }, (_, n) => `第${String(n).padStart(4, '0')}行` + '长'.repeat(93) + '\n').join('').slice(0, chars);
+const webOf = text => { const pages = webPages(text); return body => ({ url: body.url, title: 'MOCK 长文', external: true, derived: true, page: body.page ?? 1, pages: pages.length, content: pages[(body.page ?? 1) - 1] }); };
+const readPage = (page, id) => toolCall('companion_content', { action: 'read', url: 'https://mock.invalid/a', page }, 'r', id);
+const storedMessages = f => JSON.parse(fs.readFileSync(path.join(f.sessionsDir, conversationSessionId(scope.streamId, 0) + '.jsonl'), 'utf8').trim().split('\n').at(-1)).messages;
+const inPages = messages => messages.map(m => JSON.parse(m.content)).filter(value => typeof value.content === 'string' && !value.shortened).map(value => value.content).join('');
+
+test('an article of 13500 characters is read whole in one call; the next run replays its beginning within the window, the same bytes from then on and after a restart', async t => {
+  const text = longText(13500), f = await setup(t);
+  f.authority.state.content = webOf(text);
+  f.gateway.state.script.push(reply('在'), readPage(1, 'a'), reply('看完了'));
+  await f.executor.execute(request('在吗')); await f.executor.execute(request('看看这篇 https://mock.invalid/a'));
+  const [, asked, told] = f.gateway.state.bodies;
+  assert.equal(inPages(toolMessages(told)), text);
+  // The earlier exchange is still there, and the request extends the one before it.
+  assert.equal(JSON.stringify(told.messages.slice(0, asked.messages.length)), JSON.stringify(asked.messages));
+  assert.equal(told.max_tokens, 4096);
+  // Stored shortened, with what marks it as from outside and as read.
+  const stored = storedMessages(f);
+  assert.ok(stored.reduce((total, m) => total + JSON.stringify(m).length, 0) <= 16000);
+  const kept = JSON.parse(stored.find(m => m.role === 'toolResult').content[0].text);
+  assert.ok(text.startsWith(kept.content) && kept.content.length > 5000);
+  assert.deepEqual([kept.shortened, kept.external, kept.derived, kept.isNewEvidence, kept.isVerbatimUserText], [SHORTENED_PAGE_NOTE, true, true, false, false]);
+  // The next request is the last one up to that result, then as stored; the ones after only extend it.
+  f.gateway.state.script.push(reply('是'), reply('好'));
+  await f.executor.execute(request('真的吗')); await f.restart().execute(request('嗯'));
+  const [next, later] = f.gateway.state.bodies.slice(-2);
+  assert.deepEqual(next.messages.slice(0, told.messages.length - 1), unthought(told.messages.slice(0, -1)));
+  assert.equal(toolMessages(next)[0].content, JSON.stringify(kept));
+  assert.equal(JSON.stringify(later.messages.slice(0, next.messages.length)), JSON.stringify(next.messages));
+  assert.ok(next.messages.slice(1).reduce((total, m) => total + JSON.stringify(m).length, 0) <= 16000);
+});
+
+test('a text of 23000 characters is all in the last request of the run, nothing folded', async t => {
+  const text = longText(23000), logs = [], f = await setup(t, { log: line => logs.push(line) });
+  f.authority.state.content = webOf(text);
+  f.gateway.state.script.push(readPage(1, 'a'), readPage(2, 'b'), reply('看完了'));
+  assert.equal(await f.executor.execute(request('看完跟我说说 https://mock.invalid/a')), '看完了');
+  assert.equal(inPages(toolMessages(f.gateway.state.bodies.at(-1))), text);
+  assert.ok(!logs.some(line => line.includes('conversation.tool_results')));
+});
+
+test('over 64000 characters the pages read first are folded, and say they were read; the run goes on to the end and is stored within the window', async t => {
+  const text = longText(80000), logs = [], f = await setup(t, { log: line => logs.push(line) });
+  f.authority.state.content = webOf(text);
+  const count = webPages(text).length;
+  assert.equal(count, 6);
+  f.gateway.state.script.push(...Array.from({ length: count }, (_, n) => readPage(n + 1, 'p' + n)), reply('看完了'));
+  assert.equal(await f.executor.execute(request('看完跟我说说 https://mock.invalid/a')), '看完了');
+  const sent = toolMessages(f.gateway.state.bodies.at(-1)).map(m => JSON.parse(m.content));
+  assert.deepEqual(sent.map(value => value.note ?? 'whole'), [FOLDED_NOTE, FOLDED_NOTE, 'whole', 'whole', 'whole', 'whole']);
   assert.ok(logs.some(line => line.startsWith('ceiling reached: conversation.tool_results folded=1')));
-  // The next run replays the folded result the same way (a prefix of what was sent).
-  f.gateway.state.script.push(reply('好'));
-  assert.equal(await f.executor.execute(request('谢谢')), '好');
-  const again = toolMessages(f.gateway.state.bodies.at(-1));
-  assert.ok(again.every(m => m.content.length < 5000 || m.content === sent[1].content));
-  // The hit is reported fire-and-forget; by now it has reached the authority.
+  assert.ok(storedMessages(f).reduce((total, m) => total + JSON.stringify(m).length, 0) <= 16000);
+  f.gateway.state.script.push(reply('在'));
+  assert.equal(await f.executor.execute(request('第一段讲什么')), '在');
+  const last = f.gateway.state.bodies.at(-1).messages;
+  assert.deepEqual(last.filter(m => m.role === 'tool').map(m => m.tool_call_id), last.flatMap(m => m.tool_calls ?? []).map(call => call.id));
+  assert.equal(toolMessages(f.gateway.state.bodies.at(-1)).length, count);
   assert.ok(f.authority.state.requests.some(r => r.route === '/v1/ceilings/hit'));
 });
 

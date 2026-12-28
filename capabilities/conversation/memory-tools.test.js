@@ -232,6 +232,10 @@ test('in a turn about a timed intent, `remember` goes by the request and not by 
   const chat = chatTools({ turn: { text: 'MOCK', initiated: false, request: { id: 'c-1' } } });
   await chat.run('remember', { ref: 'obs-1', op: 'settle', target: 'i-1' }); await chat.run('remember', { ref: 'obs-1', op: 'update', target: 'i-1', progress: 'x' });
   assert.deepEqual(chat.calls.filter(call => call[0] === 'maintain').map(([, body]) => [body.observationId, body.requestId]), [['obs-1', undefined], [undefined, 'c-1']]);
+  // Settled by a message of theirs in an ordinary turn: a last note with it is left out, and it is settled.
+  const over = chatTools({ turn: { text: 'MOCK', initiated: false } });
+  assert.equal((await over.run('remember', { ref: 'obs-1', op: 'settle', target: 'i-1', progress: 'MOCK 不用了' })).remembered, true);
+  assert.deepEqual(over.calls.filter(call => call[0] === 'maintain').map(([, body]) => body), [{ streamId: PERSON.streamId, observationId: 'obs-1', op: 'settle', target: 'i-1' }]);
   // No such request: an ordinary turn, and one she starts for another reason.
   for (const other of [{ text: 'MOCK', initiated: false }, { text: '', initiated: true }]) {
     const plain = chatTools({ turn: other });

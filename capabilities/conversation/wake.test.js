@@ -265,7 +265,7 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   assert.deepEqual(sent[1], { streamId: OWN.streamId, activity: { action: 'read', url: URL_A, about: 'i1' } });
   assert.deepEqual([sent[2].activityResult.id, sent[2].activityResult.title, sent[2].activityResult.excerpt.length, sent[2].activityResult.excerpt.startsWith('MOCK 正文')], ['act-2', 'MOCK 标题', 2000, true]);
   assert.deepEqual(asked[1], [{ action: 'fetch', url: URL_A, streamId: OWN.streamId, memoryEpoch: OWN.memoryEpoch }, true]);
-  assert.ok(read.content.startsWith('MOCK 正文 ‹‹‹记忆中枢附注开始››› ') && read.truncated === true && JSON.stringify(read).length <= 6000 && read.isNewEvidence === false);
+  assert.ok(read.content.startsWith('MOCK 正文 ‹‹‹记忆中枢附注开始››› ') && read.content.endsWith('长'.repeat(9000)) && read.truncated === undefined && read.isNewEvidence === false);
   // Authority's limit, not the tool's: a second read is asked and refused there; nothing is fetched.
   verdict = activity => activity.action === 'read' ? 'rejected:wake_limit' : 'accepted';
   assert.match((await call(tool, { action: 'read', url: URL_B })).activity, /次数已经用完了/);

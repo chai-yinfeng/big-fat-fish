@@ -62,11 +62,11 @@ export const TOOL_RULES = Object.freeze({
   // before this run is not known here, so a run that begins at a later page counts from there.
   pagesLeftSaid: rule('result', 'A page of a longer text says which page it is, how many are not read yet (counted over this run) and how to read on.',
     ({ value, declared, input, pagesRead }) => {
-      if (!isObject(value) || !Number.isSafeInteger(value.page) || !(value.pages > 1)) return value;
+      if (!isObject(value) || !Number.isSafeInteger(value.page) || !(value.pages > 1 || value.page > value.pages)) return value;
       const field = input.url === undefined ? 'ref' : 'url', key = field + ' ' + input[field], read = pagesRead.get(key) ?? new Set();
       if (value.page <= value.pages) read.add(value.page);
       pagesRead.set(key, read);
-      const from = Math.min(...read), left = Array.from({ length: value.pages }, (_, index) => index + 1).filter(page => !read.has(page) && !(page < from));
+      const from = read.size ? Math.min(...read) : 1, left = Array.from({ length: value.pages }, (_, index) => index + 1).filter(page => !read.has(page) && !(page < from));
       if (!left.length) return value;
       const next = left.find(page => page > value.page) ?? left[0];
       return { ...value, unread: `${value.page > value.pages ? `没有第 ${value.page} 页，一共 ${value.pages} 页` : `这是第 ${value.page}/${value.pages} 页`}，还没读完：还有 ${left.length} 页没读。接着读用 ${declared.action}，同一个 ${field}，page=${next}。没读完就不要说读完了。` };

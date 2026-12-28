@@ -14,7 +14,7 @@ import { ContentClient } from './client.js';
 
 const URL_ = 'https://example.com/MOCK-long';
 // What the gateway answers: the whole text, one fetch. 12000 characters in lines: three pages.
-const LONG = Array.from({ length: 200 }, (_, n) => `MOCK-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(44)).join('\n');
+const LONG = Array.from({ length: 600 }, (_, n) => `MOCK-LINE-${String(n).padStart(3, '0')} ` + 'x'.repeat(44)).join('\n');
 const scopeOf = (streamId = 'private', personId = 'person:owner') => ({ entityId: 'entity:mock', streamId, personId, audience: 'private', memoryEpoch: 1 });
 
 function fixture(t) {
@@ -35,11 +35,11 @@ test('webPages: every page fits the tool output once JSON-escaped, breaks at a l
   for (const page of pages) assert.ok(JSON.stringify(page).length - 2 <= WEB_PAGE.chars);
   for (const page of pages.slice(0, -1)) assert.ok(page.endsWith('\n'));
   // Text that grows when escaped (quotes, control characters) gives smaller pages, never larger ones.
-  const escaped = webPages('"\t'.repeat(6000));
-  assert.ok(escaped.length >= 3 && escaped.every(page => JSON.stringify(page).length - 2 <= WEB_PAGE.chars) && escaped.join('') === '"\t'.repeat(6000));
+  const escaped = webPages('"\t'.repeat(12000));
+  assert.ok(escaped.length >= 3 && escaped.every(page => JSON.stringify(page).length - 2 <= WEB_PAGE.chars) && escaped.join('') === '"\t'.repeat(12000));
   // A surrogate pair is never split; an empty page is one empty page.
-  const emoji = webPages('😀'.repeat(4000));
-  assert.ok(emoji.every(page => !/[\ud800-\udbff]$/.test(page)) && emoji.join('') === '😀'.repeat(4000));
+  const emoji = webPages('😀'.repeat(12000));
+  assert.ok(emoji.every(page => !/[\ud800-\udbff]$/.test(page)) && emoji.length === 2 && emoji.join('') === '😀'.repeat(12000));
   assert.deepEqual(webPages(''), ['']);
 });
 
@@ -64,6 +64,13 @@ test('read: page 1 and the number of pages, then any page from this conversation
   // Read again without a page: a fresh fetch (the page may have changed).
   await f.read({ sourceEventId: 'MOCK-asked-again' });
   assert.equal(f.fetches.length, 2);
+});
+
+test('read: a text kept with the smaller pages of an earlier release keeps them until it expires, so a page number still means the same page', async t => {
+  const f = fixture(t), old = ['MOCK-旧一\n', 'MOCK-旧二\n', 'MOCK-旧三'];
+  f.store.put({ scope: scopeOf(), sourceEventId: 'MOCK-asked', kind: 'web', mime: 'application/vnd.companion.web-page+json', data: Buffer.from(JSON.stringify({ url: URL_, value: { url: URL_, title: 'MOCK' }, pages: old })), ttlMs: WEB_PAGE.ttlMs });
+  for (const page of [2, 3]) { const read = await f.read({ page }); assert.deepEqual([read.page, read.pages, read.content, read.cached], [page, 3, old[page - 1], true]); }
+  assert.equal(f.fetches.length, 0);
 });
 
 test('read: another conversation cannot read the kept text; without a source nothing is kept; expired text is fetched again; forgetting the message removes it', async t => {

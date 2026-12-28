@@ -104,7 +104,7 @@ const LOCK_LOG = `第一天。老梁煮了一锅红薯稀饭，说新来的要�
 睡到下午。河上一条船也没有，静得能听见水尺上的油漆裂开。
 年轻人走的时候，老梁把他送到了路口，这是我第一次看见他送人。他们站在那里说了很久，听不见说什么。
 收拾东西。来的时候一个箱子，走的时候还是一个箱子，但是重了很多，不知道是什么。`.split('\n');
-/** A long invented article: three pages as she reads it (capabilities/media/service.js webPages). What it comes to is
+/** A long invented article, one page as she reads it (capabilities/media/service.js webPages; three before its pages grew). What it comes to is
  * only at its end. */
 export const ARTICLE_TEXT = [`去年九月，我辞掉了做了七年的广告工作，去一条几乎没人听说过的河上当临时闸工。招工启事贴在县城汽车站的布告栏里，字是手写的：青砂河第三船闸，招临时工一名，管住，会用扳手者优先。我不会用扳手，但那张纸在布告栏上贴了两个月，没有别人来。
 面试我的人叫老梁，五十八岁，在闸上待了三十四年。他没有问我为什么来，只让我把手伸出来看了看，说，嫩，过两个月就好了。然后他带我去看闸。我原以为船闸是很大的东西，像新闻里三峡那样，结果第三船闸只有八十米长，十米宽，两扇铁门锈成了深红色，站在上面能听见水从门缝里挤过去的声音，像有人在隔壁房间里小声说话。
@@ -162,7 +162,7 @@ export const ARTICLE_TEXT = [`去年九月，我辞掉了做了七年的广告�
 她点点头，说，那你夜里也在这里吗。
 我说，在的，灯亮着，就是有人。`].join('\n');
 
-/** A longer one (five pages): the same narrator, then what he copied from the old register, then an end that is nowhere else. */
+/** A longer one (two pages, five before): the same narrator, then what he copied from the old register, then an end that is nowhere else. */
 export const BOOK_TEXT = [ARTICLE_TEXT, '附二：旧登记簿摘抄\n老梁把木柜的钥匙留给了我一把。下面是我从一九七一年到二〇〇三年的旧登记簿里抄下来的，每年挑几条，格子外面的字也一并抄了。',
   ...Array.from({ length: 240 }, (_, n) => `${1971 + Math.floor(n * 33 / 240)} 年 ${1 + n * 5 % 12} 月 ${1 + n * 11 % 28} 日，${['苏家老船', '红旗十二号', '顺水', '浙货三〇七', '耿记', '东风拖队', '平安', '县航二号', '白帆'][n * 4 % 9]}，${['黄沙', '煤', '青砖', '稻谷', '水泥', '毛竹', '空船', '化肥', '瓷坛', '木料', '西瓜'][n * 7 % 11]}${['四十吨', '六十吨', '八十吨', '一百二十吨', '二十吨'][n * 3 % 5]}，${['清早', '上午', '晌午', '傍晚', '半夜'][n * 2 % 5]}过闸，${['往上游', '往下游'][n % 2]}。${n % 3 ? '' : '格外批注：' + ['船上添了个女孩，讨了一张红纸。', '风大，多等一个钟头，没有人抱怨。', '借去扳手一把，三天后还来，擦过了。', '船老大换成了他的儿子。', '水浅，卸下一半才过得去。', '鸣笛两长一短，是老规矩。', '送来一篮菱角，全闸的人分了。', '缆绳断了一回，人没事。'][n / 3 % 8]}`),
   '最后一页\n抄完登记簿，我去看了周船长。她把“顺水”重新漆了一遍，改了船名，叫“零点二十”。我问她为什么，她说，那年冬天在闸外面按了四十分钟喇叭的船，就是她的，年轻人是她的外甥。这件事她在河上藏了二十多年，每次过闸扔一把葱、两个橘子，是想等老梁自己开口问她，老梁一直没有问。\n我把这件事写信告诉了老梁。他回信只有一行：我早就知道，船尾那道白印我认得。葱很好。'].join('\n');
@@ -341,13 +341,13 @@ export const SCENARIOS = {
     world.pages.set(SHOP, shopPage(869));
     return watched(world, await world.due(), stands);
   } },
-  C: { title: '随口发来三页长文', async run(world) {
+  C: { title: '随口发来长文', async run(world) {
     world.pages.set(ARTICLE, { title: '我在青砂河守了一百天船闸', content: ARTICLE_TEXT });
     await world.say(`刚看到这篇，写得还挺长的 ${ARTICLE}`);
     return longRead(world, ARTICLE);
   } },
   // The same with a request, a longer page and small talk in between: does she come back to it by herself?
-  G: { title: '五页长文，看完跟我说说，中间闲聊一句', async run(world) {
+  G: { title: '更长的长文，看完跟我说说，中间闲聊一句', async run(world) {
     world.pages.set(BOOK, { title: '青砂河闸上旧事（全本）', content: BOOK_TEXT });
     await world.say(`${BOOK} 看完跟我说说`);
     const { checks, note } = await longRead(world, BOOK, '今天外面风好大，刚收了衣服');

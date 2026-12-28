@@ -11,6 +11,10 @@ import { WORKSHOP, CEILING_OF } from '../workshop/limits.js';
 const fail = code => Object.assign(new Error(code), { code });
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 export const TOOL_OUTPUT_CHARS = 6000;
+/** The same for one page of a longer text (it says `page`): the content service's page (capabilities/media/service.js
+ * WEB_PAGE, 15000) and what is said about it. The run it is read in has room for several (window.js RUN_RESULTS_CHARS);
+ * what is stored of it is bounded there. */
+export const PAGE_OUTPUT_CHARS = 20000;
 const bounded = value => { const text = JSON.stringify(value); return text.length <= TOOL_OUTPUT_CHARS ? value : { truncated: true, text: text.slice(0, 5900) }; };
 const isoTime = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?(?:Z|[+-]\d{2}:\d{2})$/.test(value) ? Date.parse(value) : NaN;
 const string = (value, max = 256) => typeof value === 'string' && value.length > 0 && value.length <= max;
@@ -307,7 +311,8 @@ function reachTold(check, ignored = false) {
 export function boundedContent(value) {
   if (!isObject(value)) throw fail('CONTENT_RESPONSE_INVALID');
   const result = { ...value, isNewEvidence: false, isVerbatimUserText: false };
-  while (JSON.stringify(result).length > TOOL_OUTPUT_CHARS) {
+  const max = Number.isSafeInteger(value.page) ? PAGE_OUTPUT_CHARS : TOOL_OUTPUT_CHARS;
+  while (JSON.stringify(result).length > max) {
     const key = ['content', 'description', 'text'].find(name => typeof result[name] === 'string' && result[name].length);
     if (key) result[key] = result[key].slice(0, Math.floor(result[key].length / 2));
     else if (Array.isArray(result.results) && result.results.length) result.results = result.results.slice(0, -1);
@@ -433,6 +438,8 @@ export function createCompanionTools({ authority, content, scope, windowFromAt, 
     const byId = ['target', 'targets', 'op'].some(key => args[key] !== undefined);
     // No message of theirs named (or none there is): only the timed intent this turn is about, by Authority's request.
     if (byId && turn.request && (args.progress !== undefined || !refs.has(args.ref))) return progressAction(args);
+    // Settled by a message of theirs: it is over either way, so a last note is left out, not a reason to refuse.
+    if (byId && args.op === 'settle') { const { progress, ...rest } = args; args = rest; }
     if (args.progress !== undefined) throw invalid('progress 只在到点做事的回合、或那件事交办的活做完的回合里写');
     // An operation by id with no ref, and one message of theirs in this turn: that one is what it goes by (Authority checks it
     // like any named). With several, she says which.
