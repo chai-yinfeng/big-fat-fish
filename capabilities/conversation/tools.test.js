@@ -297,6 +297,8 @@ test('intent.note: text and quote, with an optional Beijing date; a malformed da
   // The tool definition offers it, with its date field.
   assert.ok(REMEMBER_TOOL_SCHEMA.parameters.properties.type.enum.includes('intent.note'));
   assert.deepEqual(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.properties.due, { type: 'string' });
+  // Also for what she tells them she will go on with after this turn: nothing else brings her back.
+  assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.properties.at.description, /read on, finish or look something up and tell them after[^]*in this same turn, a few minutes ahead[^]*no quiet/);
 });
 
 test('handing over a piece of work: the source and the scope are the run\'s; not in a turn she started, not without a message of the person\'s; what comes back is marked and cleaned', async () => {

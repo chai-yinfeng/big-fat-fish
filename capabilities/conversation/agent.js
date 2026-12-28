@@ -104,9 +104,9 @@ export const EVENT_OPEN = '[后台事件 · 这不是对方发来的话] ';
 // event block has no such line before it.
 const INITIATED_NOTE = `这一条不是对方发来的消息：对方现在什么都没说，附注后面是一段后台事件说明。要不要开口由你决定：想说就直接写要对对方说的话；现在不想说，就只回复 ${DECLINE_MARK}，那样什么都不会发出去。`;
 // A timed turn in which she must speak (`input.mustSpeak`, only with `timed`, set only by the channel as Authority handed it out): what
-// she promised to do at this time has come; she says it now. In place of INITIATED_NOTE: no way to decline is offered
+// she promised to do at this time has come; she does it, reading or looking up first when that is what it is, and says it in this turn. In place of INITIATED_NOTE: no way to decline is offered
 // (if she declines all the same, the channel sends its fixed line instead).
-const TIMED_NOTE = `这一条不是对方发来的消息：对方现在什么都没说，附注后面是你之前答应在这个时间做的事。现在就跟对方说，照你平时的样子，直接写要对对方说的话。`;
+const TIMED_NOTE = `这一条不是对方发来的消息：对方现在什么都没说，附注后面是你之前答应在这个时间做的事。这一轮要跟对方说出来：要先读、先查才说得了的，先用工具做完再说，没做完就照实说做到哪；只是提醒就直接说。刚才在聊天里已经说完了的，一句带过就行。照你平时的样子，直接写要对对方说的话。`;
 // A group heartbeat (`input.heartbeat`, only with `group`, set only by the channel): nobody called her; she looks at
 // the group's lines and may join in or stay silent. Said inside the note for the same reason as INITIATED_NOTE.
 const HEARTBEAT_NOTE = `这一轮没有人叫你：附注后面是你上次说话之后群里的几句。看看大家在聊什么，如果是在问你、和你有关，或者你真有一句自然的话想接，就简短接一句；否则只回复 ${DECLINE_MARK}，那样什么都不会发出去，这几句也不会被记下。大多数时候你应该安静。`;

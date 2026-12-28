@@ -72,7 +72,7 @@ system、工具定义和落盘格式都不变，所以它之前和之后的请�
 网关记到 `proactive` 类别。
 
 定时的回合另带 `input.timed`（只能跟 `initiated` 一起出现，不能跟 `light`）：这时可以交办 `task`。必须开口的那种再带 `input.mustSpeak`，附注换成
-“现在就跟对方说”、不提 `<不说>`。`input.request`（`{id, sourceEventId?}`，Authority 给的请求，定时的回合和它交出去的活做完的回合才有）让 `remember`
+“这一轮要跟对方说出来”（要读要查的先用工具做完）、不提 `<不说>`。`input.request`（`{id, sourceEventId?}`，Authority 给的请求，定时的回合和它交出去的活做完的回合才有）让 `remember`
 在没有对方消息时凭请求给那一件打算记进度、改下一次或了结；模型看不到也不能指定它。
 
 醒来后的第一个回合（`input.morning`，只由渠道设置，不能和 `initiated`、`wake`、群聊或 `event` 同时出现）：user 消息里是 Authority 拼好的
