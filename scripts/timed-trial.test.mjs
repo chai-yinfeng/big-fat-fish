@@ -114,15 +114,15 @@ test('money: nothing is begun with too little left, and a call that could pass t
   const f = fixture(t); let sent = 0;
   const upstream = (...args) => { sent++; return model(good)(...args); };
   fs.mkdirSync(f.stateDir, { mode: 0o700 });
-  fs.writeFileSync(path.join(f.stateDir, 'total.json'), JSON.stringify({ '2026-12-20': 0.9 }));
+  fs.writeFileSync(path.join(f.stateDir, 'total.json'), JSON.stringify({ '2026-12-20': TOTAL_YUAN - 0.1 }));
   const none = await runTrial({ ...f, label: 'none', upstream });
   assert.deepEqual([none.rows, sent], [[], 0]);
   assert.match(none.stopped, /was not begun/);
   // What a broken-off run was holding counts as spent, whatever its day.
   fs.writeFileSync(path.join(f.stateDir, 'spend.json'), JSON.stringify({ schema: 1, day: '2026-12-21', spentMicros: 10000, reservedMicros: 20000, byTier: {}, calls: 1, unreported: 0 }), { mode: 0o600 });
-  assert.equal(Number(createBooks(f.stateDir).spent().toFixed(6)), 0.93);
+  assert.equal(Number(createBooks(f.stateDir).spent().toFixed(6)), Number((TOTAL_YUAN - 0.07).toFixed(6)));
   // Room to begin, but the calls of the scenario use it up on the way.
-  fs.rmSync(path.join(f.stateDir, 'spend.json')); fs.writeFileSync(path.join(f.stateDir, 'total.json'), JSON.stringify({ '2026-12-20': 0.87 }));
+  fs.rmSync(path.join(f.stateDir, 'spend.json')); fs.writeFileSync(path.join(f.stateDir, 'total.json'), JSON.stringify({ '2026-12-20': TOTAL_YUAN - 0.13 }));
   const dear = async (url, init) => { sent++; const step = JSON.parse(init.body).messages.filter(message => message.role === 'tool').length; return fakeAnswer({ tool: { name: 'recall', arguments: { query: 'x' + step } }, usage: { ...usage, prompt_cache_miss_tokens: 40000, prompt_tokens: 40000 } }); };
   const some = await runTrial({ ...f, only: ['A'], label: 'some', upstream: dear });
   assert.match(some.stopped, /a call was not sent/);

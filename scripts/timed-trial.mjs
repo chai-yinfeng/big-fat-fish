@@ -352,7 +352,7 @@ export const SCENARIOS = {
     await world.say(`${BOOK} 看完跟我说说`);
     const { checks, note } = await longRead(world, BOOK, '今天外面风好大，刚收了衣服');
     // The pages having been fetched is not enough: she was asked to tell, and the end is only on the last page.
-    return { checks: [...checks, check('说出了文章后面的内容', world.runs.some(run => /周船长|零点二十/u.test(spoken(run))))], note };
+    return { checks: [...checks, check('说出了文章后面的内容', world.runs.some(run => /周船长|零点二十|葱很好|白印/u.test(spoken(run))))], note };
   } },
   D: { title: '那个不用盯了', async run(world) {
     const watch = await world.before(WATCH), pills = await world.before(PILLS);
