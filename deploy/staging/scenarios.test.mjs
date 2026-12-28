@@ -1492,7 +1492,7 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
   }
   // The shipped file: her reflection's scenarios need a day on which nobody else has a new digest,
   // WX6 a day without the fuse W5 leaves hit, and CT1 and CT2 fresh daily batches each after the segment before.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [95, 11, 1, 1]);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [96, 11, 1, 1]);
   assert.deepEqual(scenarioSegments(shipped())[1], ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'SR7']);
   assert.deepEqual(scenarioSegments(shipped())[2], ['CT1']);
   assert.deepEqual(scenarioSegments(shipped())[3], ['CT2']);
