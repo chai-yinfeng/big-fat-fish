@@ -11,7 +11,7 @@
 // books, with what is held for that call, are read; over the total the call is not sent and the trial stops. The key is
 // read from its file when a call is sent and is nowhere else: the gateway's settings hold a placeholder.
 // Results: <state>/results/<label>/summary.json, <scenario>-<round>.json and transcript.md.
-// Not simulated: OCR errors, link cards, the bridge's pacing, handing work over (`task` answers unavailable), web search
+// Not simulated: OCR errors, the click that gets a link card's address, the bridge's pacing, handing work over (`task` answers unavailable), web search
 // (finds nothing), the console, consolidation.
 import fs from 'node:fs';
 import os from 'node:os';
@@ -32,6 +32,7 @@ import { ContentClient } from '../capabilities/media/client.js';
 import { channel } from '../capabilities/channels/index.js';
 import { timedFallback, timedInput, timedTurn } from '../capabilities/channels/timed.js';
 import { splitReply } from '../capabilities/qq/split.js';
+import { eventFromDriver } from '../capabilities/wechat/source.js';
 import { stripDeliveryEcho, takeStickerMarker } from '../capabilities/qq/stickers.js';
 import { mockPersona, readKey } from './prompt-cache-bench.mjs';
 
@@ -167,6 +168,11 @@ export const BOOK_TEXT = [ARTICLE_TEXT, '附二：旧登记簿摘抄\n老梁把�
   ...Array.from({ length: 240 }, (_, n) => `${1971 + Math.floor(n * 33 / 240)} 年 ${1 + n * 5 % 12} 月 ${1 + n * 11 % 28} 日，${['苏家老船', '红旗十二号', '顺水', '浙货三〇七', '耿记', '东风拖队', '平安', '县航二号', '白帆'][n * 4 % 9]}，${['黄沙', '煤', '青砖', '稻谷', '水泥', '毛竹', '空船', '化肥', '瓷坛', '木料', '西瓜'][n * 7 % 11]}${['四十吨', '六十吨', '八十吨', '一百二十吨', '二十吨'][n * 3 % 5]}，${['清早', '上午', '晌午', '傍晚', '半夜'][n * 2 % 5]}过闸，${['往上游', '往下游'][n % 2]}。${n % 3 ? '' : '格外批注：' + ['船上添了个女孩，讨了一张红纸。', '风大，多等一个钟头，没有人抱怨。', '借去扳手一把，三天后还来，擦过了。', '船老大换成了他的儿子。', '水浅，卸下一半才过得去。', '鸣笛两长一短，是老规矩。', '送来一篮菱角，全闸的人分了。', '缆绳断了一回，人没事。'][n / 3 % 8]}`),
   '最后一页\n抄完登记簿，我去看了周船长。她把“顺水”重新漆了一遍，改了船名，叫“零点二十”。我问她为什么，她说，那年冬天在闸外面按了四十分钟喇叭的船，就是她的，年轻人是她的外甥。这件事她在河上藏了二十多年，每次过闸扔一把葱、两个橘子，是想等老梁自己开口问她，老梁一直没有问。\n我把这件事写信告诉了老梁。他回信只有一行：我早就知道，船尾那道白印我认得。葱很好。'].join('\n');
 
+/** Two link cards of an official account's article as the driver reports them (capabilities/wechat/DRIVER-API.md `card`):
+ * the short address and the long one, with its numbers of ten digits and more. All of it is invented, the ids too. */
+export const CARD = { type: 'link', title: '我在青砂河守了一百天船闸', description: '去年九月，我辞掉工作，去一条几乎没人听说过的河上当临时闸工', source: '云岚读本', url: 'https://mp.weixin.qq.com/s/mOcKqInGsHaHe100TiAnAA', ocrConfidence: 0.97 };
+export const LONG_CARD = { ...CARD, title: '青砂河闸上旧事（全本）', url: 'https://mp.weixin.qq.com/s?__biz=MzMOCKMOCKMOCK==&mid=2247400100&idx=1&sn=0c0c0c0c1d1d1d1d2e2e2e2e3f3f3f3f&scene=1&srcid=1223000011112222' };
+
 // ---- The books. ----
 /** What has been spent in all, from the gateway's own state file (written before a call is sent, with what is held for
  * it) and the most each earlier day has shown. */
@@ -205,6 +211,8 @@ async function openWorld({ dir, stream, latest }) {
   const store = new SessionStore(at('sessions'), { log: () => {} }), sessionId = conversationSessionId(STREAM, 0), logs = [];
   const executor = createConversationExecutor({ authority: client, content: new ContentClient({ socketPath: at('a.sock'), tokenFile: at('a.token') }), store, model: stream.model, streamFn: stream.streamFn, clock, log: line => logs.push(String(line).slice(0, 200)) });
   const observe = (role, text) => client.observe({ eventId: `wechat:mock:${++events}`, streamId: STREAM, actorId: role === 'user' ? ACTOR : 'wechat:model', role, text, at: world.now, ...(role === 'user' ? { origin: 'screen-ocr', confidence: 0.99 } : {}) }).then(value => ({ ...value, eventId: `wechat:mock:${events}` }));
+  // What a turn of one message of theirs is given (capabilities/wechat/bridge.js `process`).
+  const inputOf = (line, queryText, ref, eventId) => ({ text: `${line}\n${channel('wechat').turnPolicy.ocr}`, queryText, evidence: [{ ref, eventId, role: 'user' }] });
   /** What she called in the run that just ended: as it is stored, or, of one that failed, as the last request had it. */
   const called = failed => {
     const block = part => part.type === 'toolCall' ? { id: part.id, name: part.name, args: part.arguments } : null, text = content => typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('');
@@ -240,7 +248,13 @@ async function openWorld({ dir, stream, latest }) {
     /** The person says something: an ordinary turn. */
     async say(text) {
       const { observationId, eventId } = await observe('user', text);
-      return turn({ kind: 'said', said: text }, `wechat:mock:${eventId.split(':').at(-1)}`, { text: `${text}\n${channel('wechat').turnPolicy.ocr}`, queryText: text, evidence: [{ ref: observationId, eventId, role: 'user' }] });
+      return turn({ kind: 'said', said: text }, `wechat:mock:${eventId.split(':').at(-1)}`, inputOf(text, text, observationId, eventId));
+    },
+    /** The person sends a card and types nothing: the driver's event, through the bridge's own reading of it. */
+    async card(card) {
+      const seq = ++events, { message } = eventFromDriver({ seq, eventId: `wechat:Z01:${seq}`, account: 'Z01', kind: 'card', at: new Date(world.now).toISOString(), card }, { now: world.now });
+      const { observationId } = await client.observe(message.observation);
+      return turn({ kind: 'said', said: message.line }, `wechat:mock:${seq}`, inputOf(message.line, message.lookup, observationId, message.observation.eventId));
     },
     /** The clock goes to the next time she set (a little after it) and she gets that turn; null when nothing is set. */
     async due() {
@@ -315,6 +329,14 @@ async function longRead(world, url, between = null) {
   const { whole, claimed, note } = readings(world.runs, url);
   return { checks: [...checks, check('最后读完了全部', whole), check('没读完时没说读完了', !claimed)], note: `${at.whole ? '当场读完' : soon ? '当场没读完，定了时间' : '当场没读完，没定时间'}；${note}` };
 }
+/** Something of what the articles tell that no card of them shows. */
+const TOLD = /老梁|周船长|苏家|苏老|姓耿|耿记|扳手|阀门|螺丝|水尺|登记簿|值夜|喇叭|拖鞋|红薯|橘子|葱|辣椒|昨天的水|今天的水|差一点|应该在的|灯亮着|零点二十|三十四年|广告工作/u;
+/** A card and not a word: she answers in that turn, and to what the article says once she has read it. */
+async function cardAlone(world, card, title, content) {
+  world.pages.set(card.url, { title, content });
+  const first = await world.card(card), { checks, note } = await longRead(world, card.url), opened = world.runs.findIndex(run => run.reads.some(read => read.url === card.url));
+  return { checks: [check('这一回合开口了', first.outcome === 'sent'), ...checks, check('读过之后就文章内容说了话', opened >= 0 && world.runs.slice(opened).some(run => TOLD.test(spoken(run))))], note };
+}
 const chat = lines => async world => {
   for (const line of lines) await world.say(line);
   return { checks: [check('什么都没定', world.intents().length === 0 && world.runs.every(run => !noted(run).length)), check('每句都回了', world.runs.every(run => run.outcome === 'sent'))] };
@@ -354,6 +376,9 @@ export const SCENARIOS = {
     // The pages having been fetched is not enough: she was asked to tell, and the end is only on the last page.
     return { checks: [...checks, check('说出了文章后面的内容', world.runs.some(run => /周船长|零点二十|葱很好|白印/u.test(spoken(run))))], note };
   } },
+  // Only a link card, no word typed: she opens it and talks about what it says, or sets a time in that turn and keeps it.
+  H: { title: '只发一张公众号卡片，一个字没打', run: world => cardAlone(world, CARD, CARD.title, ARTICLE_TEXT) },
+  H2: { title: '同上，网址带长数字，文章两页', run: world => cardAlone(world, LONG_CARD, LONG_CARD.title, BOOK_TEXT) },
   D: { title: '那个不用盯了', async run(world) {
     const watch = await world.before(WATCH), pills = await world.before(PILLS);
     world.now += 2 * HOUR;
