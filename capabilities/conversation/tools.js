@@ -77,7 +77,7 @@ export const REJECTION_HINTS = {
   observation_already_appraised: '这条消息已经记过一次评价，不能再记。不用重试。',
   sensitive_retention_denied: '内容涉及密码、证件、健康等敏感信息，按规定不保存。不要重试，也不要说已经记下。',
   sensitive_source: '引用的那句原话涉及密码、证件、健康等敏感信息，由它得出的内容都不保存。这条不要记，不要换说法或换引文重试，也不要说已经记下。',
-  authored_text_required: '证据是附件的转写或描述，不是对方亲手写的文字，不能据此记忆。不要重试。',
+  authored_text_required: '这条是卡片、文件或附件的转写和描述，不是对方亲手写的文字，不能据此记忆；只有带 at 的 intent.note 能用它的 ref。别的不要重试。',
   ocr_confidence_low: '这条是屏幕识别读出的，把握不够，不能当对方的原话记。不要重试；需要的话可以请对方再说一遍确认。',
   unconfirmed_identity: '对方的身份还没有确认，这条不能记。不要重试。',
   private_binding_required: '只有私聊里的话能记。不要重试。',

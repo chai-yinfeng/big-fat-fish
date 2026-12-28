@@ -19,7 +19,8 @@ docs/DEV_WORKFLOW.md.
   derived content: label it as such and never present it as the person's own words.
   One class of it may be a source of long-term memory: WeChat's own transcript of a voice the person sent in their
   private chat (`transcript: true` on the observation). It and every memory resting on it stay marked as a voice
-  transcript that may be misheard, never as verbatim words. Nothing else derived is memory evidence.
+  transcript that may be misheard, never as verbatim words. Nothing else derived is memory evidence; a card or file the person sent in their private
+  chat may only be the message a timed intent is set, moved or settled for (no quote, no fact, forgotten with it).
 - NapCat upstream is gone; never rebuild, re-pull or prune the NapCat container or
   image on home-agent; keep the frozen 4.18.42 image until it fails.
 

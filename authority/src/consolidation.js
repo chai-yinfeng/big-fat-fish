@@ -171,7 +171,8 @@ export class ConsolidationDomain extends MemoryDomain {
     const factRows = this.store.db.prepare("SELECT id,body FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active' ORDER BY pinned DESC,revision DESC,id LIMIT ?").all(e.id, personId, ITEMS.facts).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
     const factShape = (row, ref) => ({ id: ref, key: String(row.body.key ?? ''), value: String(row.body.value ?? ''), ...(row.body.faded ? { faded: true } : {}), ...(this.store.heard(row.body) ? { heard: true } : {}) });
     const facts = fit(factRows, ITEMS.factChars, factShape).map((row, index) => { const ref = 'f' + (index + 1); refs[ref] = row.id; factIds.add(row.id); return factShape(row, ref); });
-    const intentRows = this.store.db.prepare(`SELECT m.id,m.body FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC,m.id`).all(e.id, personId, now).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
+    // (One set for a card or a file of theirs is not offered: nothing in it came from their words, policies.js review.)
+    const intentRows = this.store.db.prepare(`SELECT m.id,m.body FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC,m.id`).all(e.id, personId, now).map(row => ({ id: row.id, body: JSON.parse(row.body) })).filter(row => row.body.evidence?.attachment !== true);
     const intentShape = (row, ref) => ({ id: ref, text: String(row.body.text ?? ''), ...(row.body.dueDate ? { due: row.body.dueDate } : {}), ...(this.store.heard(row.body) ? { heard: true } : {}) });
     const intents = fit(intentRows, ITEMS.intentChars, intentShape).map((row, index) => { const ref = 'i' + (index + 1); refs[ref] = row.id; intentIds.add(row.id); return intentShape(row, ref); });
     const total = this.store.db.prepare("SELECT COUNT(*) AS n FROM memory_items WHERE entity_id=? AND collection='facts' AND person_id=? AND status='active'").get(e.id, personId).n;
@@ -238,7 +239,7 @@ export class ConsolidationDomain extends MemoryDomain {
         const knownKeys = []; let keyChars = 0;
         for (const { key: name } of facts) if (typeof name === 'string' && keyChars + name.length + 1 <= 400) { knownKeys.push(name); keyChars += name.length + 1; }
         // Her intents for this person still open, so the same one is not proposed twice (text only, newest first).
-        const intents = this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC`).all(e.id, stream.personId, now)
+        const intents = this.store.db.prepare(`SELECT m.id,json_extract(m.body,'$.text') AS text FROM memory_items m WHERE m.entity_id=? AND m.person_id=? AND m.collection='notes' AND m.kind='intent' AND m.status='active' AND json_extract(m.body,'$.evidence.attachment') IS NULL AND ${OPEN_INTENT_SQL} ORDER BY m.revision DESC`).all(e.id, stream.personId, now)
           .filter(row => !offered.intentIds.has(row.id));
         const knownIntents = []; let intentChars = 0;
         for (const { text: written } of intents) if (typeof written === 'string' && intentChars + written.length + 1 <= 300) { knownIntents.push(written); intentChars += written.length + 1; }
@@ -378,7 +379,7 @@ export class ConsolidationDomain extends MemoryDomain {
     });
   }
   /** The source an operation cites: the observation `ref` names in this batch, held to the same review() as a fact a
-   * batch proposes (this person's own words in their private conversation from a confirmed account, not an attachment other than a voice's transcript,
+   * batch proposes (this person's own words in their private conversation from a confirmed account, not an attachment other than a voice's transcript except for a timed intent,
    * or a screen line read below the confidence floor, nothing SENSITIVE in it or in `payload`). `{evidence}` (without
    * a quote when none was given), or `{reason}`. `secretOnly`: about a timed intent, held to the guard of one (policies.js
    * SECRET) instead of the whole lexicon. */

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { QQBridge } from '../bridge.js';
 import { PACING } from '../pacing.js';
 import { qqRequestId } from '../worker-route.js';
-import { observationFromOneBot } from '../source.js';
+import { CARD_ONLY, observationFromOneBot } from '../source.js';
 
 // No burst wait (each message is its own turn unless they arrive together) and a fixed random source.
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };
@@ -28,6 +28,16 @@ test('one private input generates once and only literal final text becomes confi
   assert.equal(f.executions(), 1); assert.equal(f.sends.length, 1);
   assert.equal(f.sends[0].user_id, '200'); assert.equal(f.sends[0].auto_escape, true); assert.equal(f.sends[0].message[0].type, 'text');
   assert.deepEqual(f.observations.map(o => o.role), ['user', 'assistant']); assert.equal(f.observations[1].eventId, 'qq:sent:99');
+});
+test('only a card, no words: a link card and one without a usable link are both answered, and the card is this turn\'s evidence', async t => {
+  const f = await fixture(t), requests = [];
+  f.bridge.executor = { execute: async request => { requests.push(request); return 'MOCK 看了'; } };
+  const card = meta => [{ type: 'json', data: { data: JSON.stringify({ meta: { news: { title: 'MOCK 标题', ...meta } } }) } }];
+  await f.bridge.receive({ ...f.event, message: card({ jumpUrl: 'https://mock.invalid/a' }) });
+  await f.bridge.receive({ ...f.event, message_id: 8, message: card({}) });
+  assert.deepEqual(requests.map(({ input }) => [input.text, input.queryText, input.evidence.map(item => item.eventId)]), [
+    ['[分享] MOCK 标题 https://mock.invalid/a', '[分享] MOCK 标题 https://mock.invalid/a', ['onebot:v11:message:7']], [CARD_ONLY, CARD_ONLY, ['onebot:v11:message:8']]]);
+  assert.equal(f.sends.length, 2);
 });
 test('group, other caller, self echoes and paused input do not invoke model or send; resume has no replay', async t => {
   const f = await fixture(t);

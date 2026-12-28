@@ -627,5 +627,31 @@ test('M: what she told the person she would go on with, set in the same turn a f
   const link = 'https://mock.invalid/s?mid=4111111111111111';
   assert.equal(f.intend(f.say(A, `MOCK 读一下 ${link}`), { quote: `MOCK 读一下 ${link}`, text: `MOCK 接着读 ${link}`, at: at(0, 17, 30) }).status, 'accepted');
   const card = f.a.observe('qq', { eventId: 'MOCK-card', streamId: stream(A), actorId: `qq:${SELF}:user:${A}`, role: 'user', text: '[对方发了一张链接卡片]', origin: 'attachment', at: f.clock.now }).observationId;
-  assert.equal(f.intend(card, { quote: '[对方发了一张链接卡片]', text: 'MOCK 接着读', at: at(0, 17, 30) }).reason, 'authored_text_required');
+  // Only a card came, and she said she would read it: a time may be set for it, moved and settled by it; nothing else.
+  assert.equal(f.intend(card, { quote: 'MOCK 卡片标题', text: 'MOCK 读完那张卡片再说', at: at(0, 17, 30) }).status, 'accepted');
+  assert.equal(f.intend(card, { quote: 'MOCK 卡片标题', text: 'MOCK 没有时间的打算' }).reason, 'authored_text_required');
+  const set = f.intentOf('MOCK 读完那张卡片再说'), by = input => f.a.memoryMaintain('qq', { streamId: stream(A), observationId: card, target: set.id, ...input });
+  assert.deepEqual([set.evidence.quote, set.evidence.attachment], [undefined, true]);
+  assert.equal(by({ op: 'update', at: at(0, 17, 40) }).status, 'accepted');
+  f.a.submit('qq', { proposalId: 'p-fact', observationId: f.say(A, 'MOCK 我养猫'), type: 'fact.report', payload: { key: '宠物', value: '猫', quote: 'MOCK 我养猫' } }); f.a.processPending();
+  const fact = f.a.store.db.prepare("SELECT id FROM memory_items WHERE collection='facts'").get().id;
+  assert.equal(f.a.memoryMaintain('qq', { streamId: stream(A), observationId: card, op: 'confirm', target: fact }).reason, 'authored_text_required');
+  const words = f.intend(f.say(A, 'MOCK 记得问我考试'), { quote: 'MOCK 记得问我考试', text: 'MOCK 问考试' });
+  assert.equal(words.status, 'accepted');
+  assert.equal(f.a.memoryMaintain('qq', { streamId: stream(A), observationId: card, op: 'settle', target: f.intentOf('MOCK 问考试').id }).reason, 'authored_text_required');
+  // It comes back at its time, in answer to that card.
+  // (The link's, due before it, first.)
+  f.clock.now = beijing(0, 17, 30); f.ack(f.next().initiation.id, 'sent');
+  f.clock.now = beijing(0, 17, 40); const back = f.next().initiation;
+  assert.deepEqual([back.kind, back.sourceEventId], ['timed', 'MOCK-card']);
+  f.ack(back.id, 'sent');
+  // Another one, not told to consolidation; settled by the card, or gone when the card is forgotten.
+  assert.equal(f.intend(card, { quote: 'x', text: 'MOCK 卡片乙', at: at(0, 20) }).status, 'accepted'); assert.equal(f.intend(card, { quote: 'x', text: 'MOCK 卡片丙', at: at(0, 21) }).status, 'accepted');
+  assert.equal(f.a.memoryMaintain('qq', { streamId: stream(A), observationId: card, op: 'settle', target: f.intentOf('MOCK 卡片乙').id }).status, 'accepted');
+  f.say(A, 'MOCK 嗯', { she: true }); f.clock.now += 1000; f.a.context('qq', { streamId: stream(A), query: '', windowFromAt: f.clock.now });
+  const { task } = f.a.consolidationNext(DEFAULT_ENTITY_ID);
+  assert.ok(JSON.stringify(task).includes('MOCK 问考试') && !JSON.stringify(task).includes('MOCK 卡片丙'));
+  const preview = f.a.forgetPreview({ entityId: DEFAULT_ENTITY_ID, ids: [card] });
+  f.a.setWorldPaused({ paused: true }); f.a.forgetApply({ entityId: DEFAULT_ENTITY_ID, ids: [card], expectedMemoryEpoch: preview.memoryEpoch });
+  assert.deepEqual([f.intentOf('MOCK 卡片丙'), f.intentOf('MOCK 问考试') === null], [null, false]);
 });

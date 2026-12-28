@@ -996,7 +996,7 @@ export class QQBridge {
       // Her morning riding on this turn: the night's messages (and how many earlier ones) before the person's new ones.
       // Too long together: this turn goes without them (reported failed; they are not shown as read).
       let input;
-      ({ input, carry } = withCarried(this, carry, { text: prepared.executionText, queryText: prepared.queryText, mediaRefs: prepared.mediaRefs, evidence }));
+      ({ input, carry } = withCarried(this, carry, { text: prepared.executionText, ...(prepared.queryText ? { queryText: prepared.queryText } : {}), mediaRefs: prepared.mediaRefs, evidence }));
       const requestId = said().requestId;
       // `[表情:词]` never reaches the chat: taken out here, its word picks a sticker below.
       await this.turns.renew(scope.streamId);

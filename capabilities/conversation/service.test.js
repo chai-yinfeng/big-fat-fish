@@ -774,7 +774,7 @@ test('carried event: a background result rides on a real message of the person, 
 // Both system hashes changed once more, deliberately (owner-decided 12-08): the base prompt's sentence on the standing
 // profile says it was put together from earlier chats about this person, not words the person is saying now.
 const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
-const PINNED_SYSTEM_SHA256 = '0fd2c03468b42430f78d846db89472a105a9510bcf41adf4534e52db475d3e7f';
+const PINNED_SYSTEM_SHA256 = 'd236c4288b114c1b9eaf2b6a90015922bc472be60e2e2bc817420f21e6043c3a';
 // The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27) and for the files a task makes (12-28).
 const PINNED_ALL_TOOLS_SHA256 = 'f65f83d46bc14888497e72f10cb3f34831d4fe3165bd25c4536040adf1b3e224';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {

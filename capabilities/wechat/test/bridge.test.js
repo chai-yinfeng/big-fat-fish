@@ -113,6 +113,17 @@ test('pictures, voice, cards and stickers are not read: each is a fixed line, ob
   assert.equal(f.requests[0].input.evidence.length, 5);
 });
 
+test('only a link card, no words: the turn runs at once with its title and address, and the card is the evidence she can name', async t => {
+  const f = await fixture(t);
+  const sent = f.send('Z01', 'card', { card: { type: 'link', title: 'MOCK 海边的一年', source: 'MOCK 日报', url: 'https://mock.invalid/a', ocrConfidence: 0.99 } });
+  await f.exchange();
+  const { input } = f.requests[0], observed = f.observations[0];
+  assert.match(input.text, /^\[对方发了一张链接卡片（[^\n]*标题：MOCK 海边的一年；来源：MOCK 日报\] https:\/\/mock\.invalid\/a\n/);
+  assert.deepEqual([observed.text, observed.origin, input.queryText], ['[对方发了一张链接卡片]', 'attachment', 'MOCK 海边的一年']);
+  assert.deepEqual(input.evidence.map(item => [typeof item.ref, item.eventId, item.role]), [['string', sent.eventId, 'user']]);
+  assert.ok(f.driver.calls.length > 0, 'answered');
+});
+
 test('a gap, a message sent from the phone and a recall are channel facts: never observed, never evidence, told where they stand in the next turn', async t => {
   const f = await fixture(t);
   f.send('Z01', 'gap'); f.send('Z01', 'self_sent_elsewhere', { text: '我等会到' }); f.send('Z01', 'recall');

@@ -107,6 +107,21 @@ test('typed words that say the same take the mark away; forgetting them brings i
   assert.deepEqual([lines(), a.listMemory({ limit: 100 }).items.filter(row => row.id === item.id)], [[], []]);
 });
 
+test('a card or a file of theirs is what a timed intent is set, moved or settled for, and nothing else: no fact, no quote, not offered to consolidation; forgotten with it', () => {
+  const observation = { id: 'o1', role: 'user', actorId: ACTOR, streamId: STREAM, at: 1, text: '[对方发了一张链接卡片]', origin: 'attachment' };
+  const identity = { confirmed: true, actor: { personId: PERSON }, stream: { personId: PERSON, audience: 'private' } };
+  const timed = { text: 'MOCK 看完再说', quote: 'MOCK 卡片标题', at: '2027-01-20T20:00+08:00' };
+  const decide = (over = {}, payload = timed, rest = {}, type = 'intent.note') => review({ policy: 'conversation.v1', proposal: { type, payload }, observation: { ...observation, ...over }, identity, state: { now: 1, openIntents: 0 }, ...rest });
+  assert.deepEqual(decide().effects[0].evidence, { observationId: 'o1', role: 'user', actorId: ACTOR, streamId: STREAM, at: 1, attachment: true });
+  for (const [type, payload] of [['fact.report', { key: 'k', value: 'v', quote: 'q' }], ['experience.remember', { summary: 's', quote: 'q' }], ['appraisal.record', { kind: 'boundary', quote: 'q' }], ['self.note', { text: 't', quote: 'q', kind: 'outer' }], ['intent.note', { text: 't', quote: 'q' }], ['intent.note', { text: 't', quote: 'q', due: '2027-01-20' }]])
+    assert.equal(decide({}, payload, {}, type).reason, 'authored_text_required', type);
+  // Every other check stands: whose it is, where, by whom; and a line the screen read badly is refused as before.
+  assert.equal(decide({}, timed, { identity: { ...identity, confirmed: false } }).reason, 'unconfirmed_identity');
+  assert.equal(decide({}, timed, { identity: { ...identity, stream: { personId: PERSON, audience: 'shared' } } }).reason, 'private_binding_required');
+  assert.equal(decide({ role: 'assistant' }).reason, 'real_user_required');
+  assert.equal(decide({ origin: 'screen-ocr', confidence: 0.5 }).reason, 'ocr_confidence_low');
+});
+
 test('consolidation: a fact it takes from a voice, an update and a merge resting on one, and a portrait sentence citing one are marked', t => {
   const { a, say, speak, fact, context, batch } = fixture(t);
   fact(say('MOCK 我住海城'), '住处', '海城'); fact(say('MOCK 我养了猫'), '宠物', '一只猫');

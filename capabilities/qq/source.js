@@ -124,6 +124,8 @@ export function cardName(value) {
   const cleaned = [...String(typeof value === 'string' ? value : '').normalize('NFKC').replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/[\p{Cf}\uE000\uE001\[\]［］【】〔〕〖〗「」『』《》〈〉<>＜＞(){}（）｛｝]/gu, '').replace(/\s+/g, ' ').trim()].slice(0, 12).join('').trim();
   return /\d{7,}/.test(cleaned) ? '（群友）' : cleaned;
 }
+/** What stands for a private message that is only a card whose link cannot be read (cardText). */
+export const CARD_ONLY = '[对方分享了一张卡片，里面没有能打开的链接，你看不到是什么]';
 /** What stands for a group message that only mentions her (no words, no attachment). */
 export const AT_ONLY = '[在群里 @ 了你]';
 /** At most this many characters of a quoted message reach the model. */
@@ -183,7 +185,7 @@ export function messageFromOneBot(event, { expectedSelfId }) {
   const group = event.message_type === 'group' ? id(event.group_id) : null, messageId = id(event.message_id, true);
   if (!Number.isSafeInteger(event.time) || event.time < 0 || event.time > Math.floor(Number.MAX_SAFE_INTEGER / 1000)) throw new Error('INVALID_ONEBOT_TIME');
   // Pictures and voice beyond MAX_MEDIA are not fetched; `skippedMedia` counts them, so the model is told.
-  const media = [], cut = {}; let authoredText, skippedMedia = 0, audio = 0, replyTo = null;
+  const media = [], cut = {}; let authoredText, skippedMedia = 0, audio = 0, replyTo = null, unreadCard = false;
   // A group message: who it mentions (`at` segments: this bot, everyone, other members) and what the person typed
   // themselves (text segments only: no card title, no face name). A private message has neither.
   const mentions = []; let mentionsSelf = false, typed = '';
@@ -209,16 +211,18 @@ export function messageFromOneBot(event, { expectedSelfId }) {
       else if (segment?.type === 'record' && mediaFile(data?.file)) { audio++; if (audio > 1) cut.voices = audio - 1; else if (media.length < MAX_MEDIA) media.push({ kind: 'audio', file: data.file, segmentIndex }); else skippedMedia++; }
       else if (segment?.type === 'image' && mediaFile(data?.file)) { if (media.length < MAX_MEDIA) media.push({ kind: 'image', file: data.file, segmentIndex, ...stickerOf(data) }); else skippedMedia++; }
       else if (segment?.type === 'reply') replyTo ??= replyId(data);
-      else if ((segment?.type === 'json' || segment?.type === 'xml') && cards < CARD.perMessage) { const shared = cardText(segment.type, data); if (shared) { cards++; pieces.push({ text: shared, line: true }); } }
+      else if ((segment?.type === 'json' || segment?.type === 'xml') && cards < CARD.perMessage) { const shared = cardText(segment.type, data); if (shared) { cards++; pieces.push({ text: shared, line: true }); } else unreadCard = true; }
     }
     authoredText = pieces.map((piece, index) => (piece.line && pieces[index - 1]?.line ? '\n' : '') + piece.text).join('');
   } else throw new Error('INVALID_ONEBOT_MESSAGE');
   // A group message that only mentions her says nothing else: it is still a message (AT_ONLY stands for it).
   const atOnly = group !== null && mentionsSelf && !authoredText.trim() && !media.length;
-  if (typeof authoredText !== 'string' || authoredText.includes('\0') || !authoredText && !media.length && !atOnly) throw new Error('INVALID_ONEBOT_MESSAGE');
+  // A private message that is only a card without a usable link: she is told that one came, so it gets an answer.
+  const cardOnly = group === null && unreadCard && !authoredText && !media.length;
+  if (typeof authoredText !== 'string' || authoredText.includes('\0') || !authoredText && !media.length && !atOnly && !cardOnly) throw new Error('INVALID_ONEBOT_MESSAGE');
   // Longer than MAX_TEXT_CHARS: the start is taken (still the person's own words), the rest left out and told.
   if (authoredText.length > MAX_TEXT_CHARS) { cut.text = authoredText.length; authoredText = authoredText.slice(0, MAX_TEXT_CHARS).replace(/[\uD800-\uDBFF]$/, ''); }
-  const placeholder = media.length === 1 ? { audio: '[QQ语音消息]', image: '[QQ图片消息]' }[media[0].kind] : '[QQ附件消息]';
+  const placeholder = cardOnly ? CARD_ONLY : media.length === 1 ? { audio: '[QQ语音消息]', image: '[QQ图片消息]' }[media[0].kind] : '[QQ附件消息]';
   const anonymous = event.anonymous != null;
   const inGroup = group === null ? {} : { groupId: group, messageId, senderName: cardName(event.sender?.card) || cardName(event.sender?.nickname), mentionsSelf, mentions, typedText: typed, anonymous };
   return { authoredText, media, skippedMedia, ...(Object.keys(cut).length ? { inboundCut: cut } : {}), ...(replyTo ? { replyTo } : {}), ...inGroup, observation: { eventId: `onebot:v11:message:${messageId}`, streamId: group ? `qq:${self}:group:${group}` : `qq:${self}:private:${sender}`, actorId: anonymous ? `qq:${self}:anonymous` : `qq:${self}:user:${sender}`, role: anonymous ? 'external' : 'user', text: atOnly ? AT_ONLY : authoredText || placeholder, at: event.time * 1000, ...(!authoredText.trim() ? { origin: 'attachment' } : {}) } };
