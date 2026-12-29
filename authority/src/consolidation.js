@@ -41,9 +41,9 @@ export const CONSOLIDATION = Object.freeze({
   /** Nightly routine (Beijing hours): dialogue from before today, when there are a few lines or an old one. */
   nightlyFromHour: 3, nightlyToHour: 6, nightlyObservations: 4, nightlyStaleDays: 7,
   summaryChars: 300, feelingChars: 120, facts: 4,
-  /** The persona in a request of the memory worker (consolidation, the diaries, the reflection): the whole card, for any
-   * card of ordinary size (a few thousand characters rendered). A fault guard: a persona document may hold 24000
-   * characters. The worker's and the gateway's bound of a request leave room for it (capabilities/memory/request.js). */
+  /** The persona in a request of the memory worker (consolidation, the diaries, the reflection): the whole card (those in
+   * use are about 900 characters rendered). A fault guard: a persona document may hold 24000 characters.
+   * The worker's and the gateway's bound of a request leave room for it (capabilities/memory/request.js). */
   personaChars: 8000,
 });
 /** Alias or topic words the model may give the digest and each fact (nicknames said in the chat, category words,

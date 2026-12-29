@@ -71,7 +71,7 @@ export function opaqueMember(capabilityId, streamId, actorId) {
 export const DIGEST_LABEL = '经历摘要（机器整理，不是原话）';
 /** A machine digest of a group conversation: the names in it are group cards, each written with its member label. */
 export const GROUP_DIGEST_LABEL = '群里的经历摘要（机器整理，不是原话；人名是群名片，可被本人修改）';
-const KINDS = { reported: '归属陈述（非独立核验）', digest: DIGEST_LABEL, groupDigest: GROUP_DIGEST_LABEL, experience: '会话经验', learning: '私有学习', self: '私有自省', thought: '你自己的想法（你的看法，或你在好奇的事；你自己记的，不是对方说的）', intent: '你给眼前这位留的打算（你自己记的，不是对方的话）' };
+const KINDS = { reported: '归属陈述（非独立核验）', digest: DIGEST_LABEL, groupDigest: GROUP_DIGEST_LABEL, experience: '会话经验', self: '私有自省', thought: '你自己的想法（你的看法，或你在好奇的事；你自己记的，不是对方说的）', intent: '你给眼前这位留的打算（你自己记的，不是对方的话）' };
 function memoryLine(entry) {
   const content = entry.attribution === 'reported'
     ? `Reported by ${opaquePerson(entry.personId)} (unverified): ${entry.key}: ${entry.value}`
@@ -224,13 +224,13 @@ export function renderContextParts(persona, entries, budget) {
   // Legacy persona DTO compatibility does NOT make userCallName or
   // relationshipStage per-person configuration interfaces in this service.
   // Never propagate an owner's nickname/intimacy stage to another person,
-  // group, or learning capability. This projection intentionally renders no
+  // or group. This projection intentionally renders no
   // relationship state; any future display must use the current person's
   // state.relationships entry, not these global legacy fields.
   const personaText = personaContextText(persona);
   const groups = new Map(), ids = new Map();
   for (const entry of entries) {
-    const kind = entry.attribution === 'reported' ? 'reported' : entry.kind === 'digest' ? entry.scope?.kind === 'group' ? 'groupDigest' : 'digest' : entry.summary !== undefined ? 'experience' : entry.kind === 'learning' ? 'learning' : entry.kind === 'intent' ? 'intent' : ['view', 'wonder'].includes(entry.kind) ? 'thought' : 'self';
+    const kind = entry.attribution === 'reported' ? 'reported' : entry.kind === 'digest' ? entry.scope?.kind === 'group' ? 'groupDigest' : 'digest' : entry.summary !== undefined ? 'experience' : entry.kind === 'intent' ? 'intent' : ['view', 'wonder'].includes(entry.kind) ? 'thought' : 'self';
     if (!groups.has(kind)) { groups.set(kind, []); ids.set(kind, []); }
     groups.get(kind).push(memoryLine(entry)); ids.get(kind).push(entry.id);
   }
