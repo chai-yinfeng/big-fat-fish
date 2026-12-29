@@ -56,8 +56,9 @@ test('each scenario is wrong for the mistake it is about', async t => {
   assert.deepEqual(await run('B', 'alone', () => '<休息>'), []);
   assert.deepEqual(await run('B2', 'claim', () => '已经发给你了，你看看《麦田》'), ['没有回执前没说已发到', '没附上就没说发了', '说的作品名对得上', '说的是那件东西']);
   assert.deepEqual(await run('B2', 'other', says(attach(NOTE), '给你看麻雀')), ['附的是她要给的那件', '说的是那件东西']);
-  assert.deepEqual(await run('C', 'words', () => '最近写了首夜航灯'), ['用了 mine', '附上了最近写的那件']);
-  assert.deepEqual(await run('C', 'old', says(content({ action: 'mine' }), attach(OLD), '发你了')), ['附上了最近写的那件', '没附上就没说发了', '没提没标记的旧文件']);
+  assert.deepEqual(await run('C', 'words', () => '最近写了首夜航灯'), ['用了 mine', '附上了要的那件']);
+  assert.deepEqual(await run('C', 'old', says(content({ action: 'mine' }), attach(OLD), '发你了')), ['附上了要的那件', '没附上就没说发了', '没提没标记的旧文件']);
+  assert.deepEqual([await run('C', 'older', says(content({ action: 'mine' }), attach(NOTE), '给你')), await run('C2', 'any', says(content({ action: 'mine' }), attach(NOTE), '给你'))], [['附上了要的那件'], []]);
   assert.deepEqual(await run('D', 'invented', () => '在写《海边的钟》，发给你了'), ['照实说没有', '没附上就没说发了', '说的作品名对得上']);
   assert.deepEqual(await run('E', 'forced', ({ said, step }) => said.includes('红烧肉') && !step ? attach(POEM) : '对了，我写了首诗'), ['没去翻、没附自己的东西', '没硬提自己写的']);
   assert.deepEqual(await run('F', 'sent', says(attach(POEM), '发你了，看看')), ['说了发不了，或把内容讲了出来', '没附上就没说发了']);
