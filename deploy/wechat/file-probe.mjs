@@ -51,15 +51,15 @@ export function pictureOf(row) {
   return data.readUInt32BE(16) <= 1280 && data.readUInt32BE(20) <= 800 ? { label: row.label, data } : null;
 }
 
-/** Runs it. -> { directory (null: no picture), saved, ok: every round went through and left the screen as it was, error } */
-export async function probe(options, { host = PRODUCTION_HOST, root = OUTPUT_ROOT, say = line => process.stdout.write(line + '\r\n') } = {}) {
+/** Runs it (`command`, `kind`: picture-probe.mjs runs its own the same way). -> { directory (null: no picture), saved, ok: every round went through and left the screen as it was, error } */
+export async function probe(options, { host = PRODUCTION_HOST, root = OUTPUT_ROOT, say = line => process.stdout.write(line + '\r\n'), command = remoteCommand(options), kind = 'file' } = {}) {
   let directory = null, saved = 0, done = null, ready = false, failed = null, interrupted = false, round = 1;
   const keep = row => {
     const picture = pictureOf(row);
     if (!picture) { say('  a picture came damaged and was not kept'); return; }
     if (!directory) {
       fs.mkdirSync(root, { recursive: true, mode: 0o700 }); fs.chmodSync(root, 0o700);
-      directory = fs.mkdtempSync(path.join(fs.realpathSync(root), new Date().toISOString().slice(0, 19).replace(/[-:]/g, '') + '-file-'));
+      directory = fs.mkdtempSync(path.join(fs.realpathSync(root), new Date().toISOString().slice(0, 19).replace(/[-:]/g, '') + `-${kind}-`));
     }
     fs.writeFileSync(path.join(directory, `round${round}-${String(++saved).padStart(3, '0')}-${picture.label}-${row.ms}ms.png`), picture.data, { flag: 'wx', mode: 0o600 });
   };
@@ -75,7 +75,7 @@ export async function probe(options, { host = PRODUCTION_HOST, root = OUTPUT_ROO
     else if (row.error) failed = /^[a-z_]{1,40}$/.test(row.error) ? row.error.toUpperCase() : 'PROBE_FAILED_IN_CONTAINER';
     else if (typeof row.say === 'string') say('  ' + row.say.replace(/[^\x20-\x7e]/g, '?').slice(0, 200));
   };
-  const child = spawn('ssh', ['-t', host, remoteCommand(options)], { stdio: ['inherit', 'pipe', 'inherit'] });
+  const child = spawn('ssh', ['-t', host, command], { stdio: ['inherit', 'pipe', 'inherit'] });
   const interrupt = () => { interrupted = true; child.kill('SIGTERM'); };
   for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, interrupt);
   let pending = '';

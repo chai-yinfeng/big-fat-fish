@@ -506,6 +506,27 @@ def main(argv):
     rounds = [k for k in FILES if kind in (k, 'all')]
     if not rounds or mode == 'send' and len(rounds) != 1:
         raise ValueError('arguments')
+
+    def work(probe, stopped):
+        if mode == 'clean':
+            return probe.clean()
+        for n, k in enumerate(rounds):
+            if n:
+                between(stopped)
+            if stopped() or not probe.round(k, mode == 'send'):
+                return False
+        return True
+    session(code, work)
+
+
+def between(stopped):
+    for _ in range(int(GAP * 5)):
+        if not stopped():
+            time.sleep(0.2)
+
+
+def session(code, work, make=Probe):
+    """Alone, with the guard and the running driver's own modules: work(probe, stopped) -> whether all went well."""
     sys.dont_write_bytecode = True
     sys.path.insert(0, '/opt/wxscreen')
 
@@ -553,30 +574,24 @@ def main(argv):
 
     def watched():
         return subprocess.run(['pgrep', '-x', 'x11vnc'], stdout=subprocess.DEVNULL).returncode == 0
-    probe = Probe(code, x, load_engine(cfg['ocr_engine']), CALIBRATION, driver, guard, emit, cfg['state_dir'],
-                  lambda path: offer(x.env, path), watched, ROOT, stopped=stopped)
+    probe = make(code, x, load_engine(cfg['ocr_engine']), CALIBRATION, driver, guard, emit, cfg['state_dir'],
+                 lambda path: offer(x.env, path), watched, ROOT, stopped=stopped)
     emit({'ready': True})
-    ok = True
-    if mode == 'clean':
-        ok = probe.clean()
-    for n, k in enumerate(rounds if mode != 'clean' else []):
-        if n:
-            for _ in range(int(GAP * 5)):
-                if not stopped():
-                    time.sleep(0.2)
-        ok = not stopped() and probe.round(k, mode == 'send')
-        if not ok:
-            break
+    ok = work(probe, stopped)
     guard.close()
     emit({'done': True, 'ok': ok})
 
 
-if __name__ == '__main__':
+def start(run):
     try:
-        main(sys.argv[1:])
+        run(sys.argv[1:])
     except Exception as e:             # a code or a type only: never a value that may hold text
         try:
             print('@@wxfile@@' + json.dumps({'error': str(e) if isinstance(e, Stop) else type(e).__name__}), flush=True)
         except Exception:
             pass
         os._exit(1)
+
+
+if __name__ == '__main__':
+    start(main)
