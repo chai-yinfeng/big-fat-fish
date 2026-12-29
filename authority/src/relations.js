@@ -44,8 +44,8 @@ const DAY = 86400000, OWNER = 'person:owner';
 export const RELATIONS = Object.freeze({
   /** The input: at most this many people, each with at most `facts` active facts (pinned first, then by importance,
    * newest first), all facts together within `factChars` serialized characters (an equal share each); the relations
-   * kept, at most `known`, within `knownChars`. With the worker's instruction the request stays under the gateway's
-   * 16000 characters for a memory completion (capabilities/memory/relations.test.js). */
+   * kept, at most `known`, within `knownChars`. With the worker's instruction the request stays under the worker's
+   * 16000 characters for it (capabilities/memory/relations.test.js). */
   people: 20, facts: 15, factChars: 10000, known: 30, knownChars: 1500,
   /** The answer: at most this many relations and removals; a relation cites 2 to `refs` facts in `from`. */
   answer: 10, remove: 30, refs: 8,

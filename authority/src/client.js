@@ -12,6 +12,10 @@ function closed(value, allowed, required) {
   if (!object(value) || Object.keys(value).some(key => !allowed.includes(key)) || required.some(key => !Object.hasOwn(value, key))) throw fail('INVALID_REQUEST');
 }
 
+/** Bytes of one answer that hands the memory worker material and the persona: up to about 20000 characters, mostly
+ * Chinese (3 bytes each), more than the client's own default takes. */
+const WORK_BYTES = 128 * 1024;
+
 /** Capability-only HTTP/UDS face. No arbitrary route, admin, engine or DB access. */
 export class AuthorityClient {
   #socketPath; #tokenFile; #timeoutMs; #maxResponseBytes;
@@ -203,22 +207,23 @@ export class AuthorityClient {
     if (!text(value.id) || !Number.isSafeInteger(value.memoryEpoch) || !['bridge', 'executor'].includes(value.party) || value.report !== undefined && !object(value.report)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/cleanup/ack', value);
   }
-  /** Maintenance credential: the next consolidation batch Authority chose, or `task: null` with a reason. */
-  consolidationNext() { return this.#request('POST', '/v1/maintenance/consolidation/next', {}); }
+  /** Maintenance credential: the next consolidation batch Authority chose, or `task: null` with a reason. The three
+   * answers that carry the persona have a bound of their own (WORK_BYTES). */
+  consolidationNext() { return this.#request('POST', '/v1/maintenance/consolidation/next', {}, WORK_BYTES); }
   async consolidationCommit(value) {
     closed(value, ['taskId', 'outcome', 'digest', 'facts', 'intents', 'ops', 'portrait'], ['taskId', 'outcome']);
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/consolidation/commit', value);
   }
   /** Maintenance credential: the day Authority wants her diary written for, or `task: null` with a reason. */
-  diaryNext() { return this.#request('POST', '/v1/maintenance/diary/next', {}); }
+  diaryNext() { return this.#request('POST', '/v1/maintenance/diary/next', {}, WORK_BYTES); }
   async diaryCommit(value) {
     closed(value, ['taskId', 'outcome', 'private', 'open', 'usedIds'], ['taskId', 'outcome']);
     if (!text(value.taskId) || !['ok', 'invalid', 'deferred'].includes(value.outcome)) throw fail('INVALID_REQUEST');
     return this.#request('POST', '/v1/maintenance/diary/commit', value);
   }
   /** Maintenance credential: the night Authority wants her reflection made for, or `task: null` with a reason. */
-  reflectionNext() { return this.#request('POST', '/v1/maintenance/reflection/next', {}); }
+  reflectionNext() { return this.#request('POST', '/v1/maintenance/reflection/next', {}, WORK_BYTES); }
   /** Maintenance credential: the next summary of the earlier messages of a night to make, or `task: null`. */
   nightNext() { return this.#request('POST', '/v1/maintenance/night/next', {}); }
   async nightCommit(value) {

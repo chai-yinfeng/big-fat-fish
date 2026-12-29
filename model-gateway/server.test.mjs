@@ -5,7 +5,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
-import { createModelGateway, WEB_PAGE_CHARS } from './server.mjs';
+import { createModelGateway, MEMORY_INPUT_CHARS, WEB_PAGE_CHARS } from './server.mjs';
+import { REQUEST_CHARS } from '../capabilities/memory/request.js';
 
 const operator = 'operator-test-token-with-no-real-credential', infer = 'inference-test-token-with-no-real-credential';
 const hash = value => createHash('sha256').update(value).digest('hex');
@@ -136,9 +137,10 @@ test('memory completion is bounded and toolless, thinks with a 4096 cap, and sti
   assert.equal(calls[2].max_tokens, 4096);
   assert.equal((await f.memory({ ...request, thinking: { type: 'disabled' } })).status, 400);
   assert.equal((await f.memory({ ...request, tools: [] })).status, 400);
-  // The input bound (MEMORY_INPUT_CHARS) is 16000 characters.
-  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(16000) }] })).status, 200);
-  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(16001) }] })).status, 400);
+  // The input bound (MEMORY_INPUT_CHARS) is 24000 characters: the memory worker's own (capabilities/memory/request.js).
+  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(MEMORY_INPUT_CHARS) }] })).status, 200);
+  assert.equal((await f.memory({ ...request, messages: [{ role: 'user', content: 'x'.repeat(MEMORY_INPUT_CHARS + 1) }] })).status, 400);
+  assert.equal(MEMORY_INPUT_CHARS, REQUEST_CHARS);
   assert.equal(calls.length, 4);
 });
 

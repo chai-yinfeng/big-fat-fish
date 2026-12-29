@@ -17,6 +17,10 @@ import { editDistance } from '../src/reflection.js';
 import { EMBED_MODEL } from '../../capabilities/media/embed.js';
 import { SEMANTIC } from '../src/semantic.js';
 import { fakeEmbed } from './fake-embedder.js';
+import { DEFAULT_PERSONA, renderPersona } from '../src/persona.js';
+import { consolidationMessages } from '../../capabilities/memory/consolidation.js';
+import { diaryMessages, openDiaryMessages } from '../../capabilities/memory/diary.js';
+import { reflectionMessages } from '../../capabilities/memory/reflection.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012', OWN = 'qq:self';
@@ -133,7 +137,7 @@ test('when: after 03:00, before 05:00 only once nightly consolidation is done (n
   restore();
   const { task } = next();
   assert.deepEqual([task.day, task.kind, Object.keys(task).sort(), task.digests.map(row => [row.ref, row.text]), task.items, state().calls], [dayName(0), 'chat', ['day', 'digests', 'items', 'kind', 'persona', 'taskId'], [['d1', 'MOCK-摘要甲 对方周末去潜水']], [], 1]);
-  assert.ok(task.persona.length > 0 && task.persona.length <= REFLECTION.personaChars);
+  assert.ok(task.persona.length > 0 && task.persona.length <= CONSOLIDATION.personaChars);
   assert.equal(state().reflection.own.day, dayName(0), 'her own part had nothing new: done, without a call');
   assert.equal(commit({ taskId: task.taskId, outcome: 'ok' }).status, 'committed');
   assert.equal(state().reflection.lastDay, undefined, 'the night is closed by the next tick, once no part is left');
@@ -530,4 +534,53 @@ test('a page she read on her own is material of her own part: the machine-cut ti
   assert.doesNotMatch(JSON.stringify(task), /example\.com|https?:/, 'no link and no host is handed to the model');
   assert.deepEqual([result.added, result.rejected], [2, {}]);
   assert.deepEqual(items().map(item => [item.kind, item.sourceType, item.taint, item.derivedFrom]).sort(), [['view', 'web', true, { diaries: [], memories: [], initiative: [id] }], ['wonder', 'web', true, { diaries: [], memories: [], initiative: [id] }]]);
+});
+
+test('a whole persona card of 4900 characters reaches consolidation, both diaries and both parts of the reflection, through the client and into the worker\'s request; only one past the fault guard is cut, and said so', async t => {
+  const { a, root, clock, say, wake, read, digestOf, body } = fixture(t);
+  const persona = { ...DEFAULT_PERSONA, name: 'MOCK-长卡', identity: '身'.repeat(1500), speechStyle: '话'.repeat(1200), examples: Array.from({ length: 18 }, (_, n) => ({ user: `MOCK-问${n}`, assistant: `MOCK-答${n}` })) };
+  const rendered = () => renderPersona({ ...persona, userCallName: '你', relationshipStage: 'new' });
+  persona.identity += '份'.repeat(4900 - rendered().length);
+  assert.equal(rendered().length, 4900);
+  a.revisePersona({ expectedRevision: a.health().personaRevision ?? 1, patch: persona, reason: 'MOCK-原因' });
+  const token = 'm'.repeat(43), hash = createHash('sha256').update(token).digest('hex');
+  fs.writeFileSync(path.join(root, 'maintenance.token'), token, { mode: 0o600 });
+  const server = createAuthorityServer({ authority: a, socketPath: path.join(root, 'api.sock'), credentials: [{ hash, role: 'maintenance', entityId: DEFAULT_ENTITY_ID }] });
+  await server.start(); t.after(() => server.close());
+  const client = new AuthorityClient({ socketPath: path.join(root, 'api.sock'), tokenFile: path.join(root, 'maintenance.token') });
+  const sent = (messages, hits) => { assert.deepEqual(hits, []); return JSON.parse(messages[1].content).persona; };
+  // Long days of the owner's with many facts: a batch is more than the client's default answer of 32 KiB once the card is in.
+  let bytes = 0;
+  for (let n = 0; n < 4; n++) {
+    for (let line = 0; line < 3; line++) say(OWNER, `MOCK-${n}-${line} ` + '聊'.repeat(1400));
+    say(OWNER, 'MOCK-REPLY 嗯', { she: true }); clock.now += 1000;
+    a.context('qq', { streamId: stream(OWNER), query: 'MOCK', windowFromAt: clock.now });
+    for (let given; (given = await client.consolidationNext()).task;) {
+      const hits = []; bytes = Math.max(bytes, Buffer.byteLength(JSON.stringify(given)));
+      assert.deepEqual([given.task.personaText, sent(consolidationMessages(given.task, hits), hits)], [rendered(), rendered()]);
+      await client.consolidationCommit({ taskId: given.task.taskId, outcome: 'ok', digest: { summary: '摘'.repeat(300), feeling: '感'.repeat(120) }, facts: Array.from({ length: 4 }, (_, k) => ({ key: `MOCK-键${n}-${k}`, value: '值'.repeat(120), quote: 'MOCK', ref: 'o1' })), intents: [] });
+      a.processPending();
+    }
+  }
+  assert.ok(bytes > 32768, String(bytes)); assert.ok(body(digestOf(OWNER)));
+  wake({ mood: 'MOCK-心情' }); read('MOCK-标题', 'MOCK-摘录 候鸟');
+  clock.now = at(1, 5.5);
+  const kinds = [];
+  for (let given; (given = await client.diaryNext()).task;) {
+    const open = given.task.kind === 'open', hits = [];
+    assert.deepEqual([given.task.personaText, sent((open ? openDiaryMessages : diaryMessages)(given.task, hits), hits)], [rendered(), rendered()]);
+    kinds.push(open ? 'open' : 'private');
+    await client.diaryCommit({ taskId: given.task.taskId, outcome: 'ok', [open ? 'open' : 'private']: { text: 'MOCK-日记' }, usedIds: ['d1'] });
+  }
+  for (let given; (given = await client.reflectionNext()).task;) {
+    const hits = [];
+    assert.deepEqual([given.task.persona, sent(reflectionMessages(given.task, hits), hits)], [rendered(), rendered()]);
+    kinds.push(given.task.kind);
+    await client.reflectionCommit({ taskId: given.task.taskId, outcome: 'ok' });
+  }
+  assert.deepEqual(kinds, ['private', 'open', 'own', 'chat']);
+  assert.ok(!a.ceilingsView().rows.some(row => row.name.endsWith('.persona')));
+  const e = { persona: JSON.stringify({ ...persona, identity: '身'.repeat(4000), speechStyle: '话'.repeat(4000) }) };
+  assert.equal(a.nightPersona(e).length, CONSOLIDATION.personaChars);
+  assert.equal(a.ceilingsView().rows.find(row => row.name === 'consolidation.persona').today, 1);
 });

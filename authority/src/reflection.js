@@ -27,7 +27,6 @@ import { InitiationDomain } from './initiations.js';
 import { CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
 import { DIARY } from './diary.js';
 import { NOTE_DELIMITER } from './policies.js';
-import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { opaquePerson, originView } from './context.js';
 import { refusedText, unfitToShare } from './wake.js';
@@ -269,7 +268,7 @@ export class ReflectionDomain extends InitiationDomain {
         own.calls++; reflection.issued = taskId;
         if (Object.values(material.left).some(Boolean)) this.ceilingHit('reflection.input', material.left);
         return done({ entityId: e.id, task: {
-          taskId, day, kind: mine ? 'own' : 'chat', persona: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, REFLECTION.personaChars),
+          taskId, day, kind: mine ? 'own' : 'chat', persona: this.nightPersona(e),
           // Short refs and Beijing times only: no memory, person or conversation ID, no label, no account.
           ...material.rows,
           // Her document only when there is a thought that came back to raise it from.

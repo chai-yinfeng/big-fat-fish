@@ -41,6 +41,10 @@ export const CONSOLIDATION = Object.freeze({
   /** Nightly routine (Beijing hours): dialogue from before today, when there are a few lines or an old one. */
   nightlyFromHour: 3, nightlyToHour: 6, nightlyObservations: 4, nightlyStaleDays: 7,
   summaryChars: 300, feelingChars: 120, facts: 4,
+  /** The persona in a request of the memory worker (consolidation, the diaries, the reflection): the whole card, for any
+   * card of ordinary size (a few thousand characters rendered). A fault guard: a persona document may hold 24000
+   * characters. The worker's and the gateway's bound of a request leave room for it (capabilities/memory/request.js). */
+  personaChars: 8000,
 });
 /** Alias or topic words the model may give the digest and each fact (nicknames said in the chat, category words,
  * synonyms): at most `words`, each at most `chars` characters. They are only retrieval tokens of that item
@@ -186,6 +190,12 @@ export class ConsolidationDomain extends MemoryDomain {
     const { silent, rolledOut } = this.#after({ capabilityId, streamId }, own?.streams?.[streamKey(capabilityId, streamId)], since, windowFromAt);
     return rolledOut.filter(row => !silent(row)).length;
   }
+  /** The persona in force as a request of the memory worker carries it (no per-person call name or stage). */
+  nightPersona(e) {
+    const text = renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }), kept = text.slice(0, CONSOLIDATION.personaChars);
+    if (kept.length < text.length) this.ceilingHit('consolidation.persona', { chars: text.length, kept: kept.length });
+    return kept;
+  }
   // For the diary (diary.js): it keeps its marker in this same state and spends the same daily batches.
   /** This entity's part of `all` (a `consolidationState()`), with the daily counters of today. */
   consolidationOwn(all, entityId, now) { return this.#today(all, entityId, now); }
@@ -253,7 +263,7 @@ export class ConsolidationDomain extends MemoryDomain {
         task = {
           taskId, trigger: found.trigger,
           // A group digest has no feeling of hers, so its batch carries no persona.
-          ...(stream.group ? { scope: { kind: 'group' }, personaText: '' } : { personaText: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, 1000) }),
+          ...(stream.group ? { scope: { kind: 'group' }, personaText: '' } : { personaText: this.nightPersona(e) }),
           knownKeys, knownIntents, lastDigest: last ? String(JSON.parse(last.body).summary ?? '').slice(0, CONSOLIDATION.summaryChars) : '',
           // Short refs only: f… facts, i… intents, p… portrait sentences, r… this person's relations (relations.js, as
           // portrait material only). No portrait and no relation while the owner has the portrait locked.

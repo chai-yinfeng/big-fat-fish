@@ -1,9 +1,9 @@
 import { reportCeilings } from './ceilings.js';
+import { fitRequest } from './request.js';
 
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for a reflection, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const REFLECTION_MAX_TOKENS = 4096;
-const INPUT_CHARS = 16000;
 
 // What the reflection is for, not a list of rules: Authority checks every entry of the answer (shape, lengths, where
 // it came from, the limits) and records itself whose material it was. The material is quoted data inside one JSON user
@@ -39,15 +39,9 @@ export function reflectionMessages(task, hits = []) {
   if (!keys || typeof task.day !== 'string' || !keys.every(key => Array.isArray(task[key])) || !keys.some(key => task[key].length)) throw failure('INVALID_MEMORY_BATCH');
   if (!keys.flatMap(key => task[key]).every(row => row && typeof row.ref === 'string' && Object.values(row).every(value => ['string', 'number'].includes(typeof value)))) throw failure('INVALID_MEMORY_BATCH');
   const system = reflectionPrompt(task), doc = asksDoc(task) ? { doc: String(task.doc.text ?? '') } : {};
-  let items = task.items;
-  const input = persona => JSON.stringify({ day: task.day, persona, [keys[0]]: task[keys[0]], items, ...doc });
-  const persona = String(task.persona ?? '');
-  // The persona gives way when the request would be too long; then her stalest items (they come freshest last).
-  while (items.length && system.length + input('').length > INPUT_CHARS) items = items.slice(1);
-  const over = system.length + input(persona).length - INPUT_CHARS;
-  const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
-  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
-  if (system.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
+  // Were it too long, her stalest items would give way first, then the oldest of the material (both come freshest last).
+  const items = [...task.items], rows = [...task[keys[0]]];
+  const user = fitRequest(system, String(task.persona ?? ''), [{ rows: items }, { rows, keep: 1 }], persona => JSON.stringify({ day: task.day, persona, [keys[0]]: rows, items, ...doc }), hits);
   return [{ role: 'system', content: system }, { role: 'user', content: user }];
 }
 

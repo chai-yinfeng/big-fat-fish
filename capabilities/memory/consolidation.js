@@ -1,9 +1,10 @@
 import { reportCeilings } from './ceilings.js';
+import { fitRequest, REQUEST_CHARS } from './request.js';
 
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for one consolidation, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const CONSOLIDATION_MAX_TOKENS = 4096;
-const INPUT_CHARS = 16000, SUMMARY_CHARS = 300, FEELING_CHARS = 120, MAX_FACTS = 4, MAX_INTENTS = 2, INTENT_CHARS = 500;
+const SUMMARY_CHARS = 300, FEELING_CHARS = 120, MAX_FACTS = 4, MAX_INTENTS = 2, INTENT_CHARS = 500;
 /** Alias or topic words of the digest and of each fact: at most this many, each at most this long (Authority's floor,
  * authority/src/consolidation.js ALIASES). */
 export const MAX_ALIASES = 6, ALIAS_CHARS = 12;
@@ -59,7 +60,7 @@ function groupMessages(task) {
     return [row.ref, row.role === 'user' ? row.speaker : '我', row.time.slice(5), row.text];
   });
   const user = JSON.stringify({ lastDigest: task.lastDigest ?? '', date: task.observations[0].time.slice(0, 10), messages });
-  if (GROUP_CONSOLIDATION_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
+  if (GROUP_CONSOLIDATION_PROMPT.length + user.length > REQUEST_CHARS) throw failure('MEMORY_INPUT_BUDGET');
   return [{ role: 'system', content: GROUP_CONSOLIDATION_PROMPT }, { role: 'user', content: user }];
 }
 /** The two messages of one consolidation request. `task` is Authority's batch: one conversation of one person, or
@@ -74,13 +75,11 @@ export function consolidationMessages(task, hits = []) {
   // This person's items, and their portrait unless it is locked.
   if (!Array.isArray(task.items?.facts) || !Array.isArray(task.items.intents) || task.portrait !== undefined && !Array.isArray(task.portrait) || task.relations !== undefined && !Array.isArray(task.relations)) throw failure('INVALID_MEMORY_BATCH');
   const prompt = CONSOLIDATION_PROMPT;
-  const input = persona => JSON.stringify({ persona, items: task.items, knownKeys: task.knownKeys ?? [], knownIntents: task.knownIntents ?? [], ...(task.portrait ? { portrait: task.portrait, ...(task.relations?.length ? { relations: task.relations } : {}) } : {}), lastDigest: task.lastDigest ?? '', date: task.observations[0].time.slice(0, 10), messages });
-  const persona = String(task.personaText ?? '');
-  // The persona only sets the tone of `feeling`: it gives way when the request would be too long.
-  const over = prompt.length + input(persona).length - INPUT_CHARS;
-  const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
-  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
-  if (prompt.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
+  // Were it too long, the last offered of this person's facts would give way first (the dialogue never does: what is not
+  // in the request would be passed over), then the end of the persona, which only sets the tone of `feeling`.
+  const facts = [...task.items.facts], items = { ...task.items, facts };
+  const input = persona => JSON.stringify({ persona, items, knownKeys: task.knownKeys ?? [], knownIntents: task.knownIntents ?? [], ...(task.portrait ? { portrait: task.portrait, ...(task.relations?.length ? { relations: task.relations } : {}) } : {}), lastDigest: task.lastDigest ?? '', date: task.observations[0].time.slice(0, 10), messages });
+  const user = fitRequest(prompt, String(task.personaText ?? ''), [{ rows: facts, last: true }], input, hits);
   return [{ role: 'system', content: prompt }, { role: 'user', content: user }];
 }
 

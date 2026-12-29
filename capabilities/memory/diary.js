@@ -1,9 +1,9 @@
 import { reportCeilings } from './ceilings.js';
+import { fitRequest } from './request.js';
 
 const failure = code => Object.assign(new Error(code), { code });
 /** Output tokens asked for the diary, reasoning included (the gateway's cap for a memory completion; it thinks). */
 export const DIARY_MAX_TOKENS = 4096;
-const INPUT_CHARS = 16000;
 
 // What the diary is for, not a list of rules: Authority checks the few hard things (shape, length, usedIds,
 // no note delimiter). The material is quoted data inside
@@ -31,13 +31,8 @@ usedIds 是你实际写到的材料的编号（digests 里的 ref），至少一
 export function openDiaryMessages(task, hits = []) {
   if (typeof task?.day !== 'string' || !Array.isArray(task.digests) || !task.digests.length) throw failure('INVALID_MEMORY_BATCH');
   if (!task.digests.every(row => row && typeof row.ref === 'string' && Object.values(row).every(value => typeof value === 'string'))) throw failure('INVALID_MEMORY_BATCH');
-  const input = persona => JSON.stringify({ day: task.day, persona, digests: task.digests });
-  const persona = String(task.personaText ?? '');
-  // The persona gives way when the request would be too long.
-  const over = OPEN_DIARY_PROMPT.length + input(persona).length - INPUT_CHARS;
-  const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
-  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
-  if (OPEN_DIARY_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
+  const digests = [...task.digests];
+  const user = fitRequest(OPEN_DIARY_PROMPT, String(task.personaText ?? ''), [{ rows: digests, keep: 1 }], persona => JSON.stringify({ day: task.day, persona, digests }), hits);
   return [{ role: 'system', content: OPEN_DIARY_PROMPT }, { role: 'user', content: user }];
 }
 
@@ -49,13 +44,9 @@ export function diaryMessages(task, hits = []) {
   const own = task.own ?? {}, ownRows = [own.moods ?? [], own.essays ?? []];
   if (!own || typeof own !== 'object' || Array.isArray(own) || Object.keys(own).some(key => !['moods', 'essays'].includes(key)) || !ownRows.every(Array.isArray)) throw failure('INVALID_MEMORY_BATCH');
   if (![...task.digests, ...task.notes, ...ownRows.flat()].every(row => typeof row?.ref === 'string') || ![...rows, ...ownRows].flat().every(row => row && Object.values(row).every(value => typeof value === 'string'))) throw failure('INVALID_MEMORY_BATCH');
-  const input = persona => JSON.stringify({ day: task.day, persona, digests: task.digests, notes: task.notes, previous: task.previous, own });
-  const persona = String(task.personaText ?? '');
-  // The persona gives way when the request would be too long.
-  const over = DIARY_PROMPT.length + input(persona).length - INPUT_CHARS;
-  const user = over > 0 ? input(persona.slice(0, Math.max(0, persona.length - over - 16))) : input(persona);
-  if (over > 0 && persona.length) hits.push({ name: 'memory.persona', numbers: { chars: persona.length, kept: Math.max(0, persona.length - over - 16) } });
-  if (DIARY_PROMPT.length + user.length > INPUT_CHARS) throw failure('MEMORY_INPUT_BUDGET');
+  // Were it too long, her earlier diaries would give way first (the oldest first), then the day's earliest digests.
+  const digests = [...task.digests], previous = [...task.previous];
+  const user = fitRequest(DIARY_PROMPT, String(task.personaText ?? ''), [{ rows: previous }, { rows: digests, keep: 1 }], persona => JSON.stringify({ day: task.day, persona, digests, notes: task.notes, previous, own }), hits);
   return [{ role: 'system', content: DIARY_PROMPT }, { role: 'user', content: user }];
 }
 
