@@ -2,7 +2,7 @@
 
 wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
 
-当前状态：生产容器里跑的是 0.5.0（2026-12-29T03:32Z 上线）：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址、发文件。仓库里是 0.6.0，**镜像未构建、未上线**：多了点开对方的图片（见“点开图片”），步骤由试探脚本在真机上走通过一次，驱动自己还没有在真机上点开过。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
+当前状态：生产容器里跑的是 0.6.0（2026-12-29T08:35Z 上线，回退用 0.5.0）：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址、发文件，以及点开对方的图片（见“点开图片”）。点开图片的步骤由试探脚本在真机上走通过一次，驱动本身的真机表现待主人验收；发文件也还没验收。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
 
 ## OCR：RapidOCR（本地 CPU）
 

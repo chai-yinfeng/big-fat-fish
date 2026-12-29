@@ -2,7 +2,8 @@
 
 Companion for the user's family and friends (about 20 people at most). Start with
 README.md, then load only the relevant section of ARCHITECTURE.md or
-docs/DEV_WORKFLOW.md.
+docs/DEV_WORKFLOW.md. If a local notes/HANDOVER.md (ignored by Git) exists, read it before starting: it holds the
+current state, open items and the owner's decisions.
 
 ## Hard boundaries
 - Authority alone owns persona, world and canonical memory. Console and QQ are
