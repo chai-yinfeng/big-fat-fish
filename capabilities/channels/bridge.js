@@ -321,7 +321,7 @@ export class ChannelBridge {
       else end(capped ? 'budget_exhausted' : restricted ? 'budget_restricted' : this.brokenOff(report, item));
       if (!capped || this.rules.logsBudget) this.failedBecause(turn.map(entry => entry.item), error, 'turn');
       // The daily cap stopped this turn: silence for the person; Authority is told and tells the owner once a day.
-      if (capped) { await this.limitHit(streamId, 'budget_exhausted'); end('budget_exhausted'); }
+      if (capped) { await this.limitHit(streamId, 'budget_exhausted'); if (!this.rules.logsBudget) end('budget_exhausted'); }
       else if (!restricted) await this.turnFailed({ turn, cfg, address, observation, item, end, prepared, report });
     } finally {
       // Turns stopped for newer messages are counted per conversation (NEWER_RETRIES); any other end starts over.

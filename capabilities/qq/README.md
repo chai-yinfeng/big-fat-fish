@@ -1,6 +1,7 @@
 # QQ 渠道的桥
 
 QQ 渠道的实现细节。渠道是什么、桥能调什么、送达以平台回执为准等边界见 [ARCHITECTURE.md](../../ARCHITECTURE.md)；
+QQ 和微信共用的流程（回合、发送、回执、她先开口、群）在 [capabilities/channels/](../channels/README.md)，这里的 `bridge.js` 只有 QQ 自己的；
 QQ 的渠道说明书在 `capabilities/channels/qq/manifest.js`；NapCat 的部署见 [deploy/qq/README.md](../../deploy/qq/README.md)。
 QQ main（`main.mjs`）是选择执行 backend（UDS 客户端）的应用装配点。
 
@@ -12,7 +13,7 @@ QQ main（`main.mjs`）是选择执行 backend（UDS 客户端）的应用装配
   各自落 observation、各有记录，回合输入按到达顺序拼接、每条一个证据引用；回合已开始后到的消息进下一个回合。
 - 节奏：文字回复首条按“读 + 打字”发：读对方这一批每字 0.05 秒（1–4 秒）加打这一条每字 0.25 秒和 0–1 秒抖动，最多 12 秒，从对方
   最后一条到达起算、模型已用的时间不再等；拆条（最多 3 条）后每条前停打这一条的时间，1.5–8 秒（语音不停）。这些数字是
-  `pacing.js` 的默认值，`qq-bridge.json` 可选 `pacing` 覆盖。
+  `channels/pacing.js` 的默认值，`qq-bridge.json` 可选 `pacing` 覆盖。
 
 ## 引用、戳一戳、分享卡片
 
@@ -75,7 +76,7 @@ unsent，交给平台时改成 unknown，拿到回执才是 sent；表情包带�
 ## 群聊的数值
 
 群聊的边界（谁能启用、什么时候回、记什么、谁读得到）见 ARCHITECTURE“群聊”。被叫到时交给模型的上下文：取“最近 15 句”和“最近 2 小时
-内”两者中条数更多的，硬上限 50 句、4000 字，留最近的（`group.js` 的 `GROUP`，可用 `qq-bridge.json` 的 `group` 覆盖；生产不写这个键）。
+内”两者中条数更多的，硬上限 50 句、4000 字，留最近的（`channels/group.js` 的 `GROUP`，可用 `qq-bridge.json` 的 `group` 覆盖；生产不写这个键）。
 
 ## 语音、图片与表情（桥这一侧）
 

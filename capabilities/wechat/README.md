@@ -11,10 +11,10 @@ WeChat is read off the screen of the official Linux client. Two processes:
 
 | File | What |
 |---|---|
-| `bridge.js` | `WeChatBridge`: driver events → admission, bursts (QQ's pacing), one executor turn, split reply, sends with records |
+| `bridge.js` | `WeChatBridge`: what only WeChat has (driver events, login, send ids, pictures and files, facts, group titles); the turns themselves are shared with QQ: [capabilities/channels/](../channels/README.md) |
 | `source.js` | a driver event → an observation and her input line; the fixed channel-fact lines |
 | `night.js` | what messages of her night say beyond their observation, kept until her morning turn |
-| `group.js` | groups: opaque group and member codes, the default numbers (`group` in the config), when a heartbeat is due |
+| `group.js` | groups: opaque group and member codes, the default numbers (`group` in the config); when a heartbeat is due: `capabilities/channels/groups.js` |
 | `driver-client.js` | the bridge's client of DRIVER-API.md |
 | `dispatch-forget.js` | forgetting the bridge's records (in process and offline) |
 | `config.js`, `wechat-bridge.example.json` | `operator/wechat-bridge.json`: keys, checks, an example with placeholder values |

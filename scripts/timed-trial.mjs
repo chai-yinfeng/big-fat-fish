@@ -291,7 +291,7 @@ async function openWorld({ dir, stream, latest, own = false }) {
     authority, workspace, workspaceRoot: at('workspace'), searches, wechat, qq, person: PERSON,
     /** The newest request to the model, whole. */
     request: () => latest() ?? [],
-    /** A run of hers with nobody there: the wake-up or work time Authority hands out now (capabilities/qq/bridge.js `wake`).
+    /** A run of hers with nobody there: the wake-up or work time Authority hands out now (capabilities/channels/initiations.js `wake`).
      * `model: false`: it is only handed out. `before(initiation)`: what else is done before it is reported as done. */
     async alone(label, { model = true, before = async () => {} } = {}) {
       const { initiation } = await qq.client.initiationNext({ busy: false });
