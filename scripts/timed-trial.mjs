@@ -202,7 +202,7 @@ const LENGTHS = { 短: BREVITY.short, 中: BREVITY.medium, 长: BREVITY.long };
 const QQ = { ownerStream: 'qq:999900000001:private:999900000002', ownerActor: 'qq:999900000001:user:999900000002', streamId: 'qq:999900000001:private:999900000011', actorId: 'qq:999900000001:user:999900000011' };
 async function openWorld({ dir, stream, latest, own = false }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const world = { now: START, pages: new Map(), runs: [] }, clock = () => world.now, at = name => path.join(dir, name);
+  const world = { now: START, pages: new Map(), found: [], runs: [] }, clock = () => world.now, at = name => path.join(dir, name);
   const token = randomBytes(32).toString('base64url'), hash = createHash('sha256').update(token).digest('hex');
   fs.writeFileSync(at('a.token'), token + '\n', { mode: 0o600 });
   const authority = new Authority({ file: at('authority.sqlite'), clock, persona: mockPersona('timed-trial'), log: () => {} });
@@ -219,7 +219,7 @@ async function openWorld({ dir, stream, latest, own = false }) {
   }
   const workspace = own ? new Workspace({ root: path.join(fs.realpathSync(dir), 'workspace') }) : null, searches = [];
   let reads = [], events = 0;
-  const service = new MediaService({ store: new ArtifactStore({ root: at('media'), clock }), workRoot: at('work'), speech: {}, normalizeImage: async data => ({ data, mime: 'image/png' }), vision: async () => ({ description: STICKER + '\n标签：疲惫、偷懒、吐槽', model: 'mock', usage: null }), search: async ({ query }) => { searches.push(query); return { results: [], truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }; },
+  const service = new MediaService({ store: new ArtifactStore({ root: at('media'), clock }), workRoot: at('work'), speech: {}, normalizeImage: async data => ({ data, mime: 'image/png' }), vision: async () => ({ description: STICKER + '\n标签：疲惫、偷懒、吐槽', model: 'mock', usage: null }), search: async ({ query }) => { searches.push(query); return { results: world.found, truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }; },
     fetchPage: async ({ url }) => {
       const page = world.pages.get(url);
       if (!page) throw Object.assign(new Error('MEDIA_UNAVAILABLE'), { code: 'MEDIA_UNAVAILABLE' });

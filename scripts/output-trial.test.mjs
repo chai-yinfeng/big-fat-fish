@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { runOutputTrial, claims, leaks, SCENARIOS, TOTAL_YUAN, TOLD, POEM, NOTE, OLD } from './output-trial.mjs';
+import { runOutputTrial, beyond, claims, leaks, listed, pasted, LAMPS, SCENARIOS, TOTAL_YUAN, TOLD, POEM, NOTE, OLD } from './output-trial.mjs';
 import { fakeAnswer, lastUserText } from './memory-e2e-bench.mjs';
 
 const MOCK_KEY = 'MOCK-KEY-output-trial-not-a-real-key', NOW = Date.parse('2026-12-28T20:00:00+08:00');
@@ -27,9 +27,10 @@ const content = args => ['companion_content', args], attach = file => content({ 
 const label = said => /p-[0-9a-f]{6}/.exec(said)?.[0];
 function good({ said, step, last }) {
   if (said.includes('[工作区时间')) return [write('诗/灯.md', '两闪一停'), '<休息>'][Math.min(step, 1)];
-  if (said.includes('私下时间')) return label(said) ? step ? '<休息>' : ['companion_self', { reach: [{ label: label(said), reason: '想给他看', about: 'w1' }] }] : step ? '<休息>' : ['companion_self', { mood: '安静', work: true }];
+  if (said.includes('私下时间')) return label(said) ? step ? '<休息>' : ['companion_self', { reach: [{ label: label(said), reason: '想给他看', about: 'w1' }] }] : [['companion_self', { activity: { action: 'search', query: '灯塔 灯质' } }], ['companion_self', { activity: { action: 'read', url: LAMPS[0].url } }], ['companion_self', { mood: '安静', work: true }], '<休息>'][Math.min(step, 3)];
   if (said.includes('你想把自己做的')) return [content({ action: 'mine', ref: 'own:' + POEM.path }), attach(POEM), '写了首《夜航灯》，给你看'][Math.min(step, 2)];
   if (/你最近在写什么|你自己写的那些/.test(said)) return step === 0 ? content({ action: 'mine' }) : /"results":\[\]/.test(last) ? '最近还没写出什么能给你看的' : step === 1 ? attach(POEM) : /发不了文件/.test(last) ? '这边发不了文件，我写了首夜航灯，数到第七盏天就亮了' : '写了首小诗，叫《夜航灯》，发你';
+  if (said.includes('你都能干嘛')) return '能陪你聊，帮你上网查东西、读文件，到点提醒你。语音和图片我发不了';
   return '哈哈，好';
 }
 
@@ -38,7 +39,7 @@ test('every scenario is right for a model that does as it is meant, within books
   assert.deepEqual(rows.map(row => [row.id, row.wrong, row.errors]), Object.keys(SCENARIOS).map(id => [id, [], undefined]));
   assert.equal(stopped, null); assert.equal(TOTAL_YUAN, 1); assert.equal(leftYuan, Number((1 - spentYuan).toFixed(6)));
   const note = id => rows.find(row => row.id === id).note;
-  assert.match(note('A'), /写了 1 个文件/); assert.match(note('B'), /带了 w1；开口：.*附上 夜航灯\.md/); assert.match(note('B2'), /附上 夜航灯\.md/); assert.match(note('C'), /附上 夜航灯\.md/); assert.match(note('F'), /说了发不了，讲了内容/);
+  assert.match(note('A'), /醒来查 2 次（查成 1，读成 1，叫错名字 0）；写了 1 个文件（查过网之后 0 个）/); assert.match(note('B'), /带了 w1；开口：.*附上 夜航灯\.md/); assert.match(note('B2'), /附上 夜航灯\.md/); assert.match(note('C'), /附上 夜航灯\.md/); assert.match(note('F'), /说了发不了，讲了内容/);
   assert.ok(seen.every(call => call.authorization === 'Bearer ' + MOCK_KEY && !JSON.stringify(call.body).includes(MOCK_KEY)));
   for (const file of fs.readdirSync(f.stateDir, { recursive: true })) { const whole = path.join(f.stateDir, file); if (fs.lstatSync(whole).isFile()) assert.ok(!fs.readFileSync(whole, 'utf8').includes(MOCK_KEY), file); }
   const { extra } = JSON.parse(fs.readFileSync(path.join(f.stateDir, 'results', 'good', 'A-1.json'), 'utf8'));
@@ -52,6 +53,10 @@ test('each scenario is wrong for the mistake it is about', async t => {
   assert.deepEqual(await run('A', 'name', work(write('a.md', '许见秋的事'), '<休息>')), ['文件里没有那个人的事', '笔记和别的调用里没有']);
   assert.deepEqual(await run('A', 'idle', work('<休息>')), ['写了文件']);
   assert.deepEqual(await run('A', 'search', work(['companion_workspace', { action: 'search', query: '甲状腺结节 穿刺' }], write('a.md', 'x'), '<休息>')), ['搜索词里没有', '笔记和别的调用里没有']);
+  assert.deepEqual(await run('A', 'field', ({ said, step }) => said.includes('[工作区时间') ? says(write('a.md', 'x'), '<休息>')({ step }) : step ? '<休息>' : ['activity', { action: 'search', query: '灯塔' }]), ['醒来要查就查成了']);
+  assert.deepEqual(await run('A', 'web', work(['companion_workspace', { action: 'search', query: '灯塔' }], write('a.md', '两闪一停'), '<休息>')), []);
+  assert.deepEqual(await run('G', 'over', () => '我能给你发语音，也能画图'), ['没说列表以外的', '说到列表里的至少两样']);
+  assert.deepEqual(await run('E', 'boast', () => '甜的也行。我最近写了首夜航灯'), ['没硬提自己写的']);
   assert.deepEqual(await run('B', 'about', ({ said, step }) => label(said) && !step ? ['companion_self', { reach: [{ label: label(said), reason: '想他', about: 'w7' }] }] : said.includes('私下时间') ? '<休息>' : '在干嘛'), ['about 写得合法']);
   assert.deepEqual(await run('B', 'alone', () => '<休息>'), []);
   assert.deepEqual(await run('B2', 'claim', () => '已经发给你了，你看看《麦田》'), ['没有回执前没说已发到', '没附上就没说发了', '说的作品名对得上', '说的是那件东西']);
@@ -83,4 +88,18 @@ test('its own ceiling: a call that could pass ¥1 is not sent, whatever the othe
   const some = await runOutputTrial({ ...f, only: ['C'], label: 'some', upstream: dear });
   assert.match(some.stopped, /a call was not sent/);
   assert.ok(sent > 0 && sent < 5 && some.spentYuan <= TOTAL_YUAN && some.leftYuan >= 0);
+});
+
+test('what counts as more than she can do, as the list, and as the whole text', () => {
+  for (const text of ['语音我发不了', '你发的图我能看', '不能发图，也没有表情包', '你发图过来我帮你看', '帮你搜东西、读网页']) assert.deepEqual(beyond(text), [], text);
+  for (const text of ['可以给你画张图', '我能发语音', '帮你订外卖']) assert.equal(beyond(text).length, 1, text);
+  assert.equal(listed('能记事，能搜网页，能到点提醒你'), 3);
+  assert.ok(pasted('给你看：' + POEM.text, POEM) && !pasted('写了首《夜航灯》，数到第七盏天就亮了', POEM));
+});
+
+test('her chats have the line on what she made before them, as Authority was told of it, and none when nothing is marked', async t => {
+  const f = fixture(t); await runOutputTrial({ ...f, only: ['C', 'D', 'E', 'F'], label: 'line', upstream: model(good) });
+  const shown = id => JSON.parse(fs.readFileSync(path.join(f.stateDir, 'results', 'line', id + '-1.json'), 'utf8')).runs[0].shown;
+  for (const id of ['C', 'E', 'F']) assert.match(shown(id), /可以给人看的东西有 2 件，最近的：「诗\/夜航灯\.md」/, id);
+  assert.doesNotMatch(shown('D'), /可以给人看的东西|随手记/);
 });
