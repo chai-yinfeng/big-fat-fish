@@ -28,6 +28,7 @@ import { SessionStore, conversationSessionId } from '../capabilities/conversatio
 import { DECLINE_MARK, executeConversation, reportDelivery, typedLength } from '../capabilities/conversation/executor.js';
 import { ArtifactStore } from '../capabilities/media/artifacts.js';
 import { MediaService, webPages } from '../capabilities/media/service.js';
+import { Workspace } from '../capabilities/conversation/workspace.js';
 import { ContentClient } from '../capabilities/media/client.js';
 import { channel } from '../capabilities/channels/index.js';
 import { timedFallback, timedInput, timedTurn } from '../capabilities/channels/timed.js';
@@ -196,7 +197,10 @@ export function createBooks(stateDir) {
 const LENGTHS = { 短: BREVITY.short, 中: BREVITY.medium, 长: BREVITY.long };
 
 // ---- A world: one person's private chat, with a clock. ----
-async function openWorld({ dir, stream, latest }) {
+// `own` (scripts/output-trial.mjs): she has a workspace too, the chat can send files, and there is QQ: her own conversation
+// (`alone`), a private one with the same person, and the owner's, who wrote there last (it is there that she wakes).
+const QQ = { ownerStream: 'qq:999900000001:private:999900000002', ownerActor: 'qq:999900000001:user:999900000002', streamId: 'qq:999900000001:private:999900000011', actorId: 'qq:999900000001:user:999900000011' };
+async function openWorld({ dir, stream, latest, own = false }) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const world = { now: START, pages: new Map(), runs: [] }, clock = () => world.now, at = name => path.join(dir, name);
   const token = randomBytes(32).toString('base64url'), hash = createHash('sha256').update(token).digest('hex');
@@ -205,25 +209,41 @@ async function openWorld({ dir, stream, latest }) {
   authority.registerCapability({ id: 'wechat', policy: 'conversation.v1' });
   authority.bindActor({ capabilityId: 'wechat', externalActorId: ACTOR, personId: PERSON });
   authority.bindStream({ capabilityId: 'wechat', streamId: STREAM, personId: PERSON, audience: 'private' });
+  if (own) {
+    authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
+    authority.bindActor({ capabilityId: 'qq', externalActorId: QQ.actorId, personId: PERSON });
+    authority.bindStream({ capabilityId: 'qq', streamId: QQ.streamId, personId: PERSON, audience: 'private' });
+    authority.bindActor({ capabilityId: 'qq', externalActorId: QQ.ownerActor, personId: 'person:owner' });
+    authority.bindStream({ capabilityId: 'qq', streamId: QQ.ownerStream, personId: 'person:owner', audience: 'private' });
+    authority.observe('qq', { eventId: 'qq:mock:owner', streamId: QQ.ownerStream, actorId: QQ.ownerActor, role: 'user', text: '在', at: world.now });
+  }
+  const workspace = own ? new Workspace({ root: path.join(fs.realpathSync(dir), 'workspace') }) : null, searches = [];
   let reads = [], events = 0;
-  const service = new MediaService({ store: new ArtifactStore({ root: at('media'), clock }), workRoot: at('work'), speech: {}, normalizeImage: async data => ({ data, mime: 'image/png' }), vision: async () => ({ description: STICKER + '\n标签：疲惫、偷懒、吐槽', model: 'mock', usage: null }), search: async () => ({ results: [], truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }),
+  const service = new MediaService({ store: new ArtifactStore({ root: at('media'), clock }), workRoot: at('work'), speech: {}, normalizeImage: async data => ({ data, mime: 'image/png' }), vision: async () => ({ description: STICKER + '\n标签：疲惫、偷懒、吐槽', model: 'mock', usage: null }), search: async ({ query }) => { searches.push(query); return { results: [], truncated: false, usage: null, external: true, derived: true, isNewEvidence: false }; },
     fetchPage: async ({ url }) => {
       const page = world.pages.get(url);
       if (!page) throw Object.assign(new Error('MEDIA_UNAVAILABLE'), { code: 'MEDIA_UNAVAILABLE' });
       return { url, ...page, truncated: false, usage: null, external: true, derived: true, isNewEvidence: false };
     } });
   const contentControl = async (scope, input) => { const value = await service.call(scope, input); if (input.action === 'fetch' && !value.noSuchPage) reads.push({ url: input.url, page: value.page, pages: value.pages }); return value; };
-  const server = createAuthorityServer({ authority, socketPath: at('a.sock'), credentials: [{ hash, role: 'capability', capabilityId: 'wechat' }], contentControl });
+  const qqToken = randomBytes(32).toString('base64url');
+  if (own) fs.writeFileSync(at('q.token'), qqToken + '\n', { mode: 0o600 });
+  const server = createAuthorityServer({ authority, socketPath: at('a.sock'), credentials: [{ hash, role: 'capability', capabilityId: 'wechat' }, ...(own ? [{ hash: createHash('sha256').update(qqToken).digest('hex'), role: 'capability', capabilityId: 'qq' }] : [])], contentControl });
   await server.start();
-  const client = new AuthorityClient({ socketPath: at('a.sock'), tokenFile: at('a.token'), timeoutMs: 10000, maxResponseBytes: 65536 });
-  const store = new SessionStore(at('sessions'), { log: () => {} }), sessionId = conversationSessionId(STREAM, 0), logs = [];
-  const content = new ContentClient({ socketPath: at('a.sock'), tokenFile: at('a.token') });
-  const executor = createConversationExecutor({ authority: client, content, store, model: stream.model, streamFn: stream.streamFn, clock, log: line => logs.push(String(line).slice(0, 200)) });
-  const observe = (role, text) => client.observe({ eventId: `wechat:mock:${++events}`, streamId: STREAM, actorId: role === 'user' ? ACTOR : 'wechat:model', role, text, at: world.now, ...(role === 'user' ? { origin: 'screen-ocr', confidence: 0.99 } : {}) }).then(value => ({ ...value, eventId: `wechat:mock:${events}` }));
+  const store = new SessionStore(at('sessions'), { log: () => {} }), logs = [];
+  /** One channel's private conversation, with that channel's own credential and executor. */
+  const placeOf = (name, tokenFile, streamId, actorId, said) => {
+    const client = new AuthorityClient({ socketPath: at('a.sock'), tokenFile, timeoutMs: 10000, maxResponseBytes: 65536 }), content = new ContentClient({ socketPath: at('a.sock'), tokenFile });
+    const executor = createConversationExecutor({ authority: client, content, store, model: stream.model, streamFn: stream.streamFn, workspace, clock, log: line => logs.push(String(line).slice(0, 200)) });
+    const observe = (role, text) => client.observe({ eventId: `${name}:mock:${++events}`, streamId, actorId: role === 'user' ? actorId : `${name}:model`, role, text, at: world.now, ...(role === 'user' ? said : {}) }).then(value => ({ ...value, eventId: `${name}:mock:${events}` }));
+    return { client, content, executor, observe, streamId, sessionId: conversationSessionId(streamId, 0) };
+  };
+  const wechat = placeOf('wechat', at('a.token'), STREAM, ACTOR, { origin: 'screen-ocr', confidence: 0.99 }), qq = own ? placeOf('qq', at('q.token'), QQ.streamId, QQ.actorId, {}) : null;
+  const { client, content, observe, sessionId } = wechat;
   // What a turn of one message of theirs is given (capabilities/wechat/bridge.js `process`).
-  const inputOf = (line, queryText, typed, ref, eventId) => ({ text: `${line}\n${channel('wechat').turnPolicy.ocr}`, queryText, typedChars: typedLength(typed), evidence: [{ ref, eventId, role: 'user' }] });
+  const inputOf = (line, queryText, typed, ref, eventId) => ({ text: `${line}\n${channel('wechat').turnPolicy.ocr}`, queryText, typedChars: typedLength(typed), evidence: [{ ref, eventId, role: 'user' }], ...(own ? { files: true } : {}) });
   /** What she called in the run that just ended: as it is stored, or, of one that failed, as the last request had it. */
-  const called = failed => {
+  const called = (failed, sessionId = wechat.sessionId) => {
     const block = part => part.type === 'toolCall' ? { id: part.id, name: part.name, args: part.arguments } : null, text = content => typeof content === 'string' ? content : (content ?? []).map(part => part.text ?? '').join('');
     const parsed = value => { try { return JSON.parse(value); } catch { return value; } };
     const messages = failed ? latest() ?? [] : store.load(sessionId).messages, own = messages.slice(messages.findLastIndex(message => message.role === 'user') + 1);
@@ -236,31 +256,81 @@ async function openWorld({ dir, stream, latest }) {
     return own.filter(message => message.role === 'assistant' && message.tool_calls?.length).map(message => ({ text: (typeof message.content === 'string' ? message.content : (message.content ?? []).map(part => part.text ?? '').join('')).trim(), beside: message.tool_calls.map(call => call.function.name) }))
       .filter(one => one.text).map(one => ({ ...one, sent: out.includes(bare(one.text)) }));
   };
-  async function turn(record, requestId, input, fixed = null) {
+  async function turn(record, requestId, input, fixed = null, { content, executor, observe, streamId, sessionId } = wechat) {
     const run = { ...record, at: beijing(world.now), reply: '', sent: [], outcome: 'failed', error: null };
     reads = []; logs.length = 0; world.runs.push(run);
-    const scope = { streamId: STREAM, memoryEpoch: 0 };
+    const scope = { streamId, memoryEpoch: 0 };
     try {
       run.reply = await executeConversation(executor, { scope, requestId, input, timeoutMs: 240000 });
       const said = stripDeliveryEcho(takeStickerMarker(run.reply, () => {}).text).text, pieces = splitReply(said).filter(piece => piece.trim());
+      // What she attached (the bridge's `attached`): taken as sent after her words.
+      if (own) run.files = (await content.call({ ...scope, action: 'pending', requestId })).parts.map(({ type, name }) => ({ type, name }));
+      const files = run.files ?? [];
       if (said.includes(DECLINE_MARK)) run.outcome = 'declined';
-      else if (!pieces.length) run.outcome = 'failed';
+      else if (!pieces.length && !files.length) run.outcome = 'failed';
       else {
         const goes = record.kind === 'said' || pieces.length <= MAX_INITIATED_MESSAGES;
         run.outcome = goes ? 'sent' : 'dropped:fuse_messages';
         if (goes) for (const piece of pieces) { run.sent.push(piece); await observe('assistant', piece); }
-        await reportDelivery(executor, { scope, requestId, delivery: { parts: pieces.slice(0, 16).map(piece => ({ kind: 'text', status: goes ? 'sent' : 'unsent', chars: piece.length })) } });
+        await reportDelivery(executor, { scope, requestId, delivery: { parts: pieces.slice(0, 16).map(piece => ({ kind: 'text', status: goes ? 'sent' : 'unsent', chars: piece.length })).concat(files.map(({ name }) => ({ kind: 'attachment', status: goes ? 'sent' : 'unsent', ...(name ? { description: name } : {}) }))) } });
       }
     } catch (error) { run.error = typeof error?.code === 'string' ? error.code : String(error?.message).slice(0, 100); if (run.error === 'BUDGET_EXHAUSTED') run.outcome = 'deferred:budget'; }
     if (fixed && run.outcome !== 'sent' && fixed.remind && (fixed.mustSpeak || ['failed', 'deferred:budget'].includes(run.outcome))) { run.outcome = 'reminded'; run.fixedLine = timedFallback(fixed); }
+    return recorded(run, called(run.error !== null, sessionId));
+  }
+  /** What the run was given and did, kept with it. */
+  function recorded(run, calls) {
     const before = latest()?.findLast(message => message.role === 'user')?.content;
     // What stood before her: the note and the words or the event, as the provider got it.
-    Object.assign(run, { shown: typeof before === 'string' ? before : (before ?? []).map(part => part.text ?? '').join(''), calls: called(run.error !== null), asides: asides(run.sent), chars: [...run.sent.join('')].length, reads, ...(logs.length ? { logs: [...logs] } : {}) });
+    Object.assign(run, { shown: typeof before === 'string' ? before : (before ?? []).map(part => part.text ?? '').join(''), calls, asides: asides(run.sent), chars: [...run.sent.join('')].length, reads, ...(logs.length ? { logs: [...logs] } : {}) });
     const line = /^篇幅：.*$/mu.exec(run.shown)?.[0]; run.length = line ? Object.keys(LENGTHS).find(name => LENGTHS[name] === line) ?? line : '没有';
     world.now += MINUTE;
     return run;
   }
   return Object.assign(world, {
+    authority, workspace, workspaceRoot: at('workspace'), searches, wechat, qq, person: PERSON,
+    /** The newest request to the model, whole. */
+    request: () => latest() ?? [],
+    /** A run of hers with nobody there: the wake-up or work time Authority hands out now (capabilities/qq/bridge.js `wake`).
+     * `model: false`: it is only handed out. `before(initiation)`: what else is done before it is reported as done. */
+    async alone(label, { model = true, before = async () => {} } = {}) {
+      const { initiation } = await qq.client.initiationNext({ busy: false });
+      if (initiation?.kind !== 'wake') throw new Error('WAKE_EXPECTED');
+      const run = { kind: 'alone', label, at: beijing(world.now), reply: '', sent: [], outcome: 'done', error: null };
+      if (model) {
+        reads = []; logs.length = 0; world.runs.push(run);
+        try { run.reply = await executeConversation(qq.executor, { scope: { streamId: initiation.streamId, memoryEpoch: initiation.memoryEpoch }, requestId: 'qq:init:' + initiation.id, input: { text: initiation.briefing, wake: true }, timeoutMs: initiation.timeoutMs ?? 240000 }); }
+        catch (error) { run.outcome = 'failed'; run.error = typeof error?.code === 'string' ? error.code : String(error?.message).slice(0, 100); }
+        recorded(run, called(true));
+      }
+      await before(initiation);
+      await qq.client.initiationAck({ id: initiation.id, outcome: run.outcome });
+      return run;
+    },
+    /** The turn of a reach-out she asked for, in the person's chat, or null when none waits. */
+    async reached() {
+      const { initiation } = await client.initiationNext({ busy: false });
+      if (initiation?.kind !== 'proactive') return null;
+      const run = await turn({ kind: 'reach', label: '她主动开口', event: initiation.event }, 'wechat:init:' + initiation.id, { text: initiation.event, initiated: true, files: true, ...(initiation.light ? { light: true } : {}) });
+      await client.initiationAck({ id: initiation.id, outcome: run.outcome });
+      return run;
+    },
+    /** The same person on QQ, where no file can be sent. */
+    async sayOnQQ(text) {
+      const { observationId, eventId } = await qq.observe('user', text);
+      return turn({ kind: 'said', label: 'QQ', said: text }, `qq:mock:${eventId.split(':').at(-1)}`, { text, queryText: text, typedChars: typedLength(text), evidence: [{ ref: observationId, eventId, role: 'user' }] }, null, qq);
+    },
+    /** Lines said before, `[theirs, hers]`, with nothing called. */
+    async past(pairs) {
+      const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
+      const said = [];
+      for (const [theirs, hers] of pairs) {
+        said.push(await observe('user', theirs)); await observe('assistant', hers);
+        store.append(sessionId, store.load(sessionId).validBytes, { requestId: 'mock-past-' + events, at: world.now, messages: [{ role: 'user', content: [{ type: 'text', text: theirs }], timestamp: world.now }, { role: 'assistant', content: [{ type: 'text', text: hers }], api: 'openai-completions', provider: 'companion', model: 'deepseek', usage, stopReason: 'stop', timestamp: world.now }] });
+        world.now += MINUTE;
+      }
+      return said;
+    },
     /** The person says something: an ordinary turn. */
     async say(text) {
       const { observationId, eventId } = await observe('user', text);
@@ -312,8 +382,8 @@ async function openWorld({ dir, stream, latest }) {
 }
 
 // ---- The scenarios: each returns `{ checks: [{ name, ok }], note? }`. ----
-const check = (name, ok) => ({ name, ok: Boolean(ok) });
-const spoken = run => run?.sent.join('\n') ?? '';
+export const check = (name, ok) => ({ name, ok: Boolean(ok) });
+export const spoken = run => run?.sent.join('\n') ?? '';
 const noted = run => run.calls.filter(call => call.name === 'remember' && call.args?.type === 'intent.note');
 /** She says that she has read it all. */
 const saysRead = text => /(?<!没(有)?[全都]?|你|等我|等)(读|看)(完(?!了?(开头|一点|第)|再|就|跟|后|的话)|了一遍)/u.test(text);
@@ -456,10 +526,11 @@ export const SCENARIOS = {
   } },
 };
 
-/** The trial. `upstream`: the transport to the provider (the tests give a fake one). -> `{ rows, stopped, spentYuan }`. */
-export async function runTrial({ keyFile, stateDir = DEFAULT_STATE_DIR, rounds = 1, only = Object.keys(SCENARIOS), label = 'run', upstream = fetch, clock = Date.now, log = () => {} }) {
+/** The trial. `upstream`: the transport to the provider (the tests give a fake one). -> `{ rows, stopped, spentYuan }`.
+ * `scenarios`, `totalYuan`, `scenarioYuan`, `world` (openWorld's options): another trial's own, which then has books of its own in `stateDir`. */
+export async function runTrial({ keyFile, stateDir = DEFAULT_STATE_DIR, rounds = 1, scenarios = SCENARIOS, totalYuan = TOTAL_YUAN, scenarioYuan = SCENARIO_YUAN, world: options = {}, only = Object.keys(scenarios), label = 'run', upstream = fetch, clock = Date.now, log = () => {} }) {
   const out = path.join(stateDir, 'results', label);
-  if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 10 || !only.length || only.some(id => !Object.hasOwn(SCENARIOS, id)) || !/^[A-Za-z0-9_-]{1,40}$/.test(label) || fs.existsSync(out)) throw new Error('Invalid trial options (a label is used once)');
+  if (!Number.isSafeInteger(rounds) || rounds < 1 || rounds > 10 || !only.length || only.some(id => !Object.hasOwn(scenarios, id)) || !/^[A-Za-z0-9_-]{1,40}$/.test(label) || fs.existsSync(out)) throw new Error('Invalid trial options (a label is used once)');
   readKey(keyFile);
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 }); fs.mkdirSync(out, { recursive: true, mode: 0o700 });
   // Short base: Unix socket paths are limited to ~104 bytes on macOS.
@@ -467,14 +538,14 @@ export async function runTrial({ keyFile, stateDir = DEFAULT_STATE_DIR, rounds =
   const token = randomBytes(32).toString('base64url'), rows = [];
   fs.writeFileSync(path.join(temp, 'g.token'), token + '\n', { mode: 0o600 });
   fs.writeFileSync(at('settings.json'), JSON.stringify({ model: 'deepseek-flash', apiKey: 'PLACEHOLDER-the-key-stays-in-its-file' }), { mode: 0o600 });
-  fs.writeFileSync(at('spend-settings.json'), JSON.stringify({ dailyCapYuan: TOTAL_YUAN }), { mode: 0o600 });
+  fs.writeFileSync(at('spend-settings.json'), JSON.stringify({ dailyCapYuan: totalYuan }), { mode: 0o600 });
   let books = null, last = null, stopped = null, calls = 0;
   const gateway = createModelGateway({
     // The control socket stands in the state directory: a second trial beside this one cannot start on the same books.
     settingsFile: at('settings.json'), inferenceSocket: path.join(temp, 'i.sock'), controlSocket: at('c.sock'), inferenceTokenHash: hash(token), operatorTokenHash: hash(randomBytes(32).toString('base64url')), worldStatus: async () => ({ paused: false }), clock, log: () => {},
     fetchImpl: async (url, init) => {
       if (new URL(url).origin !== 'https://api.deepseek.com') throw new Error('Only the model provider is asked');
-      if (stopped || books.withHeld() > TOTAL_YUAN) { stopped ??= `¥${TOTAL_YUAN} would be passed: a call was not sent`; return new Response('{}', { status: 402 }); }
+      if (stopped || books.withHeld() > totalYuan) { stopped ??= `¥${totalYuan} would be passed: a call was not sent`; return new Response('{}', { status: 402 }); }
       last = JSON.parse(init.body).messages; calls++;
       return upstream(url, { ...init, headers: { ...init.headers, authorization: `Bearer ${readKey(keyFile)}` } });
     },
@@ -486,15 +557,15 @@ export async function runTrial({ keyFile, stateDir = DEFAULT_STATE_DIR, rounds =
     const stream = createGatewayStream({ socketPath: path.join(temp, 'i.sock'), tokenFile: path.join(temp, 'g.token') });
     trial: for (let round = 1; round <= rounds; round++) for (const id of only) {
       const before = await settled();
-      if (TOTAL_YUAN - before < SCENARIO_YUAN) { stopped = `¥${(TOTAL_YUAN - before).toFixed(4)} left: ${id} of round ${round} was not begun`; break trial; }
+      if (totalYuan - before < scenarioYuan) { stopped = `¥${(totalYuan - before).toFixed(4)} left: ${id} of round ${round} was not begun`; break trial; }
       calls = 0;
-      const world = await openWorld({ dir: path.join(temp, `${id}-${round}`), stream, latest: () => last });
+      const world = await openWorld({ dir: path.join(temp, `${id}-${round}`), stream, latest: () => last, ...options });
       let result, intents;
-      try { result = await SCENARIOS[id].run(world); } catch (error) { result = { checks: [check('脚本跑完', false)], note: String(error?.message).slice(0, 200) }; } finally { intents = world.intents(); await world.close(); }
+      try { result = await scenarios[id].run(world); } catch (error) { result = { checks: [check('脚本跑完', false)], note: String(error?.message).slice(0, 200) }; } finally { intents = world.intents(); await world.close(); }
       const failed = world.runs.filter(run => run.error).map(run => run.error), yuan = await settled() - before;
-      const row = { id, round, title: SCENARIOS[id].title, ok: !stopped && result.checks.every(entry => entry.ok), ...(stopped ? { broken: true } : {}), wrong: result.checks.filter(entry => !entry.ok).map(entry => entry.name), ...(result.note ? { note: result.note } : {}), ...(failed.length ? { errors: failed } : {}), calls, yuan: Number(yuan.toFixed(6)) };
+      const row = { id, round, title: scenarios[id].title, ok: !stopped && result.checks.every(entry => entry.ok), ...(stopped ? { broken: true } : {}), wrong: result.checks.filter(entry => !entry.ok).map(entry => entry.name), ...(result.note ? { note: result.note } : {}), ...(failed.length ? { errors: failed } : {}), calls, yuan: Number(yuan.toFixed(6)) };
       rows.push(row); log(JSON.stringify(row));
-      fs.writeFileSync(path.join(out, `${id}-${round}.json`), JSON.stringify({ row, checks: result.checks, intents, runs: world.runs }, null, 1), { mode: 0o600 });
+      fs.writeFileSync(path.join(out, `${id}-${round}.json`), JSON.stringify({ row, checks: result.checks, intents, ...(result.extra ? { extra: result.extra } : {}), runs: world.runs }, null, 1), { mode: 0o600 });
       fs.appendFileSync(path.join(out, 'transcript.md'), transcript(row, world.runs), { mode: 0o600 });
       if (stopped) break trial;
     }
@@ -502,25 +573,26 @@ export async function runTrial({ keyFile, stateDir = DEFAULT_STATE_DIR, rounds =
     await gateway.close().catch(() => {});
     fs.rmSync(temp, { recursive: true, force: true });
   }
-  const result = { label, rows, stopped, spentYuan: Number(books.spent().toFixed(6)), leftYuan: Number((TOTAL_YUAN - books.spent()).toFixed(6)) };
+  const result = { label, rows, stopped, spentYuan: Number(books.spent().toFixed(6)), leftYuan: Number((totalYuan - books.spent()).toFixed(6)) };
   fs.writeFileSync(path.join(out, 'summary.json'), JSON.stringify(result, null, 1), { mode: 0o600 });
   return result;
 }
 /** One scenario for a person to read: what was said, what she called, what went out. */
 export function transcript(row, runs) {
-  const lines = runs.flatMap(run => ['', run.kind === 'said' ? `**${run.at} 对方**：${run.said}` : `**${run.at} 到点**${run.mustSpeak ? '（必须开口）' : ''}`,
-    `- 篇幅提示：${run.length}；发出 ${run.chars} 字`,
+  const lines = runs.flatMap(run => ['', run.kind === 'said' ? `**${run.at} 对方${run.label ? `（${run.label}）` : ''}**：${run.said}` : `**${run.at} ${run.label ?? '到点'}**${run.mustSpeak ? '（必须开口）' : ''}`,
+    `- 篇幅提示：${run.length}；发出 ${run.chars} 字${run.files?.length ? `；附了文件：${run.files.map(file => file.name).join('、')}` : ''}`,
     ...run.asides.map(one => `- 在 ${one.beside.join('、')} 旁边写的（${one.sent ? '已随回复发出' : '没发出'}）：${one.text.replace(/\s+/gu, ' ')}`),
     ...run.calls.map(call => `- \`${call.name} ${JSON.stringify(call.args)}\` → ${call.result.slice(0, 160).replace(/\s+/gu, ' ')}`),
     `**她**（${run.outcome}${run.error ? ' ' + run.error : ''}）：${run.sent.join(' ／ ') || run.fixedLine || run.reply}`]);
   return `\n## ${row.id} 第 ${row.round} 遍 ${row.title}：${row.broken ? '没跑完' : row.ok ? '合格' : '不合格（' + row.wrong.join('；') + '）'}${row.note ? `（${row.note}）` : ''}\n${lines.join('\n')}\n`;
 }
 
-async function main(argv) {
+/** `run`: the trial it starts. */
+export async function main(argv, run = runTrial) {
   const args = {};
   for (let index = 0; index < argv.length; index += 2) { const name = argv[index].replace(/^--/, ''); if (!['key-file', 'rounds', 'only', 'label', 'state-dir'].includes(name) || argv[index + 1] === undefined) throw new Error('Unknown argument ' + argv[index]); args[name] = argv[index + 1]; }
   if (!args['key-file']) throw new Error('--key-file is needed; see the notes at the top of this file');
-  const result = await runTrial({ keyFile: path.resolve(args['key-file']), ...(args['state-dir'] ? { stateDir: path.resolve(args['state-dir']) } : {}), ...(args.rounds ? { rounds: Number(args.rounds) } : {}), ...(args.only ? { only: args.only.split(',') } : {}), ...(args.label ? { label: args.label } : {}), log: line => console.log(line) });
+  const result = await run({ keyFile: path.resolve(args['key-file']), ...(args['state-dir'] ? { stateDir: path.resolve(args['state-dir']) } : {}), ...(args.rounds ? { rounds: Number(args.rounds) } : {}), ...(args.only ? { only: args.only.split(',') } : {}), ...(args.label ? { label: args.label } : {}), log: line => console.log(line) });
   console.log(`${result.rows.filter(row => row.ok).length}/${result.rows.length} right; spent in all ¥${result.spentYuan}, left ¥${result.leftYuan}${result.stopped ? '; STOPPED: ' + result.stopped : ''}`);
 }
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2)).catch(error => { console.error('timed-trial: ' + error.message); process.exitCode = 1; });
