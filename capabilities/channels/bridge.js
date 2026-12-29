@@ -411,14 +411,14 @@ export class ChannelBridge {
       this.log(`${this.id} send: the person said more first; held for the next turn`);
       return item.receipts?.length ? 'partial:newer' : 'dropped:newer';
     };
-    // What comes before each message; -> the status that ends the reply here, or nothing (it may go).
+    // What comes before each message; -> the status that ends the reply here, 'newer', or nothing (it may go).
     const before = async (index, { part, follows }) => {
       if (index && follows) await this.sleep(segmentGap(part.text ?? '', this.pacing, this.random));
       else if (!index && first && part.type === 'text') await this.sleep(first(part.text));
       if (!await this.ready()) return or('held');
       if (!await this.current(cfg, observation, item)) return or('paused');
       if (newer && await this.newerWaiting(streamId)) {
-        if (checkNewer) return held(index);
+        if (checkNewer) return 'newer';
         if (!capped) { capped = true; this.ceiling('newer_retries', { retries: this.turns.newerCount(streamId), max: NEWER_RETRIES }); }
       }
       await this.turns.renew(streamId);
@@ -426,7 +426,7 @@ export class ChannelBridge {
     for (const [index, one] of outgoing.entries()) {
       const { part, record } = one, context = { scope, address, requestId, index, checkNewer, group, ...(index ? {} : { quote }) };
       const ended = await (index ? Promise.race([this.stopped.then(() => 'partial'), before(index, one)]) : before(index, one));
-      if (ended) return ended;
+      if (ended) return ended === 'newer' ? held(index) : ended;
       if (this.stopping) { if (index) return 'partial'; await this.mayHandOver(); }
       const refused = await this.beforeHandOver(part, record, context);
       if (refused) return or(refused);
@@ -499,7 +499,7 @@ export class ChannelBridge {
    * answered yet goes (it holds the message's text), and what is only kept in memory about recent messages is dropped, as a
    * restart would. The same job again finds only tombstones. */
   forgetDispatch(job) {
-    if (!Array.isArray(job?.sourceEvents)) throw this.fail('FORGET_PLAN');
+    if (!Array.isArray(job?.sourceEvents)) throw new Error(`${this.id.toUpperCase()}_FORGET_PLAN`);
     const requestIdOf = source => this.requestIdOf(source), dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents, requestIdOf);
     if (dispatchForgotten) this.save();
     if (forgetKept(this.turns.pending, job.sourceEvents, requestIdOf)) this.turns.savePending();

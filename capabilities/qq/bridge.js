@@ -359,7 +359,7 @@ export class QQBridge extends ChannelBridge {
   }
   /** `sent` with the platform's receipt, `unknown` without one. */
   async fixedLine({ item, streamId, address, text }) {
-    item.status = 'sending'; this.save();
+    try { item.status = 'sending'; this.save(); } catch { return 'failed'; }
     try {
       if (this.media) await this.media.send({ scope: { streamId, memoryEpoch: item.memoryEpoch }, userId: address, part: { type: 'text', text } });
       else await this.sendPrivate(address, [{ type: 'text', data: { text } }]);
