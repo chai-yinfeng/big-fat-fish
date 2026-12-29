@@ -247,6 +247,43 @@ class PictureTest(Base):
         self.assertIn('opened', self.ticks(3)[0])
         self.assertEqual(len(self.logs.evts('picture_left')), 1)
 
+    def test_a_copy_that_comes_late_is_deleted(self):
+        def late():
+            # The file and its address come once the window is closed.
+            if VIEWER not in self.s.wins and not self.s.copied:
+                self.copy(jpeg(4000, 3000))
+            return self.s.copied
+
+        def broken():
+            # xclip fails while it is waited for, not afterwards.
+            self.s.clipboard_files = lambda: self.s.copied
+            raise RuntimeError('xclip failed')
+        for why, prepare, then in (('not_copied', lambda: (setattr(self.s, 'on_copy', None), setattr(self.s, 'clipboard_files', late)), 'deleted'),
+                                   ('not_copied', lambda: setattr(self.s, 'on_copy', None), 'none'),
+                                   ('error', lambda: setattr(self.s, 'clipboard_files', broken), 'deleted')):
+            with self.subTest(why=why, then=then):
+                self.again()
+                prepare()
+                self.s.incoming(MOM, Msg('left', 'image'), left('合成你看看'))
+                evs = self.ticks(3)
+                self.assertEqual((self.kinds(evs), 'opened' in evs[0]), ([('Z01', 'image'), ('Z01', 'text')], False))
+                self.assertEqual((self.log_of(), self.log_of('picture_late')), ([why], [then]))
+                self.assertEqual((os.listdir(self.copies.dir), self.s.copied, self.s.wins), ([], '', [MAIN]))
+
+    def test_a_late_copy_is_checked_like_any_and_nothing_else_is_deleted(self):
+        other = self.copies.write(b'another file')
+        for uris, then in ((lambda: 'file:///etc/hosts\r\n', 'elsewhere'), (lambda: uri(other), 'old')):
+            with self.subTest(then):
+                self.again()
+                other = self.copies.write(b'another file')
+                self.d.clock = lambda: time.time() + 60
+                self.s.on_copy = None
+                close = self.d._close_viewer
+                self.d._close_viewer = lambda v: (close(v), setattr(self.s, 'copied', uris()))
+                self.s.incoming(MOM, Msg('left', 'image'))
+                self.ticks(3)
+                self.assertEqual((self.log_of('picture_late'), os.path.exists(other)), ([then], True))
+
     def test_several_windows_are_none_and_all_closed(self):
         self.s.on_picture = lambda m: (self.s.open_web(VIEWER), self.s.open_web(OTHER))
         self.s.incoming(MOM, Msg('left', 'image'))

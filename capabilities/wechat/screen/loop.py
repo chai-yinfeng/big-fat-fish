@@ -82,6 +82,7 @@ class Held:
         self.card = None           # ... and say this
         self.file = None           # file card: its bytes
         self.opened = None         # picture: (bytes, (w, h)) from the viewer
+        self.pressed = None        # ... when Ctrl+C was pressed there, while its file has not been dealt with
         self.done = False          # file or link card, picture: got, or given up (logged then)
         self.tries = 0             # link card, picture: how often it was looked for
         self.url = None            # ... and what came
@@ -539,6 +540,7 @@ class Driver:
             pass                     # xclip, or a frame that could not be read
         finally:
             self._close_viewer(viewer)
+            self._late_copy(h)
         self._picture_done(h, status, start)
         return True
 
@@ -563,8 +565,9 @@ class Driver:
                 last, since = now, self.mono()
             self.sleep(0.25)
         self.x.set_clipboard(' ')            # so that what is there afterwards is of this Ctrl+C
-        pressed = self.clock()
+        h.pressed = self.clock()
         if not self.x.key_in(viewer, 'ctrl+c'):
+            h.pressed = None
             return 'not_in_front'
         until = self.mono() + t['picture_copy']
         uris = self.x.clipboard_files()
@@ -573,7 +576,8 @@ class Driver:
                 return 'not_copied'
             self.sleep(0.1)
             uris = self.x.clipboard_files()
-        status, data, size, left = self.pictures.take(uris, pressed, self.sleep)
+        status, data, size, left = self.pictures.take(uris, h.pressed, self.sleep)
+        h.pressed = None
         if left:
             self.log('picture_left')         # our copy could not be deleted
         if status == 'copied':
@@ -588,10 +592,25 @@ class Driver:
                 until = self.mono() + self.cal['timing']['window_close']
                 while _window(viewer) in {_window(w) for w in self.x.windows()} and self.mono() < until:
                     self.sleep(0.1)
-            self.x.set_clipboard(' ')        # not the address of a file that is gone
         except (OSError, RuntimeError):
             pass
         self._uncover()                      # still there, or another one: as for any window a click opened
+
+    def _late_copy(self, h):
+        """Ctrl+C was pressed and nothing came of it in time: the file may have come
+        since, and must not stay. It is known by the clipboard only (no
+        directory is searched), so one that comes later still does stay: the
+        log then says 'none'. The clipboard is emptied."""
+        try:
+            if h.pressed is not None:
+                uris = self.x.clipboard_files()
+                status, _, _, left = self.pictures.take(uris, h.pressed, self.sleep) if uris else ('none', None, None, False)
+                self.log('picture_late', status='left' if left else 'deleted' if status in ('copied', 'size', 'format') else status)
+            self.x.set_clipboard(' ')        # not the address of a file that is gone
+        except (OSError, RuntimeError, ValueError):
+            if h.pressed is not None:
+                self.log('picture_late', status='error')
+        h.pressed = None
 
     def _picture_done(self, h, status, start=None):
         h.done = True
