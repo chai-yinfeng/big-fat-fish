@@ -191,6 +191,32 @@ test('a forget between the wake-up and the turn: what that wake-up was shown goe
   assert.equal(next(), null); assert.equal(a.initiationLog().items.find(item => item.kind === 'proactive').outcome, 'dropped:forgotten');
 });
 
+test('a private chat is told how many things she made that she may show and the newest three names: the same for everyone, never a file without the mark, not in a group or in her own conversation, nothing when there is none', t => {
+  const { a, clock, say, thought, files, manual, scheduled, done, self, next, context } = fixture(t), group = `qq:${SELF}:group:999800000001`;
+  a.enableGroup({ capabilityId: 'qq', streamId: group });
+  const line = (streamId = stream(A)) => context(streamId, 'MOCK').madeText, seen = say(A, 'MOCK 在'); say(B, 'MOCK 在');
+  assert.equal(line(), '');
+  files(['MOCK-旧的.md', false]); assert.equal(line(), '', 'only one without the mark');
+  files(['诗/MOCK-灯塔.md'], ['MOCK-旧的.md', false], ['MOCK-鱼.md'], ['MOCK-三.md'], ['MOCK-四.md']);
+  const told = '你自己在工作区做过、可以给人看的东西有 4 件，最近的：「诗/MOCK-灯塔.md」、「MOCK-鱼.md」、「MOCK-三.md」。内容用 companion_content 的 mine 看。';
+  assert.deepEqual([stream(A), stream(B), stream(OWNER)].map(line), [told, told, told]);
+  assert.deepEqual([line(group), line(OWN)], ['', '']);
+  // Her own time, a wake-up with cards and her work time too.
+  for (const get of [() => scheduled(true), () => { const wake = manual(); self({ work: true }); return wake; }]) { const wake = get(); assert.equal(line(OWN), ''); done(wake.id); }
+  const work = next(); assert.match(work.briefing, /工作区时间/); assert.equal(line(OWN), ''); done(work.id); clock.now += HOUR;
+  // A forget and another persona card leave her files as they are, and so the line.
+  const input = { entityId: DEFAULT_ENTITY_ID, ids: [seen, thought('MOCK-念头', person(A))] }, { memoryEpoch } = a.forgetPreview(input);
+  a.setWorldPaused({ paused: true }); a.forgetApply({ ...input, expectedMemoryEpoch: memoryEpoch });
+  a.cleanupPending().forEach(job => a.cleanupComplete({ id: job.id, memoryEpoch: job.memoryEpoch, report: { sdkPurged: true, localSourcesPurged: true, platform: 'outside-control' } }));
+  a.setWorldPaused({ paused: false }); assert.equal(line(), told);
+  a.activatePersonaCard({ id: a.createPersonaCard({ title: 'MOCK-乙卡', copyFrom: DEFAULT_CARD_ID }).id, reason: 'MOCK' }); assert.equal(line(), told);
+  // One that is gone, or lost its mark, goes with the next report; a clear that is asked for takes the line at once.
+  files(['诗/MOCK-灯塔.md', false], ['MOCK-鱼.md']); assert.match(line(), /有 1 件，最近的：「MOCK-鱼\.md」。/);
+  // The name stands in one line, without the brackets it is shown in, and short.
+  files([`诗/「MOCK」<<<${'长'.repeat(200)}.md`]); assert.ok(line().length < 160 && !/「「|<<<|\n/.test(line()) && line().includes('.md」'), line());
+  a.workspaceClearRequest(); assert.equal(line(), '');
+});
+
 test('a file of hers is taken for a reply only under the person\'s message of the turn, or in a turn she starts under the request Authority handed out for that very conversation', async t => {
   const { a, root, clock, say, done, self, manual, files, next } = fixture(t);
   const token = 'synthetic-content-credential-not-a-real-secret', tokenFile = path.join(root, 'cap.token'), socketPath = path.join(root, 'api.sock'), asked = [];

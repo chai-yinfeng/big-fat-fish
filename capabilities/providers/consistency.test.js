@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
+import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, abilityList, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
 import { TOOL_RULES } from '../conversation/tool-rules.js';
 import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, SELF_TOOL_SCHEMA, createCompanionTools, createSelfTools } from '../conversation/tools.js';
 import { CATEGORIES, RESERVED_CATEGORIES } from '../../model-gateway/spend.mjs';
@@ -127,6 +127,39 @@ test('frozen tools: recall, remember and companion_content offer the written-out
   }
   // And none has gone missing: the list is exactly what is declared.
   for (const [tool, frozen] of Object.entries(FROZEN_TOOLS)) assert.deepEqual(DECLARATIONS.flatMap(item => item.actions.filter(action => action.model && action.model.tool === tool).map(action => `${item.id}.${action.name}`)), frozen.declared, how);
+});
+
+test('the list of what she can do in a private chat: every line has something behind it, and everything the model can call there is under a line', () => {
+  const listed = DECLARATIONS.filter(item => item.ability), tools = [RECALL_TOOL_SCHEMA.name, REMEMBER_TOOL_SCHEMA.name];
+  const has = (channel, field) => field.split('.').reduce((value, key) => value?.[key], channel);
+  for (const { id, ability, actions } of listed) {
+    assert.deepEqual(Object.keys(ability).filter(key => !['does', 'needs', 'where', 'tools'].includes(key)), [], id);
+    assert.ok(ability.does.length > 0 && !/\n|<<<|>>>|应该|记得|一定要/.test(JSON.stringify(ability)), id);
+    for (const field of [ability.needs, ability.where?.field].filter(Boolean)) for (const channel of CHANNELS) assert.equal(typeof has(channel, field), 'boolean', `${id}: ${field} on ${channel.id}`);
+    if (ability.where) assert.deepEqual(Object.keys(ability.where), ['field', 'yes', 'no'], id);
+    // Behind a line: an action of this capability the model can call, an older tool of the chat, or what a reply itself
+    // can carry there (the bridge calls the declared action: her voice, a sticker).
+    const carried = ability.needs?.startsWith('expression.') && actions.some(action => action.content);
+    assert.ok(actions.some(action => action.model) || ability.tools?.length || carried, `${id}: nothing can be called for this line`);
+    for (const tool of ability.tools ?? []) assert.ok(tools.includes(tool), `${id}: ${tool}`);
+  }
+  // The other way round, so a capability added later cannot be left off the list.
+  for (const { capability, action } of MODEL_ACTIONS) assert.ok(listed.some(item => item.id === capability), `${capability}.${action}: the model can call it, and its declaration has no \`ability\``);
+  for (const tool of tools) assert.ok(listed.some(item => item.ability.tools?.includes(tool)), tool);
+  // Her own time's, and the workshop, are nothing of a chat.
+  for (const id of ['workshop', 'web-self', 'video-self', 'chat', 'group-chat']) assert.ok(!listed.some(item => item.id === id), id);
+});
+
+test('the list by channel: what a channel cannot do is not offered or said otherwise, by its declaration; the same bytes each time and short', () => {
+  const of = Object.fromEntries(CHANNELS.map(channel => [channel.id, abilityList(channel)]));
+  for (const channel of CHANNELS) { assert.equal(abilityList(channel), of[channel.id]); assert.ok(of[channel.id].length <= 400 && of[channel.id].startsWith('你会做的事：\n- '), channel.id); assert.doesNotMatch(of[channel.id], /工坊/); }
+  const say = { voice: /以语音发出/, heard: /听对方发来的语音/, files: /读对方发来的文件/, stickers: /表情包/, send: /或者发文件/, none: /念一段或讲讲，这里发不了文件/ };
+  const said = id => Object.keys(say).filter(key => say[key].test(of[id]));
+  assert.deepEqual([said('qq'), said('wechat'), said('mock')], [['voice', 'heard', 'stickers', 'none'], ['files', 'send'], ['none']]);
+  // It follows the declaration, not the channel's name.
+  const changed = structuredClone(CHANNELS.find(channel => channel.id === 'qq')); changed.expression.files = true; changed.expression.voice = false;
+  assert.match(abilityList(changed), say.send); assert.doesNotMatch(abilityList(changed), say.voice);
+  assert.equal(abilityList(null), '');
 });
 
 // companion_self, written out: her own tool in her private wake-up, with recall after it (design §3.0). It is a

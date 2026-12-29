@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BESIDE_NOTE, MIDDLE_LEFT_OUT, withBesideNotes, fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
+import { BESIDE_NOTE, MIDDLE_LEFT_OUT, withBesideNotes, withFieldHints, fitActiveWindow, fitRunWindow, storedRun, startRun, activeDialogue, ACTIVE_CONTEXT_CHARS, ACTIVE_CONTEXT_LOW_CHARS, WINDOW_MARKER, WINDOW_MARKER_RESERVE, RUN_RESULTS_CHARS, STORED_RESULT_CHARS, FOLDED_NOTE, UNSEEN_NOTE, SHORTENED_PAGE_NOTE, DROPPED_NOTE } from './window.js';
 
 const system = { role: 'system', content: 'prompt', timestamp: 0 };
 const run = (n, size = 400) => [
@@ -221,6 +221,18 @@ test('over the capacity of a run: what she has seen is folded, oldest first, and
   // Then the fifth alone: seen ones make room for it.
   const again = resultsOf(fitRunWindow([system, ...all, ...page(7, 15000)], batch));
   assert.deepEqual([told(again[0]).note, told(again.at(-1)).content.length], [FOLDED_NOTE, 15000]);
+});
+
+test('a call of a tool there is not, named like a field of one there is: the answer says which tool has it and how it is written, for any field; every other answer stays', () => {
+  const missing = (name, extra = {}) => ({ role: 'toolResult', toolCallId: 'c', toolName: name, isError: true, content: [{ type: 'text', text: `Tool ${name} not found` }], details: {}, ...extra });
+  const said = (name, tools) => withFieldHints([missing(name)], tools)[0].content[0].text;
+  const field = (name, properties) => ({ name, parameters: { type: 'object', properties } });
+  const one = field('MOCK-one', { deed: { type: 'object', required: ['action', 'at'] }, loose: { type: 'object' }, many: { type: 'array' }, word: { type: 'string' }, both: { type: 'string' } }), two = field('MOCK-two', { both: { type: 'string' } });
+  assert.equal(said('deed', [one, two]), '没有叫 deed 的工具：deed 是 MOCK-one 的一个字段。这次什么都没做。要做就调用 MOCK-one，参数写成 {"deed":{"action":…,"at":…}}。');
+  for (const [name, written] of [['loose', '{"loose":{…}}'], ['many', '{"many":[…]}'], ['word', '{"word":…}']]) assert.ok(said(name, [one, two]).endsWith(`参数写成 ${written}。`), name);
+  assert.match(said('both', [one, two]), /both 是 MOCK-one、MOCK-two 的一个字段/);
+  // No such field, no tool at all, a field's name in an answer that is something else.
+  for (const [message, tools] of [[missing('toString'), [one]], [missing('elsewhere'), [one]], [missing('deed'), []], [missing('deed', { isError: false }), [one]], [missing('deed', { content: [{ type: 'text', text: 'MOCK 别的' }] }), [one]]]) assert.equal(withFieldHints([message], tools)[0], message);
 });
 
 test('words beside calls: the note stands after the last result only, and stays when that result is folded, shortened or gone', () => {

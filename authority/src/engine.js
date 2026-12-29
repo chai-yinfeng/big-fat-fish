@@ -928,6 +928,9 @@ export class Authority extends PortraitDomain {
       // `continuationIds` with the note it shows them in and passes them back as `exclude`, like `memoryIds`.
       continuationText:continuation.text,
       continuationIds:continuation.ids,
+      // What she made herself and may show, as one line (work.js `renderMade`): the same for every person, only in a
+      // person's own private conversation; '' when there is none.
+      madeText:personal?this.madeText():'',
       // Whether everyday chat thinks (the console's switch, off by default). The executor decides each run's thinking
       // with it; runs she starts herself think regardless.
       chatThinking:this.conversationSettings().chatThinking,

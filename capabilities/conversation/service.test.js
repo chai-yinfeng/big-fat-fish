@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CHANNELS, CHANNEL_PROMPT_CHARS, channelPrompt } from '../channels/index.js';
+import { CHANNELS, CHANNEL_PROMPT_CHARS, channel, channelPrompt } from '../channels/index.js';
+import { abilityList } from '../providers/index.js';
 import { eventFromDriver } from '../wechat/source.js';
 import { fixture as wechat, morningHandOut } from '../wechat/test/fixture.mjs';
 import { createHash } from 'node:crypto';
@@ -773,8 +774,10 @@ test('carried event: a background result rides on a real message of the person, 
 // PINNED_NEUTRAL_SYSTEM_SHA256 is the same without any channel part.
 // Both system hashes changed once more, deliberately (owner-decided 12-08): the base prompt's sentence on the standing
 // profile says it was put together from earlier chats about this person, not words the person is saying now.
-const PINNED_NEUTRAL_SYSTEM_SHA256 = 'ead0942161c9824b76486f5fa29292a4d3770fd49d38fa35e16988a3682a2131';
-const PINNED_SYSTEM_SHA256 = '9a992331278193e7acfd9e4262208592ee42ccd8a2299926ee10b95363992b44';
+// Both once more, deliberately (owner-decided 12-28): the base prompt no longer says that talking is all she can do, and after
+// the channel's part comes the list of what she can do there (capabilities/providers `abilityList`).
+const PINNED_NEUTRAL_SYSTEM_SHA256 = '29d6a81ad76d7a509682ba48e2ac840b9e12db7c73f5103b48057c0cc93d6867';
+const PINNED_SYSTEM_SHA256 = '163fa26dea4790291ca37394151f2b18a247123e674a570574651b37cfa9c31c';
 // The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27), for the files a task makes (12-28), and for what she made herself (`mine`, `own:` refs) and what remember never keeps (12-28).
 const PINNED_ALL_TOOLS_SHA256 = '9cf238b9267719df7cab79e2d84e1097ce54408189c50891830c73b698beb7ee';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {
@@ -1000,11 +1003,11 @@ test('the channel part of the system message: fixed text chosen by the channel A
   assert.doesNotMatch(neutral, /QQ|小表情|\[微笑\]|语音|MOCK-CHANNEL/);
   assert.ok(neutral.endsWith('\n\n[人格]\n大肥鱼'));
   const base = neutral.slice(0, -'\n\n[人格]\n大肥鱼'.length);
-  // A channel's part is its declaration, byte for byte, and bounded.
-  assert.equal(onQQ, [base, channelPrompt('qq'), '[人格]\n大肥鱼'].join('\n\n'));
-  assert.equal(onMock, [base, channelPrompt('mock'), '[人格]\n大肥鱼'].join('\n\n'));
+  // A channel's part is its declaration, byte for byte, and bounded; after it, what she can do there (abilityList).
+  assert.equal(onQQ, [base, channelPrompt('qq'), abilityList(channel('qq')), '[人格]\n大肥鱼'].join('\n\n'));
+  assert.equal(onMock, [base, channelPrompt('mock'), abilityList(channel('mock')), '[人格]\n大肥鱼'].join('\n\n'));
   // Small faces are off on QQ for now (its declaration): the QQ part offers voice and stickers, no [微笑].
-  assert.match(onQQ, /在 QQ 里.*语音.*\[表情:词\]/s); assert.doesNotMatch(onQQ, /\[微笑\]|小表情/);
+  assert.match(onQQ, /在 QQ 里.*\[表情:词\].*以语音发出/s); assert.doesNotMatch(onQQ, /\[微笑\]|小表情/);
   assert.doesNotMatch(onMock, /QQ|\[微笑\]/);
   for (const item of CHANNELS) assert.ok(item.prompt.length > 0 && item.prompt.length <= CHANNEL_PROMPT_CHARS, item.id);
   // Nothing a bridge sends can become system text: the request has no field for it.

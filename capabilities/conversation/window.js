@@ -121,6 +121,21 @@ export function withBesideNotes(messages) {
   return out;
 }
 
+/** The messages with every "not found" answer of the agent loop to a call named like a field of one of `tools` saying so, and how
+ * to write it: `{"activity":...}` in a call of companion_self, for one. Nothing is run for her. Read from the definitions,
+ * so it holds for any field; made from the messages alone, like BESIDE_NOTE. */
+export function withFieldHints(messages, tools) {
+  return messages.map(message => {
+    const name = message.toolName;
+    if (message.role !== 'toolResult' || message.isError !== true || message.content?.[0]?.text !== `Tool ${name} not found`) return message;
+    const owners = tools.filter(tool => Object.hasOwn(tool.parameters?.properties ?? {}, name));
+    if (!owners.length) return message;
+    const { type, required = [] } = owners[0].parameters.properties[name];
+    const value = type === 'object' ? `{${required.length ? required.map(key => `"${key}":…`).join(',') : '…'}}` : type === 'array' ? '[…]' : '…';
+    return { ...message, content: [{ type: 'text', text: `没有叫 ${name} 的工具：${name} 是 ${owners.map(tool => tool.name).join('、')} 的一个字段。这次什么都没做。要做就调用 ${owners[0].name}，参数写成 {"${name}":${value}}。` }, ...message.content.slice(1)] };
+  });
+}
+
 /** The largest number up to `high` that `fits`, at least `low`. */
 function largest(low, high, fits) {
   while (low < high) { const middle = Math.ceil((low + high) / 2); if (fits(middle)) low = middle; else high = middle - 1; }

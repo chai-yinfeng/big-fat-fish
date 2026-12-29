@@ -4,7 +4,8 @@
 // are not reliable.
 export default {
   id: 'mock', title: 'MOCK',
-  expression: { voice: false, images: false, faces: false, stickers: false, split: false },
+  expression: { voice: false, images: false, faces: false, stickers: false, split: false, files: false },
+  receives: { images: false, voice: false, files: false },
   friends: true, account: '^MOCK-[A-Z0-9-]{1,24}$',
   receipts: 'unreliable',
   forget: null,

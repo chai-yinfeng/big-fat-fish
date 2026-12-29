@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'sticker-library', title: '表情库',
+  ability: { does: '从自己收着的表情包里发一张', needs: 'expression.stickers' },
   // Her own sticker library (capabilities/media/stickers.js), as the channel uses it: the owner says "keep this"
   // (`keep`), and a `[表情:词]` of her reply is matched to a picture (`pick`). Looking at a sticker is the `sticker` row.
   actions: [
