@@ -21,7 +21,7 @@ export const RECOVER_MS = 10 * 60000;
 /** Where a bridge keeps the messages it has not answered yet: beside its state file (dispatch.json ->
  * dispatch.pending.json). */
 export const pendingFileOf = stateFile => stateFile.replace(/\.json$/, '') + '.pending.json';
-/** Her morning turn as Authority hands it out (authority/src/initiations.js, kind `morning`, also riding on a turn of
+/** Her morning turn as Authority hands it out (authority/src/night.js, kind `morning`, also riding on a turn of
  * the person: `carried`): the executor input it makes (`{text, queryText?, typedChars?, evidence}`, without the `morning` flag), or
  * null when it is not one. `typedChars`: of the shown messages, by where Authority says they stand and which were typed
  * (`night.shown`; left out when it does not say). Every evidence ref is a message of the person. */

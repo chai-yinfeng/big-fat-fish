@@ -35,7 +35,7 @@
 |---|---|
 | `authority/` | 上面第 2 样。只有一个写入者，记忆和人格才不会被某个渠道或模型绕过 |
 | `capabilities/conversation/` | 对话执行器：跑一回合，给模型受限的工具；不存长期记忆 |
-| `capabilities/wechat/`、`capabilities/qq/`、`capabilities/channels/` | 渠道桥，和每个渠道能做什么的声明 |
+| `capabilities/channels/`、`capabilities/wechat/`、`capabilities/qq/` | 渠道桥：共用的流程和每个渠道能做什么的声明在 `channels/`，另两个只留各自平台的部分 |
 | `capabilities/providers/`、`capabilities/media/`、`capabilities/speech/` | 能力声明；内容服务（看图、听、说、联网、读文件、看视频、交办的活）。只产出“机器派生内容”，不写记忆 |
 | `capabilities/workshop/` | 工坊：在沙箱里替她做小程序、网页 |
 | `capabilities/memory/` | 记忆 worker：夜里消息的摘要、后台整理和画像、日记、夜间自省、两个人之间的关系。只搬运文字，判断和写入在 Authority |
@@ -112,7 +112,7 @@ README 里（文末“细节在哪里”）。
 
 - **渠道端口**：一个渠道 = Authority 里一个 `conversation.v1` capability（id 即渠道 id，生产上是 `qq` 和 `wechat`）+ 一个桥。桥只走两个入口：用本渠道的
   凭据调 Authority capability API（observe / context / admit / initiations），和调一个对话执行器的 `/execute`。
-- **渠道说明书**（`capabilities/channels/`，单入口 `index.js`，每个渠道一份无依赖的静态声明）：能否发语音/图片/小表情/文件、收得到对方的哪些材料（图、语音、文件）、长回复是否拆条、
+- **渠道说明书**（`capabilities/channels/<渠道>/manifest.js`，单入口 `index.js`，每个渠道一份无依赖的静态声明）：能否发语音/图片/小表情/文件、收得到对方的哪些材料（图、语音、文件）、长回复是否拆条、
   有没有好友关系及账号名的形状、平台回执是否可靠（不可靠的渠道沿用“状态不明不重发”）、系统提示里的“渠道段”、桥每回合可加的固定策略行。
   它只是说明：读它的是 Authority（准入是否允许、控制台渠道列表）、执行器（渠道段）和桥（策略行、小表情开关）。
 - **系统提示里的渠道段**：`BASE_PROMPT` 不提任何渠道。执行器按 Authority 在 context 里给出的 `capabilityId` 取该渠道声明里的固定文字，放在
@@ -133,7 +133,7 @@ README 里（文末“细节在哪里”）。
   回报发往自己渠道的请求，桥仍然不能指名任何会话或人。后台任务的结果只在登记它的那段对话所在的渠道上告诉登记人。
 - **一个人同一时刻只有一个回合**：桥在一个回合开始前向 Authority 取这个人的回合租约（`/v1/turns/begin|renew|end`，`authority/src/turns.js`），
   这个人在别的渠道或别的会话正有回合时就等；租约只在 Authority 内存里（重启即清空），TTL 15 分钟（续租顺延）；群聊和醒来不取。两个桥共用
-  `capabilities/channels/turns.js`。桥把还没回复的消息的原始事件暂存在自己数据目录的 `dispatch.pending.json`（含正文，0600，回合结束即删），
+  的流程都在 `capabilities/channels/`（`bridge.js`、`initiations.js`、`groups.js`、`turns.js`），`qq/`、`wechat/` 只留各自平台的部分。桥把还没回复的消息的原始事件暂存在自己数据目录的 `dispatch.pending.json`（含正文，0600，回合结束即删），
   重启后只重跑 10 分钟以内的。微信桥另有 `dispatch.night.json`（0600）：她睡着时收到的卡片、引用和图片描述，早上那一轮结束即删，最长 36 小时。
 
 ### 送达
@@ -390,7 +390,8 @@ channel.deliver(parts) -> sent / failed / unknown receipts
 | 部分 | 一句话 | 细节 |
 |---|---|---|
 | 对话执行器 | 会话文件、提示缓存排布、附注、摘要读回、重放窗口、思考开关、送达记录、模型工具 | [capabilities/conversation/README.md](capabilities/conversation/README.md) |
-| QQ 桥 | 私聊入口、连发合并与节奏、引用/戳一戳/分享卡片、送达报告、取她先开口的回合、群聊数值、语音与表情 | [capabilities/qq/README.md](capabilities/qq/README.md) |
+| 共用的桥 | 私聊和群的回合、连发合并与节奏、逐条发送与送达报告、她先开口、忘记、两个渠道有意保留的不同 | [capabilities/channels/README.md](capabilities/channels/README.md) |
+| QQ 桥 | 引用/戳一戳/分享卡片、好友与准入、群聊数值、语音与表情 | [capabilities/qq/README.md](capabilities/qq/README.md) |
 | 微信桥 | 读屏驱动、备注码账号、群与心跳 | [capabilities/wechat/README.md](capabilities/wechat/README.md) |
 | Authority | 注入追踪、人格卡库、她先开口的请求、打算、自有条目、主动行为（醒来、主动找人） | [authority/README.md](authority/README.md)，接口 [authority/PROTOCOL.md](authority/PROTOCOL.md) |
 | 记忆 worker | 后台整理、私密日记、明面日记、夜间自省、两个人之间的关系（worker 与 Authority 两侧）、画像 | [capabilities/memory/README.md](capabilities/memory/README.md) |

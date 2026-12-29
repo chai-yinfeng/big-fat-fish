@@ -29,7 +29,7 @@ export function noticeText(code, fields) {
 /** Messages one turn she decided to start may send (authority/src/wake.js REACH.messagesPerTurn): more drops that one turn
  * (`dropped:fuse_messages`); it is not a fuse, nothing else stops. */
 const MAX_INITIATED_MESSAGES = 4;
-/** Finished jobs one merged turn may name (authority/src/initiations.js INITIATION.mergeJobs, and the request itself). */
+/** Finished jobs one merged turn may name (authority/src/initiative-state.js INITIATION.mergeJobs, and the request itself). */
 const MAX_MERGED_JOBS = 4;
 
 /** One round: report what earlier runs came to, ask Authority for the next, run it. A timer calls this; nothing happens
@@ -142,7 +142,7 @@ async function notify(bridge, { requestId, item, end, streamId, address, text })
  * delivery is reported. What she writes down goes from the executor straight to Authority. Reported once as `done`, or why
  * it did not run. */
 async function wake(bridge, { streamId, memoryEpoch, briefing, timeoutMs, workspaceClear }, { requestId, item, end, aimed, begin }) {
-  // Authority may give a longer run (her work time, at most ten minutes); anything else keeps the default.
+  // Authority may give a longer run (her own time, at most ten minutes); anything else keeps the default.
   const long = Number.isSafeInteger(timeoutMs) && timeoutMs > 0 && timeoutMs <= 600_000 ? { timeoutMs } : {};
   if (streamId !== `${bridge.id}:self` || !aimed || typeof briefing !== 'string' || !briefing || briefing.length > 20000) return end('dropped:target');
   if (!await begin()) return;

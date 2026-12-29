@@ -11,8 +11,8 @@
 | console | 独立世界控制台（同源 operator 入口） |
 | capabilities/conversation | 执行契约与基于 pi-agent-core 的对话执行器服务（companion-conversation） |
 | capabilities/qq、media、speech、memory | 渠道、受控素材、本地文件语音与记忆维护 |
-| capabilities/wechat | 微信渠道：桥（`bridge.js`）和读官方 Linux 客户端屏幕的驱动 `screen/`（wxscreen） |
-| capabilities/channels | 渠道说明书：每个渠道一份静态声明（能发什么、有没有好友关系、回执是否可靠、系统提示里的渠道段），入口 `index.js` |
+| capabilities/wechat | 微信渠道：桥的平台部分（`bridge.js`）和读官方 Linux 客户端屏幕的驱动 `screen/`（wxscreen） |
+| capabilities/channels | QQ 和微信两个桥共用的流程（见该目录 README），和渠道说明书：每个渠道一份静态声明（能发什么、有没有好友关系、回执是否可靠、系统提示里的渠道段），入口 `index.js` |
 | capabilities/providers | 能力声明（注册表）：每个能力一份数据声明，入口 `index.js`；额度账本、控制台花费页和模型工具 `companion_activity` 读它。`video/` 另有实现：看对方在私聊里分享的视频；`task/`：私聊里交办的活（见各目录 README） |
 | model-gateway | 私有模型出口及预算，不拥有角色记忆；所有付费供应商的 Key 只在这里（`providers/` 放供应商适配，目前为空） |
 | deploy | 完整发布与运维入口；不可直接修改正式版本目录 |

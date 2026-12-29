@@ -174,7 +174,7 @@ export class ChannelBridge {
     }
     return turn;
   }
-  /** Is she asleep now (authority/src/initiations.js "Her night")? An Authority without it, or not answering: awake. */
+  /** Is she asleep now (authority/src/night.js)? An Authority without it, or not answering: awake. */
   async asleep() {
     if (typeof this.authority.sleepState !== 'function') return false;
     try { return (await this.authority.sleepState())?.asleep === true; } catch { return false; }

@@ -5,7 +5,7 @@ export default {
   actions: [{ name: 'turn', mode: 'sync', model: false, content: null }],
   // Counted by the model gateway, one per chat-completion request of a group run (the executor marks them), with the
   // tokens the provider reported. Its own spend category; refused only once the daily cap is used up. How often she
-  // answers in a group is the bridge's to bound (capabilities/qq/group.js).
+  // answers in a group is the bridge's to bound (capabilities/channels/group.js `GROUP`).
   meter: { kind: 'paid', source: 'gateway', unit: 'requests', units: ['inputTokens', 'outputTokens'], spendCategory: 'group', perPerson: false },
   credentials: [
     { name: 'provider API key', location: 'model-data/settings.json', holder: 'model-gateway' },
