@@ -886,12 +886,12 @@ export class Authority extends PortraitDomain {
     // `selfDoc`: also return her self document (the current persona card's current version, when its origin is 'own') for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
     const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.ownSelfDoc(e.id,this.currentCardId(e.id)):null);
-    // In her clean time (initiations.js) what she thinks is called up by its origin only (memory.js visibility()).
+    // In her own time (initiations.js `clean`) what she thinks is called up by its origin only (memory.js visibility()).
     const clean=scope.personId===SELF_PERSON&&this.cleanOut(capabilityId,input.streamId);
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
     matched=this.candidates(scope,registered.policy,query,64,{exclude:[...exclude,...profile.ids,...continuation.ids],digestsBefore:windowFromAt,recent,thoughts:personal,clean,...(semantic?.vector?{semantic}:{})}),
-    // Asked by earlier lines alone (her wake-up or work time): what they match first,
+    // Asked by earlier lines alone (her wake-up): what they match first,
     // then, while there is room, what an empty query gave before them (the newest of what this scope may see).
     rows=!query.trim()&&recent.length&&matched.length<RETRIEVED_ITEMS?[...matched,...this.candidates(scope,registered.policy,'',64,{exclude:[...exclude,...profile.ids,...continuation.ids,...matched.map(row=>row.id)],digestsBefore:windowFromAt,clean})]:matched,
     // The best-ranked few only; what is left out was not injected and can come in on a later call.
@@ -906,11 +906,10 @@ export class Authority extends PortraitDomain {
       capabilityId,
       // Her own conversation (wake.js): the executor runs her private wake-up there and nothing else, and never anywhere else.
       ...(scope.personId===SELF_PERSON?{own:true}:{}),
-      // Her work time is out there now (work.js): the executor runs it with her workspace, in a session of its own.
-      ...(scope.personId===SELF_PERSON&&this.workOut(capabilityId,input.streamId)?{work:true}:{}),
-      // Clean time (initiations.js): a scheduled time of her own or her work time. The executor keeps it a session of its
-      // own, and only what she makes in it may be shown to anybody.
-      ...(clean?{clean:true}:{}),
+      // Her own time (initiations.js): nothing of anybody is before her. The executor runs it in a session of its own, with her
+      // workspace, and only what she makes in it may be shown to anybody. `outside`: outside content is before her already (the
+      // note of a video), so what she writes in it is marked as such.
+      ...(clean?{clean:true,...(this.outsideOut()?{outside:true}:{})}:{}),
       // An enabled group conversation: the executor runs a group turn there and nothing else, and never anywhere else.
       ...(group?{group:true}:{}),
       memoryEpoch:this.streamEpoch(e,capabilityId,input.streamId),
@@ -928,7 +927,7 @@ export class Authority extends PortraitDomain {
       // `continuationIds` with the note it shows them in and passes them back as `exclude`, like `memoryIds`.
       continuationText:continuation.text,
       continuationIds:continuation.ids,
-      // What she made herself and may show, as one line (work.js `renderMade`): the same for every person, only in a
+      // What she made herself and may show, as one line (workspace.js `renderMade`): the same for every person, only in a
       // person's own private conversation; '' when there is none.
       madeText:personal?this.madeText():'',
       // Whether everyday chat thinks (the console's switch, off by default). The executor decides each run's thinking

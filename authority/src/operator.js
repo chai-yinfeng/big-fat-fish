@@ -426,7 +426,7 @@ export function createOperatorServer({ authority, socketPath, tokenHash, origins
         // "Wake now": the body is empty; every rule of a wake-up still applies when the bridge next asks.
         value = authority.initiativeWake(object(body, []));
       } else if (req.url === '/workspace/clear') {
-        // Clear her workspace: the body is empty; done by the executor at her next wake-up or work time.
+        // Clear her workspace: the body is empty; done by the executor at her next wake-up.
         value = authority.workspaceClearRequest(object(body, []));
       } else if (req.url === '/initiative/sleep/wake') {
         // "Wake her up": ends this night only (her night, not a switch); the body is empty.

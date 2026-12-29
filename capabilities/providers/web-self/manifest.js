@@ -1,7 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'web-self', title: '自己联网',
-  // A search or a page read she makes on her own, in her own conversation (person:self: a wake-up or her work time):
+  // A search or a page read she makes on her own, in her own conversation (person:self):
   // the calls of `web`, marked by the content service (`purpose: 'self'`) so that they are counted in this row. The
   // content service sets the mark from the scope Authority bound (its person), never from anything the model sends:
   // no model tool has a field that reaches `purpose`. Not something the model calls by this name.

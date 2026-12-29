@@ -3,8 +3,8 @@ export default {
   id: 'video-self', title: '自己看视频',
   // A video she chose herself, in her own private time, among what the accounts she follows posted: `feed` is what
   // she may choose from (titles and lengths, no link), `watch` names one of its numbers and starts the background job. Not
-  // offered through a tool of a conversation with anybody: her own tool (companion_self `activity`,
-  // capabilities/conversation/tools.js) reaches them, and only inside her own conversation (person:self).
+  // offered through a tool of a conversation with anybody: the companion_content of her private wake-ups
+  // (capabilities/conversation/tools.js SELF_CONTENT_TOOL_SCHEMA) reaches them, and only inside her own conversation (person:self).
   actions: [
     { name: 'feed', mode: 'sync', model: false, content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' } },
     { name: 'watch', mode: 'background', model: false, content: { action: 'activity', fields: ['capability', 'activity', 'input'], source: 'none' } },

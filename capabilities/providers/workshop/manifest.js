@@ -1,7 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour. The service is capabilities/workshop.
 export default {
   id: 'workshop', title: '工坊（走订阅额度）',
-  // One thing she hands over in her own work time and collects in a later one: her work time's own tool
+  // One thing she hands over in her own time and collects in a later one: a tool of that time only
   // (companion_workspace `make`, capabilities/conversation/tools.js) reaches it, no tool of a conversation with anybody.
   actions: [{ name: 'make', mode: 'background', model: false, content: null }],
   // Counted by the conversation executor when it takes a finished piece in (so under the day it was taken in). No money: the

@@ -56,7 +56,7 @@ const NOT_REPLAYED="(json_extract(m.body,'$.toAt')<? OR json_extract(m.body,'$.s
 /** Nothing owned by the reserved person `person:self` (her own items, self-items.js) is read outside her own
  * conversation. Such a row is private and nobody else's, so the rules below leave it out already; this states it. */
 const NOT_SELF=`COALESCE(m.person_id,'')<>'${SELF_PERSON}'`;
-/** What of her own her clean time may read (visibility()): a thought by its origin, a mood or an essay by its mark. */
+/** What of her own her own time (`clean`) may read (visibility()): a thought by its origin, a mood or an essay by its mark. */
 const CLEAN_SQL=` AND NOT (COALESCE(m.person_id,'')='${SELF_PERSON}' AND ((COALESCE(m.kind,'') IN (${THOUGHT_KINDS_SQL}) AND COALESCE(json_extract(m.body,'$.origin'),'')<>'${OWN_ORIGIN}') OR (COALESCE(m.kind,'') IN ('mood','essay') AND COALESCE(json_extract(m.body,'$.clean'),0)<>1)))`;
 const placeholders=values=>values.map(()=>'?').join(',');
 /** The tokens a retrieval asks by, each with its weight: the query's own (at most 64) weigh 1; then those of the
@@ -176,10 +176,10 @@ export class MemoryDomain {
    * Her own records (self-records.js: `mood`, `essay`, `activity`, owned by `person:self`) are read in her own
    * conversation only, and there by her memory tools only (`records: true`: search, read, recall), never by the
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
-   * Her wake-up and work time reach them by the `recall` tool (capabilities/conversation/tools.js),
+   * Her wake-ups reach them by the `recall` tool (capabilities/conversation/tools.js),
    * which runs in her own conversation's scope; a person's chat runs in that person's scope
-   * and never reaches them. In her clean time (`clean`, initiations.js: a scheduled time of her own, her work time) of her
-   * thoughts only those of her own material (origin 'own'), of her moods and essays only those written in clean time
+   * and never reaches them. In her own time (`clean`, initiations.js) of her
+   * thoughts only those of her own material (origin 'own'), of her moods and essays only those written in an own time
    * (the mark `clean`), what she read or watched as ever, and no diary (`selfReach`): nothing that rests on a person.
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
   visibility(scope,policy,options={}){
@@ -366,7 +366,7 @@ export class MemoryDomain {
     return policy==='conversation.v1'&&(scope.audience==='private'||groupScope(this.store,capabilityId,scope.streamId))?Math.min(windowFromAt,this.now()):undefined;
   }
   /** What her memory tools reach of her own records in her own conversation (`self`): all of them and her private
-   * diaries (`diaries`) in a wake-up; in her clean time (`clean`, initiations.js `cleanOut`) only those visibility() lets
+   * diaries (`diaries`) in a wake-up; in her own time (`clean`, initiations.js `cleanOut`) only those visibility() lets
    * through for it, and no diary. Elsewhere nothing of them. */
   selfReach(scope,capabilityId,streamId){
     if(scope.personId!==SELF_PERSON)return{self:false,records:false,diaries:false,clean:false};
@@ -397,7 +397,7 @@ export class MemoryDomain {
     return this.store.db.prepare(`SELECT d.id,d.world_at,d.body,COUNT(t.token) AS hits FROM diaries d JOIN diary_tokens t ON t.diary_id=d.id AND t.entity_id=d.entity_id WHERE d.entity_id=? AND d.kind='private' AND COALESCE(json_extract(d.body,'$.cardId'),?)=? AND t.token IN (${placeholders(tokens)}) GROUP BY d.id ORDER BY hits DESC,d.revision DESC LIMIT ?`)
       .all(entityId,DEFAULT_CARD_ID,this.currentCardId(entityId),...tokens,limit).map(row=>({id:row.id,kind:'diary',hits:row.hits,diary:row}));
   }
-  /** What her memory tools gave back in her own conversation is told to the wake-up or work time out there
+  /** What her memory tools gave back in her own conversation is told to the wake-up out there
    * (initiations.js `recalledInRun`), as what its briefing showed her: by IDs, and whether any of it was made from
    * outside content (what she read or watched; a mood or an essay written after a read; a thought of a page or a video). */
   #recalled(capabilityId,streamId,scope,value){
@@ -1085,7 +1085,7 @@ export class MemoryDomain {
   }
   /** Date recall: facts and experiences of that time, whatever their importance (background consolidation writes
    * facts at 0.7); pinned first, then by importance, newest first, bounded by `limit` and `budgetChars`. In her own
-   * conversation also her own records and thoughts of that time (by when each was written; in her clean time only those
+   * conversation also her own records and thoughts of that time (by when each was written; in her own time only those
    * selfReach lets through), newest first, then her private diaries, each as her memory tools show them. */
   memoryRecall(capabilityId, input) {
     closed(input, ['streamId', 'fromAt', 'toAt', 'limit', 'budgetChars', 'windowFromAt'], ['streamId', 'fromAt', 'toAt']);

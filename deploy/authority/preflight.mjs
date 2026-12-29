@@ -59,7 +59,7 @@ const CHECKS = [
   { label: 'wechat-bridge.json', required: false, check: async file => (await load('capabilities/wechat/config.js')).load(file, { strict: true }) },
   { label: 'conversation-wechat.json', required: base => fs.existsSync(path.join(base, 'operator/wechat-bridge.json')), check: conversationConfig },
   // Her workspace (capabilities/conversation/workspace.js loadWorkspaceConfig, as both executors read it beside their
-  // own configuration). Absent: no work time has a workspace, which the runtime tolerates. Its root is the one
+  // own configuration). Absent: her own time has no workspace, which the runtime tolerates. Its root is the one
   // prepare-conversation makes, <base>/workspace, so it never shares a directory with a credential, the Authority
   // database or anybody's conversation data.
   { label: 'workspace.json', required: false, check: async (file, report, base) => {

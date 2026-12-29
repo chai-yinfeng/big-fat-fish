@@ -12,7 +12,7 @@ const sessions = (await from('capabilities/conversation/sessions.js')).forget;
 const owners = [
   // Her own conversation's retired sessions go with the sessions beside each (sessions.js besideSessions).
   // Her workspace (<base>/workspace, operator/workspace.json) is hers, not anybody's conversation, and is not touched:
-  // a work time is told nothing of any person (authority/src/work.js), so a forgotten message never reached it.
+  // her own time is told nothing of any person (authority/src/initiations.js `#ownTime`), so a forgotten message never reached it.
   ['companion-conversation', sessions],
   ['companion-qq', (await from('capabilities/qq/dispatch-forget.js')).forget],
   ['companion-content', (await from('capabilities/media/forget.js')).forget],

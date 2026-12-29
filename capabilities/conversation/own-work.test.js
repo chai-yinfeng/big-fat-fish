@@ -1,25 +1,25 @@
-// What she makes in her clean time (Authority's `clean`) and may show somebody: which files get the mark `own`, how it is
-// lost, the sessions of clean time, and the two ways a chat reaches such a file (`mine`, `attach`). No other file is there.
+// What she makes in her own time (Authority's `clean`) and may show somebody: which files get the mark `own`, how it is
+// lost, the sessions of her own time, and the two ways a chat reaches such a file (`mine`, `attach`). No other file is there.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { ContentClient } from '../media/client.js';
-import { SessionStore, besideSessions, conversationSessionId, ownTimeSessionId, workSessionId, forget as offlineForget } from './sessions.js';
+import { SessionStore, besideSessions, conversationSessionId, ownTimeSessionId, forget as offlineForget } from './sessions.js';
 import { createGatewayStream } from './model.js';
 import { createConversationExecutor, briefingRecall } from './agent.js';
 import { REST_MARK } from './executor.js';
-import { WORK_TOOL_SCHEMA, createCompanionTools, createWorkTools, summaryOf } from './tools.js';
+import { WORKSPACE_TOOL_SCHEMA, createCompanionTools, createOwnTools, summaryOf } from './tools.js';
 import { collectWorkshop } from './workshop.js';
 import { Workspace } from './workspace.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const OWN = { streamId: 'qq:self', memoryEpoch: 0 }, CHAT = { streamId: 'wechat:private:Z11', memoryEpoch: 0 };
-const call = (args, id) => toolCall(WORK_TOOL_SCHEMA.name, args, undefined, id);
+const call = (args, id) => toolCall(WORKSPACE_TOOL_SCHEMA.name, args, undefined, id);
 const marks = ws => Object.fromEntries(ws.files().map(file => [file.path, file.own === true]));
 const space = t => { const root = path.join(tempRoot(t), 'w'); return Object.assign(new Workspace({ root }), { root }); };
-/** Her workspace as an earlier work time left it: one file with the mark, one without. */
+/** Her workspace as an earlier time of hers left it: one file with the mark, one without. */
 const kept = t => { const ws = space(t); ws.write('诗/MOCK.md', 'MOCK-诗的内容', 'create', { own: true }); ws.write('旧的.md', 'MOCK-旧文件的内容'); return ws; };
 async function setup(t) {
   const root = tempRoot(t), authority = await fakeAuthority(t, root), gateway = await fakeGateway(t, root), sessionsDir = path.join(root, 'sessions'), ws = new Workspace({ root: path.join(root, 'workspace') });
@@ -29,9 +29,9 @@ async function setup(t) {
   return { authority, gateway, sessionsDir, executor, ws, wake };
 }
 
-test('the mark: a file made new in clean time has it and keeps it through her own edits; a file without it never gets it; one written after an unmarked file was read, in this run or a replayed one, has none; the report to Authority says which', async t => {
+test('the mark: a file made new in her own time has it and keeps it through her own edits; a file without it never gets it; one written after an unmarked file was read, in this run or a replayed one, has none; the report to Authority says which', async t => {
   const f = await setup(t);
-  f.authority.state.work = true;
+  f.authority.state.clean = true;
   f.ws.write('旧的.md', 'MOCK 旧');
   await f.wake('w1', 'MOCK', call({ action: 'write', path: '新的.md', text: '一' }, 'a'), call({ action: 'write', path: '新的.md', text: '二', mode: 'append' }, 'b'), call({ action: 'edit', path: '新的.md', old: '一', new: '三' }, 'c'),
     call({ action: 'write', path: '旧的.md', text: '全改过', mode: 'replace' }, 'd'), call({ action: 'read', path: '新的.md' }, 'e'), call({ action: 'write', path: '又一个.md', text: 'x' }, 'f'));
@@ -41,14 +41,14 @@ test('the mark: a file made new in clean time has it and keeps it through her ow
   // She reads an old one: what she writes after it has no mark, and one that had it loses it for good.
   await f.wake('w2', 'MOCK', call({ action: 'read', path: '旧的.md' }, 'a'), call({ action: 'write', path: '之后的.md', text: 'x' }, 'b'), call({ action: 'edit', path: '新的.md', old: '三', new: '四' }, 'c'));
   assert.deepEqual(marks(f.ws), { '新的.md': false, '又一个.md': true, '之后的.md': false, '旧的.md': false });
-  // The next work time replays that read.
+  // The next one replays that read.
   await f.wake('w3', 'MOCK', call({ action: 'write', path: '下一次.md', text: 'x' }, 'a'));
   assert.equal(f.ws.isOwn('下一次.md'), false);
 });
 
-test('the mark is Authority\'s word: a work time that is not said to be clean gives none', async t => {
+test('the mark is Authority\'s word: tools not told so give none', async t => {
   const ws = space(t);
-  const tool = own => createWorkTools({ authority: { selfRecord: async () => ({}) }, scope: OWN, guard: async () => {}, workspace: ws, ...(own === undefined ? {} : { own }) })[0];
+  const tool = own => createOwnTools({ authority: { selfRecord: async () => ({}) }, scope: OWN, guard: async () => {}, workspace: ws, ...(own === undefined ? {} : { own }) })[2];
   await tool().execute('c', { action: 'write', path: 'a.md', text: 'x' }); await tool(true).execute('c', { action: 'write', path: 'b.md', text: 'x' });
   await tool(true).execute('c', { action: 'edit', path: 'a.md', old: 'x', new: 'y' }); await tool(false).execute('c', { action: 'edit', path: 'b.md', old: 'x', new: 'y' });
   assert.deepEqual(marks(ws), { 'a.md': false, 'b.md': false });
@@ -63,7 +63,7 @@ test('the record of marks: beside state.json, which stays as earlier releases re
   fs.unlinkSync(path.join(root, 'files/b.md')); fs.writeFileSync(path.join(root, 'files/b.md'), 'MOCK 别的'); fs.writeFileSync(path.join(root, 'files/d.md'), 'MOCK');
   const again = new Workspace({ root });
   assert.deepEqual(marks(again), { 'a.md': false, 'b.md': false, 'c.md': true, 'd.md': false });
-  // Written on in clean time: still none.
+  // Written on in her own time: still none.
   again.write('a.md', '!', 'append', { own: true }); assert.equal(again.isOwn('a.md'), false);
   again.remove('c.md'); again.write('c.md', 'MOCK c.md'); assert.equal(again.isOwn('c.md'), false);
   again.write('e.md', 'x', 'create', { own: true }); assert.equal(again.isOwn('e.md'), true);
@@ -78,7 +78,7 @@ test('the workshop: all of it her own is looked through for real secrets only an
   let n = 0;
   const authority = { selfRecord: async body => body.activity ? { activity: 'accepted', activityId: `job-${++n}` } : {} };
   const workshop = { call: async input => { sent.push(input); return { job: { id: input.id } }; } };
-  const tool = own => { const [item] = createWorkTools({ authority, scope: OWN, guard: async () => {}, workspace: ws, workshop, own }); return async args => JSON.parse((await item.execute('c', args)).content[0].text); };
+  const tool = own => { const [, , item] = createOwnTools({ authority, scope: OWN, guard: async () => {}, workspace: ws, workshop, own }); return async args => JSON.parse((await item.execute('c', args)).content[0].text); };
   const make = (run, args) => run({ action: 'make', name: '甲', task: '做一个有 password 输入框的页面', ...args });
   const clean = tool(true);
   assert.equal((await make(clean, { files: ['页面.md'] })).started, true);
@@ -97,16 +97,16 @@ test('the workshop: all of it her own is looked through for real secrets only an
   assert.deepEqual([taken, ws.ownJob('job-1')], [['job-1', 'job-2'], false]);
 });
 
-test('sessions: her own time and her work time each replay only their own kind; neither sees a wake-up with cards or a work time of the release before; a forget takes them all, the old one too, online and offline', async t => {
-  const f = await setup(t), conversation = conversationSessionId(OWN.streamId, 0), [, , former] = besideSessions(conversation);
-  fs.writeFileSync(path.join(f.sessionsDir, former + '.jsonl'), JSON.stringify({ v: 1, requestId: 'old', at: 1, messages: [{ role: 'user', content: [{ type: 'text', text: 'MOCK-FORMER' }], timestamp: 1 }, { role: 'assistant', content: [{ type: 'text', text: REST_MARK }] }] }) + '\n', { mode: 0o600 });
-  const seen = () => { const text = JSON.stringify(f.gateway.state.bodies.at(-1).messages); return ['MOCK-CARDS', 'MOCK-OWNTIME', 'MOCK-WORK', 'MOCK-FORMER'].filter(word => text.includes(word)); };
-  const run = async (id, text, { clean = false, work = false }) => { Object.assign(f.authority.state, { clean, work }); await f.wake(id, text); return seen(); };
-  assert.deepEqual(await run('1', 'MOCK-CARDS', {}), ['MOCK-CARDS']);
-  assert.deepEqual(await run('2', 'MOCK-OWNTIME', { clean: true }), ['MOCK-OWNTIME']);
-  assert.deepEqual(await run('3', 'MOCK-WORK', { clean: true, work: true }), ['MOCK-WORK']);
-  for (const [id, state, expected] of [['4', {}, 'MOCK-CARDS'], ['5', { clean: true }, 'MOCK-OWNTIME'], ['6', { clean: true, work: true }, 'MOCK-WORK']]) assert.deepEqual(await run(id, 'MOCK', state), [expected]);
-  const names = [conversation, ownTimeSessionId(conversation), workSessionId(conversation), former].map(id => id + '.jsonl').sort();
+test('sessions: her own time replays only its own kind, never a wake-up with cards or what an earlier release kept apart; a forget takes them all, the old ones too, online and offline', async t => {
+  const f = await setup(t), conversation = conversationSessionId(OWN.streamId, 0), [, ...former] = besideSessions(conversation);
+  for (const id of former) fs.writeFileSync(path.join(f.sessionsDir, id + '.jsonl'), JSON.stringify({ v: 1, requestId: 'old', at: 1, messages: [{ role: 'user', content: [{ type: 'text', text: 'MOCK-FORMER' }], timestamp: 1 }, { role: 'assistant', content: [{ type: 'text', text: REST_MARK }] }] }) + '\n', { mode: 0o600 });
+  const seen = () => { const text = JSON.stringify(f.gateway.state.bodies.at(-1).messages); return ['MOCK-CARDS', 'MOCK-OWNTIME', 'MOCK-FORMER'].filter(word => text.includes(word)); };
+  const run = async (id, text, clean) => { f.authority.state.clean = clean; await f.wake(id, text); return seen(); };
+  assert.deepEqual(await run('1', 'MOCK-CARDS', false), ['MOCK-CARDS']);
+  assert.deepEqual(await run('2', 'MOCK-OWNTIME', true), ['MOCK-OWNTIME']);
+  for (const [id, clean, expected] of [['3', false, 'MOCK-CARDS'], ['4', true, 'MOCK-OWNTIME']]) assert.deepEqual(await run(id, 'MOCK', clean), [expected]);
+  const names = [conversation, ownTimeSessionId(conversation), ...former].map(id => id + '.jsonl').sort();
+  assert.equal(new Set(names).size, 4);
   assert.deepEqual(fs.readdirSync(f.sessionsDir).sort(), names);
   assert.deepEqual(await f.executor.forget({ memoryEpoch: 1, affectedStreams: [{ streamId: OWN.streamId, memoryEpoch: 1 }] }), { sessionsRemoved: 4 });
   assert.deepEqual(fs.readdirSync(f.sessionsDir), []);
@@ -115,7 +115,7 @@ test('sessions: her own time and her work time each replay only their own kind; 
   assert.deepEqual(offlineForget({ memoryEpoch: 1, affectedStreams: [{ capabilityId: 'qq', streamId: OWN.streamId, memoryEpoch: 1 }] }, { base, storage: { sessionsRoot: 'conversation-data/sessions' }, inside: (_root, file) => file }), { sessionsRemoved: 4 });
 });
 
-test('clean time is Authority\'s word for the whole run: when it stops or begins to say it, the run ends and stores nothing; a request cannot say it', async t => {
+test('her own time is Authority\'s word for the whole run: when it stops or begins to say it, the run ends and stores nothing; a request cannot say it', async t => {
   const f = await setup(t);
   for (const says of [n => n < 3, n => n >= 3]) {
     let asked = 0; f.authority.state.clean = () => says(++asked);
@@ -219,12 +219,12 @@ test('the note of every private run says what Authority says she made, after wha
   await assert.rejects(run('w', { text: 'MOCK', wake: true }, OWN), { code: 'CONTEXT_UNAVAILABLE' });
 });
 
-test('activity called as a tool of its own in a wake-up: nothing is run, she is told how it is written, and the session keeps that answer', async t => {
+test('a field called as a tool of its own in a wake-up: nothing is run, she is told how it is written, and the session keeps that answer', async t => {
   const f = await setup(t);
-  await f.wake('w', 'MOCK', toolCall('activity', { action: 'search', query: 'MOCK' }));
-  const told = '没有叫 activity 的工具：activity 是 companion_self 的一个字段。这次什么都没做。要做就调用 companion_self，参数写成 {"activity":{"action":…}}。';
+  await f.wake('w', 'MOCK', toolCall('timer', { text: 'MOCK', at: '2027-01-15T20:00+08:00' }));
+  const told = '没有叫 timer 的工具：timer 是 companion_self 的一个字段。这次什么都没做。要做就调用 companion_self，参数写成 {"timer":{…}}。';
   assert.equal(f.gateway.state.bodies[1].messages.at(-1).content, told);
-  assert.ok(!f.authority.state.requests.some(item => item.body?.activity), 'not done for her');
+  assert.ok(!f.authority.state.requests.some(item => item.body?.timer), 'not done for her');
   const stored = fs.readdirSync(f.sessionsDir).map(name => fs.readFileSync(path.join(f.sessionsDir, name), 'utf8')).join('');
   assert.ok(stored.includes(JSON.stringify(told).slice(1, -1)) && !stored.includes('not found'));
 });

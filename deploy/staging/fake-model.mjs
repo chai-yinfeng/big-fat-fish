@@ -20,12 +20,11 @@
 // its result is `reply`.
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
 // that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
-// call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
-// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text
+// call after another, each after the result of the one before, and `reply` after the last. Arguments with an `action` are a
+// call of another tool of hers: companion_workspace when they have a `path` or make a list (offered in her own time only),
+// else companion_content. `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text
 // (in a `reach` also c1, ... of a card and w1, ... of what she made),
 // and `pick: "@text"` for the number (v1, v2, ...) of the video whose title contains it in a tool result of this turn.
-// `workspace` does the same with companion_workspace (only when the request offers it, i.e. in her work time): one
-// call or a list of them, each after the result of the one before, then `reply`.
 // `task` answers the agent of a task handed over in a chat (only a request that offers its `bash`) with these calls, one
 // after another, then `reply`. `content` makes the first answer a companion_content call (a list: one after another, like `self`); its `ref: "@name"` stands for
 // the reference given with the file of that name in the newest user message ("- name（size）：media:...").
@@ -233,20 +232,17 @@ export function planReply(body, rules = []) {
   }
   const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self];
   if (base.stream && answered < selfCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_self')) {
-    const args = selfCalls[answered], about = args.activity?.about, pick = args.activity?.pick;
+    const args = selfCalls[answered], name = args.action === undefined ? 'companion_self' : args.path !== undefined || args.action === 'list' ? 'companion_workspace' : 'companion_content', { pick } = args;
     if (typeof pick === 'string' && pick.startsWith('@')) {
       const shown = [...messages.slice(last + 1).filter(message => message?.role === 'tool').map(message => textOf(message.content)).join('\n').matchAll(/"pick":"(v\d+)","title":"([^"]*)"/g)].find(([, , title]) => title.includes(pick.slice(1)));
-      return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: { ...args, activity: { ...args.activity, pick: shown?.[1] ?? pick } } } };
+      return { ...base, kind: 'tool', call: { name, arguments: { ...args, pick: shown?.[1] ?? pick } } };
     }
     // "@text": the ref of the briefing line that holds it ("- [i2] ...text...", "  - [c1] ...text..." on a card); one that
     // is nowhere stays as written.
     const refOf = value => typeof value === 'string' && value.startsWith('@') ? /^ *- \[([ciw]\d+)\] /.exec(userText.split('\n').find(line => /^ *- \[[ciw]\d+\] /.test(line) && line.includes(value.slice(1))) ?? '')?.[1] ?? value : value;
-    return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: { ...args, ...(about === undefined ? {} : { activity: { ...args.activity, about: refOf(about) } }),
+    return { ...base, kind: 'tool', call: { name, arguments: { ...args, ...(args.about === undefined ? {} : { about: refOf(args.about) }),
       ...(Array.isArray(args.reach) ? { reach: args.reach.map(item => item?.about === undefined ? item : { ...item, about: refOf(item.about) }) } : {}) } } };
   }
-  // Her work time: the same, one companion_workspace call after another (only when the request offers that tool).
-  const workCalls = rule.workspace === undefined ? [] : Array.isArray(rule.workspace) ? rule.workspace : [rule.workspace];
-  if (base.stream && answered < workCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_workspace')) return { ...base, kind: 'tool', call: { name: 'companion_workspace', arguments: workCalls[answered] } };
   if (base.stream && rule.propose && rule.activity && !rule.retry && ref && messages.slice(last + 1).filter(message => message?.role === 'tool').length === 1 && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
   if (base.stream && Array.isArray(rule.task) && answered < rule.task.length && offers('bash')) return { ...base, kind: 'tool', call: { name: rule.task[answered][0], arguments: rule.task[answered][1] } };
   return { ...base, kind: 'text', text: typeof rule.reply === 'string' ? rule.reply : base.stream ? DEFAULT_REPLY : 'OK' };

@@ -1,4 +1,4 @@
-// The memory tools: `recall` and `remember` in a chat, and `recall` in her wake-up and work time. (The definitions'
+// The memory tools: `recall` and `remember` in a chat, and `recall` in her wake-ups. (The definitions'
 // bytes are pinned in service.test.js.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { createGatewayStream } from './model.js';
 import { createConversationExecutor } from './agent.js';
 import { WINDOW_MARKER, WINDOW_MARKER_RESERVE } from './window.js';
 import { Workspace } from './workspace.js';
-import { createCompanionTools, createSelfTools, createWorkTools, windowHoldsOutside, proposalIdFor, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, REMEMBER_HINTS, SELF_TOOL_SCHEMA, WORK_TOOL_SCHEMA } from './tools.js';
+import { createCompanionTools, createSelfTools, createOwnTools, windowHoldsOutside, proposalIdFor, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, REMEMBER_HINTS, SELF_TOOL_SCHEMA, WORKSPACE_TOOL_SCHEMA } from './tools.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall } from './fixtures.js';
 
 const PERSON = { streamId: 'qq:100:private:200', memoryEpoch: 0 }, OWN = { streamId: 'qq:self', memoryEpoch: 0 };
@@ -71,16 +71,16 @@ test('the definitions: short, no nudge, no retired appraisal kind, no learning.n
   assert.ok(RECALL_TOOL_SCHEMA.description.length < 300 && REMEMBER_TOOL_SCHEMA.description.length < 500);
 });
 
-test('her wake-up offers companion_self then recall, her work time companion_workspace then recall', async t => {
+test('her wake-up and her own time each offer her own tools, recall last, the same bytes in both', async t => {
   const f = await setup(t, root => ({ workspace: new Workspace({ root: path.join(root, 'workspace') }) }));
   f.gateway.state.script.push(reply('<休息>'), reply('<休息>'));
   await f.executor.execute(own('qq:init:wake-1'));
-  f.authority.state.work = true;
-  await f.executor.execute(own('qq:init:work-1'));
-  const [wake, work] = f.gateway.state.bodies;
-  assert.deepEqual(names(wake), [SELF_TOOL_SCHEMA.name, 'recall']);
-  assert.deepEqual(names(work), [WORK_TOOL_SCHEMA.name, 'recall']);
-  assert.equal(JSON.stringify(wake.tools[1]), JSON.stringify(work.tools[1]));
+  f.authority.state.clean = true;
+  await f.executor.execute(own('qq:init:own-1'));
+  const [wake, own2] = f.gateway.state.bodies;
+  assert.deepEqual(names(wake), [SELF_TOOL_SCHEMA.name, 'companion_content', 'recall']);
+  assert.deepEqual(names(own2), [SELF_TOOL_SCHEMA.name, 'companion_content', WORKSPACE_TOOL_SCHEMA.name, 'recall']);
+  assert.equal(JSON.stringify(wake.tools.at(-1)), JSON.stringify(own2.tools.at(-1)));
 });
 
 test('recall in her wake-up asks Authority in her own conversation, by each of the three ways; Authority decides what that reaches', async t => {
@@ -272,14 +272,14 @@ test('recall: one way per call, checked before Authority; every result bounded; 
   assert.deepEqual(t.calls.filter(call => call[0] !== 'guard').map(call => call[0]), ['search', 'read', 'recall']);
   // Bounded as every tool's output.
   const big = createSelfTools({ authority: { memorySearch: async () => ({ items: [{ id: 'x', text: '长'.repeat(9000) }] }) }, scope: OWN, guard: async () => {}, log: () => {} });
-  const value = JSON.parse((await big[1].execute('c', { query: '长' })).content[0].text);
+  const value = JSON.parse((await big.at(-1).execute('c', { query: '长' })).content[0].text);
   assert.equal(value.truncated, true);
 });
 
-test('work time: a recall that brings what she read or watched marks the run as holding outside content, so a file written after it is marked', async t => {
+test('her own time: a recall that brings what she read or watched marks the run as holding outside content, so a file written after it is marked', async t => {
   const root = tempRoot(t), ws = new Workspace({ root: path.join(root, 'workspace') });
   const authority = { memorySearch: async ({ query }) => ({ items: query === 'web' ? [{ id: 'a1', kind: 'activity', label: '你自己读过、看过的东西', text: 'MOCK 外面的摘录' }] : [{ id: 'v1', text: 'MOCK 看法' }] }), selfRecord: async () => ({}) };
-  const [workspace, recall] = createWorkTools({ authority, scope: OWN, guard: async () => {}, workspace: ws, log: () => {} });
+  const [, , workspace, recall] = createOwnTools({ authority, scope: OWN, guard: async () => {}, workspace: ws, log: () => {} });
   assert.equal(recall.name, 'recall');
   const plain = await recall.execute('a', { query: 'own' });
   assert.deepEqual(plain.details, {});
@@ -289,8 +289,8 @@ test('work time: a recall that brings what she read or watched marks the run as 
   await workspace.execute('d', { action: 'write', path: '二.md', text: '二' });
   assert.deepEqual([ws.read('一.md').outside ?? false, ws.read('二.md').outside], [false, true]);
   assert.equal(windowHoldsOutside([{ role: 'toolResult', toolName: 'recall', details: { outside: true } }]), true);
-  // Her wake-up has no workspace: nothing is marked there.
-  const [, wakeRecall] = createSelfTools({ authority, scope: OWN, guard: async () => {}, log: () => {} });
+  // A wake-up with cards has no workspace: nothing is marked there.
+  const [, , wakeRecall] = createSelfTools({ authority, scope: OWN, guard: async () => {}, log: () => {} });
   assert.deepEqual((await wakeRecall.execute('e', { query: 'web' })).details, {});
 });
 

@@ -366,24 +366,27 @@ test('scripted model: a relations request is answered by a `relations` rule, "@t
   // A rule with `relations` answers no chat.
   assert.equal(planReply({ stream: true, messages: [{ role: 'user', content: 'MOCK-周屿' }] }, rules.slice(1)).text, DEFAULT_REPLY);
 });
-test('scripted model: "@text" in an activity\'s `pick` is the number of the video whose title holds it, as a tool result of this turn lists it', () => {
-  const script = [{ match: '私下时间', self: [{ activity: { action: 'videos' } }, { activity: { action: 'watch', pick: 'v7' } }, { activity: { action: 'watch', pick: '@MOCK 乙' } }, { activity: { action: 'watch', pick: '@没有的' } }], reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
+test('scripted model: "@text" in a `pick` is the number of the video whose title holds it, as a tool result of this turn lists it', () => {
+  const script = [{ match: '私下时间', self: [{ action: 'videos' }, { action: 'watch', pick: 'v7' }, { action: 'watch', pick: '@MOCK 乙' }, { action: 'watch', pick: '@没有的' }], reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
   const listed = JSON.stringify({ status: 'done', videos: [{ pick: 'v1', title: 'MOCK 甲', minutes: 2 }, { pick: 'v2', title: 'MOCK 乙', minutes: 2 }] }), answers = [listed, '{"status":"failed"}', '{"status":"processing"}'];
-  const plan = results => planReply({ stream: true, tools: own, messages: [{ role: 'system', content: system }, user('[私下时间 · 这不是任何人发来的话] MOCK'), ...answers.slice(0, results).flatMap(content => [{ role: 'assistant', tool_calls: [] }, { role: 'tool', content }])] }, script).call.arguments.activity;
+  const plan = results => planReply({ stream: true, tools: own, messages: [{ role: 'system', content: system }, user('[私下时间 · 这不是任何人发来的话] MOCK'), ...answers.slice(0, results).flatMap(content => [{ role: 'assistant', tool_calls: [] }, { role: 'tool', content }])] }, script).call.arguments;
   assert.deepEqual([0, 1, 2, 3].map(plan), [{ action: 'videos' }, { action: 'watch', pick: 'v7' }, { action: 'watch', pick: 'v2' }, { action: 'watch', pick: '@没有的' }]);
 });
 
-test('scripted model: a list under `self` is one companion_self call after another, then the reply; "@text" in an activity\'s `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {
-  const calls = [{ activity: { action: 'search', query: 'MOCK-自查 星光', about: '@讲星光的文章' } }, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, { mood: 'MOCK 读完了' }, { reach: [{ label: 'p-0a1b2c', reason: 'MOCK', about: '@问问面试' }] }];
+test('scripted model: a list under `self` is one call of her own tools after another, each of the tool its arguments are of, then the reply; "@text" in an `about` is the ref of the briefing line holding it; a search marked for it also finds the one readable page', async t => {
+  const calls = [{ action: 'search', query: 'MOCK-自查 星光', about: '@讲星光的文章' }, { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' }, { mood: 'MOCK 读完了' }, { reach: [{ label: 'p-0a1b2c', reason: 'MOCK', about: '@问问面试' }] }];
   const script = [{ match: '私下时间', self: calls, reply: '<休息>' }], own = [{ type: 'function', function: { name: 'companion_self' } }];
   const briefing = '[私下时间 · 这不是任何人发来的话] 现在是 MOCK\n最近在想的事（MOCK）：\n- [i1] MOCK 想多了解星星（好奇 · 来自你自己 · 0 天前）\n- [i2] MOCK 想找一篇讲星光的文章（想做的事 · 来自你自己 · 0 天前）\n[p-0a1b2c] MOCK\n  - [c3] （没定日子）"MOCK 问问面试"';
   const turn = [{ role: 'system', content: system }, user(briefing)], result = { role: 'tool', content: '{}' }, asked = { role: 'assistant', tool_calls: [] };
   const plan = results => planReply({ stream: true, tools: own, messages: [...turn, ...Array.from({ length: results }, () => [asked, result]).flat()] }, script);
-  assert.deepEqual([plan(0).kind, plan(0).call.arguments], ['tool', { activity: { action: 'search', query: 'MOCK-自查 星光', about: 'i2' } }]);
-  assert.deepEqual(plan(1).call.arguments, { activity: { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' } }, 'a text that is on no line stays as written (Authority refuses it)');
+  assert.deepEqual([plan(0).kind, plan(0).call.arguments], ['tool', { action: 'search', query: 'MOCK-自查 星光', about: 'i2' }]);
+  assert.deepEqual(plan(1).call.arguments, { action: 'read', url: MOCK_LONG_PAGE.url, about: '@不在简报里' }, 'a text that is on no line stays as written (Authority refuses it)');
   assert.deepEqual(plan(2).call.arguments, { mood: 'MOCK 读完了' });
   assert.deepEqual(plan(3).call.arguments, { reach: [{ label: 'p-0a1b2c', reason: 'MOCK', about: 'c3' }] }, 'a line on a card as well');
   assert.deepEqual([plan(4).kind, plan(4).text], ['text', '<休息>']);
+  assert.deepEqual([0, 1, 2, 3].map(n => plan(n).call.name), ['companion_content', 'companion_content', 'companion_self', 'companion_self']);
+  const files = [{ action: 'list' }, { action: 'read', path: 'a.md' }, { action: 'write', path: 'a.md', text: 'x' }].map(self => planReply({ stream: true, tools: own, messages: turn }, [{ match: '私下时间', self }]).call.name);
+  assert.deepEqual(files, Array(3).fill('companion_workspace'));
   // Without the tool on offer nothing is called, as with a single `self`.
   assert.equal(planReply({ stream: true, tools, messages: turn }, script).kind, 'text');
   const root = fs.mkdtempSync('/tmp/fmodel-');

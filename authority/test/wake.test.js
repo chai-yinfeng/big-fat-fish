@@ -193,23 +193,19 @@ test('her own time: some of the day\'s wake-ups hold nothing of anybody and name
   clock.now = at(12, 30, 1);
   // The mood and the note of the wake-up before were written with people's cards before her: neither is in it.
   const own = next().initiation;
-  assert.deepEqual(Object.keys(own).sort(), Object.keys(ordinary).sort());
-  assert.equal(own.briefing, '现在是 2027年1月16日 周六 12:30（北京时间）。这次醒来是因为：到点了。\n这是你自己的时间，这次不找人。');
+  assert.deepEqual(Object.keys(own).sort(), [...Object.keys(ordinary), 'timeoutMs'].sort());
+  assert.equal(own.briefing, '现在是 2027年1月16日 周六 12:30（北京时间）。这次醒来是因为：到点了。\n这是你自己的时间，这次不找人。\n想知道你的工作区里有什么，用 companion_workspace 的 list 看看。');
   const out = metadata(a, 'initiative').out;
   assert.deepEqual([out.ownTime, out.clean, out.candidates, out.shownIds], [true, true, {}, []]);
   // The label is right, and she is told why it is refused all the same; what is hers she may do.
   assert.deepEqual(reach([A, 'MOCK 想聊聊']), ['rejected:own_time']);
   assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊聊']), ['rejected:own_time']);
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 随笔二', activity: { action: 'search', query: 'MOCK 冬眠' } }), { note: 'accepted', activity: 'accepted' });
-  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, work: true }), { work: 'accepted' });
   done(own.id);
   assert.equal(a.initiationLog().items.length, 0);
   const [entry] = view().log;
   assert.deepEqual([entry.type, entry.reason, entry.ownTime, entry.outcome, entry.counts, entry.reach], ['wake', 'schedule', true, 'done', { cards: 0, excluded: {}, diary: false, mood: false, reads: 0 }, [{ person: 'p-ffffff', check: 'rejected:own_time' }]]);
   assert.equal(view().log.find(item => item.id === ordinary.id).ownTime, undefined);
-  // Her work time is handed out after it as after any wake-up.
-  const work = next().initiation;
-  assert.match(work.briefing, /工作区时间/); done(work.id);
   // The operator asks for one while an own time is due: it is the operator's, with cards, and both are used up by it.
   clock.now = at(14, 50, 1);
   const manual = wakeNow();

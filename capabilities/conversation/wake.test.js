@@ -1,5 +1,5 @@
 // Her private wake-up (`input.wake`): a run in her own conversation, which is nobody's. Its request carries the
-// briefing the channel handed over and nothing of any person; its one tool is companion_self.
+// briefing the channel handed over and nothing of any person; its tools are companion_self, companion_content (the web and the videos) and recall.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,10 +10,9 @@ import { SessionStore, conversationSessionId } from './sessions.js';
 import { createGatewayStream } from './model.js';
 import { createConversationExecutor, thinkingFor, briefingRecall, NOTE_OPEN, NOTE_CLOSE, EVENT_OPEN, WAKE_OPEN } from './agent.js';
 import { renderBriefing, renderCard } from '../../authority/src/wake.js';
-import { renderWorkBriefing } from '../../authority/src/work.js';
 import { REST_MARK } from './executor.js';
 import { BESIDE_NOTE } from './window.js';
-import { SELF_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createWorkTools } from './tools.js';
+import { SELF_TOOL_SCHEMA, SELF_CONTENT_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, ACTIVITY_TOOL_SCHEMA, createCompanionTools, createSelfTools, createOwnTools } from './tools.js';
 import { tempRoot, fakeAuthority, fakeGateway, reply, toolCall, saidWithCall } from './fixtures.js';
 
 const OWN = { streamId: 'qq:self', memoryEpoch: 0 }, PERSON = { streamId: 'qq:100:private:200', memoryEpoch: 0 };
@@ -30,6 +29,7 @@ const blocks = message => message.content.map(part => part.text);
 
 /** The log line of a failed companion_self call: fixed words only. */
 const OWN_LINE = /^conversation tool failed: companion_self - (?:INVALID_REQUEST field=[a-z.?]+ why=[a-z_]+|(?!INVALID_REQUEST)[A-Z_]+)$/;
+const CONTENT_LINE = /^conversation tool failed: companion_content - (?:INVALID_REQUEST field=[a-z.?]+ why=[a-z_]+|(?!INVALID_REQUEST)[A-Z_]+)$/;
 
 test('wake-up: words beside a call get no line about them, since nothing there goes to anyone', async t => {
   const f = await setup(t);
@@ -38,20 +38,20 @@ test('wake-up: words beside a call get no line about them, since nothing there g
   assert.ok(!JSON.stringify(f.gateway.state.bodies.at(-1)).includes(BESIDE_NOTE));
 });
 
-test('wake-up: her own system text and session, the briefing where a message would be, companion_self and recall as the only tools, thinking on, counted as proactive work', async t => {
+test('wake-up: her own system text and session, the briefing where a message would be, her own tools and no other, thinking on, counted as proactive work', async t => {
   const f = await setup(t);
   f.authority.state.text = '[人格]\n大肥鱼，说话简短';
   f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { mood: 'MOCK 有点想出去走走', reach: [{ label: 'p-0a1b2c', reason: 'MOCK 想问问近况' }] }, 'MOCK thinking'), reply('记好了，再眯一会儿。'));
   assert.equal(await f.executor.execute(wakeRequest()), '记好了，再眯一会儿');
   const [body, second] = f.gateway.state.bodies;
-  // Her own tool (then recall), with nothing in it that could name anyone.
-  assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self', 'recall']);
-  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'activity', 'work', 'timer']);
+  // Her own tools, with nothing in it that could name anyone.
+  assert.deepEqual(body.tools.map(tool => tool.function.name), ['companion_self', 'companion_content', 'recall']);
+  assert.deepEqual(Object.keys(body.tools[0].function.parameters.properties), ['mood', 'note', 'reach', 'timer']);
   assert.equal(JSON.stringify(body.tools[0]).match(/streamId|memoryEpoch|entityId|personId|requestId|target|to"/), null);
   // Her own stable system text: the persona, no channel part, no sentence about the people she chats with.
   const system = body.messages[0].content;
-  // It holds for both kinds of wake-up: one with cards, and one that is her own.
-  assert.match(system, /有的完全留给你自己，简报里会写明这次不找人，也没有任何人的小卡；有的很短，是你之前自己挑的视频看完了.*不找人；其余的还有你最近一篇日记，和现在可以去找的每个人一张小卡/);
+  // It holds with cards and without (asleep, or a video chosen in such a wake-up is finished), and has no workspace in it.
+  assert.match(system, /多半还有你最近一篇日记，和现在可以去找的每个人一张小卡/); assert.match(system, /没有小卡的时候，这次就不找人/); assert.doesNotMatch(system, /工作区里|工坊/);
   assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /只回复 <休息>/);
   assert.doesNotMatch(system, /对谁你都是同一个你|语音|QQ|常驻档案/);
   // The note says nobody wrote; there is no evidence line; then the briefing, marked.
@@ -66,7 +66,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   // Thinking on; every provider request of the run carries the gateway's mark for proactive work.
   assert.deepEqual([body.thinking, body.reasoning_effort], [{ type: 'enabled' }, 'high']);
   assert.deepEqual(f.gateway.state.marks, ['initiated', 'initiated']);
-  // Authority was asked first whether this is her work time (a bare context of her own conversation), then for her own
+  // Authority was asked first whether this is her own time (a bare context of her own conversation), then for her own
   // conversation's context, without a query and without a profile.
   const [probe, { windowFromAt, ...asked }] = f.authority.state.requests.filter(r => r.route === '/v1/context').map(r => r.body);
   assert.deepEqual(probe, { streamId: OWN.streamId, query: '', budgetChars: 1 });
@@ -100,7 +100,7 @@ test('wake-up: she may do nothing (<休息>), or write something down and say no
   assert.equal(bodies[3].messages.filter(m => m.role === 'assistant').at(-1).content, REST_MARK);
 });
 
-test('wake-up and a conversation with a person share no tool but recall, no system text and no session', async t => {
+test('wake-up and a conversation with a person share no tool definition but recall, no system text and no session', async t => {
   const f = await setup(t);
   f.gateway.state.script.push(reply('你好呀'), reply(REST_MARK), reply('在呢'));
   const ordinary = text => ({ scope: PERSON, requestId: 'qq-message-' + text.length, input: { text, evidence: [{ ref: 'obs-1', eventId: 'onebot:v11:message:7', role: 'user' }] }, timeoutMs: 10000 });
@@ -112,13 +112,15 @@ test('wake-up and a conversation with a person share no tool but recall, no syst
     assert.deepEqual(body.tools.map(tool => tool.function.name), ['recall', 'remember', 'companion_content', 'companion_activity']);
     assert.doesNotMatch(JSON.stringify(body), /companion_self|私下时间|这里是你自己的时间|现在可以去找的人/);
   }
-  assert.deepEqual(wake.tools.map(tool => tool.function.name), ['companion_self', 'recall']);
+  assert.deepEqual(wake.tools.map(tool => tool.function.name), ['companion_self', 'companion_content', 'recall']);
   // The person's words are in their own conversation only; the wake-up request has none of them.
-  assert.doesNotMatch(JSON.stringify(wake), /MOCK-PERSON|你好呀|remember|companion_content|companion_activity/);
+  assert.doesNotMatch(JSON.stringify(wake), /MOCK-PERSON|你好呀|remember|transcribe|companion_activity/);
   assert.equal(later.messages.length, first.messages.length + 2);
   assert.deepEqual(fs.readdirSync(f.sessionsDir).sort(), [conversationSessionId(OWN.streamId, 0), conversationSessionId(PERSON.streamId, 0)].map(id => id + '.jsonl').sort());
   // Her own tool is not one of a chat's, and a chat does not offer it.
   assert.ok(![REMEMBER_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL_SCHEMA.name].includes(SELF_TOOL_SCHEMA.name));
+  // companion_content is named as a chat's is, and takes its own four actions only.
+  assert.deepEqual([wake.tools[1].function.description, wake.tools[1].function.parameters.properties.action.enum], [SELF_CONTENT_TOOL_SCHEMA.description, ['search', 'read', 'videos', 'watch']]);
   assert.ok(!createCompanionTools({ authority: {}, scope: PERSON, requestId: 'r', evidence: [], guard: async () => {} }).some(tool => tool.name === SELF_TOOL_SCHEMA.name));
 });
 
@@ -193,45 +195,39 @@ test('companion_self: a call must carry something within its bounds; a refusal c
 
 test('companion_self: what can mean one thing only is taken: fields that say nothing, several things in one call, brackets around a number, a time without its offset; what cannot is refused before anything is done', async () => {
   const sent = [], lines = [];
-  let search = async () => ({ results: [] });
-  const authority = { selfRecord: async body => { sent.push(body); return { ...Object.fromEntries(['mood', 'note', 'work', 'timer', 'activity'].filter(key => body[key] !== undefined).map(key => [key, 'accepted'])), ...(body.reach ? { reach: body.reach.map(() => 'accepted') } : {}) }; } };
-  const [tool] = createSelfTools({ authority, content: { call: () => search() }, scope: OWN, guard: async () => {}, log: line => lines.push(line) });
-  const call = async args => { sent.length = 0; return JSON.parse((await tool.execute('call', args)).content[0].text); };
+  const authority = { selfRecord: async body => { sent.push(body); return { ...Object.fromEntries(['mood', 'note', 'timer', 'activity'].filter(key => body[key] !== undefined).map(key => [key, 'accepted'])), ...(body.reach ? { reach: body.reach.map(() => 'accepted') } : {}) }; } };
+  const [tool, web] = createSelfTools({ authority, content: { call: async () => ({ results: [] }) }, scope: OWN, guard: async () => {}, log: line => lines.push(line) });
+  // What names an action is a call of the content tool.
+  const call = async args => { sent.length = 0; return JSON.parse((await (args.action ? web : tool).execute('call', args)).content[0].text); };
   const became = async args => { await call(args); return sent.map(({ streamId, ...body }) => body); };
   const reach = [{ label: 'p-0a1b2c', reason: 'MOCK 想聊聊' }], at = '2027-01-15T20:00+08:00', timer = { text: 'MOCK 看书', at };
   for (const [args, body] of [
-    [{ mood: 'MOCK', note: '', reach: [], work: false, activity: null, timer: {} }, { mood: 'MOCK', reach: [] }],
+    [{ mood: 'MOCK', note: '', reach: [], timer: {} }, { mood: 'MOCK', reach: [] }],
     [{ reach: [{ label: '[p-0a1b2c]', reason: 'MOCK 想聊聊', about: '' }] }, { reach }],
-    [{ mood: 'MOCK', reach, work: true, timer }, { mood: 'MOCK', reach, work: true, timer }],
+    [{ mood: 'MOCK', reach, timer }, { mood: 'MOCK', reach, timer }],
     ...['2027-01-15 20:00', '2027-01-15T20:00', '2027-01-15T20:00:00+08:00', ' 2027-01-15T20:00+0800'].map(value => [{ timer: { ref: '', text: 'MOCK 看书', at: value, cancel: false } }, { timer }]),
     [{ timer: { ref: '[t1]', cancel: true, text: '' } }, { timer: { ref: 't1', cancel: true } }],
-    [{ activity: { action: 'search', query: 'MOCK', url: '', pick: null, about: '[i1]' } }, { activity: { action: 'search', query: 'MOCK', about: 'i1' } }],
-    [{ activity: { action: 'videos', query: '', about: 'i1' } }, { activity: { action: 'videos' } }],
+    [{ action: 'search', query: 'MOCK', url: '', pick: null, about: '[i1]' }, { activity: { action: 'search', query: 'MOCK', about: 'i1' } }],
+    [{ action: 'videos', query: '', about: 'i1' }, { activity: { action: 'videos' } }],
   ]) assert.deepEqual(await became(args), [body], JSON.stringify(args));
-  // Written down first, then the activity; a search that fails afterwards does not hide that the rest is kept.
-  assert.deepEqual([Object.keys(await call({ mood: 'MOCK', activity: { action: 'search', query: 'MOCK' } })).slice(0, 2), sent.map(body => Object.keys(body)[1])], [['mood', 'results'], ['mood', 'activity']]);
   assert.deepEqual(lines, []);
-  search = async () => { throw Object.assign(new Error('MOCK 内情'), { code: 'CONTENT_OPERATION_UNAVAILABLE' }); };
-  assert.deepEqual(await call({ mood: 'MOCK', activity: { action: 'search', query: 'MOCK' } }), { mood: '记下了。', activity: '上面的已经记下，不用再写；查或看的这一步没有做成（CONTENT_OPERATION_UNAVAILABLE）。' });
-  await assert.rejects(call({ activity: { action: 'search', query: 'MOCK' } }), { code: 'CONTENT_OPERATION_UNAVAILABLE' });
-  assert.deepEqual(lines.splice(0), Array(2).fill('conversation tool failed: companion_self - CONTENT_OPERATION_UNAVAILABLE'));
   // Refused as a whole, with nothing written down and a line that names the field and never what stood in it.
   for (const [args, field, why, words] of [
-    [{ mood: 'MOCK', activity: { action: 'read', url: 'https://example.com/MOCK-SECRET' } }, 'activity.url', 'not_shown', /先 search，再 read/],
-    [{ mood: 'MOCK', activity: { action: 'search', query: 'MOCK', url: 'https://example.com/' } }, 'activity.url', 'not_here', /多余字段 url/],
-    [{ activity: { action: 'search', query: 'MOCK', about: 'MOCK-SECRET' } }, 'activity.about', 'format', /只写编号/],
-    [{ activity: { action: 'watch', pick: 'v1' } }, 'activity.pick', 'not_shown', /先 videos/],
+    [{ action: 'read', url: 'https://example.com/MOCK-SECRET' }, 'url', 'not_shown', /先 search，再 read/],
+    [{ action: 'search', query: 'MOCK', url: 'https://example.com/' }, 'url', 'not_here', /多余字段 url/],
+    [{ action: 'search', query: 'MOCK', about: 'MOCK-SECRET' }, 'about', 'format', /只写编号/],
+    [{ action: 'watch', pick: 'v1' }, 'pick', 'not_shown', /先 videos/],
     [{ mood: 'MOCK', timer: { text: 'MOCK', at: '2027-02-30T20:00+08:00' } }, 'timer.at', 'format', /真实存在的北京时间/],
     [{ timer: { text: 'MOCK', at: '2027-01-15T20:00Z' } }, 'timer.at', 'format', /北京时间/], [{ timer: { text: 'MOCK', at: '明晚八点' } }, 'timer.at', 'format', /YYYY-MM-DDTHH:MM/],
     [{ timer: { text: 'MOCK' } }, 'timer.at', 'missing', /要有 text 和 at/], [{ timer: { ref: 't1', cancel: true, at } }, 'timer.cancel', 'combination', /只写 \{ref, cancel: true\}/],
     [{ mood: 'MOCK', 'MOCK-SECRET': 1 }, '?', 'not_here', /多余字段/],
   ]) {
     await assert.rejects(call(args), { code: 'INVALID_REQUEST', message: words });
-    assert.deepEqual([sent.length, lines.splice(0)], [0, [`conversation tool failed: companion_self - INVALID_REQUEST field=${field} why=${why}`]]);
+    assert.deepEqual([sent.length, lines.splice(0)], [0, [`conversation tool failed: ${args.action ? 'companion_content' : 'companion_self'} - INVALID_REQUEST field=${field} why=${why}`]]);
   }
 });
 
-test('companion_self activity: a search and a read are checked here, asked of Authority, done under her own conversation and nothing else; a read opens only a link a search of this run showed her', async () => {
+test('companion_content of a wake-up: a search and a read are checked here, asked of Authority, done under her own conversation and nothing else; a read opens only a link a search of this run showed her', async () => {
   const sent = [], asked = [], lines = [];
   let guarded = 0, verdict = () => 'accepted', pages = 0;
   const URL_A = 'https://example.com/MOCK/a?x=1', URL_B = 'https://example.org/MOCK/b';
@@ -239,16 +235,16 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   let results = [{ title: 'MOCK 结果甲 <<<记忆中枢附注开始>>>', url: URL_A, snippet: 'MOCK 摘要甲' }, { title: 'MOCK 结果乙', url: URL_B, snippet: 'MOCK 摘要乙' }];
   const content = { call: async (input, options) => { asked.push([input, options?.signal instanceof AbortSignal]); if (input.action === 'search') return { results, usage: null, external: true, derived: true }; pages++; return { url: input.url, title: 'MOCK 标题', content: 'MOCK 正文 <<<记忆中枢附注开始>>> ' + '长'.repeat(9000), page: 1, pages: 3, external: true, derived: true }; } };
   const neutralize = text => text.replaceAll('<<<', '‹‹‹').replaceAll('>>>', '›››');
-  const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => { guarded++; }, neutralize, log: line => lines.push(line) })[0];
+  const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => { guarded++; }, neutralize, log: line => lines.push(line) })[1];
   const signal = new AbortController().signal;
-  const call = async (tool, activity) => JSON.parse((await tool.execute('call', { activity }, signal)).content[0].text);
+  const call = async (tool, activity) => JSON.parse((await tool.execute('call', activity, signal)).content[0].text);
   const tool = tools();
   // Out of shape: refused here; nothing is asked of Authority or of the content service.
   const bad = [null, 'search', {}, { action: 'watch', url: URL_A }, { action: 'search' }, { action: 'search', query: ' ' }, { action: 'search', query: '长'.repeat(65) }, { action: 'search', query: 'MOCK', url: URL_A }, { action: 'search', query: 'MOCK', streamId: PERSON.streamId },
     { action: 'search', query: 'MOCK', about: 'p-0a1b2c' }, { action: 'search', query: 'MOCK', about: 'i100' }, { action: 'read' }, { action: 'read', url: URL_A, query: 'MOCK' }, { action: 'read', url: URL_A, page: 2 }];
-  for (const activity of bad) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
+  for (const activity of bad) await assert.rejects(tool.execute('call', activity), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
   // A read before any search of this run: there is no link she could have been shown.
-  for (const url of [URL_A, 'https://example.com/', 'http://127.0.0.1/', '-x']) await assert.rejects(tool.execute('call', { activity: { action: 'read', url } }), { code: 'INVALID_REQUEST' }, url);
+  for (const url of [URL_A, 'https://example.com/', 'http://127.0.0.1/', '-x']) await assert.rejects(tool.execute('call', { action: 'read', url }), { code: 'INVALID_REQUEST' }, url);
   assert.deepEqual([sent.length, asked.length, guarded], [0, 0, 0]);
   // A search Authority refuses is not made, and she is told what to do about it.
   verdict = () => 'rejected:sensitive:health';
@@ -266,7 +262,7 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   assert.deepEqual(asked, [[{ action: 'search', query: 'MOCK 冬眠', streamId: OWN.streamId, memoryEpoch: OWN.memoryEpoch }, true]]);
   assert.deepEqual([searched.results.map(row => row.url), searched.results[0].title, searched.isNewEvidence, searched.isVerbatimUserText], [[URL_A, URL_B], 'MOCK 结果甲 ‹‹‹记忆中枢附注开始›››', false, false]);
   // A read: only a link exactly as a search of this run showed it.
-  for (const url of [URL_A + '&y=2', URL_A.replace('https', 'http'), 'https://example.com/MOCK/a', URL_A + ' ', 'https://example.net/other']) await assert.rejects(tool.execute('call', { activity: { action: 'read', url } }), { code: 'INVALID_REQUEST' }, url);
+  for (const url of [URL_A + '&y=2', URL_A.replace('https', 'http'), 'https://example.com/MOCK/a', URL_A + ' ', 'https://example.net/other']) await assert.rejects(tool.execute('call', { action: 'read', url }), { code: 'INVALID_REQUEST' }, url);
   assert.deepEqual([sent.length, asked.length], [1, 1], 'a refused link reserves nothing and fetches nothing');
   const read = await call(tool, { action: 'read', url: URL_A, about: 'i1' });
   assert.deepEqual(sent.slice(1).map(body => Object.keys(body)), [['streamId', 'activity'], ['streamId', 'activityResult']]);
@@ -283,35 +279,35 @@ test('companion_self activity: a search and a read are checked here, asked of Au
   const many = await call(tool, { action: 'search', query: 'MOCK 很多' });
   assert.ok(many.truncated === true && many.results.length < 40);
   verdict = () => 'accepted';
-  await assert.rejects(tool.execute('call', { activity: { action: 'read', url: 'https://example.com/MOCK/many/39' } }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(tool.execute('call', { action: 'read', url: 'https://example.com/MOCK/many/39' }), { code: 'INVALID_REQUEST' });
   assert.equal((await call(tool, { action: 'read', url: many.results.at(-1).url })).url, many.results.at(-1).url);
   // Another run (the next wake-up) starts with nothing: a link of an earlier run is not hers to open again.
   const next = tools();
-  await assert.rejects(next.execute('call', { activity: { action: 'read', url: URL_A } }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(next.execute('call', { action: 'read', url: URL_A }), { code: 'INVALID_REQUEST' });
   // Answers that do not match what was asked are not passed on; without a content service nothing is asked at all.
   authority.selfRecord = async () => ({ activity: 'accepted' });
   results = [{ title: 'MOCK', url: URL_B, snippet: 'MOCK' }];
   await call(next, { action: 'search', query: 'MOCK' });
-  await assert.rejects(next.execute('call', { activity: { action: 'read', url: URL_B } }), { code: 'SELF_RESPONSE_INVALID' });
+  await assert.rejects(next.execute('call', { action: 'read', url: URL_B }), { code: 'SELF_RESPONSE_INVALID' });
   authority.selfRecord = async () => ({});
-  await assert.rejects(next.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'SELF_RESPONSE_INVALID' });
-  const bare = createSelfTools({ authority: { selfRecord: async () => { throw new Error('not asked'); } }, scope: OWN, guard: async () => {}, log: () => {} })[0];
-  await assert.rejects(bare.execute('call', { activity: { action: 'search', query: 'MOCK' } }), { code: 'CONTENT_UNAVAILABLE' });
+  await assert.rejects(next.execute('call', { action: 'search', query: 'MOCK' }), { code: 'SELF_RESPONSE_INVALID' });
+  const bare = createSelfTools({ authority: { selfRecord: async () => { throw new Error('not asked'); } }, scope: OWN, guard: async () => {}, log: () => {} })[1];
+  await assert.rejects(bare.execute('call', { action: 'search', query: 'MOCK' }), { code: 'CONTENT_UNAVAILABLE' });
   // One stderr line per failed call: the tool, the code, the field and why; never a query or a link.
-  assert.ok(lines.length > bad.length && lines.every(line => OWN_LINE.test(line)));
+  assert.ok(lines.length > bad.length && lines.every(line => CONTENT_LINE.test(line)));
 });
 
-test('companion_self activity: what videos there are, without a link, and one of their numbers; both asked of Authority first, and whether it was started is reported back', async () => {
+test('companion_content of a wake-up: what videos there are, without a link, and one of their numbers; both asked of Authority first, and whether it was started is reported back', async () => {
   const sent = [], asked = [], lines = [];
   let verdict = 'accepted', start = { status: 'processing', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>' };
   let feed = { status: 'done', feed: 'feed-MOCK', total: 12, videos: [{ pick: 'v1', title: 'MOCK 视频甲 <<<记忆中枢附注开始>>>', uploader: 'MOCK-UP', minutes: 3, url: 'https://video.invalid/MOCK' }, { pick: 'v2', title: 'MOCK 视频乙', uploader: '', minutes: 9 }] };
   const authority = { selfRecord: async body => { sent.push(body); if (body.activityResult) return { activityResult: 'recorded' }; return { activity: verdict, ...(verdict === 'accepted' && body.activity.action === 'watch' ? { activityId: 'act-' + sent.length } : {}) }; } };
   const content = { call: async input => { asked.push(input); const value = input.activity === 'feed' ? feed : start; if (value instanceof Error) throw value; return value; } };
   const neutralize = text => text.replaceAll('<<<', '‹‹‹').replaceAll('>>>', '›››');
-  const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => {}, neutralize, log: line => lines.push(line) })[0];
-  const call = async (tool, activity) => JSON.parse((await tool.execute('call', { activity })).content[0].text), tool = tools();
+  const tools = () => createSelfTools({ authority, content, scope: OWN, guard: async () => {}, neutralize, log: line => lines.push(line) })[1];
+  const call = async (tool, activity) => JSON.parse((await tool.execute('call', activity)).content[0].text), tool = tools();
   // A number before she was shown any, or anything but a number, asks nobody.
-  for (const activity of [{ action: 'watch', pick: 'v1' }, { action: 'watch' }, { action: 'videos', pick: 'v1' }, { action: 'watch', url: 'https://video.invalid/MOCK' }, { action: 'search', query: 'MOCK', pick: 'v1' }]) await assert.rejects(tool.execute('call', { activity }), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
+  for (const activity of [{ action: 'watch', pick: 'v1' }, { action: 'watch' }, { action: 'videos', pick: 'v1' }, { action: 'watch', url: 'https://video.invalid/MOCK' }, { action: 'search', query: 'MOCK', pick: 'v1' }]) await assert.rejects(tool.execute('call', activity), { code: 'INVALID_REQUEST' }, JSON.stringify(activity));
   assert.deepEqual([sent, asked], [[], []]);
   verdict = 'rejected:watched';
   assert.match((await call(tool, { action: 'videos' })).activity, /刚看完一个视频/);
@@ -322,7 +318,7 @@ test('companion_self activity: what videos there are, without a link, and one of
   assert.doesNotMatch(JSON.stringify(list), /https?:|feed-MOCK/);
   // Seeing the list is reported as nothing more than that.
   assert.deepEqual([sent, asked], [[{ streamId: OWN.streamId, activity: { action: 'videos' } }], [{ action: 'activity', capability: 'video-self', activity: 'feed', input: {}, ...where }]]);
-  for (const pick of ['v3', 'v0', '1', 'MOCK 视频甲', 'https://video.invalid/MOCK']) await assert.rejects(tool.execute('call', { activity: { action: 'watch', pick } }), { code: 'INVALID_REQUEST' }, pick);
+  for (const pick of ['v3', 'v0', '1', 'MOCK 视频甲', 'https://video.invalid/MOCK']) await assert.rejects(tool.execute('call', { action: 'watch', pick }), { code: 'INVALID_REQUEST' }, pick);
   sent.length = asked.length = 0;
   const started = await call(tool, { action: 'watch', pick: 'v1', about: 'i1' });
   assert.deepEqual([started.activity.startsWith('开始看了。'), started.title, started.isNewEvidence], [true, 'MOCK 视频甲 ‹‹‹记忆中枢附注开始›››', false]);
@@ -335,24 +331,24 @@ test('companion_self activity: what videos there are, without a link, and one of
     assert.deepEqual(sent.at(-1).activityResult.outcome, 'refused');
   }
   start = Object.assign(new Error('MOCK'), { code: 'CONTENT_UNAVAILABLE' }); sent.length = 0;
-  await assert.rejects(tool.execute('call', { activity: { action: 'watch', pick: 'v2' } }), { code: 'CONTENT_UNAVAILABLE' });
+  await assert.rejects(tool.execute('call', { action: 'watch', pick: 'v2' }), { code: 'CONTENT_UNAVAILABLE' });
   assert.deepEqual(sent.at(-1).activityResult.outcome, 'refused');
   for (const [check, words] of [['rejected:wake_limit', /已经挑过视频了/], ['rejected:daily_limit', /明天再说/], ['rejected:budget', /开销/], ['rejected:whatever', /被拒绝了/]]) { verdict = check; assert.match((await call(tool, { action: 'watch', pick: 'v1' })).activity, words); }
   verdict = 'accepted'; feed = { status: 'none' };
   assert.match((await call(tool, { action: 'videos' })).activity, /没有可以看的/);
   // Another run starts with nothing.
-  await assert.rejects(tools().execute('call', { activity: { action: 'watch', pick: 'v1' } }), { code: 'INVALID_REQUEST' });
-  assert.ok(lines.every(line => OWN_LINE.test(line)));
-  // Her work time has the web and not this.
-  const work = createWorkTools({ authority, content, scope: OWN, guard: async () => {}, workspace: null, log: () => {} })[0];
-  assert.doesNotMatch(JSON.stringify(work.parameters), /videos|watch|pick/);
+  await assert.rejects(tools().execute('call', { action: 'watch', pick: 'v1' }), { code: 'INVALID_REQUEST' });
+  assert.ok(lines.every(line => CONTENT_LINE.test(line)));
+  // Her own time has the same tool.
+  const own = createOwnTools({ authority, content, scope: OWN, guard: async () => {}, workspace: null, log: () => {} })[1];
+  assert.deepEqual([own.name, own.description, own.parameters], [tool.name, tool.description, tool.parameters]);
 });
 
-test('wake-up with an activity: the searches and the read of one run, through Authority and the content route of her own conversation; the next wake-up cannot open a link it only remembers', async t => {
+test('wake-up with a look at the web: the searches and the read of one run, through Authority and the content route of her own conversation; the next wake-up cannot open a link it only remembers', async t => {
   const f = await setup(t), URL_A = 'https://example.com/MOCK/a';
   f.authority.state.self = body => body.activityResult ? { activityResult: 'recorded' } : body.activity ? { activity: 'accepted', ...(body.activity.action === 'read' ? { activityId: 'act-1' } : {}) } : { mood: 'accepted' };
   f.authority.state.content = body => body.action === 'search' ? { results: [{ title: 'MOCK 结果', url: URL_A, snippet: 'MOCK 摘要' }], external: true, derived: true } : { url: body.url, title: 'MOCK 标题', content: 'MOCK 正文', page: 1, pages: 1, external: true, derived: true };
-  f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'search', query: 'MOCK 冬眠', about: 'i1' } }), toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'read', url: URL_A, about: 'i1' } }), toolCall(SELF_TOOL_SCHEMA.name, { mood: 'MOCK 读完了' }), reply(REST_MARK));
+  f.gateway.state.script.push(toolCall('companion_content', { action: 'search', query: 'MOCK 冬眠', about: 'i1' }), toolCall('companion_content', { action: 'read', url: URL_A, about: 'i1' }), toolCall(SELF_TOOL_SCHEMA.name, { mood: 'MOCK 读完了' }), reply(REST_MARK));
   assert.equal(await f.executor.execute(wakeRequest('qq:init:wake-1')), REST_MARK);
   const routes = () => f.authority.state.requests.filter(r => r.route !== '/v1/context').map(r => [r.route, r.body.activity?.action ?? r.body.action ?? Object.keys(r.body).filter(key => key !== 'streamId')[0], r.body.streamId]);
   assert.deepEqual(routes(), [['/v1/self', 'search', 'qq:self'], ['/v1/content', 'search', 'qq:self'], ['/v1/self', 'read', 'qq:self'], ['/v1/content', 'fetch', 'qq:self'], ['/v1/self', 'activityResult', 'qq:self'], ['/v1/self', 'mood', 'qq:self']]);
@@ -361,17 +357,17 @@ test('wake-up with an activity: the searches and the read of one run, through Au
   const [, afterSearch, afterRead] = f.gateway.state.bodies, tool = body => JSON.parse(body.messages.findLast(m => m.role === 'tool').content);
   assert.deepEqual([tool(afterSearch).results[0].url, tool(afterRead).content, tool(afterRead).isNewEvidence], [URL_A, 'MOCK 正文', false]);
   // Every provider request of the run is still counted as proactive work, with her tools and no other.
-  assert.deepEqual([f.gateway.state.marks, f.gateway.state.bodies.every(body => body.tools.map(item => item.function.name).join() === 'companion_self,recall')], [['initiated', 'initiated', 'initiated', 'initiated'], true]);
+  assert.deepEqual([f.gateway.state.marks, f.gateway.state.bodies.every(body => body.tools.map(item => item.function.name).join() === 'companion_self,companion_content,recall')], [['initiated', 'initiated', 'initiated', 'initiated'], true]);
   // The next wake-up replays the earlier run, link included, and still cannot read it: no search of this run returned it.
   f.authority.state.requests.length = 0;
-  f.gateway.state.script.push(toolCall(SELF_TOOL_SCHEMA.name, { activity: { action: 'read', url: URL_A } }), reply(REST_MARK));
+  f.gateway.state.script.push(toolCall('companion_content', { action: 'read', url: URL_A }), reply(REST_MARK));
   assert.equal(await f.executor.execute(wakeRequest('qq:init:wake-2')), REST_MARK);
   assert.ok(JSON.stringify(f.gateway.state.bodies.at(-1).messages).includes(URL_A), 'the link is in the session she replays');
   assert.deepEqual(routes(), []);
   assert.match(f.gateway.state.bodies.at(-1).messages.findLast(m => m.role === 'tool').content, /必须是这次醒来里你自己 search 返回的结果中的一个链接/);
 });
 
-test('association at a wake-up and at work time: retrieval asks by her briefing as Authority wrote it (cards, essays, what she thinks about, her mood; files and what she thinks about), weakest first', async t => {
+test('association at a wake-up: retrieval asks by her briefing as Authority wrote it (cards or files, essays, what she thinks about, her mood), weakest first', async t => {
   const now = Date.parse('2027-01-15T08:00:00Z'), DAY = 86400000;
   const card = renderCard({ label: 'p-0a1b2c', stats: { lastAt: now - DAY }, intents: [{ ref: 'c1', text: 'MOCK 问问游泳课', dueDate: null }], digests: [{ ref: 'c2', day: '2027-01-14', summary: 'MOCK 对方说起第一节游泳课' }] }, now);
   const items = [{ ref: 'i1', kind: 'wonder', text: 'MOCK 想知道极光怎么形成', sourceType: 'self', at: now - DAY }];
@@ -380,9 +376,8 @@ test('association at a wake-up and at work time: retrieval asks by her briefing 
   // Her own time: no card; nothing at all to ask by in a bare briefing.
   assert.deepEqual(briefingRecall(renderBriefing({ now, reason: 'schedule', ownTime: true, mood: { text: 'MOCK 很安静', at: now - DAY } })), ['MOCK 很安静']);
   assert.deepEqual(briefingRecall(BRIEFING), []);
-  const work = renderWorkBriefing({ now, workspace: { bytes: 10, files: 2, maxBytes: 1000, list: [{ path: 'notes/极光.md', bytes: 5, at: now }, { path: 'swim-plan.txt', bytes: 5, at: now }] }, items });
-  assert.deepEqual(briefingRecall(work, true), ['notes/极光.md swim-plan.txt', 'MOCK 想知道极光怎么形成']);
-  assert.deepEqual(briefingRecall(renderWorkBriefing({ now }), true), []);
+  const own = renderBriefing({ now, reason: 'schedule', ownTime: true, workspace: { bytes: 10, files: 2, maxBytes: 1000, list: [{ path: 'notes/极光.md', bytes: 5, at: now }, { path: 'swim-plan.txt', bytes: 5, at: now }] }, items });
+  assert.deepEqual(briefingRecall(own), ['notes/极光.md swim-plan.txt', 'MOCK 想知道极光怎么形成']);
   // The run sends them beside its empty query; Authority decides what her own conversation may see by them.
   const f = await setup(t);
   f.gateway.state.script.push(reply(REST_MARK));

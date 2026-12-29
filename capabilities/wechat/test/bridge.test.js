@@ -334,7 +334,7 @@ test('runs she starts herself: to the owner, to a person Authority named, a noti
   assert.deepEqual(f.requests.at(-1).input, { text: '醒来了', wake: true });
   assert.equal(f.driver.calls.length, sent);
   assert.deepEqual(f.acks.at(-1), { id: 'w1', outcome: 'done' });
-  // A longer run time Authority gives (her work time) is passed on.
+  // A longer run time Authority gives (her own time) is passed on.
   f.authority.initiations.push({ id: 'w2', kind: 'wake', streamId: 'wechat:self', memoryEpoch: 0, expiresAt: later, briefing: '工作时间', timeoutMs: 600000 });
   await f.bridge.pollInitiations(); await f.settle();
   assert.deepEqual([f.requests.at(-1).input.text, f.requests.at(-1).timeoutMs], ['工作时间', 600000]);

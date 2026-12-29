@@ -37,9 +37,9 @@ export async function fakeAuthority(t, root) {
     capabilityId: 'qq',
     // Her own conversation (the private wake-up runs there and nothing else does): Authority marks its context `own`.
     ownStream: 'qq:self',
-    // While true (or a function of the number of context requests so far, for a change mid-run), her own conversation's
-    // context says `work`: the wake-up run there is her work time.
-    work: false,
+    // While true (or a function, for a change mid-run), her own conversation's context says `clean`: the wake-up run there
+    // is her own time. `outside`: with outside content in its briefing.
+    clean: false, outside: false,
     // Enabled group conversations: Authority marks their context `group`.
     groupStreams: [],
     paused: false, chatThinking: false, epoch: 0, entityId: 'entity:test', text: '[人格]\n大肥鱼', memory: '', memoryIds: [], profile: '', continuation: '', continuationIds: [], revision: 3, personaRevision: 2, worldNow: Date.parse('2026-11-01T00:00:00Z'),
@@ -52,7 +52,7 @@ export async function fakeAuthority(t, root) {
     const send = (status, value) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(status === 200 ? { ok: true, value } : { ok: false, error: { code: 'X', message: 'x' } })); };
     if (req.headers.authorization !== 'Bearer ' + credential.token) { send(401); return; }
     state.requests.push({ route: req.url, body });
-    if (req.url === '/v1/context') send(200, { revision: state.revision, entityId: state.entityId, ...(state.capabilityId ? { capabilityId: state.capabilityId } : {}), ...(body.streamId === state.ownStream ? { own: true, ...((typeof state.work === 'function' ? state.work() : state.work) ? { work: true, clean: true } : {}), ...((typeof state.clean === 'function' ? state.clean() : state.clean) ? { clean: true } : {}) } : {}), ...(state.groupStreams.includes(body.streamId) ? { group: true } : {}), memoryEpoch: state.epoch, personaRevision: state.personaRevision, text: state.text + (state.memory && '\n\n' + state.memory), personaText: state.text, memoryText: state.memory, memoryIds: state.memoryIds, profileText: state.profile, ...(state.selfText === undefined ? {} : { selfText: state.selfText }), ...(state.madeText === undefined ? {} : { madeText: state.madeText }), ...(state.continuation === undefined ? {} : { continuationText: state.continuation, continuationIds: state.continuationIds }), chatThinking: state.chatThinking, scope: { audience: 'private', ...(state.spendTag ? { spendTag: state.spendTag } : {}) }, world: { paused: state.paused, revision: 1, worldNow: state.worldNow } });
+    if (req.url === '/v1/context') send(200, { revision: state.revision, entityId: state.entityId, ...(state.capabilityId ? { capabilityId: state.capabilityId } : {}), ...(body.streamId === state.ownStream ? { own: true, ...((typeof state.clean === 'function' ? state.clean() : state.clean) ? { clean: true, ...(state.outside ? { outside: true } : {}) } : {}) } : {}), ...(state.groupStreams.includes(body.streamId) ? { group: true } : {}), memoryEpoch: state.epoch, personaRevision: state.personaRevision, text: state.text + (state.memory && '\n\n' + state.memory), personaText: state.text, memoryText: state.memory, memoryIds: state.memoryIds, profileText: state.profile, ...(state.selfText === undefined ? {} : { selfText: state.selfText }), ...(state.madeText === undefined ? {} : { madeText: state.madeText }), ...(state.continuation === undefined ? {} : { continuationText: state.continuation, continuationIds: state.continuationIds }), chatThinking: state.chatThinking, scope: { audience: 'private', ...(state.spendTag ? { spendTag: state.spendTag } : {}) }, world: { paused: state.paused, revision: 1, worldNow: state.worldNow } });
     else if (req.url === '/v1/memory/search') send(200, state.search(body));
     else if (req.url === '/v1/memory/read') send(200, state.read(body));
     else if (req.url === '/v1/memory/recall') send(200, state.recall(body));

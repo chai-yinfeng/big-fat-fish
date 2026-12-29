@@ -22,7 +22,7 @@ const append = (store, value) => store.append(SESSION, store.load(SESSION).valid
 
 test('the defaults: a session file is rewritten past 8 MB and keeps 1 MB, far more than any replay window', () => {
   assert.deepEqual([COMPACT_BYTES, KEEP_BYTES], [8 * 1024 * 1024, 1024 * 1024]);
-  // Her work time's window (3 × 16000 serialized characters) at 4 bytes a character is still well inside what is kept.
+  // Her own time's window (3 × 16000 serialized characters) at 4 bytes a character is still well inside what is kept.
   assert.ok(3 * 16000 * 4 * 2 < KEEP_BYTES);
   assert.throws(() => new SessionStore('/tmp/x', { compactBytes: 10, keepBytes: 10 }), { code: 'SESSION_STORE_CONFIG' });
 });

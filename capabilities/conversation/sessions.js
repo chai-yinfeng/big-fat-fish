@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 const fail = code => Object.assign(new Error(code), { code });
 const MAX_LOAD_BYTES = 16 * 1024 * 1024;
 /** A session file past this size is rewritten with only its newest runs (KEEP_BYTES of whole lines), so it never
- * grows without end. The replay window (window.js: at most 3 × 16000 serialized characters, her work time's) lies far
+ * grows without end. The replay window (window.js: at most 3 × 16000 serialized characters, her own time's) lies far
  * inside what is kept, so what the model is sent does not change; Authority keeps the conversation itself. */
 export const COMPACT_BYTES = 8 * 1024 * 1024;
 export const KEEP_BYTES = 1024 * 1024;
@@ -18,20 +18,18 @@ export function conversationSessionId(streamId, memoryEpoch) {
   if (typeof streamId !== 'string' || !streamId || streamId.length > 256 || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) throw fail('INVALID_SCOPE');
   return 'conv-' + createHash('sha256').update(`${streamId}\0${memoryEpoch}`).digest('hex').slice(0, 32);
 }
-/** The sessions beside a conversation's (only her own conversation has them: agent.js, Authority's `clean` and `work`):
- * her work time's, and that of the scheduled times that are her own. Nothing a wake-up with cards was told is replayed in
- * either. Same epoch, so whatever retires the conversation's session retires these with it. */
+/** The session beside a conversation's: her own time's (only her own conversation has one: agent.js, Authority's `clean`).
+ * Nothing a wake-up with cards was told is replayed in it. Same epoch, so whatever retires the conversation's session
+ * retires it too. */
 const beside = (label, sessionId) => {
   if (!/^conv-[a-f0-9]{32}$/.test(sessionId)) throw fail('INVALID_SESSION');
   return 'conv-' + createHash('sha256').update(`${label}\0${sessionId}`).digest('hex').slice(0, 32);
 };
-export const workSessionId = sessionId => beside('clean-work', sessionId);
 export const ownTimeSessionId = sessionId => beside('clean-own', sessionId);
-/** Every session beside `sessionId` that a forget removes with it. The last one is the work time's of releases before
- * clean time, whose files may hold what came of somebody's chats: it is never read, only removed. Its line can go once
- * no such file can be left: when her own conversation's memory epoch in production is past the one it had when this
- * release was deployed (any forget moves it on, and removes the file). */
-export const besideSessions = sessionId => [workSessionId(sessionId), ownTimeSessionId(sessionId), beside('work', sessionId)];
+/** Every session beside `sessionId` that a forget removes with it. The last two are of releases before 2026-12-29, which
+ * kept her workspace's runs apart: never read, only removed. They can go once no such file can be left: when her own
+ * conversation's memory epoch in production has moved on since (any forget moves it on, and removes the files). */
+export const besideSessions = sessionId => [ownTimeSessionId(sessionId), beside('clean-work', sessionId), beside('work', sessionId)];
 
 /** One private JSONL file per session. Each line is one completed run, so a
  * crash can only leave an incomplete trailing line, which is ignored and cut.

@@ -1382,8 +1382,8 @@ export function WorldConsole({ t, standalone = false }) {
       : entry.did?.rested ? t('wake.did.rested') : ['mood', 'note'].filter(key => entry.did?.[key]).map(key => `${t(`wake.did.${key}`)}${entry.did[key] === 'accepted' ? '' : `（${t('wake.did.refused')}）`}`).concat(Number.isInteger(entry.did?.reach) ? [`${t('wake.did.reach')} ${entry.did.reach}`] : [])
         // What she did on her own (counts): searches, reads, and how many were not allowed.
         .concat(['search', 'read', 'videos', 'watch', 'make', 'activityRefused', 'wrote'].filter(key => Number.isInteger(entry.did?.[key])).map(key => `${t(`wake.did.${key}`)} ${entry.did[key]}`))
-        // She asked for her work time (accepted, or why not).
-        .concat(typeof entry.did?.work === 'string' ? [`${t('wake.did.work')}${entry.did.work === 'accepted' ? '' : `（${named(`wake.workRefused.${tail(entry.did.work)}`, tail(entry.did.work))}）`}`] : []).join('、') || '—';
+        // Only in entries from before 2026-12-29: she had asked for a time in her workspace.
+        .concat(typeof entry.did?.work === 'string' ? [t('wake.did.work')] : []).join('、') || '—';
     // (In her own time there are no cards to count.)
     const input = entry => !entry.ownTime && Number.isInteger(entry.counts?.cards) ? `${entry.counts.cards}${Object.keys(entry.counts.excluded ?? {}).length ? `（${t('wake.leftOut')} ${Object.entries(entry.counts.excluded).map(([reason, count]) => `${named(`wake.excluded.${reason}`, reason)} ×${count}`).join('、')}）` : ''}` : '—';
     // One person she named: the label, what the checks said (and why not), her reason as it was kept, what became of the request.
@@ -1445,7 +1445,7 @@ export function WorldConsole({ t, standalone = false }) {
               `${t('wake.sleep.logged')}：${Number.isFinite(entry.fellAt) ? `${time(entry.fellAt)} → ${time(entry.endedAt)}` : t('wake.sleep.noSleep')}（${named(`wake.sleep.ended.${entry.ended}`, entry.ended)}）${entry.postponed ? t('wake.sleep.postponed') : ''} · ${t('wake.sleep.streams')} ${entry.streams ?? 0}`))
             : h('tr', { key: entry.id }, h('td', { style: { whiteSpace: 'nowrap' } }, time(entry.at)), h('td', null, named(`wake.reason.${entry.reason}`, entry.reason), entry.ownTime ? ` · ${t('wake.ownTime')}` : ''), h('td', null, input(entry)), h('td', null, did(entry)),
                 // (An entry of the release before this one has no `reach`: it only worked a pick through and sent nothing.)
-                // (Her work time names nobody: there is no card in it.)
+                // (Type `work`, only in entries from before 2026-12-29: a time in her workspace, which names nobody.)
                 h('td', null, entry.type === 'work' ? '—' : !Array.isArray(entry.reach) ? t('wake.older') : !entry.reach.length ? t('wake.nobody') : entry.reach.map(reached)))))))),
       h('section', { className: 'bff-card', key: 'inbox' }, head('wake.inbox.title', 'note'),
         text('wake.inbox.hint'),
@@ -1473,11 +1473,10 @@ export function WorldConsole({ t, standalone = false }) {
         }), { className: 'bff-danger', icon: 'trash', key: 'confirm' })], () => setTimedConfirm(null))) : null,
       // Her workspace (an Authority before it sends no `workspace` key: no card): what the executor last reported, sizes,
       // names and times only; no file's text is ever here. Read-only.
-      // Clearing it (POST /workspace/clear) is asked for here and done by the executor at her next wake-up or work time;
+      // Clearing it (POST /workspace/clear) is asked for here and done by the executor at her next wake-up;
       // the button is off while no workspace has been reported (Authority refuses then).
       'workspace' in wake ? h('section', { className: 'bff-card', key: 'workspace' }, head('wake.workspace.title', 'note'),
         text('wake.workspace.hint'),
-        wake.workPending ? statusLine(t('wake.workspace.pending'), 'primary') : null,
         wake.workspaceClear ? statusLine(t('wake.workspace.clearAsked'), 'primary') : null,
         wake.workspaceClear?.failed ? statusLine(`${t('wake.workspace.clearFailed')}${wake.workspaceClear.failed.code}`, 'danger') : null,
         wake.workspaceCleared && !wake.workspaceClear ? h('p', { className: 'bff-small bff-muted' }, t('wake.workspace.cleared').replace('{files}', String(wake.workspaceCleared.files)).replace('{dirs}', String(wake.workspaceCleared.dirs)).replace('{at}', time(wake.workspaceCleared.at))) : null,

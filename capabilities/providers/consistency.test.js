@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, abilityList, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
 import { TOOL_RULES } from '../conversation/tool-rules.js';
-import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, SELF_TOOL_SCHEMA, createCompanionTools, createSelfTools } from '../conversation/tools.js';
+import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, SELF_TOOL_SCHEMA, OWN_SELF_TOOL_SCHEMA, SELF_CONTENT_TOOL_SCHEMA, WORKSPACE_TOOL_SCHEMA, WORKSHOP_TOOL_SCHEMA, createCompanionTools, createOwnTools, createSelfTools } from '../conversation/tools.js';
 import { CATEGORIES, RESERVED_CATEGORIES } from '../../model-gateway/spend.mjs';
 import { CONTENT_SERVICE_ACTIONS, checkContentActions } from '../media/service.js';
 import { CHANNELS } from '../channels/index.js';
@@ -162,18 +162,18 @@ test('the list by channel: what a channel cannot do is not offered or said other
   assert.equal(abilityList(null), '');
 });
 
-// companion_self, written out: her own tool in her private wake-up, with recall after it (design §3.0). It is a
-// tool of its own, offered in her own conversation only: it is not among the tools of a conversation with a
-// person (whose definitions and pinned hashes it leaves alone), no capability declaration offers anything through it,
-// and the frozen list above does not apply to it. Changing what it takes is changing this list.
-const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason', 'about'], required: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read', 'videos', 'watch'], fields: ['action', 'query', 'url', 'pick', 'about'], query: 64, url: 2048, pick: 8 }, work: 'boolean', timer: { fields: ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], ref: 4, text: 200, at: 40, repeats: ['once', 'daily', 'weekly'], nights: ['stay', 'rise'] } });
+// The tools of her private wake-ups, written out: companion_self (what she writes down), and companion_content as it is
+// there (its own definition: the four things she may look up or watch by herself). They are offered in her own conversation
+// only: they leave the tools of a conversation with a person and their pinned hashes alone, no capability declaration offers
+// anything through them, and the frozen list above does not apply to them. Changing what they take is changing this list.
+const SELF_TOOL = Object.freeze({ name: 'companion_self', fields: { mood: 120, note: 400 }, reach: { people: 1, fields: ['label', 'reason', 'about'], required: ['label', 'reason'], reason: 80 }, activity: { actions: ['search', 'read', 'videos', 'watch'], fields: ['action', 'query', 'url', 'pick', 'about'], query: 64, url: 2048, pick: 8 }, timer: { fields: ['ref', 'text', 'at', 'repeat', 'night', 'cancel'], ref: 4, text: 200, at: 40, repeats: ['once', 'daily', 'weekly'], nights: ['stay', 'rise'] } });
 
 test('companion_self: the private wake-up\'s own tool, apart from the tools of a conversation and from every declaration', () => {
   const { name, parameters } = SELF_TOOL_SCHEMA;
   assert.equal(name, SELF_TOOL.name);
-  assert.deepEqual([parameters.additionalProperties, parameters.required, Object.keys(parameters.properties)], [false, undefined, ['mood', 'note', 'reach', 'activity', 'work', 'timer']]);
-  // Asking for time in her workspace is a yes and nothing else: no path, no person, no text.
-  assert.equal(parameters.properties.work.type, SELF_TOOL.work);
+  assert.deepEqual([parameters.additionalProperties, parameters.required, Object.keys(parameters.properties)], [false, undefined, ['mood', 'note', 'reach', 'timer']]);
+  // In her own time there is nobody to name: the same tool without `reach`.
+  assert.deepEqual([OWN_SELF_TOOL_SCHEMA.name, Object.keys(OWN_SELF_TOOL_SCHEMA.parameters.properties)], [name, ['mood', 'note', 'timer']]);
   assert.deepEqual([parameters.properties.mood.maxLength, parameters.properties.note.maxLength], [SELF_TOOL.fields.mood, SELF_TOOL.fields.note]);
   // One person at most, named by the opaque label of a card, with a reason and, if she likes, the short ref of what she
   // wants to pick up (`about`), and nothing else.
@@ -181,7 +181,7 @@ test('companion_self: the private wake-up\'s own tool, apart from the tools of a
   assert.deepEqual([reach.type, reach.maxItems, reach.items.additionalProperties, reach.items.required, Object.keys(reach.items.properties), reach.items.properties.reason.maxLength], ['array', SELF_TOOL.reach.people, false, SELF_TOOL.reach.required, SELF_TOOL.reach.fields, SELF_TOOL.reach.reason]);
   // What she does on her own: a web search or one read, the videos she may choose from or one number of them, and nothing
   // else; a read takes a link and no page, source or scope, a video no link at all.
-  const { activity } = parameters.properties;
+  const activity = SELF_CONTENT_TOOL_SCHEMA.parameters;
   assert.deepEqual([activity.type, activity.additionalProperties, activity.required, Object.keys(activity.properties), activity.properties.action.enum, activity.properties.query.maxLength, activity.properties.url.maxLength, activity.properties.pick.maxLength],
     ['object', false, ['action'], SELF_TOOL.activity.fields, SELF_TOOL.activity.actions, SELF_TOOL.activity.query, SELF_TOOL.activity.url, SELF_TOOL.activity.pick]);
   // Something for herself at a time: a short ref of her briefing, her words, a Beijing time and how it repeats; nobody in it.
@@ -189,13 +189,14 @@ test('companion_self: the private wake-up\'s own tool, apart from the tools of a
   assert.deepEqual([timer.type, timer.additionalProperties, timer.required, Object.keys(tp), tp.ref.maxLength, tp.text.maxLength, tp.at.maxLength, tp.repeat.enum, tp.night.enum, tp.cancel.type],
     ['object', false, undefined, SELF_TOOL.timer.fields, SELF_TOOL.timer.ref, SELF_TOOL.timer.text, SELF_TOOL.timer.at, SELF_TOOL.timer.repeats, SELF_TOOL.timer.nights, 'boolean']);
   // Nothing in it selects a conversation or a scope, or takes an identifier other than that label and the short refs of her briefing.
-  assert.equal(JSON.stringify(SELF_TOOL_SCHEMA).match(/streamId|memoryEpoch|entityId|personId|requestId/), null);
+  assert.equal(JSON.stringify([SELF_TOOL_SCHEMA, OWN_SELF_TOOL_SCHEMA, SELF_CONTENT_TOOL_SCHEMA, WORKSHOP_TOOL_SCHEMA]).match(/streamId|memoryEpoch|entityId|personId|requestId/), null);
   assert.ok(!Object.hasOwn(FROZEN_TOOLS, name) && ![ACTIVITY_TOOL, CONTENT_TOOL].includes(name));
   for (const item of DECLARATIONS) for (const action of item.actions) assert.notEqual(action.model && action.model.tool, name, `${item.id}.${action.name}`);
   assert.ok(!MODEL_ACTIONS.some(action => action.tool === name));
   const conversation = createCompanionTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, requestId: 'r1', evidence: [], guard: async () => {} }).map(tool => tool.name);
   assert.deepEqual(conversation, [RECALL_TOOL_SCHEMA.name, REMEMBER_TOOL_SCHEMA.name, CONTENT_TOOL_SCHEMA.name, ACTIVITY_TOOL]);
-  assert.deepEqual(createSelfTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, guard: async () => {} }).map(tool => tool.name), [name, RECALL_TOOL_SCHEMA.name]);
+  assert.deepEqual(createSelfTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, guard: async () => {} }).map(tool => tool.name), [name, CONTENT_TOOL_SCHEMA.name, RECALL_TOOL_SCHEMA.name]);
+  assert.deepEqual(createOwnTools({ authority: {}, scope: { streamId: 's1', memoryEpoch: 3 }, guard: async () => {}, workspace: null }).map(tool => tool.name), [name, CONTENT_TOOL_SCHEMA.name, WORKSPACE_TOOL_SCHEMA.name, RECALL_TOOL_SCHEMA.name]);
 });
 
 test('executor (tools.js): every declared model action runs with its declared fields and reaches its declared content action', async () => {

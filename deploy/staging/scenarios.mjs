@@ -75,22 +75,21 @@ const extends_ = (later, earlier) => earlier.length <= later.length && earlier.e
 export const WINDOW_MARKER = 'Older completed execution dialogue is outside the active window. No facts are asserted by this maintenance marker. Look up authoritative long-term memory with recall when needed.';
 const trimmed = (later, earlier) => { for (let k = 1; k < earlier.length - 1; k++) if (extends_(later.slice(1), earlier.slice(1 + k))) return true; return false; };
 /** The logged model requests of this scenario whose typed text contains `userText`, with the fields the prefix steps need. */
-/** Why a wait for her wake-up or work time (`type`) ran out, from the last page seen (GET /initiative) and the model's
+/** Why a wait for her wake-up ran out, from the last page seen (GET /initiative) and the model's
  * request log: codes, counts and times only, never what anybody or she wrote. `held back` is the day's count of
  * wake-ups that were due and not given, by reason, and when the last one was (`busy` puts a scheduled one off by five minutes). */
-function wakeState(run, ctx, value, type) {
+function wakeState(run, ctx, value) {
   const code = item => typeof item === 'number' || typeof item === 'boolean' ? item : typeof item === 'string' && /^[a-z_:]{1,64}$/.test(item) ? item : item == null ? null : '?';
   const codes = fields => JSON.stringify(Object.fromEntries(Object.entries(fields ?? {}).map(([key, item]) => [key, code(item)])));
   const at = time => Number.isSafeInteger(time) ? new Date(time).toISOString() : 'unknown';
-  const last = value.log.find(entry => entry.type === type), skip = value.log.find(entry => entry.type === 'skip');
+  const last = value.log.find(entry => entry.type === 'wake'), skip = value.log.find(entry => entry.type === 'skip');
   let asked; try { asked = run.modelLog(ctx); } catch { asked = []; }
   return [
     `now ${at(Date.now())}`,
-    value.out ? `out: ${code(value.out.kind ?? 'wake')} since ${at(value.out.issuedAt)}` : 'out: none',
-    `the model side saw ${asked.filter(entry => entry.tools?.some(name => ['companion_self', 'companion_workspace'].includes(name))).length} request(s) of hers, ${asked.filter(entry => entry.search).length} search(es), ${asked.filter(entry => entry.fetch).length} page read(s)`,
-    last ? `last ${type}${ctx.wakes.has(last.id) || ctx.wakes.has(last.wakeId) ? ' (an earlier one)' : ''}: ${code(last.outcome)}, issued ${at(last.at)}, ended ${at(last.endedAt)}, did ${codes(last.did)}, reach ${JSON.stringify((last.reach ?? []).map(item => [code(item.check), code(item.outcome)]))}` : `last ${type}: none`,
+    value.out ? `out: ${value.out.clean ? 'own time' : 'wake'} since ${at(value.out.issuedAt)}` : 'out: none',
+    `the model side saw ${asked.filter(entry => entry.tools?.some(name => name === 'companion_self')).length} request(s) of hers, ${asked.filter(entry => entry.search).length} search(es), ${asked.filter(entry => entry.fetch).length} page read(s)`,
+    last ? `last wake${ctx.wakes.has(last.id) ? ' (an earlier one)' : ''}: ${code(last.outcome)}, issued ${at(last.at)}, ended ${at(last.endedAt)}, did ${codes(last.did)}, reach ${JSON.stringify((last.reach ?? []).map(item => [code(item.check), code(item.outcome)]))}` : 'last wake: none',
     skip ? `held back: ${codes(skip.counts)}, last at ${at(skip.at)}` : 'held back: none',
-    ...(type === 'work' ? [`work pending: ${value.workPending === true}`] : []),
   ].join('; ');
 }
 function requestsOf(run, ctx, userText) {
@@ -1290,7 +1289,7 @@ export const STEPS = {
     const fresh = value => value.log.find(entry => entry.type === 'wake' && (entry.reason === 'watched') === watched && !ctx.wakes.has(entry.id));
     const wanted = reach ?? [], settled = entry => wanted.every((item, index) => item.outcome === undefined || entry.reach?.[index]?.check !== 'accepted' || entry.reach[index].outcome === item.outcome);
     let seen;
-    const page = await run.poll(async () => { const value = seen = await run.operator('GET', '/initiative'); const entry = fresh(value); return entry && !value.out && settled(entry) ? value : null; }, timeoutMs, () => `she never woke, or a request from her wake-up did not end as expected (${wakeState(run, ctx, seen, 'wake')})`);
+    const page = await run.poll(async () => { const value = seen = await run.operator('GET', '/initiative'); const entry = fresh(value); return entry && !value.out && settled(entry) ? value : null; }, timeoutMs, () => `she never woke, or a request from her wake-up did not end as expected (${wakeState(run, ctx, seen)})`);
     const text = JSON.stringify(page), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => text.includes(account.qq));
     if (leaked) fail(`the wake-up page contains the account number ${leaked.qq}`);
     const shown = list(pageAbsent).find(value => text.includes(value));
@@ -1314,49 +1313,58 @@ export const STEPS = {
       }
     }
   },
-  /** Her work time that the wake-up `wakeNow` asked for (she asked with companion_self `work`), as the operator's page
-   * shows it (GET /initiative): waits until its log entry (`type: 'work'`, `wakeId` that wake-up's) is there and nothing
-   * is out, then checks how it ended (`outcome`), how many times the executor reported a write (`wrote`), and that her
-   * workspace as reported lists each of `files` (paths). The page never holds an account number, nor any of
-   * `pageAbsent` (what she wrote into a file: the page has sizes, names and times only). */
-  async expectWork(run, ctx, { outcome = 'done', wrote, files = [], pageAbsent = [], timeoutMs = 120000 }) {
-    if (!ctx.wakes) fail('expectWork: no wakeNow in this scenario');
-    const asked = value => value.log.find(entry => entry.type === 'wake' && !ctx.wakes.has(entry.id));
-    const work = value => value.log.find(entry => entry.type === 'work' && entry.wakeId === asked(value)?.id);
+  /** Has Authority give her own time within the next two minutes, by the operator's settings: one scheduled wake-up a day, that
+   * one her own, in the minute after next. (The operator's "wake her now" is never her own time.) */
+  async ownTime(run, ctx) {
+    ctx.wakes = new Set((await run.operator('GET', '/initiative')).log.filter(entry => entry.type === 'wake').map(entry => entry.id));
+    const minute = () => Math.floor((Date.now() + 8 * 3600000) / 60000) % 1440, clock = value => `${String(Math.floor(value / 60)).padStart(2, '0')}:${String(value % 60).padStart(2, '0')}`;
+    // A window lies within one Beijing day.
+    while (minute() > 1436) await run.sleep(5000);
+    const from = minute() + 1, set = (await run.operator('POST', '/initiative/settings', { wake: { enabled: true, count: 1, ownCount: 1, from: clock(from), to: clock(from + 1) } })).wake;
+    if (set?.enabled !== true || set.ownCount !== 1) fail(`the wake-up settings are ${JSON.stringify(set)}, expected one wake-up a day, her own time`);
+  },
+  /** The own time `ownTime` asked for, as the operator's page shows it (GET /initiative): waits until its log entry
+   * (`ownTime: true`) is there and nothing is out, then checks how it ended (`outcome`), what she did (`did`: fields of the
+   * entry's own; `wrote`: how many times the executor reported a write), and that her workspace as reported lists each of
+   * `files` (paths). The page never holds an account number, nor any of `pageAbsent` (what she wrote into a file: the page
+   * has sizes, names and times only). The wait allows for one put off by a busy bridge (five minutes). */
+  async expectOwnTime(run, ctx, { outcome = 'done', did = {}, files = [], pageAbsent = [], timeoutMs = 480000 }) {
+    if (!ctx.wakes) fail('expectOwnTime: no ownTime in this scenario');
+    const fresh = value => value.log.find(entry => entry.type === 'wake' && entry.ownTime === true && !ctx.wakes.has(entry.id));
     let seen;
-    const page = await run.poll(async () => { const value = seen = await run.operator('GET', '/initiative'); return work(value) && !value.out ? value : null; }, timeoutMs, () => `her work time was never handed out, or did not end (${wakeState(run, ctx, seen, 'work')})`);
+    const page = await run.poll(async () => { const value = seen = await run.operator('GET', '/initiative'); return fresh(value) && !value.out ? value : null; }, timeoutMs, () => `her own time was never handed out, or did not end (${wakeState(run, ctx, seen)})`);
     const text = JSON.stringify(page), leaked = [run.data.bot, ...Object.values(run.data.people)].find(account => text.includes(account.qq));
     if (leaked) fail(`the initiative page contains the account number ${leaked.qq}`);
     const shown = list(pageAbsent).find(value => text.includes(value));
     if (shown) fail(`the initiative page contains ${JSON.stringify(shown)}`);
-    const entry = work(page);
-    if (entry.outcome !== outcome) fail(`her work time ended as ${entry.outcome}, expected ${outcome}`);
-    if (wrote !== undefined && entry.did?.wrote !== wrote) fail(`the work log says wrote: ${JSON.stringify(entry.did?.wrote)}, expected ${wrote}`);
-    if (Array.isArray(entry.reach) && entry.reach.length) fail('her work time names somebody');
+    const entry = fresh(page);
+    if (entry.outcome !== outcome) fail(`her own time ended as ${entry.outcome}, expected ${outcome}`);
+    for (const [key, value] of Object.entries(did)) if (entry.did?.[key] !== value) fail(`the log of her own time says ${key}: ${JSON.stringify(entry.did?.[key])}, expected ${JSON.stringify(value)}`);
+    if (Array.isArray(entry.reach) && entry.reach.length) fail('her own time names somebody');
     for (const file of list(files)) if (!page.workspace?.list?.some(item => item.path === file)) fail(`her workspace as reported does not list ${JSON.stringify(file)}`);
   },
-  /** The model requests of her work time in this scenario (the typed text starts with the work-time marker): each
-   * offers the tools companion_workspace and recall and holds nothing that identifies a person (no account number, person ID
+  /** The model requests of her own time in this scenario (those that offer companion_workspace): each has the wake-up marker,
+   * offers exactly her own tools and holds nothing that identifies a person (no account number, person ID
    * or conversation ID, no label of `noCards`) and none of the `absent` texts (what people said). Some answer to a tool
-   * result holds `read` (what a file of hers gave back). Every other chat request of the scenario offers no
-   * companion_workspace and holds none of the `onlyHere` texts (what she wrote into her files). */
-  async expectWorkRequest(run, ctx, { absent = [], noCards = [], read, onlyHere = [] }) {
-    const log = run.modelLog(ctx).filter(entry => entry.stream), OPEN = '[工作区时间 · 这不是任何人发来的话]';
-    const whole = entry => [entry.system, entry.context, entry.userText, entry.rest].join('\n'), works = log.filter(entry => entry.userText.startsWith(OPEN));
-    if (!works.length) fail('the model received no work-time request');
+   * result holds `read` (what a file of hers gave back). No other chat request of the scenario holds any of the `onlyHere`
+   * texts (what she wrote into her files). */
+  async expectOwnTimeRequest(run, ctx, { absent = [], noCards = [], read, onlyHere = [] }) {
+    const log = run.modelLog(ctx).filter(entry => entry.stream), hers = entry => entry.tools.includes('companion_workspace');
+    const whole = entry => [entry.system, entry.context, entry.userText, entry.rest].join('\n'), own = log.filter(hers);
+    if (!own.length) fail('the model received no request of her own time');
     const labels = []; for (const name of list(noCards)) labels.push(await run.personLabel(name));
-    for (const entry of works) {
-      if (entry.tools.join(',') !== 'companion_workspace,recall') fail(`a work-time request offers the tools ${JSON.stringify(entry.tools)}`);
+    for (const entry of own) {
+      if (!entry.userText.startsWith('[私下时间 · 这不是任何人发来的话]')) fail(`the request for ${JSON.stringify(entry.userText.slice(0, 40))} offers companion_workspace`);
+      if (entry.tools.join(',') !== 'companion_self,companion_content,companion_workspace,recall') fail(`a request of her own time offers the tools ${JSON.stringify(entry.tools)}`);
       const text = whole(entry), account = [run.data.bot, ...Object.values(run.data.people)].find(item => text.includes(item.qq));
-      if (account) fail(`a work-time request contains the account number ${account.qq}`);
+      if (account) fail(`a request of her own time contains the account number ${account.qq}`);
       const found = /private:|person:/.exec(text) ?? [...list(absent), ...labels].find(value => text.includes(value));
-      if (found) fail(`a work-time request contains ${JSON.stringify(typeof found === 'string' ? found : found[0])}`);
+      if (found) fail(`a request of her own time contains ${JSON.stringify(typeof found === 'string' ? found : found[0])}`);
     }
-    if (read !== undefined && !works.some(entry => entry.afterTool && entry.toolResult?.includes(read))) fail(`no tool result of her work time holds ${JSON.stringify(read)}`);
-    for (const entry of log.filter(item => !item.userText.startsWith(OPEN))) {
-      if (entry.tools.includes('companion_workspace')) fail(`the request for ${JSON.stringify(entry.userText.slice(0, 40))} offers companion_workspace`);
+    if (read !== undefined && !own.some(entry => entry.afterTool && entry.toolResult?.includes(read))) fail(`no tool result of her own time holds ${JSON.stringify(read)}`);
+    for (const entry of log.filter(item => !hers(item))) {
       const found = list(onlyHere).find(value => whole(entry).includes(value) || entry.toolResult?.includes(value));
-      if (found) fail(`the request for ${JSON.stringify(entry.userText.slice(0, 40))} contains ${JSON.stringify(found)}, which belongs to her work time`);
+      if (found) fail(`the request for ${JSON.stringify(entry.userText.slice(0, 40))} contains ${JSON.stringify(found)}, which belongs to her own time`);
     }
   },
   /** Whether a high fuse stands for today on the operator's page (GET /initiative `fuse`): `name`, or `none: true`. */
@@ -1365,7 +1373,7 @@ export const STEPS = {
     if (none ? fuse !== null : fuse?.name !== name) fail(`the fuse on the page is ${JSON.stringify(fuse)}, expected ${none ? 'none' : name}`);
   },
   /** The model requests of her wake-up in this scenario (the typed text starts with the wake-up marker): each offers
-   * the tools companion_self and recall and holds nothing that identifies a person outside Authority (no account number, no
+   * the tools companion_self, companion_content and recall and holds nothing that identifies a person outside Authority (no account number, no
    * person ID, no conversation ID) and none of the `absent` texts (what people said; anything of somebody who has no
    * card). The newest one's briefing has a card for each of `cards` (names; their opaque labels) and none for
    * `noCards`. Every other chat request of the scenario offers no such tool and holds none of the `onlyHere` texts
@@ -1376,7 +1384,7 @@ export const STEPS = {
     const whole = entry => [entry.system, entry.context, entry.userText, entry.rest].join('\n'), wakes = log.filter(entry => entry.userText.startsWith(OPEN));
     if (!wakes.length) fail('the model received no wake-up request');
     for (const entry of wakes) {
-      if (entry.tools.join(',') !== 'companion_self,recall') fail(`a wake-up request offers the tools ${JSON.stringify(entry.tools)}`);
+      if (entry.tools.join(',') !== 'companion_self,companion_content,recall') fail(`a wake-up request offers the tools ${JSON.stringify(entry.tools)}`);
       const text = whole(entry), account = [run.data.bot, ...Object.values(run.data.people)].find(item => text.includes(item.qq));
       if (account) fail(`a wake-up request contains the account number ${account.qq}`);
       const found = /private:|person:/.exec(text) ?? list(absent).find(value => text.includes(value));

@@ -1,11 +1,11 @@
-// What the workshop made since she was last here (../workshop, ARCHITECTURE "工作区时间"): asked for by the executor
-// itself at the start of her work time, before the run. Each finished piece goes into `projects/<name>/` of her
+// What the workshop made since she was last here (../workshop, ARCHITECTURE "自己的时间"): asked for by the executor
+// itself at the start of her own time, before the run. Each finished piece goes into `projects/<name>/` of her
 // workspace, never over anything that is there, every file marked as outside content (and as `own` when the piece was
 // handed over so: workspace.js `ownJob`); Authority gets it as something she
 // did (its name and the start of the note), or that it was not made; the usage ledger gets one count. What comes back is
 // the one paragraph her briefing ends with: names, places and fixed words of ours, nothing the workshop wrote.
 // Best effort, and the workshop is told a piece was taken only after it lies in her workspace: whatever fails here, the
-// work time runs as it would have, and the piece is asked for again next time.
+// own time runs as it would have, and the piece is asked for again next time.
 import { reportCeiling } from '../../authority/src/ceilings.js';
 import { CEILING_OF } from '../workshop/limits.js';
 

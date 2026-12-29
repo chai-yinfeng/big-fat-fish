@@ -52,10 +52,10 @@ export async function main(args = process.argv.slice(2)) {
   if (optional && absolute(args[1]) && !fs.existsSync(args[1])) return idle('Conversation executor not configured yet (no configuration file); idle until restarted.');
   const config = loadConfig(args[1]);
   // Her workspace (workspace.js), when the operator has prepared it: operator/workspace.json beside this executor's own
-  // file, read by every executor of the deployment (one work time is out at a time, on one channel). Without it her work
+  // file, read by every executor of the deployment (one time of her own is out at a time, on one channel). Without it her own
   // time still runs, and every file action is refused.
   const workspaceConfig = loadWorkspaceConfig(path.join(path.dirname(args[1]), 'workspace.json'));
-  // The workshop she may hand things to in her work time (../workshop): operator/workshop.json beside it. Without it
+  // The workshop she may hand things to in her own time (../workshop): operator/workshop.json beside it. Without it
   // there is none, and her tool is the one it always was.
   const workshopConfig = loadClientConfig(path.join(path.dirname(args[1]), 'workshop.json')), workshop = workshopConfig ? new WorkshopClient(workshopConfig) : null;
   const authority = new AuthorityClient(config.authority), log = line => process.stderr.write(line + '\n');

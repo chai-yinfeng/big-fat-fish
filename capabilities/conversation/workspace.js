@@ -14,7 +14,7 @@
 // checked after the file is opened and again after the rename, so a directory swapped for a link meanwhile is caught
 // and what was written through it is taken back. Every refusal is a code the tool tells her; nothing here throws past
 // the tool for a refused path.
-// The mark `own`: a file made new in a clean time of hers (Authority's `clean`) by a run that had read no file without the
+// The mark `own`: a file made new in her own time (Authority's `clean`) by a run that had read no file without the
 // mark. Such a file is the only kind she may later show somebody (tools.js `mine`, `attach`); every other file, and every
 // one of a release before the mark, stays hers alone. It is lost for good when a run that is not clean, or had read an
 // unmarked file, writes the file. The record holds the SHA-256 of the text each mark was given to, in a file of its own:

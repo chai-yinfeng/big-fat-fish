@@ -9,10 +9,10 @@ import { createAuthorityServer } from '../src/server.js';
 import { SELF_PERSON } from '../src/identity.js';
 import { DEFAULT_CARD_ID } from '../src/cards.js';
 import { opaquePerson } from '../src/context.js';
-import { renderMade } from '../src/work.js';
+import { renderMade } from '../src/workspace.js';
 import { ContentClient } from '../../capabilities/media/client.js';
 
-// Clean time (initiations.js): her own scheduled time and her work time hold nothing that rests on a person, by where it
+// Her own time (initiations.js `clean`): it holds nothing that rests on a person, by where it
 // came from; what she makes there she may show somebody. Visibly fake accounts.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012', OWN = 'qq:self', MINUTE = 60_000, HOUR = 3600_000;
 const stream = uid => `qq:${SELF}:private:${uid}`, actor = uid => `qq:${SELF}:user:${uid}`, person = uid => `person:qq:${uid}`;
@@ -38,16 +38,16 @@ function fixture(t) {
   const context = (streamId = OWN, query = '') => a.context('qq', { streamId, query });
   /** Everything her tools and the note give her on `query` now. */
   const reached = query => JSON.stringify([context(OWN, query).memoryText, a.memorySearch('qq', { streamId: OWN, query, limit: 16, budgetChars: 8000 }), a.memoryRecall('qq', { streamId: OWN, fromAt: 0, toAt: clock.now + HOUR, limit: 16, budgetChars: 8000 })]);
-  /** The executor's report of her workspace, in the work time that is out. */
+  /** The executor's report of her workspace, in the own time that is out. */
   const report = (...list) => self({ workspace: { bytes: 10, files: list.length, maxBytes: 1024 ** 3, list: list.map(([file, own = true], index) => ({ path: file, bytes: 5, at: clock.now - index * MINUTE, ...(own ? { own: true } : {}) })) } });
-  /** The same in a work time of its own, asked for in a wake-up. */
-  const files = (...list) => { const wake = manual(); self({ work: true }); done(wake.id); const work = next(); assert.match(work.briefing, /工作区时间/); report(...list); done(work.id); clock.now += HOUR; };
+  /** The same in an own time of its own. */
+  const files = (...list) => { const own = scheduled(true); report(...list); done(own.id); clock.now += HOUR; };
   return { a, root, clock, say, thought, next, done, self, settings, scheduled, manual, context, reached, files };
 }
 const LAMP = '灯塔';
 
-test('clean time holds nothing that came of a person: the briefing, what the note calls up and what recall finds give only what is of her own origin; a wake-up with cards gives all of it as before', t => {
-  const { a, clock, say, thought, done, self, scheduled, manual, context, reached, next } = fixture(t);
+test('her own time holds nothing that came of a person: the briefing, what the note calls up and what recall finds give only what is of her own origin; a wake-up with cards gives all of it as before', t => {
+  const { a, clock, say, thought, done, scheduled, manual, context, reached } = fixture(t);
   say(A, `MOCK ${LAMP}`);
   const mine = ['wonder', 'want', 'view'].map(kind => thought(`MOCK-自己的${kind} ${LAMP}`, 'own', { kind }));
   const theirs = [...['wonder', 'want', 'view'].map(kind => thought(`MOCK-甲的${kind} ${LAMP}`, person(A), { kind })), thought(`MOCK-混合的好奇 ${LAMP}`), thought(`MOCK-混合的看法 ${LAMP}`, undefined, { kind: 'view' })];
@@ -63,12 +63,8 @@ test('clean time holds nothing that came of a person: the briefing, what the not
     for (const id of theirs) assert.equal(read(id), null);
   };
   const own = scheduled(true);
-  assert.deepEqual([context().clean, context().work], [true, undefined]);
-  check(own.briefing);
-  assert.deepEqual(self({ work: true }), { work: 'accepted' }); done(own.id);
-  const work = next();
-  assert.deepEqual([context().clean, context().work], [true, true]);
-  check(work.briefing); done(work.id);
+  assert.equal(context().clean, true);
+  check(own.briefing); done(own.id);
   // Out of it, and in every other wake-up: nothing says so, and all of hers is there.
   assert.equal(context().clean, undefined);
   for (const wake of [() => scheduled(false), manual]) {
@@ -84,7 +80,7 @@ test('clean time holds nothing that came of a person: the briefing, what the not
   assert.equal(context(stream(A)).clean, undefined);
 });
 
-test('a mood, an essay and a timer written in clean time are marked by Authority and given in later clean time; one of a wake-up with cards, or of the release before, is not', t => {
+test('a mood, an essay and a timer written in her own time are marked by Authority and given in a later one; one of a wake-up with cards, or of the release before, is not', t => {
   const { a, clock, say, done, self, scheduled, manual, reached } = fixture(t);
   say(A, 'MOCK 在');
   const cards = manual();
@@ -108,19 +104,35 @@ test('a mood, an essay and a timer written in clean time are marked by Authority
   done(later.id);
 });
 
-test('a timer of hers and a wake-up the operator asked for are not clean time, even where an own time was due', t => {
-  const { clock, say, done, self, scheduled, manual, context, next } = fixture(t);
+test('why she wakes does not decide it: a timer set in her own time is her own time again, one set with cards before her or without the mark is not, nor one that goes off in her night, nor a wake-up the operator asked for', t => {
+  const { a, clock, say, done, self, settings, scheduled, manual, context, next } = fixture(t);
   say(A, 'MOCK 在');
+  const soon = minutes => new Date(clock.now + minutes * MINUTE + 8 * HOUR).toISOString().slice(0, 16) + '+08:00';
   const own = scheduled(true);
-  const at = new Date(clock.now + 30 * MINUTE + 8 * HOUR).toISOString().slice(0, 16) + '+08:00';
-  assert.equal(self({ timer: { text: 'MOCK-定时', at } }).timer, 'accepted'); done(own.id);
+  assert.equal(self({ timer: { text: 'MOCK-定时干净', at: soon(30) } }).timer, 'accepted');
+  assert.equal(self({ timer: { text: 'MOCK-定时旧的', at: soon(40) } }).timer, 'accepted'); done(own.id);
+  // One of a release before the mark.
+  const kept = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value); delete kept.timers.find(timer => /旧的/.test(timer.text)).clean; a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(kept));
   clock.now += 31 * MINUTE;
   const due = next();
-  assert.match(due.briefing, /MOCK-定时/); assert.equal(context().clean, undefined); done(due.id);
-  const asked = manual(); assert.equal(context().clean, undefined); done(asked.id);
+  assert.match(due.briefing, /MOCK-定时干净.*\n这是你自己的时间/); assert.doesNotMatch(due.briefing, /p-[0-9a-f]{6}|旧的/); assert.deepEqual([context().clean, due.timeoutMs], [true, 600000]); done(due.id);
+  clock.now += 10 * MINUTE;
+  const old = next();
+  assert.match(old.briefing, /MOCK-定时旧的/); assert.match(old.briefing, /p-[0-9a-f]{6}/); assert.equal(context().clean, undefined); done(old.id);
+  const asked = manual(); assert.equal(context().clean, undefined);
+  self({ timer: { text: 'MOCK-定时看过小卡', at: soon(30) } }); done(asked.id);
+  clock.now += 31 * MINUTE;
+  const cards = next(); assert.match(cards.briefing, /MOCK-定时看过小卡/); assert.equal(context().clean, undefined); done(cards.id);
+  // In her night: nothing of anybody, and not her own time either.
+  const late = scheduled(true), hhmm = minutes => soon(minutes).slice(11, 16);
+  self({ timer: { text: 'MOCK-定时夜里', at: soon(180), night: 'rise' } }); done(late.id);
+  settings({ sleepAt: hhmm(60), wakeAt: hhmm(480) });
+  clock.now += 181 * MINUTE;
+  const night = next();
+  assert.match(night.briefing, /MOCK-定时夜里.*\n这是你自己的时间，这次不找人/); assert.doesNotMatch(night.briefing, /p-[0-9a-f]{6}|工作区/); assert.deepEqual([context().clean, night.timeoutMs], [undefined, undefined]); done(night.id);
 });
 
-test('what she looks up in clean time: a topic of health or money is only a topic; a secret, a label, somebody\'s words and a known name are refused as ever; a wake-up with cards refuses as before', t => {
+test('what she looks up in her own time: a topic of health or money is only a topic; a secret, a label, somebody\'s words and a known name are refused as ever; a wake-up with cards refuses as before', t => {
   const { a, clock, say, done, self, scheduled, manual } = fixture(t);
   const observationId = say(A, 'MOCK 我最近在灯塔边上看见一只白色的大鸟');
   a.submit('qq', { proposalId: 'p-name', observationId, type: 'fact.report', payload: { key: '名字', value: '莫克小满', quote: '我最近在灯塔边上' } }); a.processPending();
@@ -170,7 +182,7 @@ test('something she wanted to show that is gone by then is not named: deleted, i
     clock.now += HOUR;
     return found?.event;
   };
-  /** What a report of a later work time would have left (the turn otherwise goes out before one can). */
+  /** What a report of a later own time would have left (the turn otherwise goes out before one can). */
   const listed = change => { const own = JSON.parse(a.store.db.prepare("SELECT value FROM metadata WHERE key='initiative'").get().value); change(own.workspace); a.store.db.prepare("UPDATE metadata SET value=? WHERE key='initiative'").run(JSON.stringify(own)); };
   assert.match(turn(() => {}), /MOCK-诗/);
   for (const gone of [() => listed(workspace => { workspace.list.shift(); }), () => listed(workspace => { delete workspace.list[0].own; })]) {
@@ -202,9 +214,8 @@ test('a private chat is told how many things she made that she may show and the 
   const told = '你自己在工作区做过、可以给人看的东西有 4 件，最近的：「诗/MOCK-灯塔.md」（今天改的）、「MOCK-鱼.md」（今天改的）、「MOCK-三.md」（今天改的）。这里只有名字；写了什么，用 companion_content 的 mine 看。';
   assert.deepEqual([stream(A), stream(B), stream(OWNER)].map(line), [told, told, told]);
   assert.deepEqual([line(group), line(OWN)], ['', '']);
-  // Her own time, a wake-up with cards and her work time too.
-  for (const get of [() => scheduled(true), () => { const wake = manual(); self({ work: true }); return wake; }]) { const wake = get(); assert.equal(line(OWN), ''); done(wake.id); }
-  const work = next(); assert.match(work.briefing, /工作区时间/); assert.equal(line(OWN), ''); done(work.id); clock.now += HOUR;
+  // Her own time and a wake-up with cards too.
+  for (const get of [() => scheduled(true), manual]) { const wake = get(); assert.equal(line(OWN), ''); done(wake.id); }
   // A forget and another persona card leave her files as they are, and so the line.
   const input = { entityId: DEFAULT_ENTITY_ID, ids: [seen, thought('MOCK-念头', person(A))] }, { memoryEpoch } = a.forgetPreview(input);
   a.setWorldPaused({ paused: true }); a.forgetApply({ ...input, expectedMemoryEpoch: memoryEpoch });

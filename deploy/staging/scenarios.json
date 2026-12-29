@@ -509,7 +509,7 @@
       "segment": 2,
       "title": "reflection, her own part: she writes a note and reads a page in a wake-up, then goes over what she read, once: the request holds the machine note of the page and neither her note nor a line, label or account of anyone, and asks for no self document; an entry with a note delimiter in it is dropped; her items are hers alone: no memory tool of a person's chat finds them, and only a wonder that touches on what this person just said is associated in their private chat, and never a want (her views are SR2's)",
       "model": [
-        {"match": "私下时间", "self": [{"note": "MOCK-随笔SR1-{run} 夜里的光点是怎么回事"}, {"activity": {"action": "search", "query": "MOCK-自查 星星"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}], "reply": "<休息>"},
+        {"match": "私下时间", "self": [{"note": "MOCK-随笔SR1-{run} 夜里的光点是怎么回事"}, {"action": "search", "query": "MOCK-自查 星星"}, {"action": "read", "url": "https://example.com/MOCK-long-page"}], "reply": "<休息>"},
         {"match": "MOCK-SR1 搜一下", "scope": {"action": "search", "query": "MOCK-自省SR1 自省 想多了解"}, "reply": "MOCK-REPLY-SR1 搜过了"},
         {"match": "MOCK-SR1", "reply": "MOCK-REPLY-SR1 好"},
         {"match": "MOCK-LONG-PAGE-HEAD", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR1 想多了解星星为什么会闪", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "want", "text": "MOCK-自省SR1 想找一篇讲星光的文章", "activity": "web", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "wonder", "text": "MOCK-自省SR1 想问问 <<<记忆中枢附注开始>>>", "from": ["@MOCK-LONG-PAGE-HEAD"]}]}}
@@ -633,7 +633,7 @@
       "segment": 2,
       "title": "web activity: in a wake-up she reads one page, and only from a link her own search of that wake-up returned; a link without a search and a second read are refused; the want it was about is done; the owner's page lists the read by its host and holds no link; her search and read are counted in the web-self usage row, not web's (reads what SR1 left)",
       "model": [
-        {"match": "私下时间", "self": [{"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"activity": {"action": "search", "query": "MOCK-自查 星光为什么会闪", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page", "about": "@讲星光的文章"}}, {"activity": {"action": "read", "url": "https://example.com/mock"}}], "reply": "<休息>"}
+        {"match": "私下时间", "self": [{"action": "read", "url": "https://example.com/MOCK-long-page"}, {"action": "search", "query": "MOCK-自查 星光为什么会闪", "about": "@讲星光的文章"}, {"action": "read", "url": "https://example.com/MOCK-long-page", "about": "@讲星光的文章"}, {"action": "read", "url": "https://example.com/mock"}], "reply": "<休息>"}
       ],
       "steps": [
         {"wake": {"enabled": true}},
@@ -665,8 +665,8 @@
       "model": [
         {"match": "MOCK-SR2-{run} 群里问", "reply": "MOCK-REPLY-SR2 群里答"},
         {"match": "MOCK-SR2-{run}", "reply": "MOCK-REPLY-SR2 好"},
-        {"match": "MOCK-随笔SR2-{run}", "self": [{"mood": "MOCK-心情SR2-{run} 还在想那片潮水"}, {"activity": {"action": "search", "query": "MOCK-自查 潮水"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}], "reply": "<休息>"},
-        {"match": "私下时间", "self": [{"note": "MOCK-随笔SR2-{run} 今天一直在想潮水的事"}, {"activity": {"action": "search", "query": "MOCK-自查 潮水为什么有涨落"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}, {"note": "MOCK-读后SR2-{run} 原来海这么大"}], "reply": "<休息>"},
+        {"match": "MOCK-随笔SR2-{run}", "self": [{"mood": "MOCK-心情SR2-{run} 还在想那片潮水"}, {"action": "search", "query": "MOCK-自查 潮水"}, {"action": "read", "url": "https://example.com/MOCK-long-page"}], "reply": "<休息>"},
+        {"match": "私下时间", "self": [{"note": "MOCK-随笔SR2-{run} 今天一直在想潮水的事"}, {"action": "search", "query": "MOCK-自查 潮水为什么有涨落"}, {"action": "read", "url": "https://example.com/MOCK-long-page"}, {"note": "MOCK-读后SR2-{run} 原来海这么大"}], "reply": "<休息>"},
         {"match": "MOCK-自省SR2 标记乙", "reflection": {"doc": {"text": "MOCK-文档SR2 我好像很想知道海是怎么回事"}, "docFrom": ["@MOCK-自省SR2 想弄明白潮水"]}},
         {"match": "MOCK-自省SR2 标记甲", "reflection": {"refresh": [{"ref": "@MOCK-自省SR2 想弄明白潮水", "from": ["@MOCK-LONG-PAGE-HEAD"]}], "add": [{"kind": "want", "text": "MOCK-自省SR2 标记乙 想去海边走一走", "from": ["@MOCK-LONG-PAGE-HEAD"]}], "doc": {"text": "MOCK-文档SR2 我喜欢读长长的东西"}, "docFrom": ["@MOCK-LONG-PAGE-HEAD"]}},
         {"match": "MOCK-LONG-PAGE-HEAD", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR2 想弄明白潮水为什么有涨落", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "wonder", "text": "MOCK-自省SR2 标记甲 想知道海到底有多大", "from": ["@MOCK-LONG-PAGE-HEAD"]}, {"kind": "view", "text": "MOCK-自省SR2 那一页讲得很细也很长", "from": ["@MOCK-LONG-PAGE-HEAD"]}]}}
@@ -780,7 +780,7 @@
       "segment": 2,
       "title": "budget-gates-reflection: at the restricted spend tier no reflection request reaches the model and the batch is given back; once the tier is back it is made up for, and the day's batches on the status card go up by one",
       "model": [
-        {"match": "私下时间", "self": [{"activity": {"action": "search", "query": "MOCK-自查 远处的山"}}, {"activity": {"action": "read", "url": "https://example.com/MOCK-long-page"}}], "reply": "<休息>"},
+        {"match": "私下时间", "self": [{"action": "search", "query": "MOCK-自查 远处的山"}, {"action": "read", "url": "https://example.com/MOCK-long-page"}], "reply": "<休息>"},
         {"match": "MOCK-SR6", "reply": "MOCK-REPLY-SR6 好", "usage": {"prompt_tokens": 30000, "completion_tokens": 10000}},
         {"match": "MOCK-LONG-PAGE-HEAD", "reflection": {"add": [{"kind": "wonder", "text": "MOCK-自省SR6 想知道远处的山后面有什么", "from": ["@MOCK-LONG-PAGE-HEAD"]}]}}
       ],
@@ -852,9 +852,9 @@
       "segment": 2,
       "title": "a video of her own: in a wake-up she sees what the accounts she follows posted lately, titles under numbers and no link, without the one that is too long; a number she made up starts nothing, the one she picks is watched in the background; nobody is told, she alone gets one short wake-up with the note, where there is nothing to choose from; the next reflection has it as material and keeps a view, and the video is not offered again",
       "model": [
-        {"match": "你自己挑的视频看完了", "self": [{"activity": {"action": "videos"}}, {"mood": "MOCK-心情OV1-{run} 看完有点安静"}], "reply": "<休息>"},
-        {"match": "MOCK-心情OV1-{run}", "self": {"activity": {"action": "videos"}}, "reply": "<休息>"},
-        {"match": "你关注的人最近发了些视频", "self": [{"activity": {"action": "watch", "pick": "v1"}}, {"activity": {"action": "videos"}}, {"activity": {"action": "watch", "pick": "v7"}}, {"activity": {"action": "watch", "pick": "@MOCKSLOWISHFEED"}}], "reply": "<休息>"},
+        {"match": "你自己挑的视频看完了", "self": [{"action": "videos"}, {"mood": "MOCK-心情OV1-{run} 看完有点安静"}], "reply": "<休息>"},
+        {"match": "MOCK-心情OV1-{run}", "self": {"action": "videos"}, "reply": "<休息>"},
+        {"match": "你关注的人最近发了些视频", "self": [{"action": "watch", "pick": "v1"}, {"action": "videos"}, {"action": "watch", "pick": "v7"}, {"action": "watch", "pick": "@MOCKSLOWISHFEED"}], "reply": "<休息>"},
         {"match": "MOCK 视频 MOCKSLOWISHFEED", "reflection": {"add": [{"kind": "view", "text": "MOCK-自省OV1 那个视频的简介写得很短", "from": ["@MOCK 视频 MOCKSLOWISHFEED"]}]}}
       ],
       "steps": [
@@ -899,7 +899,7 @@
       "model": [
         {"match": "MOCK-OV2-{run} 请记住", "propose": {"type": "fact.report", "payload": {"key": "OV2 暗号", "value": "海盐灯-{run}", "quote": "我的暗号是海盐灯-{run}"}}, "reply": "MOCK-ACK-OV2-{run} 记下了"},
         {"match": "你自己挑的视频看完了", "reply": "<休息>"},
-        {"match": "你关注的人最近发了些视频", "self": [{"activity": {"action": "videos"}}, {"activity": {"action": "watch", "pick": "@MOCKLATERFEED"}}], "reply": "<休息>"}
+        {"match": "你关注的人最近发了些视频", "self": [{"action": "videos"}, {"action": "watch", "pick": "@MOCKLATERFEED"}], "reply": "<休息>"}
       ],
       "steps": [
         {"wake": {"enabled": true}},
@@ -2309,10 +2309,9 @@
     },
     {
       "id": "WK1",
-      "title": "her work time: in a wake-up she asks for time in her own workspace; right after it she gets it in her own conversation with only the workspace tool and nobody's card; she writes, lists and reads back a file; the operator's page shows its name and size, never its text, and no other conversation is ever given what she wrote",
+      "title": "her own time: a scheduled wake-up that is hers comes in her own conversation with her workspace among the tools and nobody's card; she writes, lists and reads back a file; the operator's page shows its name and size, never its text, and no other conversation is ever given what she wrote",
       "model": [
-        { "match": "私下时间", "self": { "work": true }, "reply": "<休息>" },
-        { "match": "[工作区时间", "workspace": [{ "action": "write", "path": "笔记/MOCK-WK1-{run}.md", "text": "MOCK-WK1-{run} 写在文件里的话", "mode": "create" }, { "action": "list" }, { "action": "read", "path": "笔记/MOCK-WK1-{run}.md" }], "reply": "<休息>" },
+        { "match": "私下时间", "self": [{ "action": "write", "path": "笔记/MOCK-WK1-{run}.md", "text": "MOCK-WK1-{run} 写在文件里的话", "mode": "create" }, { "action": "list" }, { "action": "read", "path": "笔记/MOCK-WK1-{run}.md" }], "reply": "<休息>" },
         { "match": "MOCK-WK1-{run} 我在学吉他", "reply": "MOCK-REPLY-WK1 真好" },
         { "match": "MOCK-WK1-{run} 还在吗", "reply": "MOCK-REPLY-WK1 在呢" }
       ],
@@ -2322,15 +2321,12 @@
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } },
         { "say": { "from": "MOCK-T", "text": "MOCK-WK1-{run} 我在学吉他" } },
         { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-WK1 真好" } },
-        { "wake": { "enabled": true } },
-        { "wakeNow": {} },
-        { "expectWake": { "outcome": "done", "did": { "work": "accepted" }, "cards": 1 } },
-        { "expectWork": { "outcome": "done", "wrote": 1, "files": ["笔记/MOCK-WK1-{run}.md"], "pageAbsent": ["写在文件里的话"] } },
-        { "expectToolResult": { "userText": "私下时间", "contains": "在自己工作区里的时间" } },
-        { "expectWorkRequest": { "noCards": ["MOCK-T", "MOCK-OWNER"], "absent": ["我在学吉他", "主人在 QQ 上说句话"], "read": "MOCK-WK1-{run} 写在文件里的话", "onlyHere": ["写在文件里的话"] } },
+        { "ownTime": {} },
+        { "expectOwnTime": { "did": { "wrote": 1 }, "files": ["笔记/MOCK-WK1-{run}.md"], "pageAbsent": ["写在文件里的话"] } },
+        { "expectOwnTimeRequest": { "noCards": ["MOCK-T", "MOCK-OWNER"], "absent": ["我在学吉他", "主人在 QQ 上说句话"], "read": "MOCK-WK1-{run} 写在文件里的话", "onlyHere": ["写在文件里的话"] } },
         { "say": { "from": "MOCK-T", "text": "MOCK-WK1-{run} 还在吗" } },
         { "expectReply": { "to": "MOCK-T", "contains": "MOCK-REPLY-WK1 在呢" } },
-        { "expectWorkRequest": { "onlyHere": ["写在文件里的话"] } },
+        { "expectOwnTimeRequest": { "onlyHere": ["写在文件里的话"] } },
         { "expectSilence": { "to": "*", "afterMs": 3000 } }
       ],
       "finally": [
@@ -2726,20 +2722,17 @@
     {
       "id": "OW1",
       "segment": 2,
-      "title": "something she made herself, asked for in a chat: in her work time she writes a file; in the owner's WeChat chat she finds it by herself (the list, then its text), attaches it, and the driver gets her words and then that very file, once; on QQ, which sends no file, she is told so and only her words go out",
+      "title": "something she made herself, asked for in a chat: in her own time she writes a file; in the owner's WeChat chat she finds it by herself (the list, then its text), attaches it, and the driver gets her words and then that very file, once; on QQ, which sends no file, she is told so and only her words go out",
       "model": [
-        { "match": "私下时间", "self": { "work": true }, "reply": "<休息>" },
-        { "match": "[工作区时间", "workspace": [{ "action": "write", "path": "诗/MOCK-OW1-{run}.md", "text": "MOCK-OW1-{run} 灯塔下面有一只鸟\n", "mode": "create" }], "reply": "<休息>" },
+        { "match": "私下时间", "self": [{ "action": "write", "path": "诗/MOCK-OW1-{run}.md", "text": "MOCK-OW1-{run} 灯塔下面有一只鸟\n", "mode": "create" }], "reply": "<休息>" },
         { "match": "OW1-{run} 你最近写了什么", "content": [{ "action": "mine" }, { "action": "mine", "ref": "own:诗/MOCK-OW1-{run}.md" }, { "action": "attach", "ref": "own:诗/MOCK-OW1-{run}.md" }], "reply": "MOCK-SHOW-OW1-{run} 写了首小诗，发你" },
         { "match": "OW1-{run} 这边也发我一份", "content": { "action": "attach", "ref": "own:诗/MOCK-OW1-{run}.md" }, "reply": "MOCK-TOLD-OW1-{run} 这边发不了，念给你听" }
       ],
       "steps": [
         { "wechatFiles": { "enabled": true } },
         { "reach": { "enabled": false } },
-        { "wake": { "enabled": true } },
-        { "wakeNow": {} },
-        { "expectWake": { "outcome": "done", "did": { "work": "accepted" }, "timeoutMs": 200000 } },
-        { "expectWork": { "outcome": "done", "wrote": 1, "files": ["诗/MOCK-OW1-{run}.md"], "pageAbsent": ["灯塔下面有一只鸟"] } },
+        { "ownTime": {} },
+        { "expectOwnTime": { "did": { "wrote": 1 }, "files": ["诗/MOCK-OW1-{run}.md"], "pageAbsent": ["灯塔下面有一只鸟"] } },
         { "wechatSay": { "from": "MOCK-OWNER", "text": "OW1-{run} 你最近写了什么" } },
         { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-SHOW-OW1-{run} 写了首小诗" } },
         { "wechatExpectFile": { "to": "MOCK-OWNER", "name": "MOCK-OW1-{run}.md", "text": "MOCK-OW1-{run} 灯塔下面有一只鸟\n" } },
@@ -2764,11 +2757,10 @@
     {
       "id": "OW2",
       "segment": 2,
-      "title": "she shows the owner something she made: she writes a file in her work time; the next wake-up with cards names it under a short ref, she reaches out with it; the turn in the owner's WeChat chat says which file it is and nothing of her reason; she attaches it there and the driver gets her words and then the file, once",
+      "title": "she shows the owner something she made: she writes a file in her own time; the next wake-up with cards names it under a short ref, she reaches out with it; the turn in the owner's WeChat chat says which file it is and nothing of her reason; she attaches it there and the driver gets her words and then the file, once",
       "model": [
         { "match": "MOCK-OW2-{run}.md（", "self": { "reach": [{ "label": "{label:MOCK-OWNER}", "reason": "MOCK-理由OW2 想给他看看", "about": "@MOCK-OW2-{run}.md" }] }, "reply": "<休息>" },
-        { "match": "私下时间", "self": { "work": true }, "reply": "<休息>" },
-        { "match": "[工作区时间", "workspace": [{ "action": "write", "path": "画/MOCK-OW2-{run}.md", "text": "MOCK-OW2-{run} 用字画的一条鱼\n", "mode": "create" }], "reply": "<休息>" },
+        { "match": "私下时间", "self": [{ "action": "write", "path": "画/MOCK-OW2-{run}.md", "text": "MOCK-OW2-{run} 用字画的一条鱼\n", "mode": "create" }], "reply": "<休息>" },
         { "match": "OW2-{run} 微信里说一句", "reply": "MOCK-REPLY-OW2-{run} 嗯" },
         { "match": "你想把自己做的", "content": [{ "action": "mine", "ref": "own:画/MOCK-OW2-{run}.md" }, { "action": "attach", "ref": "own:画/MOCK-OW2-{run}.md" }], "reply": "MOCK-REACH-OW2-{run} 画了条鱼，给你看" }
       ],
@@ -2777,9 +2769,8 @@
         { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
         { "wechatSay": { "from": "MOCK-OWNER", "text": "OW2-{run} 微信里说一句" } },
         { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-OW2-{run} 嗯" } },
-        { "wake": { "enabled": true } },
-        { "wakeNow": {} },
-        { "expectWork": { "outcome": "done", "wrote": 1, "files": ["画/MOCK-OW2-{run}.md"], "timeoutMs": 200000 } },
+        { "ownTime": {} },
+        { "expectOwnTime": { "did": { "wrote": 1 }, "files": ["画/MOCK-OW2-{run}.md"] } },
         { "wakeNow": {} },
         { "expectWake": { "outcome": "done", "did": { "reach": 1, "rested": false }, "timeoutMs": 200000, "reach": [{ "person": "MOCK-OWNER", "check": "accepted", "outcome": "sent", "reason": "想给他看看" }] } },
         { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REACH-OW2-{run} 画了条鱼" } },
@@ -2797,6 +2788,30 @@
         { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } },
         { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
+      "id": "OT1",
+      "segment": 2,
+      "title": "her own time, all in one run: she looks something up, reads a page her own search returned, writes it down as a file, leaves a note and reads the file back; the log counts each, the file is kept as holding outside content, and nothing of what people said is in it",
+      "model": [
+        { "match": "私下时间", "self": [{ "action": "search", "query": "MOCK-自查 海上的灯" }, { "action": "read", "url": "https://example.com/MOCK-long-page" }, { "action": "write", "path": "摘录/MOCK-OT1-{run}.md", "text": "MOCK-OT1-{run} 从网页上记下的一句" }, { "note": "MOCK-随笔OT1-{run} 灯是给远处的人看的" }, { "action": "read", "path": "摘录/MOCK-OT1-{run}.md" }], "reply": "<休息>" },
+        { "match": "OT1-{run} 我今天很累", "reply": "MOCK-REPLY-OT1 早点睡" }
+      ],
+      "steps": [
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-OWNER": true } } },
+        { "say": { "from": "MOCK-OWNER", "text": "OT1-{run} 我今天很累" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-OT1 早点睡" } },
+        { "ownTime": {} },
+        { "expectOwnTime": { "did": { "search": 1, "read": 1, "wrote": 1, "note": "accepted" }, "files": ["摘录/MOCK-OT1-{run}.md"], "pageAbsent": ["从网页上记下的一句"] } },
+        { "expectOwnTimeRequest": { "noCards": ["MOCK-OWNER"], "absent": ["我今天很累"], "read": "MOCK-OT1-{run} 从网页上记下的一句", "onlyHere": ["从网页上记下的一句"] } },
+        { "expectToolResult": { "userText": "私下时间", "nth": 2, "contains": "MOCK-LONG-PAGE-HEAD" } },
+        { "expectToolResult": { "userText": "私下时间", "nth": 5, "contains": "这个文件写进过网页等外面来的内容" } },
+        { "expectSilence": { "to": "*", "afterMs": 3000 } }
+      ],
+      "finally": [
+        { "wake": { "enabled": false } },
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-OWNER": true } } }
       ]
     },
     {

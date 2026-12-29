@@ -1,5 +1,5 @@
 // The workshop: she hands in one thing to make (its name, what she wrote about it, files of her own workspace), an
-// executor makes it in the background, and the text files that came of it wait here until her next work time collects
+// executor makes it in the background, and the text files that came of it wait here until her next own time collects
 // them. It knows an executor only as `run({ task, workDir, signal }) -> { status, note, usage }` (README.md); how one
 // works, and with what model, is none of its business. It has no credential of the companion and calls nobody.
 // On disk, under the configured root (this service's own, 0700):

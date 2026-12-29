@@ -1,5 +1,5 @@
 // The workshop's bounds and codes: plain data, read by the service, by the client in the conversation executor and by
-// the tool of her work time.
+// the tool of her own time.
 
 /** Every fuse of the workshop in one place. One piece at a time, `runMs` each, `perDay` a Beijing day; what goes in
  * (`task*`, `input*`), what may lie in the work directory meanwhile (`work*`) and what is taken out of it (`product*`).

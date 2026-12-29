@@ -122,7 +122,7 @@ export function withBesideNotes(messages) {
 }
 
 /** The messages with every "not found" answer of the agent loop to a call named like a field of one of `tools` saying so, and how
- * to write it: `{"activity":...}` in a call of companion_self, for one. Nothing is run for her. Read from the definitions,
+ * to write it: `{"timer":...}` in a call of companion_self, for one. Nothing is run for her. Read from the definitions,
  * so it holds for any field; made from the messages alone, like BESIDE_NOTE. */
 export function withFieldHints(messages, tools) {
   return messages.map(message => {

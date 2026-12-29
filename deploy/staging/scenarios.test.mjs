@@ -34,7 +34,7 @@ const withSandbox = bwrap => hooks(`registerHooks({ load(url, context, next) { c
 
 test('the shipped scenarios are valid and every simulated person is visibly fake', () => {
   const data = validateScenarios(shipped());
-  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX6', 'OW1', 'OW2', 'WX7', 'WX8', 'WX9', 'WX10', 'WX11', 'CT1', 'SR7', 'CT2', 'TT1', 'TT2', 'TT3', 'TT4']);
+  assert.deepEqual(data.scenarios.map(scenario => scenario.id), ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX6', 'OW1', 'OW2', 'OT1', 'WX7', 'WX8', 'WX9', 'WX10', 'WX11', 'CT1', 'SR7', 'CT2', 'TT1', 'TT2', 'TT3', 'TT4']);
   for (const change of [
     d => { d.people['Alice'] = { qq: '999900000050', friend: true }; },
     d => { d.people['MOCK-A'].qq = '10001'; },
@@ -1030,7 +1030,7 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   const people = [{ personId: 'person:qq:999900000035', label: 'p-0a1b2c' }, { personId: 'person:qq:999900000036', label: 'p-3d4e5f' }, { personId: 'person:owner', label: 'p-6a7b8c' }];
   const log = path.join(dir, 'requests.jsonl'), run = new Runner({ data: shipped(), modelLog: log, operator: async () => ({ people }) });
   const OPEN = '[私下时间 · 这不是任何人发来的话] ', entry = (userText, extra = {}) => ({ stream: true, tools: ['recall', 'remember', 'companion_content', 'companion_activity'], system: 'MOCK system', context: 'MOCK note', rest: '[]', userText, ...extra });
-  const wake = (extra = {}) => entry(OPEN + '现在是 2027年1月15日 周五 16:00（北京时间）。\n现在可以去找的人有 1 个：\n[p-0a1b2c] 上次聊天是 3 天前。\n  你留给这个人的打算：\n  - （没定日子）"MOCK 问问看牙"', { tools: ['companion_self', 'recall'], ...extra });
+  const wake = (extra = {}) => entry(OPEN + '现在是 2027年1月15日 周五 16:00（北京时间）。\n现在可以去找的人有 1 个：\n[p-0a1b2c] 上次聊天是 3 天前。\n  你留给这个人的打算：\n  - （没定日子）"MOCK 问问看牙"', { tools: ['companion_self', 'companion_content', 'recall'], ...extra });
   const check = (entries, args = {}) => { fs.writeFileSync(log, entries.map(item => JSON.stringify(item)).join('\n') + '\n'); return STEPS.expectWakeRequest(run, { logOffset: 0 }, args); };
   const said = 'MOCK-W 我下周去看牙', mood = 'MOCK 有点想找人说话';
   await check([entry(said), wake(), wake({ rest: JSON.stringify([{ role: 'tool', content: mood }]) }), entry('MOCK-W 还在吗')], { cards: ['MOCK-T'], noCards: ['MOCK-U', 'MOCK-OWNER'], absent: [said], onlyHere: [mood] });
@@ -1043,8 +1043,8 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   };
   for (const [what, leaked] of Object.entries(leaks)) await assert.rejects(check([wake(), leaked], { absent: [said] }), new RegExp('a wake-up request contains ' + what.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   await assert.rejects(check([wake({ tools: ['companion_self'] })]), /a wake-up request offers the tools/);
-  // `recall` beside companion_self, nothing else.
-  await assert.rejects(check([wake({ tools: ['companion_self', 'recall', 'remember'] })]), /a wake-up request offers the tools/);
+  // Her own tools, nothing else.
+  await assert.rejects(check([wake({ tools: ['companion_self', 'companion_content', 'recall', 'remember'] })]), /a wake-up request offers the tools/);
   await assert.rejects(check([entry(said)]), /the model received no wake-up request/);
   // The cards are those of the newest briefing: one that is missing, one that should not be there.
   await assert.rejects(check([wake()], { cards: ['MOCK-U'] }), /the briefing has no card for MOCK-U/);
@@ -1093,9 +1093,8 @@ test('wake-up steps: a wake-up request that identifies a person, lacks a card or
   assert.match(await stuck('expectWake', { log: [], out: { id: 'w-new', issuedAt: 7 } }, [wake(), { stream: false, search: true, userText: 'MOCK 查' }, wake(), { stream: false, fetch: true, userText: 'MOCK 页' }, entry(said)]),
     /out: wake since 1970-01-01T00:00:00\.007Z; the model side saw 2 request\(s\) of hers, 1 search\(es\), 1 page read\(s\); last wake: none; held back: none\)$/);
   // Ended, and a request to a person has not: the last wake-up is this one.
-  assert.match(await stuck('expectWake', { log: [logged()], out: { id: 'w-2', kind: 'work', issuedAt: 7 } }), /out: work since .*; last wake: done, /);
-  assert.match(await stuck('expectWork', { log: [logged()], workPending: true }), /^her work time was never handed out, or did not end \(.*out: none; .*last work: none; held back: none; work pending: true\)$/);
-  assert.match(await stuck('expectWork', { log: [{ id: 'k', type: 'work', wakeId: 'w-new', at: 3, endedAt: 4, outcome: 'failed', did: { wrote: 1 } }, logged()], out: { id: 'k2', issuedAt: 8 } }), /last work: failed, .*did \{"wrote":1\}/);
+  assert.match(await stuck('expectWake', { log: [logged()], out: { id: 'w-2', clean: true, issuedAt: 7 } }), /out: own time since .*; last wake: done, /);
+  assert.match(await stuck('expectOwnTime', { log: [logged()] }), /^her own time was never handed out, or did not end \(.*out: none; .*last wake: done, .*; held back: none\)$/);
   // A refused entry may keep neither its reason nor a request; a person is only ever an opaque label.
   await assert.rejects(expectWake(logged({ reach: [reach[0], { ...reach[1], reason: 'MOCK 住院' }, reach[2]] }), { reach: wanted }), /was refused, yet its reason or a request was kept/);
   await assert.rejects(expectWake(logged({ reach: [{ ...reach[0], person: 'person:qq:1' }, reach[1], reach[2]] }), { reach: wanted }), /something other than an opaque label/);
@@ -1174,12 +1173,12 @@ test('`{label:MOCK-X}` in a scenario becomes that person\'s opaque label, as Aut
 // SR4 and SR5 after the SR ones before them), and in the second replay what the whole file did in between: G10 fails
 // there unless S1-M8 ran before it (its absent checks then see the first replay's turn of that conversation, which the persona change of
 // M6 apparently takes out of the replayed history). A new scenario goes into the shard of the scenarios it builds on.
-// (111 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
+// (112 scenarios, twice: about 25 minutes on one stack; the shards bring it to the longest shard's two replays, about 9.)
 const SHARDS = [
   ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'B1'],
   ['M9', 'M10', 'M12', 'M13', 'D1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3'],
   ['H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'V1', 'V2', 'V3', 'V4', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2'],
-  ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX10', 'WX11', 'WX6', 'OW1', 'OW2'],
+  ['R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX10', 'WX11', 'WX6', 'OW1', 'OW2', 'OT1'],
   ['D2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5'],
   // CT1 and CT2 have a segment each (and a shard of their own): the last shard must end with SR6, which sets the spend cap back.
   ['CT1', 'CT2'],
@@ -1190,8 +1189,8 @@ const SHARDS = [
 test('scenario replay against the real Authority, gateway (scripted upstream), executor, QQ bridge, a second non-QQ channel and memory worker', { timeout: 3600000 }, async t => {
   const data = shipped();
   const first = ['S1', 'S2', 'S3', 'M1', 'M2', 'M3', 'M4', 'M5', 'M6', 'M7', 'M8', 'M9', 'M10', 'M12', 'M13', 'D1', 'D2', 'G1', 'G2', 'G3', 'G4', 'G5', 'G6', 'G7', 'G8', 'G9', 'G10', 'G11', 'G12', 'G13', 'G14', 'G15', 'H1', 'H2', 'H3', 'H4', 'Q1', 'Q2', 'P1', 'R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'V1', 'V2', 'V3', 'V4', 'K1', 'K2', 'K4', 'K5', 'K6', 'K7', 'K8', 'K9', 'K10', 'K11', 'K12', 'K13', 'B1', 'QT1', 'PK1', 'MS1', 'MS2', 'MS3', 'MOCK-1', 'MOCK-2', 'MOCK-3', 'MOCK-4', 'F1', 'F2', 'I1', 'WK1', 'W1', 'W2', 'W3', 'W4', 'W6', 'W5', 'WX1', 'WX2', 'WX3', 'WX4', 'WX5', 'N1', 'WX7', 'WX8', 'WX9', 'WX10', 'WX11', 'TT1', 'TT2', 'TT3', 'TT4'];
-  const ids = [...first, 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'OW1', 'OW2', 'SR7', 'CT1', 'CT2'];
-  assert.deepEqual(scenarioSegments(data), [first, ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'OW1', 'OW2', 'SR7'], ['CT1'], ['CT2']]);
+  const ids = [...first, 'SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'OW1', 'OW2', 'OT1', 'SR7', 'CT1', 'CT2'];
+  assert.deepEqual(scenarioSegments(data), [first, ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'OW1', 'OW2', 'OT1', 'SR7'], ['CT1'], ['CT2']]);
   // Each shard: its segments (lists of IDs, each in file order), in order. Every scenario is in exactly one shard.
   const shards = SHARDS.map(shard => scenarioSegments(data, shard));
   assert.deepEqual(shards.flat(2).toSorted(), ids.toSorted(), 'every scenario is in exactly one shard');
@@ -1234,7 +1233,7 @@ test('scenario replay against the real Authority, gateway (scripted upstream), e
   };
   const summary = await replay({ fresh: true, label: 'first replay' });
   assert.deepEqual(summary.results.map(result => [result.id, result.ok, result.error]), ids.map(id => [id, true, undefined]));
-  assert.equal(summaryLine(summary), '111/111 passed: ' + ids.map(id => id + ' PASS').join(', '));
+  assert.equal(summaryLine(summary), '112/112 passed: ' + ids.map(id => id + ' PASS').join(', '));
   for (const [index, { files, fake, base, call }] of stacks.entries()) {
     // Nothing was ever typed on WeChat to a remark code outside the scenario file.
     const wechatSent = await call(files.wechatControl, {})('GET', '/sent');
@@ -1492,8 +1491,8 @@ test('segments: a scenario names its segment (1 when not given); the replay runs
   }
   // The shipped file: her reflection's scenarios need a day on which nobody else has a new digest,
   // WX6 a day without the fuse W5 leaves hit, and CT1 and CT2 fresh daily batches each after the segment before.
-  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [96, 13, 1, 1]);
-  assert.deepEqual(scenarioSegments(shipped())[1], ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'OW1', 'OW2', 'SR7']);
+  assert.deepEqual(scenarioSegments(shipped()).map(segment => segment.length), [96, 14, 1, 1]);
+  assert.deepEqual(scenarioSegments(shipped())[1], ['SR1', 'SR3', 'SR4', 'SR2', 'SR5', 'SR6', 'PT1', 'OV1', 'OV2', 'WX6', 'OW1', 'OW2', 'OT1', 'SR7']);
   assert.deepEqual(scenarioSegments(shipped())[2], ['CT1']);
   assert.deepEqual(scenarioSegments(shipped())[3], ['CT2']);
 });

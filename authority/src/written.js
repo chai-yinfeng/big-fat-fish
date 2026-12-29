@@ -73,7 +73,7 @@ function collect(domain, entityId, types) {
       sources: [...(typeof item.about === 'string' ? [item.about] : []), ...ids(item.shownIds)], meta: { kind: item.kind, status: item.status, ...(item.host ? { host: item.host } : {}), ...(item.code ? { code: item.code } : {}), ...(item.wakeId ? { wakeId: item.wakeId } : {}) } }));
   // Her wake log is one record for the world (metadata 'initiative.log'), not per entity.
   if (entityId === DEFAULT_ENTITY_ID && want('wake')) {
-    // A wake-up or a work time: what she wrote in it of her own is the reasons she gave for reaching out (the person
+    // A wake-up (`work`: the work time of an earlier release): what she wrote in it of her own is the reasons she gave for reaching out (the person
     // each was for stays a label, outside the text).
     for (const item of JSON.parse(db.prepare("SELECT value FROM metadata WHERE key='initiative.log'").get()?.value ?? '[]')) {
       if (item?.type !== 'wake' && item?.type !== 'work') continue;

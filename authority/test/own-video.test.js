@@ -142,6 +142,25 @@ test('watched to its end: taken in once, told to nobody, and shown to her in one
   assert.doesNotMatch(JSON.stringify(f.stored()), /不可信外部内容/);
 });
 
+test('one she chose in her own time is shown to her in her own time again, with the note, her workspace and nobody; what she writes in it is marked as after outside content', t => {
+  const f = fixture(t);
+  f.say(A, 'MOCK-A 早'); f.item('MOCK-own', 'wonder', 'MOCK-ZIYOU 星星为什么会闪', { origin: 'own' });
+  f.a.initiationSettings({ wake: { ownCount: 6 } }); f.next(); f.clock.now = f.a.initiativeView().nextAt;
+  const own = f.next().initiation, { activityId: id } = f.watch('i1');
+  f.self({ activityResult: { id, outcome: 'watching' } }); f.end(own.id);
+  f.clock.now += 5 * MINUTE;
+  const { initiation } = f.next([f.job(id)]);
+  assert.match(initiation.briefing, /你自己挑的视频看完了/); assert.ok(initiation.briefing.includes(NOTE)); assert.match(initiation.briefing, /\n这是你自己的时间，这次不找人。\n/); assert.match(initiation.briefing, /MOCK-ZIYOU 星星为什么会闪/); assert.match(initiation.briefing, /工作区/);
+  assert.doesNotMatch(initiation.briefing, /p-[0-9a-f]{6}|日记|最近发了些视频|9999\d{8}/);
+  assert.deepEqual([f.a.context('qq', { streamId: OWN, query: '' }).clean, f.a.context('qq', { streamId: OWN, query: '' }).outside, initiation.timeoutMs], [true, true, 600000]);
+  assert.equal(f.watch().activity, 'rejected:watched');
+  f.self({ note: 'MOCK 看完有点安静' });
+  assert.deepEqual([f.records('essay').at(-1).clean, f.records('essay').at(-1).afterRead], [true, true]);
+  // Not run: handed out again, and in her own time again.
+  f.end(initiation.id, 'dropped:paused');
+  const again = f.next().initiation; assert.ok(again.briefing.includes(NOTE)); assert.equal(f.a.context('qq', { streamId: OWN, query: '' }).clean, true); f.end(again.id);
+});
+
 test('while she may not wake the note is held, not lost: paused, asleep, the cap used up, a busy bridge; what was not run is handed out again, and what waited too long is counted', t => {
   const f = fixture(t), busy = () => f.a.initiationNext('qq', { busy: true }, []).initiation;
   const id = f.start();

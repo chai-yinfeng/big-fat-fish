@@ -31,7 +31,7 @@ export function wavDuration(data) {
   return duration;
 }
 const source = value => typeof value === 'string' && value.length > 0 && value.length <= 256;
-/** A web search or page read in her own conversation (a wake-up or her work time) is marked for the gateway's own ledger
+/** A web search or page read in her own conversation is marked for the gateway's own ledger
  * row (`web-self`; the money stays `web`'s). The mark comes from the person of the scope Authority bound, never from the
  * request: no field of /v1/content reaches it. */
 const SELF = 'person:self';

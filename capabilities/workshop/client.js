@@ -1,4 +1,4 @@
-// The workshop as the conversation executor reaches it, from her work time only (../conversation/workshop.js).
+// The workshop as the conversation executor reaches it, from her own time only (../conversation/workshop.js).
 import { unixJson } from '../media/client.js';
 import { validClientConfig } from './config.js';
 
