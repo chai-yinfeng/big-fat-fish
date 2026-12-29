@@ -27,6 +27,7 @@ from file_probe import Stop
 OPEN_WATCH, SETTLE_WATCH, STILL = 8.0, 12.0, 2.0     # s: for the window; for what it shows; so long the same is loaded
 COPY_WATCH, MENU_WATCH, CLOSE_WATCH = 4.0, 3.0, 2.0
 SENTINEL = 'picture-probe'
+PICTURE_DX = 6             # px a picture begins right of where a bubble's tip does: all six on real screens (2026-12-25)
 MENU_W, MENU_H = (50, 420), (40, 700)
 ROOTS = ('/home/wx', '/tmp')
 NOT_ENTERED = ('db_storage', '.X11-unix')
@@ -204,6 +205,8 @@ class PictureProbe(file_probe.Probe):
             raise Stop('no_picture_of_yours_on_screen')
         if pictures[-1].loading:
             raise Stop('picture_still_loading')
+        if abs(pictures[-1].box[0] - self.cal['bubbles']['content_left'] - PICTURE_DX) > 1:
+            raise Stop('not_surely_a_picture')
         box = self.bubbles.media_box(pictures[-1].box, self.cal)
         self.say('newest picture of yours on screen: shown %dx%d' % (box[2] - box[0], box[3] - box[1]))
         self.x.set_clipboard(SENTINEL)

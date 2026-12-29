@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -20,6 +21,7 @@ from health import WindowInfo  # noqa: E402
 from PIL import Image  # noqa: E402
 
 OWNER, PARK, CAL = base.OWNER, base.PARK, base.CAL
+picture_probe.PICTURE_DX = 0        # where the synthetic WeChat draws one
 MAIN = WindowInfo(0, 0, 1280, 800, wid='10')
 MENU = ('转发', '收藏', '复制', '删除')
 SECRET = '合成机密'
@@ -284,6 +286,10 @@ class PictureTest(unittest.TestCase):
         self.screen.chats[OWNER].append(synth.Msg('left', 'image', status='loading'))
         self.assertFalse(self.view())
         self.assertIn('stopped: picture_still_loading', self.said())
+        self.screen.chats[OWNER].append(synth.Msg('left', 'image', '像图的东西'))
+        with mock.patch.object(picture_probe, 'PICTURE_DX', 6):
+            self.assertFalse(self.view())
+        self.assertIn('stopped: not_surely_a_picture', self.said())
         self.assertEqual(self.screen.clicked, [])
         self.assert_as_before()
 
@@ -350,7 +356,7 @@ def container(args):
     program = {'__name__': 'picture_probe'}
     exec(args[3], program)
     program['file_probe'].__dict__.update(ROOT=root, GAP=0.2, DriverProcess=lambda: process)
-    program.update(Tools=lambda x: screen, Files=lambda: picture_probe.Files((root,)))
+    program.update(PICTURE_DX=0, Tools=lambda x: screen, Files=lambda: picture_probe.Files((root,)))
     program['main'](args[4:])
     with open(os.path.join(root, 'left.json'), 'w') as f:
         json.dump({'current': screen.current == PARK, 'windows': len(screen.wins), 'held': process.held, 'sent': len(screen.sent), 'clicked': screen.clicked}, f)
