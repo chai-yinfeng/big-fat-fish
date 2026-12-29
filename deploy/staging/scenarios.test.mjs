@@ -320,7 +320,12 @@ test('intent steps: an intent must be the named person\'s, private, with its sta
   const run = new Runner({ data, operator, sleep: async () => {} });
   await STEPS.expectIntent(run, {}, { person: 'MOCK-U', contains: 'MOCK-I1', due: '2099-01-01' });
   await assert.rejects(STEPS.expectIntent(run, {}, { person: 'MOCK-B', contains: 'MOCK-I1', due: '2099-01-01' }), /is not MOCK-B's/);
-  await assert.rejects(STEPS.expectIntent(run, {}, { person: 'MOCK-U', contains: 'MOCK-I1', state: 'expired', due: '2099-01-01' }), /private, open, due 2099-01-01; expected private, expired/);
+  await assert.rejects(STEPS.expectIntent(run, {}, { person: 'MOCK-U', contains: 'MOCK-I1', state: 'expired', due: '2099-01-01', timeoutMs: 0 }), /private, open, due 2099-01-01; expected private, expired/);
+  // Settled a moment after her words went out: waited for.
+  let reads = 0;
+  const settling = new Runner({ data, sleep: async () => {}, operator: async () => ({ items: [{ ...items[0], state: ++reads > 3 ? 'done' : 'open' }] }) });
+  await STEPS.expectIntent(settling, {}, { person: 'MOCK-U', contains: 'MOCK-I1', state: 'done', due: '2099-01-01' });
+  assert.equal(reads, 4);
   await assert.rejects(STEPS.expectIntent(run, {}, { person: 'MOCK-U', contains: 'MOCK-I1' }), /due 2099-01-01; expected private, open, due null/);
   await assert.rejects(STEPS.expectIntent(run, {}, { absent: 'MOCK-I1' }), /has an intent containing "MOCK-I1"/);
   await assert.rejects(STEPS.deleteIntent(run, {}, { person: 'MOCK-B', contains: 'MOCK-I1' }), /MOCK-B has no intent/);

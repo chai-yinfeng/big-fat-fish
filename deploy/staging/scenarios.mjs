@@ -493,12 +493,15 @@ export const STEPS = {
     if (absent !== undefined && (await items()).some(text => text.includes(absent))) fail(`Authority memory of ${person} contains ${JSON.stringify(absent)}`);
   },
   /** Her intents in the operator listing (kind 'intent'): `contains` waits for one of that person's whose text has it,
-   * with the `state` and `due` day given; `absent` requires that no intent of anybody has the text. */
+   * with the `state` and `due` day given; `absent` requires that no intent of anybody has the text. The bridge reports a
+   * timed turn right after her words went out and Authority settles the intent then, so the state gets a few seconds. */
   async expectIntent(run, _ctx, { person, contains, state = 'open', due, progress, absent, timeoutMs = 20000 }) {
     const intents = async () => (await run.operator('GET', '/memory?limit=100')).items.filter(item => item.kind === 'intent');
     if (contains !== undefined) {
-      const found = await run.poll(async () => (await intents()).find(item => item.text.includes(contains) && (progress === undefined || String(item.progress ?? '').includes(progress))) ?? null, timeoutMs, `Authority has no intent containing ${JSON.stringify(contains)}${progress === undefined ? '' : ` with progress ${JSON.stringify(progress)}`}`);
+      let found = await run.poll(async () => (await intents()).find(item => item.text.includes(contains) && (progress === undefined || String(item.progress ?? '').includes(progress))) ?? null, timeoutMs, `Authority has no intent containing ${JSON.stringify(contains)}${progress === undefined ? '' : ` with progress ${JSON.stringify(progress)}`}`);
       if (found.personId !== run.personId(person)) fail(`the intent containing ${JSON.stringify(contains)} is not ${person}'s`);
+      const { id } = found, until = Date.now() + Math.min(timeoutMs, 5000);
+      while (found.state !== state && Date.now() < until) { await run.sleep(100); found = (await intents()).find(item => item.id === id) ?? found; }
       if (found.visibility !== 'private' || found.state !== state || found.dueDate !== (due ?? null)) fail(`the intent containing ${JSON.stringify(contains)} is ${found.visibility}, ${found.state}, due ${found.dueDate}; expected private, ${state}, due ${due ?? null}`);
     }
     if (absent !== undefined && (await intents()).some(item => item.text.includes(absent))) fail(`Authority has an intent containing ${JSON.stringify(absent)}`);
