@@ -207,7 +207,7 @@ test('through the executor: a private chat reads the same workspace, a group run
 });
 
 test('the note of every private run says what Authority says she made, after what she remembers; that line in a wake-up or a group stops the run', async t => {
-  const f = await setup(t), line = '你自己在工作区做过、可以给人看的东西有 1 件，最近的：「MOCK.md」。内容用 companion_content 的 mine 看。';
+  const f = await setup(t), line = '你自己在工作区做过、可以给人看的东西有 1 件，最近的：「MOCK.md」（今天改的）。这里只有名字；写了什么，用 companion_content 的 mine 看。';
   const run = (id, input, scope = CHAT) => f.executor.execute({ scope, requestId: id, input, timeoutMs: 10000 });
   const evidence = [{ ref: 'obs-1', eventId: 'e-1', role: 'user' }], lastNote = () => f.gateway.state.bodies.at(-1).messages.findLast(message => message.role === 'user').content[0].text;
   f.gateway.state.script.push(reply('好'));

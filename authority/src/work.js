@@ -70,8 +70,10 @@ export function renderWorkBriefing({ now, workspace = null, items = [], reads = 
   ].join('\n');
 }
 /** The line of a private chat's note about what she made herself and may show (`files`: those marked `own`, newest first):
- * how many there are and the names of the newest few. A fact, no request; '' when there is none. */
-export function renderMade(files) {
+ * how many there are, the names of the newest few, and of each on which Beijing day it was last changed, counted from the
+ * day of `now` (so the line stays the same all day). Facts, no request; '' when there is none. */
+export function renderMade(files, now) {
   if (!files.length) return '';
-  return `你自己在工作区做过、可以给人看的东西有 ${files.length} 件，最近的：${files.slice(0, WORK.madeNamed).map(file => `「${fileName(file.path)}」`).join('、')}。内容用 companion_content 的 mine 看。`;
+  const day = at => Math.floor((at + BEIJING) / DAY), changed = at => { const ago = Math.max(0, day(now) - day(at)); return ago ? `${ago} 天前改的` : '今天改的'; };
+  return `你自己在工作区做过、可以给人看的东西有 ${files.length} 件，最近的：${files.slice(0, WORK.madeNamed).map(file => `「${fileName(file.path)}」（${changed(file.at)}）`).join('、')}。这里只有名字；写了什么，用 companion_content 的 mine 看。`;
 }

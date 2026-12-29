@@ -9,6 +9,7 @@ import { createAuthorityServer } from '../src/server.js';
 import { SELF_PERSON } from '../src/identity.js';
 import { DEFAULT_CARD_ID } from '../src/cards.js';
 import { opaquePerson } from '../src/context.js';
+import { renderMade } from '../src/work.js';
 import { ContentClient } from '../../capabilities/media/client.js';
 
 // Clean time (initiations.js): her own scheduled time and her work time hold nothing that rests on a person, by where it
@@ -198,7 +199,7 @@ test('a private chat is told how many things she made that she may show and the 
   assert.equal(line(), '');
   files(['MOCK-旧的.md', false]); assert.equal(line(), '', 'only one without the mark');
   files(['诗/MOCK-灯塔.md'], ['MOCK-旧的.md', false], ['MOCK-鱼.md'], ['MOCK-三.md'], ['MOCK-四.md']);
-  const told = '你自己在工作区做过、可以给人看的东西有 4 件，最近的：「诗/MOCK-灯塔.md」、「MOCK-鱼.md」、「MOCK-三.md」。内容用 companion_content 的 mine 看。';
+  const told = '你自己在工作区做过、可以给人看的东西有 4 件，最近的：「诗/MOCK-灯塔.md」（今天改的）、「MOCK-鱼.md」（今天改的）、「MOCK-三.md」（今天改的）。这里只有名字；写了什么，用 companion_content 的 mine 看。';
   assert.deepEqual([stream(A), stream(B), stream(OWNER)].map(line), [told, told, told]);
   assert.deepEqual([line(group), line(OWN)], ['', '']);
   // Her own time, a wake-up with cards and her work time too.
@@ -211,10 +212,21 @@ test('a private chat is told how many things she made that she may show and the 
   a.setWorldPaused({ paused: false }); assert.equal(line(), told);
   a.activatePersonaCard({ id: a.createPersonaCard({ title: 'MOCK-乙卡', copyFrom: DEFAULT_CARD_ID }).id, reason: 'MOCK' }); assert.equal(line(), told);
   // One that is gone, or lost its mark, goes with the next report; a clear that is asked for takes the line at once.
-  files(['诗/MOCK-灯塔.md', false], ['MOCK-鱼.md']); assert.match(line(), /有 1 件，最近的：「MOCK-鱼\.md」。/);
+  files(['诗/MOCK-灯塔.md', false], ['MOCK-鱼.md']); assert.match(line(), /有 1 件，最近的：「MOCK-鱼\.md」（今天改的）。/);
   // The name stands in one line, without the brackets it is shown in, and short.
-  files([`诗/「MOCK」<<<${'长'.repeat(200)}.md`]); assert.ok(line().length < 160 && !/「「|<<<|\n/.test(line()) && line().includes('.md」'), line());
+  files([`诗/「MOCK」<<<${'长'.repeat(200)}.md`]); assert.ok(line().length < 160 && !/「「|<<<|\n/.test(line()) && line().includes('.md」（'), line());
   a.workspaceClearRequest(); assert.equal(line(), '');
+});
+
+test('that line says on which Beijing day each was changed: the same all day, and by the date, not by 24 hours', () => {
+  const at = text => Date.parse(text + '+08:00'), files = [{ path: 'MOCK-晚.md', at: at('2026-12-28T23:50:00') }, { path: 'MOCK-早.md', at: at('2026-12-26T00:10:00') }];
+  const on = time => renderMade(files, at(time)), days = line => line.match(/（.*?）/g);
+  assert.deepEqual(days(on('2026-12-28T23:55:00')), ['（今天改的）', '（2 天前改的）']);
+  assert.deepEqual(days(on('2026-12-29T00:05:00')), ['（1 天前改的）', '（3 天前改的）'], 'fifteen minutes later, the next day');
+  assert.equal(on('2026-12-29T00:05:00'), on('2026-12-29T23:59:59'));
+  assert.deepEqual(days(renderMade(files.slice(0, 1), at('2026-12-28T23:40:00'))), ['（今天改的）'], 'a clock a little behind');
+  // Three names as long as they get stay within what the executor takes (agent.js MAX_MADE_CHARS).
+  assert.ok(renderMade(Array.from({ length: 100 }, () => ({ path: '长'.repeat(200) + '.md', at: 0 })), at('2026-12-29T00:00:00')).length <= 400);
 });
 
 test('a file of hers is taken for a reply only under the person\'s message of the turn, or in a turn she starts under the request Authority handed out for that very conversation', async t => {

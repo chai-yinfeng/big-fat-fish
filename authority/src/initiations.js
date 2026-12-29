@@ -1419,7 +1419,7 @@ export class InitiationDomain extends OpenDiaryDomain {
     return own.workspaceClear ? [] : (own.workspace?.list ?? []).filter(file => file.own === true).slice(0, limit).map((file, index) => ({ ref: 'w' + (index + 1), path: file.path, at: file.at }));
   }
   /** The same files, as the line a private chat's note says of them (engine.js context: `madeText`). */
-  madeText() { return renderMade(this.#madeFiles(this.#initiative(), Infinity)); }
+  madeText() { return renderMade(this.#madeFiles(this.#initiative(), Infinity), this.now()); }
   /** Her work time (work.js) asked for in the wake-up that just ended, handed out now on this channel, or null (held
    * while the bridge is busy; dropped, and counted, once something stops it or an hour after she asked). */
   #workNext(own, log, capabilityId, { busy, world, now, asleep = false }) {
