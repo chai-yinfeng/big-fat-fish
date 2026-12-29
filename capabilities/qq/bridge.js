@@ -58,7 +58,7 @@ export class QQBridge extends ChannelBridge {
   constructor({ onebot, media, faces = channel('qq').expression.faces, group = GROUP, ...options }) {
     super('qq', { ...options, group }, {
       limits: { media: BURST_MAX_MEDIA, chars: BURST_MAX_CHARS }, measure: entry => ({ media: entry.message.media.length, chars: entry.message.authoredText.length }),
-      rules: { mergesJobs: true, emptyReply: 'sent', reportsEmptyTimed: false, spendCodes: ['CONTENT_SPEND_RESTRICTED'], groupSpendCodes: ['BUDGET_EXHAUSTED', 'CONTENT_SPEND_RESTRICTED'], logsBudget: false, forgottenCallStays: false, settledAsFailed: ['interrupted'] },
+      rules: { mergesJobs: true, emptyReply: 'sent', reportsEmptyTimed: false, spendCodes: ['CONTENT_SPEND_RESTRICTED'], groupSpendCodes: ['BUDGET_EXHAUSTED', 'CONTENT_SPEND_RESTRICTED'], logsBudget: false, settledAsFailed: ['interrupted'] },
     });
     Object.assign(this, { onebot, media, faces });
     this.selfId = null; this.connectedAt = 0; this.connectionEpoch = 0; this.identityProbe = null;

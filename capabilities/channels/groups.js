@@ -152,7 +152,7 @@ async function heartbeat(bridge, cfg, group, world) {
   return groupTurn(bridge, group, { cfg, item, requestId, turn: [], heartbeat: true });
 }
 /** Records the lines of a turn: Authority is told who speaks in it and answers with their member labels; only then is each
- * line observed under its own account. */
+ * line observed under its own account. A forgotten one is as if it had not been there: it leaves the lines and the turn. */
 async function record(bridge, group, rows, turn) {
   const { streamId } = group, names = new Map(rows.filter(({ line }) => !line.system).map(({ line }) => [line.actorId, bridge.groupLineName(group, line)]));
   const labels = names.size ? (await bridge.authority.syncGroupMembers({ streamId, complete: false, members: [...names].map(([actorId, name]) => ({ actorId, ...(name ? { name } : {}) })) }))?.labels : {};
@@ -165,7 +165,8 @@ async function record(bridge, group, rows, turn) {
     const observed = await bridge.port.observe(bridge.groupObservation(row, group));
     if (observed?.forgotten) {
       row.forgotten = true;
-      if (row.entry) { row.entry.item.status = 'forgotten'; bridge.save(); if (!bridge.rules.forgottenCallStays) turn.splice(turn.indexOf(row.entry), 1); }
+      group.buffer.drop([row.line]);
+      if (row.entry) { row.entry.item.status = 'forgotten'; bridge.save(); turn.splice(turn.indexOf(row.entry), 1); }
       continue;
     }
     row.line.observationId = bridge.filed(observed);
@@ -179,10 +180,10 @@ async function record(bridge, group, rows, turn) {
 async function groupTurn(bridge, group, { cfg, item, requestId, turn, heartbeat = false }) {
   const { streamId } = group, { groupSettings: settings, state } = bridge, observation = { streamId, text: '' }, scope = { streamId, memoryEpoch: item.memoryEpoch };
   const end = status => { if (heartbeat) item.status = status; for (const entry of turn) entry.item.status = status; bridge.save(); };
-  const report = bridge.newReport(), last = turn.at(-1), lastArrival = last?.arrival ?? Infinity;
-  // A forgotten line is as if it had not been there, except where the channel keeps it in the turn.
-  const stays = row => !row.forgotten || bridge.rules.forgottenCallStays;
-  let rows = [], recorded = !heartbeat;
+  const report = bridge.newReport(), lastArrival = turn.at(-1)?.arrival ?? Infinity;
+  // Lines go back to where they were taken from: a forget meanwhile put a new, empty buffer there (bridge.js `forgetDispatch`).
+  const { buffer } = group;
+  let last, rows = [], recorded = !heartbeat;
   try {
     if (!heartbeat) {
       const today = countToday(bridge, 'groupTurns', streamId);
@@ -191,11 +192,15 @@ async function groupTurn(bridge, group, { cfg, item, requestId, turn, heartbeat 
       end('processing');
     }
     // The lines before the last call that are still kept, then the calls themselves, in the order they arrived.
-    rows = [...group.buffer.take(bridge.clock()).filter(line => line.arrival < lastArrival).map(line => ({ line, text: line.text })), ...turn.map(entry => ({ line: entry.line, text: entry.line.text, entry }))].sort((a, b) => a.line.arrival - b.line.arrival);
+    rows = [...buffer.take(bridge.clock()).filter(line => line.arrival < lastArrival).map(line => ({ line, text: line.text })), ...turn.map(entry => ({ line: entry.line, text: entry.line.text, entry }))].sort((a, b) => a.line.arrival - b.line.arrival);
     if (!rows.length) return heartbeat ? undefined : end('failed');
     if (!heartbeat) await record(bridge, group, rows, turn);
     const shown = rows.filter(row => !row.forgotten), called = shown.filter(row => row.entry), spoken = shown.filter(row => !row.entry && !row.line.system);
-    if (!heartbeat && !called.length) return;
+    if (!heartbeat) {
+      if (!called.length) return;
+      // As in a private turn: the reply belongs to the last call that is left.
+      last = turn.at(-1); ({ item, requestId } = last);
+    }
     const { lines: extras = [], mediaRefs = [], voice = null } = await bridge.groupExtras(called, { group, scope });
     const text = [heartbeat ? HEARTBEAT_HEAD : groupHead(shown.some(row => !row.entry)), ...shown.map(row => row.line.system ? row.text : groupLine({ ...bridge.speakerOf(group, row.line), text: row.text, called: Boolean(row.entry) })), ...extras].join('\n');
     bridge.fits(text);
@@ -210,7 +215,7 @@ async function groupTurn(bridge, group, { cfg, item, requestId, turn, heartbeat 
     // She let a heartbeat pass: nothing is recorded anywhere, and the lines stay for a later turn.
     if (heartbeat && DECLINED.test(said)) return;
     // Her run is stored with these lines in it: they are not shown again, and the count for heartbeats starts over.
-    group.buffer.drop(rows.filter(stays).map(row => row.line)); group.pending = 0;
+    buffer.drop(rows.map(row => row.line)); group.pending = 0;
     if (DECLINED.test(said)) return end('declined');
     bridge.replied(report, requestId, reply, said);
     const plan = await bridge.planReply({ cfg, observation, item, scope, requestId, reply, text: said, source: last?.message.observation.eventId, voice, group });
@@ -227,13 +232,13 @@ async function groupTurn(bridge, group, { cfg, item, requestId, turn, heartbeat 
     // A heartbeat she spoke in whose lines could not all be recorded: nothing of her reply was handed to the platform yet
     // (recording comes before any send), so nothing is sent now; the lines go back for a later turn, which records only
     // those without an observation yet.
-    if (heartbeat && !recorded) for (const row of rows.filter(row => !row.forgotten)) group.buffer.push(row.line, bridge.clock());
+    if (heartbeat && !recorded) for (const row of rows.filter(row => !row.forgotten)) buffer.push(row.line, bridge.clock());
     // A heartbeat that recorded nothing leaves nothing behind.
     if (heartbeat && !Object.hasOwn(state.records, requestId)) return;
     end(bridge.rules.groupSpendCodes.includes(error?.code) && !report.sending && !item.receipts?.length ? 'budget_restricted' : bridge.brokenOff(report, item));
     bridge.failedBecause(heartbeat ? [item] : turn.map(entry => entry.item), error, 'group turn');
     // She never had these calls: they stay as lines of the group for a later turn (already recorded, not recorded again).
-    if (!report.parts && !heartbeat) for (const row of rows.filter(row => row.entry && stays(row))) group.buffer.push(row.line, bridge.clock());
+    if (!report.parts && !heartbeat) for (const row of rows.filter(row => row.entry && !row.forgotten)) buffer.push(row.line, bridge.clock());
   } finally {
     await bridge.settle({ cfg, observation, item, scope, report });
     bridge.turnEnded(item);

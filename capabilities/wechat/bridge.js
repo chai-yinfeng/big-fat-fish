@@ -48,7 +48,7 @@ export class WeChatBridge extends ChannelBridge {
     super('wechat', { ...options, group }, {
       limits: { media: Infinity, chars: BURST_MAX_CHARS }, measure: entry => ({ chars: entry.message.chars }), state: { cursor: null, records: {}, sends: {} },
       // `budget_person` is left in the state by an older release.
-      rules: { mergesJobs: false, emptyReply: 'failed', reportsEmptyTimed: true, spendCodes: [], groupSpendCodes: SPEND_CODES, logsBudget: true, forgottenCallStays: true, settledAsFailed: ['interrupted', 'budget_person'] },
+      rules: { mergesJobs: false, emptyReply: 'failed', reportsEmptyTimed: true, spendCodes: [], groupSpendCodes: SPEND_CODES, logsBudget: true, settledAsFailed: ['interrupted', 'budget_person'] },
     });
     Object.assign(this, { driver, content, holdMs });
     // sends: one per message handed to the driver (by sendId: status, time, length; never the text); cursor: the last driver

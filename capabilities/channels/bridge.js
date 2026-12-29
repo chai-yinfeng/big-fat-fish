@@ -84,7 +84,6 @@ export class ChannelBridge {
    * - reportsEmptyTimed: such a reply of a timed turn is reported before the fixed line goes out in its place.
    * - spendCodes, groupSpendCodes: errors that end a private or a group turn as `budget_restricted` (silence).
    * - logsBudget: a private turn the daily cap stopped is logged, with the reason in its record.
-   * - forgottenCallStays: a forgotten call keeps its place in its group turn (its record ends with the turn's status).
    * - settledAsFailed: record statuses reported to Authority as `failed`. */
   constructor(id, { authority, port, executor, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, group, random = Math.random,
     setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = timer => clearTimeout(timer), log = line => process.stderr.write(line + '\n') }, { limits, measure, rules, state = { records: {} } }) {

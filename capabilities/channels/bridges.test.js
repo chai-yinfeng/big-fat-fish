@@ -194,10 +194,38 @@ both('a forgotten call in a group turn', {}, async f => {
   f.on.observe = value => value.text === '大肥鱼忘掉' ? { forgotten: true } : {};
   await f.groupSay(f.people.friend, '大肥鱼忘掉'); await f.groupSay(f.people.other, '大肥鱼留下'); await f.turn();
   assert.ok(!f.of('executor', 'execute')[0].input.text.includes('忘掉'));
-  // QQ: it leaves the turn as `forgotten`. WeChat: its record ends with the turn's status.
-  assert.deepEqual(f.statuses(), [f.is('forgotten', 'sent'), 'sent']);
+  assert.deepEqual(f.statuses(), ['forgotten', 'sent']);
   await f.groupSay(f.people.friend, '大肥鱼忘掉'); await f.turn();
   assert.deepEqual([f.statuses().at(-1), f.of('executor', 'execute').length], ['forgotten', 1]);
+});
+
+both('what was forgotten does not stay among the lines of a group: a call or not, whether the turn was answered, failed or was dropped', {}, async f => {
+  const kept = () => [...f.bridge.groups.values()][0].buffer.lines.map(line => line.text), forgotten = value => ({ forgotten: value.text.includes('忘掉') });
+  f.on.observe = forgotten;
+  await f.groupSay(f.people.friend, 'MOCK 忘掉一'); await f.groupSay(f.people.other, '大肥鱼一'); await f.turn();
+  assert.deepEqual([f.statuses(), kept()], [['sent'], []]);
+  // Every call forgotten: the lines before it that were not stay for a later turn.
+  await f.groupSay(f.people.friend, 'MOCK 忘掉二'); await f.groupSay(f.people.other, 'MOCK 留下'); await f.groupSay(f.people.other, '大肥鱼忘掉'); await f.turn();
+  assert.deepEqual([f.statuses().at(-1), kept()], ['forgotten', ['MOCK 留下']]);
+  // A turn that fails puts back the calls she never had, not a forgotten one.
+  f.on.reply = () => new Error('MOCK_DOWN');
+  await f.groupSay(f.people.friend, '大肥鱼忘掉'); await f.groupSay(f.people.other, '大肥鱼二'); await f.turn();
+  assert.deepEqual([f.statuses().slice(-2), kept()], [['forgotten', 'failed'], ['MOCK 留下', '大肥鱼二']]);
+  assert.ok(f.of('executor', 'execute').every(request => !request.input.text.includes('忘掉')));
+});
+
+both('the last of two calls forgotten: the reply belongs to the one that is left, whose record keeps the receipts', {}, async f => {
+  f.on.observe = value => ({ forgotten: value.text === '大肥鱼忘掉' }); f.on.reply = () => 'MOCK 一\n\nMOCK 二';
+  await f.groupSay(f.people.friend, '大肥鱼留下'); await f.groupSay(f.people.other, '大肥鱼忘掉'); await f.turn();
+  const [[id, left], [, gone]] = Object.entries(f.bridge.state.records);
+  assert.deepEqual([left.status, left.receipts.length, gone.status, gone.receipts, f.sends().length], ['sent', 2, 'forgotten', undefined, 2]);
+  assert.equal(f.of('executor', 'execute')[0].requestId, id);
+});
+
+both('a forget while a group turn runs that then fails: nothing of that turn comes back as a line', {}, async f => {
+  f.on.reply = () => { f.bridge.forgetDispatch({ sourceEvents: [] }); return new Error('MOCK_DOWN'); };
+  await f.groupSay(f.people.friend, 'MOCK 天气'); await f.groupSay(f.people.other, '大肥鱼一'); await f.turn();
+  assert.deepEqual([...f.bridge.groups.values()][0].buffer.lines, []);
 });
 
 both('the daily cap in a group and in private: silence, and only the private turn is told to Authority', {}, async f => {
