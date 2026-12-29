@@ -127,7 +127,7 @@ test('standing profile: a person\'s pinned and important facts are returned what
   for (const profile of ['yes', 1, null]) assert.throws(() => a.context('qq', { streamId: stream(A), profile }), { code: 'VALIDATION_ERROR' });
 });
 
-test('standing profile: bounded to 1000 characters with pinned items first; a shared conversation and a learning capability get none', t => {
+test('standing profile: bounded to 1000 characters with pinned items first; a shared conversation and a health capability get none', t => {
   const { a, tell, stream } = fixture(t);
   const ids = Array.from({ length: 12 }, (_, i) => tell(A, 'fact.report', { key: `MOCK-键${i}`, value: `MOCK-值${i}` + '很长的内容'.repeat(8) }, `MOCK-值${i}` + '很长的内容'.repeat(8)));
   const huge = tell(A, 'fact.report', { key: 'MOCK-巨大', value: 'MOCK-巨大' + '字'.repeat(990) }, 'MOCK-巨大' + '字'.repeat(990));
@@ -148,7 +148,7 @@ test('standing profile: bounded to 1000 characters with pinned items first; a sh
   // No profile outside a private chat with the person, or for a capability that may not read facts.
   a.bindStream({ capabilityId: 'qq', streamId: 'qq:999900000001:group:999900009999', personId: `person:qq:${A}`, audience: 'shared' });
   assert.equal(a.context('qq', { streamId: 'qq:999900000001:group:999900009999', profile: true }).profileText, '');
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindStream({ capabilityId: 'reader', streamId: 'reading', personId: `person:qq:${A}`, audience: 'private' });
   assert.equal(a.context('reader', { streamId: 'reading', profile: true }).profileText, '');
 });

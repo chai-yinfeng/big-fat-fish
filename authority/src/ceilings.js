@@ -18,6 +18,8 @@ export const CEILINGS = Object.freeze({
     'context.profile', 'context.profile_pinned', 'context.portrait', 'context.continuation', 'context.window_gap',
     // A person's relations that did not fit their standing profile; people or facts left out of the relations input.
     'context.relations', 'relations.input',
+    // A persona document longer than a request of the memory worker takes (consolidation.js `nightPersona`).
+    'consolidation.persona',
     'consolidation.input_line', 'consolidation.known_keys', 'consolidation.known_intents', 'consolidation.items',
     'diary.input', 'reflection.input', 'wake.essays', 'wake.card_digests',
     // Videos she starts on her own: a wake-up's one, the day's fault guard.
@@ -30,7 +32,7 @@ export const CEILINGS = Object.freeze({
   maintenance: Object.freeze([
     'consolidation.summary', 'consolidation.feeling', 'consolidation.facts', 'consolidation.intents', 'consolidation.malformed',
     'consolidation.malformed_ops', 'consolidation.ops', 'consolidation.portrait_ops',
-    'memory.persona',
+    'memory.persona', 'memory.material',
   ]),
   // Met by the content service: it is asked, it never calls (its answer to `pending`, server.js `untoldJobs`). The bounds
   // of one task handed over in a chat (capabilities/providers/task/limits.js).

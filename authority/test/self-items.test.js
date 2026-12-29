@@ -8,6 +8,7 @@ import { SELF_PERSON } from '../src/identity.js';
 import { SELF_ITEMS, SELF_ITEM_KINDS, selfItemState } from '../src/self-items.js';
 import { refusedSelfText } from '../src/wake.js';
 import { DEFAULT_CARD_ID } from '../src/cards.js';
+import { oldLearningNote } from './old-learning.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012';
@@ -24,7 +25,7 @@ function fixture(t) {
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'qq', externalActorId: actor(OWNER), personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', audience: 'private' });
   a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
@@ -77,7 +78,7 @@ function fixture(t) {
   return { a, clock, say, chat, diary, item, reads, ids, forget };
 }
 
-test('her own items are read in no group and no learning capability, and by no memory tool of a person\'s conversation, not even one wrongly marked public; a private conversation associates her view and wonder only', t => {
+test('her own items are read in no group and no health capability, and by no memory tool of a person\'s conversation, not even one wrongly marked public; a private conversation associates her view and wonder only', t => {
   const { a, item, reads } = fixture(t);
   a.enableGroup({ capabilityId: 'qq', streamId: G1 });
   const own = { wonder: item('wonder', 'MOCK-ZIYOU 想多了解深海的鱼'), want: item('want', 'MOCK-ZIYOU 想找个讲深海的片子', { activity: 'video' }), view: item('view', 'MOCK-ZIYOU 那篇讲深海的文章写得很慢'), selfdoc: item('selfdoc', 'MOCK-ZIYOU 我好像对安静的东西更有耐心') };
@@ -198,9 +199,7 @@ test('forgetting a line removes, through its digest and the diary written from i
 
 test('a forgotten memory takes her items made from it along; selecting one of her own items removes it and what was made from it, nothing else', t => {
   const { a, item, ids, forget } = fixture(t);
-  const source = a.observe('reader', { eventId: 'r-1', streamId: 'reader:mock', actorId: 'reader:author', role: 'external', text: 'MOCK-外部资料原文', at: 1 }).observationId;
-  a.submit('reader', { proposalId: 'learn', observationId: source, type: 'learning.note', payload: { text: 'MOCK-学习笔记', quote: 'MOCK-外部资料原文' } }); a.processPending();
-  const learning = a.listMemory({ person: 'none' }).items[0].id;
+  const learning = oldLearningNote(a, { capabilityId: 'reader', streamId: 'reader:mock', text: 'MOCK-学习笔记', source: 'MOCK-外部资料原文' });
   const view = item('view', 'MOCK-ZIYOU 读后的看法', { sourceType: 'web', taint: true, derivedFrom: { memories: [learning] } });
   const wonder = item('wonder', 'MOCK-ZIYOU 好奇'), want = item('want', 'MOCK-ZIYOU 打算', { derivedFrom: { memories: [wonder] } }), other = item('wonder', 'MOCK-ZIYOU 另一条');
   // Only her own item: nothing of anybody goes, and without a current self-document version nothing is cleared.

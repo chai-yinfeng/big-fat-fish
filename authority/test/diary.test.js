@@ -73,7 +73,7 @@ test('one private diary for the day that ended (no open one), from opaque labels
   assert.equal(task.day, dayName(0));
   assert.deepEqual(task.digests.map(row => [row.ref, row.person, row.summary, row.feeling]), [['d1', opaquePerson(person(A)), 'MOCK-摘要甲：对方说周末去了海边。', 'MOCK-感受甲'], ['d2', opaquePerson(person(B)), 'MOCK-摘要乙：对方说在学大提琴。', undefined]]);
   assert.deepEqual([task.notes, task.previous, task.own], [[], [], { moods: [], essays: [] }]);
-  assert.ok(task.personaText.length > 0 && task.personaText.length <= DIARY.personaChars);
+  assert.ok(task.personaText.length > 0 && task.personaText.length <= CONSOLIDATION.personaChars);
   // People are opaque labels: no account number, person or stream ID, memory or observation ID.
   const sent = JSON.stringify(task), listed = a.listMemory({ limit: 100 }).items.map(item => item.id);
   for (const hidden of ['99990000', 'person:', 'qq:', 'owner', lineA, ...listed]) assert.ok(!sent.includes(hidden), hidden);

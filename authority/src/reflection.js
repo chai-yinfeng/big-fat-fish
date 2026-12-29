@@ -1,6 +1,6 @@
 // Her nightly reflection ("自省整理", dreaming plan B): once a Beijing day she goes over what there is and keeps a few items
 // for herself (self-items.js), in parts, each a model call of its own given material of one origin only:
-//   - her own part (origin 'own'): learning notes, machine notes of what she read or watched herself, her items and her
+//   - her own part (origin 'own'): machine notes of what she read or watched herself, her items and her
 //     self document of that origin. It may keep a `wonder`, a `want`, a `view` and, rarely, a new self document;
 //   - then one part for each person whose private chats have a new digest (origin: that person), the owner first: that
 //     person's own private digests of the last days and the items that came from them. It may keep a `wonder` or a
@@ -27,7 +27,6 @@ import { InitiationDomain } from './initiations.js';
 import { CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
 import { DIARY } from './diary.js';
 import { NOTE_DELIMITER } from './policies.js';
-import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID } from './cards.js';
 import { opaquePerson, originView } from './context.js';
 import { refusedText, unfitToShare } from './wake.js';
@@ -205,19 +204,17 @@ export class ReflectionDomain extends InitiationDomain {
     });
     return { refs, rows: { ...rows, items }, fresh, left };
   }
-  /** Her own part: machine notes of outside content (learning notes, and the kept title and excerpt of what she read or
-   * watched on her own); what comes of them alone is marked so when it is shown (`taint`). */
+  /** Her own part: machine notes of outside content (the kept title and excerpt of what she read or watched
+   * on her own); what comes of them alone is marked so when it is shown (`taint`). */
   #ownRows(e, cardId, now, refs) {
     const safe = row => !NOTE_DELIMITER.test(row.text);
-    const learned = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id IS NULL AND collection='notes' AND kind='learning' AND status='active' ORDER BY revision DESC LIMIT ?").all(e.id, REFLECTION.learning)
-      .map(row => this.store.memory(row)).map(item => ({ t: 'learning', id: item.id, at: item.recordedAt ?? 0, kind: 'learning', title: '', text: String(item.text ?? '') })).filter(safe);
     const activities = this.selfRecordList('activity', { cardId, since: now - REFLECTION.seenDays * DAY, done: true })
       .map(item => ({ t: 'activity', id: item.id, at: item.at, kind: item.kind, title: String(item.title ?? ''), text: String(item.excerpt ?? '') })).filter(safe);
-    const seen = newest([...activities, ...learned], REFLECTION.seen, REFLECTION.seenChars).map((row, index) => {
+    const seen = newest(activities, REFLECTION.seen, REFLECTION.seenChars).map((row, index) => {
       const ref = 's' + (index + 1); refs[ref] = { t: row.t, id: row.id, at: row.at, kind: row.kind, taint: true };
       return { ref, kind: row.kind, time: stamp(row.at), title: row.title, note: row.text };
     });
-    return { seen, left: { seen: activities.length + learned.length - seen.length } };
+    return { seen, left: { seen: activities.length - seen.length } };
   }
   /** One person's part: their own private digests of the last days (every conversation of theirs; no group digest). */
   #personRows(e, personId, now, refs) {
@@ -269,7 +266,7 @@ export class ReflectionDomain extends InitiationDomain {
         own.calls++; reflection.issued = taskId;
         if (Object.values(material.left).some(Boolean)) this.ceilingHit('reflection.input', material.left);
         return done({ entityId: e.id, task: {
-          taskId, day, kind: mine ? 'own' : 'chat', persona: renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, REFLECTION.personaChars),
+          taskId, day, kind: mine ? 'own' : 'chat', persona: this.nightPersona(e),
           // Short refs and Beijing times only: no memory, person or conversation ID, no label, no account.
           ...material.rows,
           // Her document only when there is a thought that came back to raise it from.
@@ -348,7 +345,7 @@ export class ReflectionDomain extends InitiationDomain {
           derived[ref.t === 'activity' ? 'initiative' : 'memories'].add(ref.id);
           if (ref.t === 'item') for (const key of Object.keys(derived)) for (const id of held[name]?.derivedFrom?.[key] ?? []) derived[key].add(id);
           else newestAt = Math.max(newestAt, ref.at ?? 0);
-          if (ref.t === 'activity' || ref.t === 'learning') seen.add(['video', 'workshop'].includes(ref.kind) ? ref.kind : 'web');
+          if (ref.t === 'activity') seen.add(['video', 'workshop'].includes(ref.kind) ? ref.kind : 'web');
         }
         return { derivedFrom: Object.fromEntries(Object.entries(derived).map(([key, ids]) => [key, [...ids]])), taint: names.every(name => task.refs[name].taint === true), seen: [...seen], newestAt };
       };

@@ -684,7 +684,7 @@ async function stack(t) {
   write('operator/authority.json', {
     schemaVersion: 1, initialPaused: true, databasePath: path.join(base, 'authority-data/authority.sqlite'), socketPath: path.join(base, 'ipc/authority/authority.sock'),
     operator: { socketPath: path.join(base, 'ipc/operator/operator.sock'), tokenHash: hash(operatorToken), origins: [] },
-    credentials: [{ hash: hash(healthToken), role: 'capability', capabilityId: 'health' }], capabilities: [{ id: 'health', policy: 'learning.v1' }], actors: [], streams: [], persona: { name: '大肥鱼' },
+    credentials: [{ hash: hash(healthToken), role: 'capability', capabilityId: 'health' }], capabilities: [{ id: 'health', policy: 'health.v1' }], actors: [], streams: [], persona: { name: '大肥鱼' },
   });
   prepareModel(base); prepareQQ(base); prepareConversation(base); prepareMemory(base); prepareContent(base, path.join(root, 'speech-node'));
   const edit = (label, change) => { const file = path.join(base, 'operator', label), value = JSON.parse(fs.readFileSync(file, 'utf8')); change(value); fs.writeFileSync(file, JSON.stringify(value), { mode: 0o600 }); return value; };

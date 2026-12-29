@@ -18,7 +18,7 @@ function fixture(t) {
   let a = new Authority({ file, clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   for (const id of ['qq', 'mock']) a.registerCapability({ id, policy: 'conversation.v1' });
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:${OWNER}`, personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: qq(OWNER), personId: 'person:owner', audience: 'private' });
   a.attachAccount({ capabilityId: 'mock', actorId: 'mock:user:MOCK-OWNER', streamId: 'mock:private:MOCK-OWNER', personId: 'person:owner' });

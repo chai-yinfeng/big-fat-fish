@@ -52,11 +52,18 @@ export function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(value[key])}`).join(',')}}`;
 }
+/** The policy a stored or configured name stands for. `learning.v1` is what `health.v1` was called while it could also
+ * keep learning notes: the `health` capability of an installation from before the change has the old name in its private
+ * configuration and in its `capabilities` row. Both are left as they are, because an earlier release knows only the old
+ * name and refuses to start when the row and the configuration differ. This is the one place that knows the old name.
+ * Remove it once production's configuration and row say `health.v1` and no release that knows only `learning.v1` is kept
+ * to roll back to. */
+export const policyName = name => name === 'learning.v1' ? 'health.v1' : name;
 export function capability(store, id) {
   identifier(id);
   const result = store.db.prepare('SELECT * FROM capabilities WHERE id=?').get(id);
   if (!result) fail('FORBIDDEN', 'Unknown capability', 403);
-  return result;
+  return { ...result, policy: policyName(result.policy) };
 }
 /** A group conversation is bound to an opaque scope key, never to a person: `group:<streamId>`. The prefix is
  * reserved: no account and no private conversation is ever bound to a name that starts with it. */

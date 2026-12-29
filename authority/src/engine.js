@@ -1,6 +1,6 @@
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { Store, DEFAULT_ENTITY_ID } from './store.js';
-import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope, enumeration, fail, groupFlag, groupKey, groupScope, identifier, integer, jsonValue, resolveIdentity, text } from './identity.js';
+import { SELF_PERSON, GROUP_PREFIX, capability, canonical, closed, contextScope, enumeration, fail, groupFlag, groupKey, groupScope, identifier, integer, jsonValue, policyName, resolveIdentity, text } from './identity.js';
 import { POLICIES, validatePayload, review } from './policies.js';
 import { normalizePersona, validatePersonaPatch } from './persona.js';
 import { tokenize } from './util.js';
@@ -131,11 +131,11 @@ export class Authority extends PortraitDomain {
   registerCapability(input){
     closed(input,['id','policy']);
     identifier(input.id);
-    enumeration(input.policy,POLICIES);
+    enumeration(policyName(input.policy),POLICIES);
     return this.store.transaction(()=>{
       const old=this.store.db.prepare('SELECT * FROM capabilities WHERE id=?').get(input.id);
       if(old){
-        if(old.policy!==input.policy)fail('CONFLICT','Capability conflicts',409);
+        if(policyName(old.policy)!==policyName(input.policy))fail('CONFLICT','Capability conflicts',409);
         return{
           ...input
         };
@@ -865,8 +865,8 @@ export class Authority extends PortraitDomain {
     // `budgetChars` and the retrieval cap; what it shows is not retrieved as well.
     // Her feeling in a digest is shown only to the card it was written under (cards.js).
     const continuation=renderContinuation(this.continuationEntries(scope,registered.policy,windowFromAt,exclude),CONTINUATION_CHARS,this.currentCardId(e.id));
-    // A person's own private conversation on a conversation channel (not a group, not her own, not a learning
-    // capability): the only place anything of hers (`person:self`) is shown outside her own conversation: her self
+    // A person's own private conversation on a conversation channel (not a group, not her own): the only place
+    // anything of hers (`person:self`) is shown outside her own conversation: her self
     // document (of nobody's material: reflection.js `ownSelfDoc`), and what the message calls up of her views and
     // wonders (`thoughts`, memory.js visibility(): by origin).
     const personal=scope.audience==='private'&&!group&&scope.personId!==SELF_PERSON&&registered.policy==='conversation.v1';
@@ -1087,7 +1087,7 @@ export class Authority extends PortraitDomain {
       persona:JSON.parse(e.persona),
       personaRevision:e.persona_revision,
       counts:Object.fromEntries(['facts','notes','experiences','appraisals'].map(k=>[k,counts[k]??0])),
-      capabilities:this.store.db.prepare('SELECT id,policy FROM capabilities ORDER BY id').all(),
+      capabilities:this.store.db.prepare('SELECT id,policy FROM capabilities ORDER BY id').all().map(row=>({...row,policy:policyName(row.policy)})),
       streams:this.store.db.prepare('SELECT capability_id AS capabilityId,stream_id AS streamId,person_id AS personId,audience,entity_id AS entityId FROM streams ORDER BY capability_id,stream_id').all()
     };
   }

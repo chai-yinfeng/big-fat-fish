@@ -17,8 +17,8 @@
 // (memory.js `forgetPreview`) and is never given to a model; nor is `origin`.
 // Who reads them (memory.js `visibility()`): in a person's private conversation the current card's `view`s and `wonder`s
 // may be associated like any memory when their origin is 'own', that person, or (`share`) somebody that person has a
-// relation with; never one without an origin, never a `want`, and not by the memory tools there; no group, no learning
-// capability. In her own conversation a `view` is retrieved like her other notes; `wonder` and `want` only by her
+// relation with; never one without an origin, never a `want`, and not by the memory tools there; no group.
+// In her own conversation a `view` is retrieved like her other notes; `wonder` and `want` only by her
 // memory tools (her briefing shows the freshest), `selfdoc` by nothing. None can be made public. Apart from retrieval,
 // engine.js `context()` gives a person's private conversation the current card's `selfdoc` for the system text
 // (`selfDoc`, context.js `renderSelfDoc`), when its origin is 'own'.
@@ -57,13 +57,12 @@ export const SELF_SOURCE_WORDS = Object.freeze({ chat: '来自聊天', diary: '�
 /** The nightly reflection (reflection.js) that writes them. */
 export const REFLECTION = Object.freeze({
   /** Its input, of the persona card now current. Her own part: machine notes of what she read or watched in the last
-   * `seenDays` and the newest learning notes. One person's part: that person's private digests of the last `recentDays`
-   * (`digestChars`, serialized). Both: her items of that origin, freshest first while they fit `itemChars`, the persona.
+   * `seenDays`. One person's part: that person's private digests of the last `recentDays`
+   * (`digestChars`, serialized). Both: her items of that origin, freshest first while they fit `itemChars`, the persona (consolidation.js).
    * Counts, and characters of each kind together. The whole request (the worker's instruction included) must fit the
-   * memory worker's bound of 16000 characters (capabilities/memory/reflection.js; the gateway's bound for a memory
-   * completion is the same) with every list full; the persona gives way first, then her stalest items (the worker), and
-   * with every list full nothing is cut at all (capabilities/memory/reflection.test.js holds the two together). */
-  recentDays: 7, digestChars: 6000, seenDays: 14, seen: 6, seenChars: 900, learning: 3, itemChars: 900, personaChars: 1000,
+   * memory worker's bound (capabilities/memory/request.js; the gateway's bound for a memory completion is the same) with
+   * every list and the persona full, nothing cut (capabilities/memory/reflection.test.js holds the two together). */
+  recentDays: 7, digestChars: 6000, seenDays: 14, seen: 6, seenChars: 900, itemChars: 900,
   /** One answer: new items (and of one kind), refreshed ones, dropped ones. */
   add: 4, addPerKind: 2, refresh: 8, drop: 10,
   /** The self document may change by this many characters (edit distance) a night. */

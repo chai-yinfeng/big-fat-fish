@@ -139,8 +139,8 @@ test('read-back isolation: nobody else\'s request carries the digest, by continu
   // B gets B's own, and only that; the shared conversation of A's person gets nothing at all.
   assert.deepEqual(a.context('qq', { streamId: stream(B), query: 'MOCK', windowFromAt: far }).continuationIds, [mine.id]);
   assert.deepEqual(a.context('qq', { streamId: `qq:${SELF}:group:999900000099`, query: 'MOCK', windowFromAt: far }).continuationIds, []);
-  // Another capability's context (a learning policy) reports a window to no effect.
-  a.registerCapability({ id: 'study', policy: 'learning.v1' });
+  // Another capability's context (a health credential) reports a window to no effect.
+  a.registerCapability({ id: 'study', policy: 'health.v1' });
   a.bindStream({ capabilityId: 'study', streamId: 'study:a', personId: person(A), audience: 'private' });
   const study = a.context('study', { streamId: 'study:a', query: 'MOCK-摘要 周末 海边', windowFromAt: far });
   assert.deepEqual([study.continuationText, study.memoryIds.includes(id), JSON.stringify(study).includes('MOCK-摘要')], ['', false, false]);
@@ -179,9 +179,9 @@ test('memory tools: the person\'s own private chat finds their digests by search
   assert.deepEqual(a.memoryRead('qq', { streamId: stream(A), id, windowFromAt: clock.now + DAY }).item, expected);
   // A malformed window start is refused.
   assert.throws(() => a.memoryRead('qq', { streamId: stream(A), id, windowFromAt: -1 }), { code: 'VALIDATION_ERROR' });
-  // Nobody else: another person's private chat, the owner, a shared conversation of A's person, a learning capability.
+  // Nobody else: another person's private chat, the owner, a shared conversation of A's person, a health capability.
   a.bindStream({ capabilityId: 'qq', streamId: `qq:${SELF}:group:999900000099`, personId: person(A), audience: 'shared' });
-  a.registerCapability({ id: 'study', policy: 'learning.v1' });
+  a.registerCapability({ id: 'study', policy: 'health.v1' });
   a.bindStream({ capabilityId: 'study', streamId: 'study:a', personId: person(A), audience: 'private' });
   const far = clock.now + DAY;
   for (const [capabilityId, streamId] of [['qq', stream(B)], ['qq', stream(OWNER)], ['qq', `qq:${SELF}:group:999900000099`], ['study', 'study:a']]) {

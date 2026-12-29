@@ -21,7 +21,7 @@ function world(t, { contentService = true } = {}) {
     a.bindActor({ capabilityId: id, externalActorId: `${id}:alice`, personId: 'person:alice' });
     a.bindStream({ capabilityId: id, streamId: `${id}:private:alice`, personId: 'person:alice', audience: 'private' });
   }
-  a.registerCapability({ id: 'health', policy: 'learning.v1' });
+  a.registerCapability({ id: 'health', policy: 'health.v1' });
   let seq = 0;
   const say = (id, text) => { const eventId = `${id}:event-${++seq}`; return { eventId, id: a.observe(id, { eventId, streamId: `${id}:private:alice`, actorId: `${id}:alice`, role: 'user', text, at: now }).observationId }; };
   /** Pause and forget these observations; returns the cleanup job as the operator sees it. */

@@ -11,12 +11,17 @@ import { createOperatorServer } from '../src/operator.js';
 import { AuthorityClient } from '../src/client.js';
 import { CONSOLIDATION } from '../src/consolidation.js';
 import { SELF_PERSON } from '../src/identity.js';
+import { recordBody, writeRecord } from '../src/self-records.js';
 import { opaquePerson } from '../src/context.js';
 import { REFLECTION, SELF_ITEMS } from '../src/self-items.js';
 import { editDistance } from '../src/reflection.js';
 import { EMBED_MODEL } from '../../capabilities/media/embed.js';
 import { SEMANTIC } from '../src/semantic.js';
 import { fakeEmbed } from './fake-embedder.js';
+import { DEFAULT_PERSONA, renderPersona } from '../src/persona.js';
+import { consolidationMessages } from '../../capabilities/memory/consolidation.js';
+import { diaryMessages, openDiaryMessages } from '../../capabilities/memory/diary.js';
+import { reflectionMessages } from '../../capabilities/memory/reflection.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012', OWN = 'qq:self';
@@ -32,12 +37,9 @@ function fixture(t) {
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now, random: () => 0.5 });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
   a.bindActor({ capabilityId: 'qq', externalActorId: actor(OWNER), personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', audience: 'private' });
   a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
-  a.bindActor({ capabilityId: 'reader', externalActorId: 'reader:author', personId: 'person:reader' });
-  a.bindStream({ capabilityId: 'reader', streamId: 'reader:mock', personId: 'person:reader', audience: 'private' });
   // Her night is kept out of the hours these tests run their nights and wake-ups in (sleep.md: a wake-up in it is skipped).
   a.initiationSettings({ wake: { enabled: true, sleepAt: '18:00', wakeAt: '20:00' }, reach: { enabled: true, people: { [opaquePerson(person(A))]: true } } });
   let seq = 0;
@@ -70,10 +72,11 @@ function fixture(t) {
     a.initiationAck('qq', { id: initiation.id, outcome: 'done' });
     return initiation;
   };
+  /** Something outside she took in without a wake-up of this test: the kept excerpt of a page, as its record. */
   const learn = text => {
-    const source = a.observe('reader', { eventId: `r-${++seq}`, streamId: 'reader:mock', actorId: 'reader:author', role: 'external', text: `MOCK-外部资料 ${text}`, at: clock.now }).observationId;
-    a.submit('reader', { proposalId: `l-${seq}`, observationId: source, type: 'learning.note', payload: { text, quote: text } }); a.processPending();
-    return a.listMemory({ person: 'none', limit: 100 }).items.find(item => item.text === text).id;
+    const id = `learn-${++seq}`;
+    writeRecord(a.store.db, DEFAULT_ENTITY_ID, recordBody('activities', { id, kind: 'web', status: 'done', at: clock.now, cardId: 'card:default', title: '', excerpt: text }), a.worldStatus().worldNow);
+    return id;
   };
   /** A page she reads herself in a wake-up of hers; returns the ID of the record. */
   const read = (title, excerpt) => {
@@ -133,7 +136,7 @@ test('when: after 03:00, before 05:00 only once nightly consolidation is done (n
   restore();
   const { task } = next();
   assert.deepEqual([task.day, task.kind, Object.keys(task).sort(), task.digests.map(row => [row.ref, row.text]), task.items, state().calls], [dayName(0), 'chat', ['day', 'digests', 'items', 'kind', 'persona', 'taskId'], [['d1', 'MOCK-摘要甲 对方周末去潜水']], [], 1]);
-  assert.ok(task.persona.length > 0 && task.persona.length <= REFLECTION.personaChars);
+  assert.ok(task.persona.length > 0 && task.persona.length <= CONSOLIDATION.personaChars);
   assert.equal(state().reflection.own.day, dayName(0), 'her own part had nothing new: done, without a call');
   assert.equal(commit({ taskId: task.taskId, outcome: 'ok' }).status, 'committed');
   assert.equal(state().reflection.lastDay, undefined, 'the night is closed by the next tick, once no part is left');
@@ -142,7 +145,7 @@ test('when: after 03:00, before 05:00 only once nightly consolidation is done (n
   clock.now = at(4, 5.5);
   assert.deepEqual([next().reason, state().reflection.lastDay, state().calls], ['nothing_new', dayName(3), 0]);
   // From 05:00 on it waits for nothing.
-  clock.now = at(4, 12); learn('MOCK-学习笔记 候鸟迁徙靠地磁'); clock.now = at(5, 4);
+  clock.now = at(4, 12); learn('MOCK-读到的 候鸟迁徙靠地磁'); clock.now = at(5, 4);
   const again = waiting(true);
   assert.equal(next().reason, 'waiting');
   clock.now = at(5, 5);
@@ -168,7 +171,7 @@ test('each part is given material of one origin only: her own nobody\'s, a perso
   diary('MOCK-私密第0天：有人说要搬家。');
   // Her mood written with everybody's cards before her, one after a read, and an essay: of mixed origin, all of them.
   wake({ mood: 'MOCK 心情 替人着急', note: 'MOCK 随笔 搬家是什么感觉' });
-  learn('MOCK-学习笔记 候鸟迁徙靠地磁'); read('MOCK 海的颜色', 'MOCK 海为什么是蓝的：' + '水'.repeat(400));
+  learn('MOCK-读到的 候鸟迁徙靠地磁'); read('MOCK 海的颜色', 'MOCK 海为什么是蓝的：' + '水'.repeat(400));
   keep('wonder', 'MOCK 自己的念头', { taint: true }); clock.now += 1000; keep('view', 'MOCK 自己的看法', { taint: true });
   keep('wonder', 'MOCK 甲的念头', { origin: person(A) }); keep('want', 'MOCK 乙的打算', { origin: person(B), share: true });
   keep('wonder', 'MOCK 旧条目', { origin: undefined }); keep('selfdoc', 'MOCK 旧的自我认识', { origin: undefined });
@@ -179,14 +182,14 @@ test('each part is given material of one origin only: her own nobody\'s, a perso
     ['chat', ['MOCK-摘要甲 对方要搬家还没找到房子'], ['MOCK 甲的念头']],
     ['chat', ['MOCK-摘要乙 对方在学琴'], ['MOCK 乙的打算']],
   ], 'her own first, then the owner, then the others in a fixed order');
-  assert.deepEqual([parts[0].seen.map(row => [row.ref, row.kind, [...row.note].length > 100]), parts[0].doc], [[['s1', 'learning', false], ['s2', 'web', true]], undefined], 'no thought came back: no document is asked for');
+  assert.deepEqual([parts[0].seen.map(row => [row.ref, row.kind, [...row.note].length > 100]), parts[0].doc], [[['s1', 'web', false], ['s2', 'web', true]], undefined], 'no thought came back: no document is asked for');
   // Nothing written by herself, nothing of a group, nothing that says whose part it is, no link, no internal ID.
   assert.doesNotMatch(sent.join('\n'), /替人着急|搬家是什么感觉|私密第0天|挂在甲名下|露营|旧条目|旧的自我认识|[pm]-[0-9a-f]{6}|9999\d{8}|person:|origin|share|derivedFrom|https?:|[0-9a-f]{8}-[0-9a-f]{4}-/);
 });
 
 test('what is written has the origin of the task, whatever the answer says; share is kept on a new wonder of a person\'s part alone, and only when it is true; a view and a document come of her own part alone', t => {
   const { clock, chat, learn, night, items, body } = fixture(t);
-  chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲 聊起潜水'); chat(B, 'MOCK-B 聊了很久', 'MOCK-摘要乙 聊起爬山'); learn('MOCK-学习笔记 一条');
+  chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲 聊起潜水'); chat(B, 'MOCK-B 聊了很久', 'MOCK-摘要乙 聊起爬山'); learn('MOCK-读到的 一条');
   const claim = { origin: 'own', personId: person(B), cardId: 'card:x' };
   const result = night('摘要甲', () => ({ add: [{ kind: 'wonder', text: 'MOCK 甲一', from: ['d1'], share: true, ...claim }, { kind: 'wonder', text: 'MOCK 甲二', from: ['d1'], share: 'true' }, { kind: 'want', text: 'MOCK 甲三', from: ['d1'], share: true, activity: 'web' }, { kind: 'view', text: 'MOCK 甲四', from: ['d1'] }] })).result;
   assert.deepEqual([result.added, result.rejected], [3, { source: 1 }]);
@@ -212,14 +215,14 @@ test('what is written has the origin of the task, whatever the answer says; shar
 test('every entry of an answer is checked on its own: length, a note delimiter, where a view came from; no name, label or wording is matched; a refresh needs newer material; a drop fades', t => {
   const { a, clock, chat, learn, night, items, keep, ref, audit } = fixture(t);
   chat(A, '我上周末一个人去看了MOCK海边的日出', 'MOCK-摘要甲 对方去看了日出');
-  learn('MOCK-学习笔记 日出前的天光叫曙暮光');
+  learn('MOCK-读到的 日出前的天光叫曙暮光');
   const good = { kind: 'wonder', text: 'MOCK 想多了解天是怎么亮起来的', from: ['s1'] };
   const one = night('own', () => ({ add: [good, { kind: 'want', text: 'MOCK 想找一篇讲曙暮光的文章', activity: 'web', from: ['s1'] }, { kind: 'view', text: 'MOCK 那条笔记讲得太短了', from: ['s1'] }] }));
   assert.deepEqual([one.result.status, one.result.added, one.result.rejected], ['committed', 3, {}]);
   const byKind = () => Object.fromEntries(items().map(item => [item.kind, item])), { wonder, want, view } = byKind();
   assert.deepEqual([wonder, want, view].map(item => [item.kind, item.sourceType, item.taint, item.state, item.cardId, item.refreshCount, item.expiresAt, item.activity, item.via]),
     [['wonder', 'web', true, 'active', 'card:default', 0, undefined, undefined, 'reflection'], ['want', 'web', true, 'open', 'card:default', 0, undefined, 'web', 'reflection'], ['view', 'web', true, 'active', 'card:default', 0, undefined, undefined, 'reflection']]);
-  assert.deepEqual([wonder.derivedFrom.diaries, wonder.derivedFrom.memories.length, wonder.importance, wonder.visibility], [[], 1, 0.5, 'private']);
+  assert.deepEqual([wonder.derivedFrom.diaries, wonder.derivedFrom.initiative.length, wonder.importance, wonder.visibility], [[], 1, 0.5, 'private']);
   // Each refusal is a code and a count; the text of a refused entry is kept nowhere.
   const refused = night('own', task => ({ add: [{ kind: 'wonder', text: 'MOCK ' + '长'.repeat(SELF_ITEMS.wonder.chars), from: ['s1'] }, { kind: 'wonder', text: 'MOCK-JUJUE <<<', from: ['s1'] }, { kind: 'want', text: 'MOCK-JUJUE 记忆中枢附注', from: ['s1'] }, { kind: 'view', text: 'MOCK-JUJUE 没看过什么也有看法', from: [ref(task, '天是怎么亮')] }] }));
   assert.equal(refused.result.added, 0);
@@ -230,11 +233,11 @@ test('every entry of an answer is checked on its own: length, a note delimiter, 
   // The same words again: without newer material nothing happens; with a newer note the item is refreshed.
   const again = night('own', task => ({ add: [{ ...good, text: ' MOCK 想多了解天是怎么亮起来的。' }], refresh: [{ ref: ref(task, '曙暮光的文章'), from: ['s1'] }] }));
   assert.deepEqual([again.result.refreshed, again.result.rejected], [0, { no_new_material: 2 }]);
-  clock.now += HOUR; learn('MOCK-学习笔记 傍晚也有曙暮光');
+  clock.now += HOUR; learn('MOCK-读到的 傍晚也有曙暮光');
   const fresh = night('own', task => ({ add: [{ ...good, from: ['s1', 's2'] }], refresh: [{ ref: ref(task, '曙暮光的文章'), from: ['s2'] }] }));
   assert.deepEqual([fresh.result.refreshed, fresh.result.rejected], [2, {}]);
   const { want: want2 } = byKind(), wonder2 = items().find(item => item.id === wonder.id);
-  assert.deepEqual([wonder2.refreshCount, wonder2.refreshedAt, wonder2.derivedFrom.memories.length, want2.refreshCount, want2.derivedFrom.memories.length], [1, clock.now, 2, 1, 2]);
+  assert.deepEqual([wonder2.refreshCount, wonder2.refreshedAt, wonder2.derivedFrom.initiative.length, want2.refreshCount, want2.derivedFrom.initiative.length], [1, clock.now, 2, 1, 2]);
   // However many of a kind there are, one more is kept, and nothing older is pushed out.
   for (let index = 0; index < 20; index++) keep('want', `MOCK 填充 ${index}`);
   const full = night('own', () => ({ add: [{ kind: 'want', text: 'MOCK 想再多一条', from: ['s1'] }] }));
@@ -250,11 +253,11 @@ test('every entry of an answer is checked on its own: length, a note delimiter, 
 test('from what she read to her self document: a thought made of it, brought back by more of it, raises a document; none is asked for before a thought came back', t => {
   const { a, clock, learn, night, items, ref, body } = fixture(t);
   const WONDER = '耐心是怎么来的', TEXT = 'MOCK 我好像对安静的东西更有耐心', raise = from => night('own', task => ({ doc: { text: TEXT }, docFrom: from(task) }));
-  learn('MOCK-学习笔记 一篇讲耐心的文章');
+  learn('MOCK-读到的 一篇讲耐心的文章');
   night('own', () => ({ add: [{ kind: 'wonder', text: 'MOCK 想多了解耐心是怎么来的', from: ['s1'] }] }));
   const early = raise(task => [ref(task, WONDER)]);
   assert.deepEqual([early.task.doc, early.result.rejected], [undefined, { doc_not_recurring: 1 }]);
-  clock.now += HOUR; learn('MOCK-学习笔记 又一篇讲耐心的文章');
+  clock.now += HOUR; learn('MOCK-读到的 又一篇讲耐心的文章');
   // Brought back by this very answer: it counts from the next reflection on.
   assert.deepEqual(night('own', task => ({ refresh: [{ ref: ref(task, WONDER), from: ['s2'] }], doc: { text: TEXT }, docFrom: [ref(task, WONDER)] })).result.rejected, { doc_not_recurring: 1 });
   const { task, result } = raise(task => [ref(task, WONDER)]), doc = items().find(item => item.kind === 'selfdoc');
@@ -263,13 +266,13 @@ test('from what she read to her self document: a thought made of it, brought bac
 
 test('the self document: only from items that came back, at least one, a bounded change a night; versions follow each other; a version of another origin gives way and leaves nothing in the new one', t => {
   const { a, clock, learn, night, items, keep, ref, body } = fixture(t);
-  learn('MOCK-学习笔记 一篇讲耐心的文章');
+  learn('MOCK-读到的 一篇讲耐心的文章');
   const old = keep('selfdoc', 'MOCK-旧版 混着大家的事的自我认识', { origin: undefined, derivedFrom: { diaries: ['old-diary'], memories: ['old-memory'], initiative: [] } });
   const WONDER = '耐心是怎么来的', wonder = keep('wonder', 'MOCK 想多了解耐心是怎么来的');
   const doc = (text, from) => night('own', task => { assert.notEqual(task.doc?.locked, true); return { doc: { text }, docFrom: from.map(name => name.startsWith('#') ? ref(task, name.slice(1)) : name) }; }).result;
   const docs = () => items().filter(item => item.kind === 'selfdoc' && item.id !== old);
   assert.deepEqual([doc('MOCK 我好像对安静的东西更有耐心', ['s1']).rejected, doc('MOCK 我好像对安静的东西更有耐心', ['#' + WONDER, 's1']).rejected], [{ doc_not_recurring: 1 }, { doc_not_recurring: 1 }]);
-  clock.now += HOUR; learn('MOCK-学习笔记 又一篇');
+  clock.now += HOUR; learn('MOCK-读到的 又一篇');
   night('own', task => ({ refresh: [{ ref: ref(task, WONDER), from: ['s2'] }] }));
   assert.deepEqual(night('own').task.doc, { text: '', locked: false }, 'the current version is of mixed origin: its text is not given');
   assert.deepEqual(doc('MOCK 我好像对安静的东西更有耐心', ['s1']).rejected, { doc_not_recurring: 1 }, 'a page cited alone is no thought of hers');
@@ -296,7 +299,7 @@ test('the owner\'s page and hand: her items and document per card with where the
   chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲');
   clock.now = at(1, 5);
   diary('MOCK-私密第0天：我发现自己喜欢慢慢想一件事。');
-  learn('MOCK-学习笔记 一篇讲耐心的文章');
+  learn('MOCK-读到的 一篇讲耐心的文章');
   const WONDER = '耐心是怎么来的';
   keep('wonder', 'MOCK 想多了解耐心是怎么来的', { refreshCount: 1 });
   keep('wonder', 'MOCK 旧条目', { origin: undefined, sourceType: 'diary' });
@@ -358,7 +361,7 @@ test('the owner\'s page and hand: her items and document per card with where the
 
 test('outcomes: a replayed commit, a changed retry, an answer out of shape, the spend tier, a changed persona card, an item is on her mind however old', t => {
   const { a, clock, learn, next, commit, night, drain, items, keep, state, patchState } = fixture(t);
-  learn('MOCK-学习笔记 今天想了想海');
+  learn('MOCK-读到的 今天想了想海');
   clock.now = at(1, 5);
   const { task } = next(), ok = { taskId: task.taskId, outcome: 'ok', add: [{ kind: 'wonder', text: 'MOCK 想多了解海', from: ['s1'] }] };
   for (const bad of [{ add: 'x' }, { add: [{ kind: 'selfdoc', text: 'MOCK', from: ['s1'] }] }, { add: [{ kind: 'wonder', text: 'MOCK', from: ['s9'] }] }, { add: [{ kind: 'wonder', text: 'MOCK', from: [] }] }, { add: Array.from({ length: 3 }, (_, index) => ({ kind: 'wonder', text: `MOCK ${index}`, from: ['s1'] })) },
@@ -374,7 +377,7 @@ test('outcomes: a replayed commit, a changed retry, an answer out of shape, the 
   drain();
   assert.equal(state().reflection.lastDay, dayName(0));
   // A request handed out under one persona card is not committed under another.
-  clock.now += HOUR; learn('MOCK-学习笔记 又想了想'); a.reflectionTrigger({ entityId: DEFAULT_ENTITY_ID });
+  clock.now += HOUR; learn('MOCK-读到的 又想了想'); a.reflectionTrigger({ entityId: DEFAULT_ENTITY_ID });
   const stale = next().task, card = a.createPersonaCard({ title: 'MOCK 另一张' });
   a.activatePersonaCard({ id: card.id, reason: 'MOCK' });
   assert.throws(() => commit({ taskId: stale.taskId, outcome: 'ok' }), { code: 'CONFLICT' });
@@ -382,7 +385,7 @@ test('outcomes: a replayed commit, a changed retry, an answer out of shape, the 
   // Half a year later it is still hers to reflect on, while the character budget holds it: the freshest come first.
   const [wonder] = items();
   a.store.db.prepare("UPDATE memory_items SET body=json_set(body,'$.expiresAt',?) WHERE id=?").run(clock.now + DAY, wonder.id);
-  clock.now += 180 * DAY; learn('MOCK-学习笔记 很久以后');
+  clock.now += 180 * DAY; learn('MOCK-读到的 很久以后');
   night('own', reflection => { assert.deepEqual(reflection.items.map(row => row.text), ['MOCK 想多了解海']); return {}; });
   for (let index = 0; index < 20; index++) { clock.now += 1000; keep('wonder', `MOCK 填充 ${String(index).padStart(2, '0')} ${'想'.repeat(48)}`); }
   night('own', reflection => { assert.deepEqual([reflection.items.length, reflection.items.at(-1).text.slice(0, 10)], [16, 'MOCK 填充 19']); return {}; });
@@ -391,7 +394,7 @@ test('outcomes: a replayed commit, a changed retry, an answer out of shape, the 
 
 test('the parts of a night do not hold each other up: a part given up after three unusable answers is passed over, the spend tier leaves the rest due, and only when all are done does the night close and let the relations go on', t => {
   const { a, clock, chat, learn, next, commit, state, items, patchState, audit } = fixture(t);
-  learn('MOCK-学习笔记 一条'); chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲'); chat(B, 'MOCK-B 聊了很久', 'MOCK-摘要乙');
+  learn('MOCK-读到的 一条'); chat(A, 'MOCK-A 聊了很久', 'MOCK-摘要甲'); chat(B, 'MOCK-B 聊了很久', 'MOCK-摘要乙');
   clock.now = at(1, 4);
   patchState((_, own) => { own.diary = { lastDay: dayName(0) }; });
   const relations = () => a.relationsNext(DEFAULT_ENTITY_ID).reason;
@@ -456,7 +459,7 @@ test('a database of the release before this opens, and its reflection state, ite
 test('from a real reflection to a forget: a thought made from a person\'s digest, the thoughts made of it and what they came to go with the line it all came from, vectors and all; another\'s and her own stay', t => {
   const { a, clock, say, chat, learn, night, items, keep, body, ref } = fixture(t);
   const line = chat(A, '我下个月要去MOCK-雪山徒步', 'MOCK-摘要甲 对方下个月去雪山徒步');
-  chat(B, 'MOCK-B 在学大提琴', 'MOCK-摘要乙 对方在学琴'); learn('MOCK-学习笔记 琴弦振动发声');
+  chat(B, 'MOCK-B 在学大提琴', 'MOCK-摘要乙 对方在学琴'); learn('MOCK-读到的 琴弦振动发声');
   night('摘要甲', () => ({ add: [{ kind: 'wonder', text: 'MOCK 想多了解高处的天气', share: true, from: ['d1'] }] }));
   night('摘要乙', () => ({ add: [{ kind: 'wonder', text: 'MOCK 想知道大提琴难不难', from: ['d1'] }] }));
   night('own', () => ({ add: [{ kind: 'view', text: 'MOCK 那条讲琴弦的笔记很清楚', from: ['s1'] }] }));
@@ -530,4 +533,53 @@ test('a page she read on her own is material of her own part: the machine-cut ti
   assert.doesNotMatch(JSON.stringify(task), /example\.com|https?:/, 'no link and no host is handed to the model');
   assert.deepEqual([result.added, result.rejected], [2, {}]);
   assert.deepEqual(items().map(item => [item.kind, item.sourceType, item.taint, item.derivedFrom]).sort(), [['view', 'web', true, { diaries: [], memories: [], initiative: [id] }], ['wonder', 'web', true, { diaries: [], memories: [], initiative: [id] }]]);
+});
+
+test('a whole persona card of 4900 characters reaches consolidation, both diaries and both parts of the reflection, through the client and into the worker\'s request; only one past the fault guard is cut, and said so', async t => {
+  const { a, root, clock, say, wake, read, digestOf, body } = fixture(t);
+  const persona = { ...DEFAULT_PERSONA, name: 'MOCK-长卡', identity: '身'.repeat(1500), speechStyle: '话'.repeat(1200), examples: Array.from({ length: 18 }, (_, n) => ({ user: `MOCK-问${n}`, assistant: `MOCK-答${n}` })) };
+  const rendered = () => renderPersona({ ...persona, userCallName: '你', relationshipStage: 'new' });
+  persona.identity += '份'.repeat(4900 - rendered().length);
+  assert.equal(rendered().length, 4900);
+  a.revisePersona({ expectedRevision: a.health().personaRevision ?? 1, patch: persona, reason: 'MOCK-原因' });
+  const token = 'm'.repeat(43), hash = createHash('sha256').update(token).digest('hex');
+  fs.writeFileSync(path.join(root, 'maintenance.token'), token, { mode: 0o600 });
+  const server = createAuthorityServer({ authority: a, socketPath: path.join(root, 'api.sock'), credentials: [{ hash, role: 'maintenance', entityId: DEFAULT_ENTITY_ID }] });
+  await server.start(); t.after(() => server.close());
+  const client = new AuthorityClient({ socketPath: path.join(root, 'api.sock'), tokenFile: path.join(root, 'maintenance.token') });
+  const sent = (messages, hits) => { assert.deepEqual(hits, []); return JSON.parse(messages[1].content).persona; };
+  // Long days of the owner's with many facts: a batch is more than the client's default answer of 32 KiB once the card is in.
+  let bytes = 0;
+  for (let n = 0; n < 4; n++) {
+    for (let line = 0; line < 3; line++) say(OWNER, `MOCK-${n}-${line} ` + '聊'.repeat(1400));
+    say(OWNER, 'MOCK-REPLY 嗯', { she: true }); clock.now += 1000;
+    a.context('qq', { streamId: stream(OWNER), query: 'MOCK', windowFromAt: clock.now });
+    for (let given; (given = await client.consolidationNext()).task;) {
+      const hits = []; bytes = Math.max(bytes, Buffer.byteLength(JSON.stringify(given)));
+      assert.deepEqual([given.task.personaText, sent(consolidationMessages(given.task, hits), hits)], [rendered(), rendered()]);
+      await client.consolidationCommit({ taskId: given.task.taskId, outcome: 'ok', digest: { summary: '摘'.repeat(300), feeling: '感'.repeat(120) }, facts: Array.from({ length: 4 }, (_, k) => ({ key: `MOCK-键${n}-${k}`, value: '值'.repeat(120), quote: 'MOCK', ref: 'o1' })), intents: [] });
+      a.processPending();
+    }
+  }
+  assert.ok(bytes > 32768, String(bytes)); assert.ok(body(digestOf(OWNER)));
+  wake({ mood: 'MOCK-心情' }); read('MOCK-标题', 'MOCK-摘录 候鸟');
+  clock.now = at(1, 5.5);
+  const kinds = [];
+  for (let given; (given = await client.diaryNext()).task;) {
+    const open = given.task.kind === 'open', hits = [];
+    assert.deepEqual([given.task.personaText, sent((open ? openDiaryMessages : diaryMessages)(given.task, hits), hits)], [rendered(), rendered()]);
+    kinds.push(open ? 'open' : 'private');
+    await client.diaryCommit({ taskId: given.task.taskId, outcome: 'ok', [open ? 'open' : 'private']: { text: 'MOCK-日记' }, usedIds: ['d1'] });
+  }
+  for (let given; (given = await client.reflectionNext()).task;) {
+    const hits = [];
+    assert.deepEqual([given.task.persona, sent(reflectionMessages(given.task, hits), hits)], [rendered(), rendered()]);
+    kinds.push(given.task.kind);
+    await client.reflectionCommit({ taskId: given.task.taskId, outcome: 'ok' });
+  }
+  assert.deepEqual(kinds, ['private', 'open', 'own', 'chat']);
+  assert.ok(!a.ceilingsView().rows.some(row => row.name.endsWith('.persona')));
+  const e = { persona: JSON.stringify({ ...persona, identity: '身'.repeat(4000), speechStyle: '话'.repeat(4000) }) };
+  assert.equal(a.nightPersona(e).length, CONSOLIDATION.personaChars);
+  assert.equal(a.ceilingsView().rows.find(row => row.name === 'consolidation.persona').today, 1);
 });

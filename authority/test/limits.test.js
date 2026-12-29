@@ -24,7 +24,7 @@ function fixture(t) {
   const clock = { now: 1_800_000_000_000 };
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  a.registerCapability({ id: 'qq', policy: 'conversation.v1' }); a.registerCapability({ id: 'wechat', policy: 'conversation.v1' }); a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'qq', policy: 'conversation.v1' }); a.registerCapability({ id: 'wechat', policy: 'conversation.v1' }); a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:${OWNER}`, personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', audience: 'private' });
   a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));

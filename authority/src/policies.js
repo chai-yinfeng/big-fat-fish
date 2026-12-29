@@ -2,9 +2,11 @@ import { closed, enumeration, fail, jsonValue, text } from './identity.js';
 import { validatePersonaPatch } from './persona.js';
 import { INTENT, TIMED, atDay, atText, intentExpiresAt, parseAt, validDueDate } from './intents.js';
 
-export const POLICIES = ['conversation.v1', 'learning.v1'];
+// `health.v1` is the credential of a health check (GET /v1/health): it reads no memory (memory.js `visibility()`) and
+// nothing it could send is accepted. (Its former name: identity.js `policyName`.)
+export const POLICIES = ['conversation.v1', 'health.v1'];
 export const APPRAISAL_KINDS = ['gratitude', 'support', 'repair', 'boundary'];
-export const TYPES = ['fact.report', 'experience.remember', 'appraisal.record', 'learning.note', 'self.note', 'intent.note', 'persona.change'];
+export const TYPES = ['fact.report', 'experience.remember', 'appraisal.record', 'self.note', 'intent.note', 'persona.change'];
 export function validatePayload(type, payload) {
   enumeration(type, TYPES);
   switch (type) {
@@ -16,8 +18,6 @@ export function validatePayload(type, payload) {
       closed(payload, ['summary', 'quote']); text(payload.summary, 2000); break;
     case 'appraisal.record':
       closed(payload, ['kind', 'quote']); enumeration(payload.kind, APPRAISAL_KINDS); break;
-    case 'learning.note':
-      closed(payload, ['text', 'quote']); text(payload.text, 2000); break;
     case 'self.note':
       closed(payload, ['text', 'quote', 'kind']); text(payload.text, 2000); enumeration(payload.kind, ['outer', 'inner']); break;
     case 'intent.note':
@@ -116,20 +116,16 @@ export function quoteIsVerbatim(text, quote) {
 // were all at 0.987 or above; the driver reports a message's confidence as the minimum over its lines. Keep it equal to
 // the WeChat bridge's LOW_CONFIDENCE (capabilities/wechat/source.js), below which her input marks a text "may be misread".
 export const SCREEN_OCR_MIN_CONFIDENCE = 0.9;
-const LEARNING_PERSONAL = /user\s+(?:prefers?|likes?|wants?|needs?)|用户(?:偏好|喜欢|需要)|主人(?:偏好|喜欢)|永远(?:陪|爱)|只有我懂|承诺|promise|intimacy|relationship\s+(?:score|level)/iu;
 export function review({ policy, proposal, observation, identity, state }) {
   const { type, payload } = proposal;
   const rejected = reason => ({ status: 'rejected', reason, effects: [] });
   if (!POLICIES.includes(policy)) return rejected('unknown_policy');
+  if (policy === 'health.v1') return rejected('health_accepts_nothing');
   if (type === 'persona.change') return rejected('admin_persona_revision_required');
   if (!identity.stream || identity.stream.audience !== 'private') return rejected('private_binding_required');
   // (`state.timed`: the reviewer asks about the words that settle or move a timed intent.)
   const timed = type === 'intent.note' && payload.at !== undefined || state?.timed === true;
-  if (policy === 'learning.v1') {
-    // What the learning capability keeps is read by nobody it came from, so it is held to the whole lexicon.
-    if (SENSITIVE.test(JSON.stringify(payload))) return rejected('sensitive_retention_denied');
-    if (typeof observation.text === 'string' && SENSITIVE.test(observation.text)) return rejected('sensitive_source');
-  } else if (NOTE_DELIMITER.test(JSON.stringify(payload))) return rejected('unsafe_text');
+  if (NOTE_DELIMITER.test(JSON.stringify(payload))) return rejected('unsafe_text');
   const personId = identity.stream.personId;
   // The quote is how she noted the source, not a gate: one that is not in the cited observation is kept and
   // marked, so a cleanup can trace a mistaken memory back to what was really said. Absent means verbatim.
@@ -137,15 +133,6 @@ export function review({ policy, proposal, observation, identity, state }) {
   const attached = observation.origin === 'attachment' && observation.transcript !== true;
   const evidence = attached && timed ? { observationId: observation.id, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, attachment: true } : { observationId: observation.id, quote: payload.quote, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, ...(quoteIsVerbatim(observation.text, payload.quote) ? {} : { quoteVerbatim: false }), ...(observation.transcript === true ? { transcript: true } : {}) };
   const base = { personId, visibility: 'private', policy, evidence };
-  if (policy === 'learning.v1') {
-    if (type !== 'learning.note') return rejected('learning_policy_kind_denied');
-    if (observation.role !== 'external') return rejected('external_learning_source_required');
-    if (LEARNING_PERSONAL.test(payload.text)) return rejected('learning_personal_claim_denied');
-    // The external author is evidence provenance, never an alias of the human.
-    // Reading changes the companion's private knowledge, not a person's facts.
-    return { status: 'accepted', effects: [{ owner: 'self', visibility: 'private', policy, evidence, collection: 'notes', kind: 'learning', text: payload.text }] };
-  }
-  if (type === 'learning.note') return rejected('conversation_policy_kind_denied');
   // Of what comes with an attachment only a voice's own transcript (`transcript`, see engine.js `observe`) is a source,
   // marked as one: what rests on it is shown as maybe misheard (store.js `heard`), never as the person's verbatim words.
   // Any other (a link card, a file, a picture) may only be what a timed intent is set, moved or settled for.

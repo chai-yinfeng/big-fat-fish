@@ -8,6 +8,7 @@ import { createHash } from 'node:crypto';
 import { Authority } from '../src/engine.js';
 import { createOperatorServer } from '../src/operator.js';
 import { opaquePerson } from '../src/context.js';
+import { oldLearningNote } from './old-learning.js';
 import { recordBody, writeRecord } from '../src/self-records.js';
 
 // Visibly fake accounts: 12 digits starting with 9999.
@@ -20,7 +21,7 @@ function fixture(t) {
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:${OWNER}`, personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: `qq:${SELF}:private:${OWNER}`, personId: 'person:owner', audience: 'private' });
   a.bindStream({ capabilityId: 'reader', streamId: 'reader:mock', personId: 'person:owner', audience: 'private' });
@@ -66,7 +67,7 @@ test('listMemory marks where each item came from; unowned items and diaries are 
   const experience = tell(A, 'experience.remember', { summary: 'MOCK-经历' }, 'MOCK-经历原话');
   const appraisal = tell(A, 'appraisal.record', { kind: 'boundary' }, 'MOCK-谢谢');
   const note = propose('qq', { streamId: `qq:${SELF}:private:${A}`, actorId: `qq:${SELF}:self`, role: 'assistant', text: 'MOCK-助手说的话' }, 'self.note', { text: 'MOCK-自述', kind: 'outer' });
-  const learning = propose('reader', { streamId: 'reader:mock', actorId: 'reader:author', role: 'external', text: 'MOCK-外部资料原文' }, 'learning.note', { text: 'MOCK-学习笔记' });
+  const learning = oldLearningNote(a, { capabilityId: 'reader', streamId: 'reader:mock', text: 'MOCK-学习笔记', source: 'MOCK-外部资料原文' });
   a.writePrivateDiary({ entityId: 'entity:big-fat-fish', text: 'MOCK-私密日记' });
   const all = a.listMemory(), byId = Object.fromEntries(all.items.map(item => [item.id, item]));
   assert.deepEqual(byId[fact].source, { channel: 'qq', role: 'user', proposal: 'fact.report' });

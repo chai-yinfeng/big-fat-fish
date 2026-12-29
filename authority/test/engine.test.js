@@ -15,7 +15,7 @@ function fixture(t) {
   let a = new Authority({ file, clock: () => 1000 });
   t.after(() => { a.close(); rmSync(dir, { recursive: true, force: true }); });
   a.registerCapability({ id: 'chat', policy: 'conversation.v1' });
-  a.registerCapability({ id: 'read', policy: 'learning.v1' });
+  a.registerCapability({ id: 'read', policy: 'health.v1' });
   for (const capabilityId of ['chat', 'read']) {
     a.bindActor({ capabilityId, externalActorId: 'alice', personId: 'p1' });
     a.bindActor({ capabilityId, externalActorId: 'bob', personId: 'p2' });
@@ -114,20 +114,17 @@ test('binding and role enforcement, attributed not fact-checked; a loose quote o
   assert.equal(a.snapshot().facts.find(fact => fact.key === 'claim').attribution, 'reported');
 });
 
-test('learning cannot change relationships, appraisal once per observation, cap persona audited', t => {
+test('a health capability changes nothing, appraisal once per observation, cap persona audited', t => {
   const { a } = fixture(t); const chat = observe(a); const reading = observe(a, { role: 'external' }, 'read');
   submit(a, chat, { proposalId: 'thanks1', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } });
   submit(a, chat, { proposalId: 'thanks2', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } });
-  submit(a, reading, { proposalId: 'learning-appraisal', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } }, 'read');
-  submit(a, reading, { proposalId: 'note', type: 'learning.note', payload: { text: 'LEARNING_MARKER', quote: 'tea' } }, 'read');
+  submit(a, reading, { proposalId: 'health-appraisal', type: 'appraisal.record', payload: { kind: 'boundary', quote: 'Thank you.' } }, 'read');
   submit(a, chat, { proposalId: 'persona', type: 'persona.change', payload: { patch: { name: 'forged' }, reason: 'request' } });
   const results = a.processPending();
-  assert.deepEqual(results.map(r => r.status), ['accepted','rejected','rejected','accepted','rejected']);
+  assert.deepEqual(results.map(r => r.status), ['accepted','rejected','rejected','rejected']);
   assert.deepEqual(a.snapshot().appraisals.map(entry => entry.personId), ['p1']);
   // A review no longer writes a relationship score.
   assert.deepEqual(a.snapshot().relationships, {});
-  assert.match(a.context('read', { streamId: 'two' }).text, /LEARNING_MARKER/);
-  for (const streamId of ['two', 'group']) assert.doesNotMatch(a.context('chat', { streamId }).text, /LEARNING_MARKER/);
   const rev = a.snapshot().personaRevision;
   rejection(() => a.revisePersona({ expectedRevision: rev + 1, patch: { name: 'new' }, reason: 'admin' }), 'CONFLICT');
   a.revisePersona({ expectedRevision: rev, patch: { name: 'new' }, reason: 'operator' });
@@ -160,35 +157,20 @@ test('what a person says of their health or a password is kept as theirs, and no
   for (const streamId of ['bob', 'group']) assert.doesNotMatch(a.context('chat', { streamId, query: 'depression password' }).text, /hunter2|depression/);
 });
 
-test('learning source is external not a human alias, self knowledge cannot retrieve personal facts and is read only in her own conversation', t => {
+test('outside material is evidence of nothing a person said or she noted, and a health capability reads nothing', t => {
   const { a } = fixture(t);
-  submit(a, observe(a), { payload: { key: 'drink', value: 'tea', quote: 'tea' } });
-  const source = observe(a, { role: 'external', actorId: 'bilibili:up-42', text: 'A useful reading distinction.' }, 'read');
-  submit(a, source, { proposalId: 'external', type: 'learning.note', payload: { text: 'SELF_KNOWLEDGE', quote: 'useful reading distinction' } }, 'read');
-  assert.deepEqual(a.processPending().map(r => r.status), ['accepted', 'accepted']);
-  const note = a.snapshot().notes[0]; assert.equal(note.owner, 'self'); assert.equal(note.personId, undefined);
-  assert.equal(note.evidence.actorId, 'bilibili:up-42');
-  assert.match(a.context('read', { streamId: 'one' }).text, /SELF_KNOWLEDGE/);
-  assert.doesNotMatch(a.context('read', { streamId: 'one' }).text, /drink|Reported by/);
-  // No person's private conversation reads a learning note (context, search, read); her own conversation does.
-  for (const streamId of ['one', 'bob']) {
-    assert.doesNotMatch(a.context('chat', { streamId, query: 'SELF_KNOWLEDGE', windowFromAt: 1000 }).text, /SELF_KNOWLEDGE/);
-    assert.doesNotMatch(a.context('chat', { streamId }).text, /SELF_KNOWLEDGE/);
-    assert.deepEqual(a.memorySearch('chat', { streamId, query: 'SELF_KNOWLEDGE' }).items, []);
-    assert.equal(a.memoryRead('chat', { streamId, id: note.id }).item, null);
+  submit(a, observe(a));
+  assert.equal(a.processPending()[0].status, 'accepted');
+  const outside = observe(a, { eventId: 'outside', role: 'external', actorId: 'bilibili:up-42' });
+  submit(a, outside, { proposalId: 'fact' });
+  submit(a, outside, { proposalId: 'note', type: 'self.note', payload: { text: 'MOCK', quote: 'tea', kind: 'outer' } });
+  assert.deepEqual(a.processPending().map(receipt => receipt.status), ['rejected', 'rejected']);
+  rejection(() => submit(a, outside, { proposalId: 'learning', type: 'learning.note', payload: { text: 'MOCK', quote: 'tea' } }));
+  assert.match(a.context('chat', { streamId: 'one', query: 'drink' }).text, /drink/);
+  for (const streamId of ['one', 'group']) {
+    assert.deepEqual(a.context('read', { streamId, query: 'drink', profile: true }).memoryIds, []);
+    assert.deepEqual(a.memorySearch('read', { streamId, query: 'drink' }).items, []);
   }
-  a.store.db.prepare('INSERT INTO streams(capability_id,stream_id,person_id,audience,entity_id) VALUES(?,?,?,?,?)').run('chat', 'chat:self', 'person:self', 'private', note.entityId ?? 'entity:big-fat-fish');
-  assert.match(a.context('chat', { streamId: 'chat:self' }).text, /SELF_KNOWLEDGE/);
-  assert.equal(a.memoryRead('chat', { streamId: 'chat:self', id: note.id }).item.text, 'SELF_KNOWLEDGE');
-  assert.doesNotMatch(a.context('chat', { streamId: 'group' }).text, /SELF_KNOWLEDGE/);
-  const bad = observe(a, { role: 'user', eventId: 'false-human', text: 'reading' }, 'read');
-  submit(a, bad, { proposalId: 'false-human', type: 'learning.note', payload: { text: 'not external', quote: 'reading' } }, 'read');
-  assert.equal(a.processPending()[0].status, 'rejected');
-  for (const streamId of ['unbound', 'group']) {
-    const denied = observe(a, { role: 'external', actorId: 'up', streamId, eventId: streamId, text: 'reading' }, 'read');
-    submit(a, denied, { proposalId: streamId, type: 'learning.note', payload: { text: 'denied learning', quote: 'reading' } }, 'read');
-  }
-  assert.ok(a.processPending().every(receipt => receipt.status === 'rejected'));
 });
 
 test('assistant self notes do not require a fake human alias', t => {

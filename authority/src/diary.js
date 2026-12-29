@@ -33,7 +33,6 @@ import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from '.
 import { ConsolidationDomain, CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
 import { NOTE_DELIMITER } from './policies.js';
 import { heardNote, opaquePerson } from './context.js';
-import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
 import { indexDiary } from './self-records.js';
 
@@ -44,8 +43,9 @@ export const DIARY = Object.freeze({
   fromHour: 3, regardlessHour: 5,
   /** Finished days still written when the worker was not running that night. */
   catchUpDays: 2,
-  /** The input: the day's digests (serialized rows), her own notes of the day, her earlier private diaries, the persona. */
-  digestChars: 4500, noteChars: 800, previousChars: 1000, previousDiaries: 2, personaChars: 1000,
+  /** The input: the day's digests (serialized rows), her own notes of the day, her earlier private diaries
+   * (and the persona, `CONSOLIDATION.personaChars`). */
+  digestChars: 4500, noteChars: 800, previousChars: 1000, previousDiaries: 2,
   /** Her own moods and essays of the day (`own`), serialized. */
   ownChars: 1200,
   /** The diary's text. */
@@ -153,7 +153,6 @@ export class DiaryDomain extends ConsolidationDomain {
       const days = Array.from({ length: DIARY.catchUpDays }, (_, index) => beijingDay(now - (DIARY.catchUpDays - index) * DAY));
       // Staging and tests only (diaryTrigger): the running day, written as if it had ended.
       if (diary.liveDay === today) days.push(today); else delete diary.liveDay;
-      const personaText = () => renderPersona({ ...JSON.parse(e.persona), userCallName: '你', relationshipStage: 'new' }).slice(0, DIARY.personaChars);
       let task = null, reason = 'idle', liveDone = false;
       days: for (const day of days) {
         const privateDue = day > (diary.lastDay ?? ''), openDue = roster.filter(personId => day > openDone(personId));
@@ -177,7 +176,7 @@ export class DiaryDomain extends ConsolidationDomain {
             own.calls++; (own.openDiary ||= {}).issued = taskId;
             if (mine.left.digests) this.ceilingHit('diary.input', mine.left);
             // Short refs and Beijing clock times only; whose diary it is stays in Authority.
-            task = { kind: 'open', taskId, day, personaText: personaText(), digests: mine.digests };
+            task = { kind: 'open', taskId, day, personaText: this.nightPersona(e), digests: mine.digests };
             break days;
           }
           liveDone ||= day === today;
@@ -192,7 +191,7 @@ export class DiaryDomain extends ConsolidationDomain {
         if (Object.values(material.left).some(Boolean)) this.ceilingHit('diary.input', material.left);
         task = {
           taskId, day,
-          personaText: personaText(),
+          personaText: this.nightPersona(e),
           // Opaque person labels, short refs and Beijing clock times only: no memory, person or stream ID leaves Authority here.
           digests: material.digests, notes: material.notes, previous: material.previous,
           // Her own moods and essays of the day (short refs, Beijing clock times, her own words).
