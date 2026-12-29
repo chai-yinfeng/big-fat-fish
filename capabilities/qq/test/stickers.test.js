@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { takeStickerMarker, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, MAX_KEEP_PER_REQUEST } from '../stickers.js';
+import { takeStickerMarker, stripDeliveryEcho } from '../../channels/markers.js';
+import { asksToKeep, asksToKeepMany, frequencyLine, MAX_KEEP_PER_REQUEST } from '../stickers.js';
 import { channel } from '../../channels/index.js';
 
 test('[表情:词] is taken out of her reply; only the first word counts, more are dropped and logged', () => {

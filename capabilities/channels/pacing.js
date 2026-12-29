@@ -1,6 +1,6 @@
-/** When the bridge answers and how it spaces the messages of a reply. Every number here is a default; qq-bridge.json
- * may override any of them under an optional `pacing` object (checked by `pacingFrom`, the bridge refuses to start on a
- * bad value).
+/** When a bridge answers and how it spaces the messages of a reply. Every number here is a default (QQ's; WeChat's own:
+ * capabilities/wechat/config.js); the bridge's file (qq-bridge.json, wechat-bridge.json) may override any of them under an
+ * optional `pacing` object (checked by `pacingFrom`, the bridge refuses to start on a bad value).
  * - burst*: messages of one person sent in quick succession are answered once. The bridge waits until the person has
  *   been quiet for `burstQuietMs` after their latest message, but no longer than `burstMaxWaitMs` after the first one of
  *   the burst; one reply covers at most `burstMaxMessages` messages.
@@ -32,16 +32,21 @@ const RANGES = {
  * them is still answered on its own. */
 export const BURST_MAX_MEDIA = 6, BURST_MAX_CHARS = 4000;
 
-/** The settings with qq-bridge.json's optional `pacing` overrides; throws on an unknown key or a value out of range. */
-export function pacingFrom(overrides) {
-  if (overrides === undefined) return PACING;
-  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error('QQ_CONFIG');
+/** `defaults` with a bridge file's optional overrides, each an integer within its range of `ranges`; throws `code` on
+ * anything that is not an object, an unknown key or a value out of range. */
+export function settingsFrom(defaults, ranges, overrides, code) {
+  if (overrides === undefined) return defaults;
+  if (!overrides || typeof overrides !== 'object' || Array.isArray(overrides)) throw new Error(code);
   for (const [key, value] of Object.entries(overrides)) {
-    if (!Object.hasOwn(RANGES, key) || !Number.isInteger(value) || value < RANGES[key][0] || value > RANGES[key][1]) throw new Error('QQ_CONFIG');
+    if (!Object.hasOwn(ranges, key) || !Number.isInteger(value) || value < ranges[key][0] || value > ranges[key][1]) throw new Error(code);
   }
-  const pacing = { ...PACING, ...overrides };
+  return Object.freeze({ ...defaults, ...overrides });
+}
+/** The settings with the file's optional `pacing` overrides; throws on a bad value or bounds that contradict each other. */
+export function pacingFrom(overrides) {
+  const pacing = settingsFrom(PACING, RANGES, overrides, 'QQ_CONFIG');
   if (pacing.burstMaxWaitMs < pacing.burstQuietMs || pacing.gapMaxMs < pacing.gapMinMs || pacing.firstMaxMs < pacing.firstMinMs || pacing.readMaxMs < pacing.readMinMs) throw new Error('QQ_CONFIG');
-  return Object.freeze(pacing);
+  return pacing;
 }
 const clamp = (value, min, max) => Math.round(Math.min(max, Math.max(min, value)));
 /** How long typing `text` takes her. `random` returns [0, 1). */

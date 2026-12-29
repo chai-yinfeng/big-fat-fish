@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { splitReply, SPLIT_MAX_CHARS, SPLIT_MAX_PARTS } from '../split.js';
+import { splitReply, SPLIT_MAX_CHARS, SPLIT_MAX_PARTS } from './split.js';
 
 const squeezed = text => text.replace(/\s+/g, '').replaceAll('。', '');
 /** Every split keeps all the text, in order; only white space at the cuts and a full stop ending a message are dropped. */

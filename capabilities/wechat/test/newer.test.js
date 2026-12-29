@@ -6,8 +6,8 @@ import { sendIdOf } from '../bridge.js';
 import { wechatRequestId } from '../source.js';
 import { channel } from '../../channels/index.js';
 import { NEWER_RETRIES } from '../../channels/turns.js';
-import { PACING } from '../../qq/pacing.js';
-import { splitReply } from '../../qq/split.js';
+import { PACING } from '../../channels/pacing.js';
+import { splitReply } from '../../channels/split.js';
 
 const OCR_LINE = channel('wechat').turnPolicy.ocr;
 const STREAM = 'wechat:private:Z01';

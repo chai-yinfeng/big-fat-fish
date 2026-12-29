@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge } from '../bridge.js';
-import { PACING } from '../pacing.js';
-import { splitReply } from '../split.js';
+import { PACING } from '../../channels/pacing.js';
+import { splitReply } from '../../channels/split.js';
 import { NEWER_RETRIES } from '../../channels/turns.js';
 
 const NEWER_LINE = '因为发之前对方又发来了新消息';

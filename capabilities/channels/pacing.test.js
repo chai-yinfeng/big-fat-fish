@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PACING, pacingFrom, segmentGap, firstDelay } from '../pacing.js';
+import { PACING, pacingFrom, segmentGap, firstDelay } from './pacing.js';
 
 test('the defaults: 2.5 s quiet, 8 s at most, 8 messages a reply; typing 0.25 s a character, pauses 1.5–8 s; reading 0.05 s a character, 1–4 s, first at most 12 s; one poke in 10 minutes', () => {
   assert.deepEqual(PACING, { burstQuietMs: 2500, burstMaxWaitMs: 8000, burstMaxMessages: 8, typePerCharMs: 250, gapBaseMs: 0, gapPerLogMs: 0, gapJitterMs: 1000, gapMinMs: 1500, gapMaxMs: 8000,

@@ -4,8 +4,8 @@
 // release reads any more (LEGACY) are left out silently; the preflight lists them as warnings.
 import fs from 'node:fs';
 import path from 'node:path';
-import { INITIATION_POLL_MS } from './bridge.js';
-import { PACING, pacingFrom } from './pacing.js';
+import { INITIATION_POLL_MS } from '../channels/initiations.js';
+import { PACING, pacingFrom } from '../channels/pacing.js';
 import { GROUP, groupFrom } from './group.js';
 
 /** Every key this release reads. `since`: every release so far carries package version 0.10.0. */
@@ -21,7 +21,7 @@ export const KEYS = Object.freeze({
   contentEnabled: { required: false, range: 'truthy turns QQ media on; default off', since: '0.10.0' },
   initiationPollMs: { required: false, range: 'integer 1000..600000', since: '0.10.0' },
   stickerSubType: { required: false, range: 'boolean', since: '0.10.0' },
-  pacing: { required: false, range: 'object, keys and ranges of capabilities/qq/pacing.js', since: '0.10.0', keys: Object.keys(PACING) },
+  pacing: { required: false, range: 'object, keys and ranges of capabilities/channels/pacing.js', since: '0.10.0', keys: Object.keys(PACING) },
   // Group chat's numbers. No release writes this key (production runs on the defaults); staging does.
   group: { required: false, range: 'object, keys and ranges of capabilities/qq/group.js', since: '0.10.0', keys: Object.keys(GROUP) },
 });

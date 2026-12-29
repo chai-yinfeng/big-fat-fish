@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 
 // No burst wait (each message is its own turn unless they arrive together) and a fixed random source.
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };

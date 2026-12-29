@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fixture } from './fixture.mjs';
 import { wechatRequestId } from '../source.js';
-import { PACING } from '../../qq/pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { RECOVER_MS } from '../../channels/turns.js';
 import { TurnLeases, TURN_RETRY_AFTER_MS } from '../../../authority/src/turns.js';
 

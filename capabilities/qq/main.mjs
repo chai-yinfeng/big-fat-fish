@@ -6,11 +6,12 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { AuthorityClient } from '../../authority/src/client.js';
 import { ConversationPort } from '../conversation/index.js';
 import { createConversationClient } from '../conversation/client.js';
-import { QQBridge, FRIEND_REFRESH_MS, INITIATION_POLL_MS } from './bridge.js';
+import { QQBridge, FRIEND_REFRESH_MS } from './bridge.js';
+import { INITIATION_POLL_MS } from '../channels/initiations.js';
 import { OneBotClient, onebotURL } from './onebot-client.js';
 import { ContentClient } from '../media/client.js';
 import { QQMedia } from './media.js';
-import { pacingFrom } from './pacing.js';
+import { pacingFrom } from '../channels/pacing.js';
 import { groupFrom } from './group.js';
 import { load } from './config.js';
 
@@ -28,7 +29,7 @@ async function main() {
   // Optional qq-bridge.json `stickerSubType` (default true): false sends her stickers as ordinary pictures, for a OneBot
   // implementation without NapCat's `sub_type: 1`.
   const media = cfg.contentEnabled ? new QQMedia({ content: new ContentClient(cfg.authority), onebot, stickerSubType: cfg.stickerSubType ?? true }) : undefined;
-  // Optional qq-bridge.json `pacing` (any of the settings in pacing.js): the burst wait and the pauses between messages.
+  // Optional qq-bridge.json `pacing` (any of the settings in channels/pacing.js): the burst wait and the pauses between messages.
   const pacing = pacingFrom(cfg.pacing);
   // Optional qq-bridge.json `group` (any of the settings in group.js): group chat's limits and how much of a group she is shown.
   bridge = new QQBridge({ ...cfg, authority, port, onebot, executor, media, pacing, group: groupFrom(cfg.group) });

@@ -11,10 +11,10 @@ WeChat is read off the screen of the official Linux client. Two processes:
 
 | File | What |
 |---|---|
-| `bridge.js` | `WeChatBridge`: driver events → admission, bursts (QQ's pacing), one executor turn, split reply, sends with records |
+| `bridge.js` | `WeChatBridge`: what only WeChat has (driver events, login, send ids, pictures and files, facts, group titles); the turns themselves are shared with QQ: [capabilities/channels/](../channels/README.md) |
 | `source.js` | a driver event → an observation and her input line; the fixed channel-fact lines |
 | `night.js` | what messages of her night say beyond their observation, kept until her morning turn |
-| `group.js` | groups: opaque group and member codes, the default numbers (`group` in the config), when a heartbeat is due |
+| `group.js` | groups: opaque group and member codes, the default numbers (`group` in the config); when a heartbeat is due: `capabilities/channels/groups.js` |
 | `driver-client.js` | the bridge's client of DRIVER-API.md |
 | `dispatch-forget.js` | forgetting the bridge's records (in process and offline) |
 | `config.js`, `wechat-bridge.example.json` | `operator/wechat-bridge.json`: keys, checks, an example with placeholder values |
@@ -116,7 +116,7 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   which file went out and which did not.
 - While the driver is not `LOGGED_IN` nothing is sent: a ready reply waits up to `sendHoldMs` (15 min), then the turn
   ends `held` and its messages stay unsent for good.
-- Pacing is QQ's (`capabilities/qq/pacing.js`) except the wait for a burst: quiet 5 s, at most 15 s after its first
+- Pacing is QQ's (`capabilities/channels/pacing.js`) except the wait for a burst: quiet 5 s, at most 15 s after its first
   message (`config.js` `WECHAT_PACING`; `pacing` in `wechat-bridge.json` overrides it). The screen driver reads a burst
   in batches a few seconds apart, and QQ's 2.5 s / 8 s answered the first batch alone.
 - Before each message of a private reply (a split reply: before each piece) the bridge takes the driver's events (no
@@ -165,7 +165,7 @@ screen shows no ids, only the title and nicknames, so:
   would be taken the same way) is kept in memory as context only, under a fixed "群系统提示" head (a text one with what the screen
   read): never a call, never counted for a heartbeat, never recorded or cited, not attributed to any member. A line with `speaker: null` and no `system`
   is a member's message whose nickname was not read: it is dropped.
-- Called (as on QQ, capabilities/qq/group.js `addressed`): the driver's `mentionsSelf`, or her name or another of her
+- Called (as on QQ, capabilities/channels/group.js `addressed`): the driver's `mentionsSelf`, or her name or another of her
   names typed (one character never; not when the message mentions somebody else with `@`, `@所有人` included). There
   is no "quotes her" on this screen. A call takes the lines since her last turn as context (QQ's numbers) and records
   them with the call.

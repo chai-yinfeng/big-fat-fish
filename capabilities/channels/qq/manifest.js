@@ -6,7 +6,7 @@ const FACES = false;
 // Small-face names she is told about when FACES is on. The QQ bridge has the table (capabilities/qq/faces.js) and its
 // tests check that every name here is in it; changing this list (or FACES) changes the cached prefix of every QQ
 // conversation. `[表情:词]` in the prompt
-// is the sticker marker the bridge takes out of her reply (capabilities/qq/stickers.js).
+// is the sticker marker the bridge takes out of her reply (capabilities/channels/markers.js).
 export const FACE_NAMES = ['微笑', '憨笑', '坏笑', '笑哭', '捂脸', '大哭', '流泪', '委屈', '可怜', '得意', '调皮', '可爱', '卖萌', '惊喜', '疑问', '问号脸', '尴尬', '流汗', '擦汗', '无奈', '晕', '困', '哈欠', '生气', 'doge', '吃瓜', '摸鱼', '暗中观察', '赞', '鼓掌', '抱抱', '比心', '爱心', '再见', 'OK', '加油', '庆祝', '期待', 'emm', '我酸了'];
 export default {
   id: 'qq', title: 'QQ',
