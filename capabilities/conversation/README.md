@@ -17,7 +17,7 @@ JSONL，一行一个回合，存的就是发给模型的消息，只有很长的
 
 ## 请求排布与提示缓存
 
-请求按供应商前缀缓存排布：system 消息是固定说明 + 渠道段（见 ARCHITECTURE“渠道”）+ 人格 + 她的自我认识 + 对话人的常驻档案（这个人
+请求按供应商前缀缓存排布：system 消息是固定说明 + 渠道段 + 能力列表（见 ARCHITECTURE“渠道”）+ 人格 + 她的自我认识 + 对话人的常驻档案（这个人
 有画像时是画像一行加置顶事实，否则是置顶事实优先、再按重要度补事实；整行计、不超过 1000 字符，与本回合问什么无关；只有本人的私聊有，
 人格和档案不变则逐字节不变；画像只在后台整理改写时变）；后面是
 已落盘的对话历史。
@@ -170,7 +170,10 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   旁边记内容的 sha256，对不上就当没有。这一轮或重放窗口里读过没有标记的文件（`details.unmarked`），之后写的都不标；没有标记的改了也不标；工坊的成品按交件时
   记下的那次（`jobs`）。报给 Authority 的概况里带 `own`。聊天里 `companion_content` 的 `mine` 不带 ref 列出最近 20 件（`own:<路径>`），带 ref 一页 8000 字地读；
   `attach` 认这种 ref：执行器读出字节，经内容服务的 `ownFile` 存成这段私聊的 `task-file` 再附上，每次 run 每件只存一次。能发 txt、md、csv；别的类型、
-  `files` 没开（QQ、旧驱动）时照实说发不了。没有标记的、删掉的、猜的路径回答都一样：没有这一件。列和读在执行器本地做，不经内容服务。
+  `files` 没开（QQ、旧驱动）时照实说发不了。没有标记的、删掉的、猜的路径回答都一样：没有这一件。列和读在执行器本地做，不经内容服务，
+  结果带 `files_here`：这一回合能不能发文件（`input.files`）。私聊附注里“做过、可以给人看的东西有几件”那一行是 Authority 给的 `madeText`。
+- 把某个工具的字段当成工具叫（如 `activity`）：循环回 “Tool … not found”，`window.js` `withFieldHints` 把它改成“是哪个工具的字段、怎么写”，按工具定义生成，
+  不替她执行；经 pi-agent-core 的 `transformContext` 和落盘两处用同一个函数，不改循环。
 - 清空：运维在控制台点了清空后，Authority 下一次交出的醒来或工作区时间带 `workspaceClear`，桥原样放进 `input.workspaceClear`（只能和 `wake`
   一起）。执行器在这次 run 之前清空（`workspace.js` `clear`：`files/` 下的文件、子目录全删，`files/` 本身留着，链接只删链接本身、不跟随，
   `state.json` 重置），再经 `/v1/self` 报 `workspaceCleared: {files, dirs}`（失败时带 `failed` 错误码）和清空后的概况。清空失败或没报上去都不

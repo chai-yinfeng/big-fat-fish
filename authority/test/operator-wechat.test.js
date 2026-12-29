@@ -48,5 +48,5 @@ test('without a WeChat bridge socket the route is unavailable and the channel is
     const req = http.request({ socketPath: path.join(dir, 'op.sock'), path: route, method: body ? 'POST' : 'GET', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' } }, res => { let raw = ''; res.on('data', chunk => { raw += chunk; }); res.on('end', () => resolve({ status: res.statusCode, ...JSON.parse(raw) })); }); req.on('error', reject); req.end(body ? JSON.stringify(body) : undefined);
   });
   assert.equal((await call('/wechat', { ownerAccount: 'Z00' })).status, 503);
-  assert.deepEqual((await call('/world')).value.channels.find(c => c.id === 'wechat'), { id: 'wechat', name: '微信', status: 'not_configured', enabled: false, boundStreams: 0, expression: { voice: false, images: false, faces: false, stickers: false, split: true }, friends: true, receipts: 'unreliable' });
+  assert.deepEqual((await call('/world')).value.channels.find(c => c.id === 'wechat'), { id: 'wechat', name: '微信', status: 'not_configured', enabled: false, boundStreams: 0, expression: { voice: false, images: false, faces: false, stickers: false, split: true, files: true }, friends: true, receipts: 'unreliable' });
 });

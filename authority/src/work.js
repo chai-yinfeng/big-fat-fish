@@ -15,6 +15,7 @@
 // Storage (no schema change): in the metadata key 'initiative' (`workNext`, the asked-for time not handed out yet;
 // `workspace`, the newest report), and its log entries in 'initiative.log' (`type: 'work'`).
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
+import { fileName } from '../../capabilities/providers/file/notes.js';
 
 const MINUTE = 60000, HOUR = 60 * MINUTE, DAY = 24 * HOUR, BEIJING = 8 * HOUR;
 export const WORK = Object.freeze({
@@ -24,6 +25,8 @@ export const WORK = Object.freeze({
   summaryFiles: 100, pathChars: 240, briefingFiles: 10,
   /** The files she may show somebody that a wake-up with cards names. */
   madeFiles: 5,
+  /** Those a private chat's note names (`renderMade`). */
+  madeNamed: 3,
   /** The pages she read on her own that the briefing shows, and of each the title and excerpt as Authority kept them. */
   reads: 5,
 });
@@ -65,4 +68,10 @@ export function renderWorkBriefing({ now, workspace = null, items = [], reads = 
     ...renderReads(reads, now),
     ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
   ].join('\n');
+}
+/** The line of a private chat's note about what she made herself and may show (`files`: those marked `own`, newest first):
+ * how many there are and the names of the newest few. A fact, no request; '' when there is none. */
+export function renderMade(files) {
+  if (!files.length) return '';
+  return `你自己在工作区做过、可以给人看的东西有 ${files.length} 件，最近的：${files.slice(0, WORK.madeNamed).map(file => `「${fileName(file.path)}」`).join('、')}。内容用 companion_content 的 mine 看。`;
 }

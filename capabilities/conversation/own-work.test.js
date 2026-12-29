@@ -188,6 +188,8 @@ test('where a file cannot be sent, or not this kind, she is told so and nothing 
   ws.write('页面.html', '<p>MOCK', 'create', { own: true });
   const nowhere = chat(ws, { files: false }), first = await nowhere.run({ action: 'attach', ref: 'own:诗/MOCK.md' });
   assert.deepEqual([first.queued, first.delivered, nowhere.asked], [false, false, []]); assert.match(first.note, /这里发不了文件.*念一段.*别说已经发了/);
+  // Looked at first: the list and the text say what this turn can do.
+  for (const args of [{ action: 'mine' }, { action: 'mine', ref: 'own:诗/MOCK.md' }]) { assert.match((await nowhere.run(args)).files_here, /这里发不了文件/); assert.match((await chat(ws).run(args)).files_here, /这里现在能发/); }
   assert.equal((await nowhere.run({ action: 'mine', ref: 'own:诗/MOCK.md' })).text, 'MOCK-诗的内容');
   const wrong = chat(ws, { sendable: false }), second = await wrong.run({ action: 'attach', ref: 'own:页面.html' });
   assert.deepEqual([second.queued, wrong.asked.map(request => request.action)], [false, ['ownFile']]); assert.match(second.note, /这种文件发不了.*念一段/);
@@ -202,4 +204,27 @@ test('through the executor: a private chat reads the same workspace, a group run
   await f.executor.execute({ scope: { streamId: 'wechat:group:1', memoryEpoch: 0 }, requestId: 'g1', input: { text: '[叫你的人 · MOCK〔m-1〕] 你写了什么', group: true }, timeoutMs: 10000 });
   assert.equal(f.gateway.state.bodies.at(-1).tools, undefined);
   assert.equal(summaryOf(f.ws).list.find(item => item.path === '旧的.md').own, undefined);
+});
+
+test('the note of every private run says what Authority says she made, after what she remembers; that line in a wake-up or a group stops the run', async t => {
+  const f = await setup(t), line = '你自己在工作区做过、可以给人看的东西有 1 件，最近的：「MOCK.md」。内容用 companion_content 的 mine 看。';
+  const run = (id, input, scope = CHAT) => f.executor.execute({ scope, requestId: id, input, timeoutMs: 10000 });
+  const evidence = [{ ref: 'obs-1', eventId: 'e-1', role: 'user' }], lastNote = () => f.gateway.state.bodies.at(-1).messages.findLast(message => message.role === 'user').content[0].text;
+  f.gateway.state.script.push(reply('好'));
+  await run('c0', { text: 'MOCK', evidence }); assert.doesNotMatch(lastNote(), /做过/);
+  f.authority.state.madeText = line; f.authority.state.memory = 'MOCK-记得的';
+  for (const [id, input] of [['c1', { text: 'MOCK', evidence }], ['c2', { text: 'MOCK 到点', initiated: true }], ['c3', { text: 'MOCK 找他', initiated: true, light: true }]]) { f.gateway.state.script.push(reply('好')); await run(id, input); assert.ok(lastNote().includes(`MOCK-记得的\n${line}\n`), id); }
+  f.authority.state.groupStreams = ['wechat:group:1'];
+  await assert.rejects(run('g', { text: '[叫你的人 · MOCK〔m-1〕] MOCK', group: true }, { streamId: 'wechat:group:1', memoryEpoch: 0 }), { code: 'CONTEXT_UNAVAILABLE' });
+  await assert.rejects(run('w', { text: 'MOCK', wake: true }, OWN), { code: 'CONTEXT_UNAVAILABLE' });
+});
+
+test('activity called as a tool of its own in a wake-up: nothing is run, she is told how it is written, and the session keeps that answer', async t => {
+  const f = await setup(t);
+  await f.wake('w', 'MOCK', toolCall('activity', { action: 'search', query: 'MOCK' }));
+  const told = '没有叫 activity 的工具：activity 是 companion_self 的一个字段。这次什么都没做。要做就调用 companion_self，参数写成 {"activity":{"action":…}}。';
+  assert.equal(f.gateway.state.bodies[1].messages.at(-1).content, told);
+  assert.ok(!f.authority.state.requests.some(item => item.body?.activity), 'not done for her');
+  const stored = fs.readdirSync(f.sessionsDir).map(name => fs.readFileSync(path.join(f.sessionsDir, name), 'utf8')).join('');
+  assert.ok(stored.includes(JSON.stringify(told).slice(1, -1)) && !stored.includes('not found'));
 });

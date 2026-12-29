@@ -2093,7 +2093,7 @@
       "steps": [
         { "mockFriends": { "people": ["MOCK-OWNER", "MOCK-A", "MOCK-B", "MOCK-M"] } },
         { "mockAttach": { "from": "MOCK-OWNER", "person": "MOCK-OWNER" } },
-        { "expectChannel": { "id": "mock", "receipts": "unreliable", "friends": true, "expression": { "voice": false, "images": false, "faces": false, "stickers": false, "split": false } } },
+        { "expectChannel": { "id": "mock", "receipts": "unreliable", "friends": true, "expression": { "voice": false, "images": false, "faces": false, "stickers": false, "split": false, "files": false } } },
         { "expectChannel": { "id": "qq", "receipts": "reliable", "status": "ready" } },
         { "mockSay": { "from": "MOCK-M", "text": "MOCK-1-{run} 请记住：我的口头禅是海带结-{run}" } },
         { "mockExpectReply": { "to": "MOCK-M", "contains": "MOCK-REPLY-MOCK1-{run} 记下了" } },
@@ -2743,6 +2743,8 @@
         { "wechatSay": { "from": "MOCK-OWNER", "text": "OW1-{run} 你最近写了什么" } },
         { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-SHOW-OW1-{run} 写了首小诗" } },
         { "wechatExpectFile": { "to": "MOCK-OWNER", "name": "MOCK-OW1-{run}.md", "text": "MOCK-OW1-{run} 灯塔下面有一只鸟\n" } },
+        { "expectPrompt": { "userText": "OW1-{run} 你最近写了什么", "contains": "「诗/MOCK-OW1-{run}.md」", "in": "context" } },
+        { "expectPrompt": { "userText": "OW1-{run} 你最近写了什么", "contains": "念一段、讲讲，或者发文件", "in": "system" } },
         { "expectToolResult": { "userText": "OW1-{run} 你最近写了什么", "nth": 1, "contains": "\"ref\":\"own:诗/MOCK-OW1-{run}.md\"" } },
         { "expectToolResult": { "userText": "OW1-{run} 你最近写了什么", "nth": 2, "contains": "这是你自己做的，不是对方说的话" } },
         { "expectToolResult": { "userText": "OW1-{run} 你最近写了什么", "nth": 3, "contains": "\"queued\":true,\"delivered\":false" } },
@@ -2750,6 +2752,7 @@
         { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
         { "say": { "from": "MOCK-OWNER", "text": "OW1-{run} 这边也发我一份" } },
         { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-TOLD-OW1-{run} 这边发不了" } },
+        { "expectPrompt": { "userText": "OW1-{run} 这边也发我一份", "contains": "这里发不了文件", "in": "system" } },
         { "expectToolResult": { "userText": "OW1-{run} 这边也发我一份", "contains": "这里发不了文件" } },
         { "expectSilence": { "to": "*", "afterMs": 3000 } }
       ],

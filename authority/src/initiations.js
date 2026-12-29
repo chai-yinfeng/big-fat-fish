@@ -87,7 +87,7 @@ import { DEFAULT_CARD_ID } from './cards.js';
 import { NOTE_DELIMITER } from './policies.js';
 import { OPEN_INTENT_SQL, TIMED, TIMED_SQL, atDay, atText, dueOccurrence, intentExpiresAt, intentState, nextOccurrence, parseAt } from './intents.js';
 import { BRIEFING, OWN_ORIGIN, REFLECTION, freshAt, selfItemState } from './self-items.js';
-import { WORK, keptSummary, renderWorkBriefing, workRefusal } from './work.js';
+import { WORK, keptSummary, renderMade, renderWorkBriefing, workRefusal } from './work.js';
 import { recordBody, recordOf, writeRecord } from './self-records.js';
 import { ACTIVITY, MORNING, REACH, SELF_PERSON, SLEEP, WAKE, WAKE_OUTCOMES, beijingDay, beijingMidnight, clip, defaultOwnCount, keptOutside, nextWake, nightMinutes, nightPlan, refusedSelfText, refusedText, renderBriefing, renderCard, renderWatchedBriefing, cardOrder, renderMorning, renderQuietEvent, renderReachEvent, renderTimedAbout, renderTimedEvent, selfStream, webHost, withOwnTimes } from './wake.js';
 
@@ -1415,9 +1415,11 @@ export class InitiationDomain extends OpenDiaryDomain {
   }
   /** The files she may show somebody, as the executor last reported her workspace (work.js `keptSummary`): those marked
    * `own`, newest first, each under a short ref. None while a clear of the workspace is asked for. */
-  #madeFiles(own) {
-    return own.workspaceClear ? [] : (own.workspace?.list ?? []).filter(file => file.own === true).slice(0, WORK.madeFiles).map((file, index) => ({ ref: 'w' + (index + 1), path: file.path, at: file.at }));
+  #madeFiles(own, limit = WORK.madeFiles) {
+    return own.workspaceClear ? [] : (own.workspace?.list ?? []).filter(file => file.own === true).slice(0, limit).map((file, index) => ({ ref: 'w' + (index + 1), path: file.path, at: file.at }));
   }
+  /** The same files, as the line a private chat's note says of them (engine.js context: `madeText`). */
+  madeText() { return renderMade(this.#madeFiles(this.#initiative(), Infinity)); }
   /** Her work time (work.js) asked for in the wake-up that just ended, handed out now on this channel, or null (held
    * while the bridge is busy; dropped, and counted, once something stops it or an hour after she asked). */
   #workNext(own, log, capabilityId, { busy, world, now, asleep = false }) {

@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'speech-asr', title: '语音识别',
+  ability: { does: '听对方发来的语音', needs: 'receives.voice' },
   actions: [{ name: 'transcribe', mode: 'sync', model: { tool: 'companion_content', input: { ref: { required: true } }, rules: ['scopeBound', 'worldGuard', 'derivedNotEvidence'] }, content: { action: 'transcribe', fields: ['ref'], source: 'none' } }],
   // Local and free: the content service reports each run to the ledger (count, seconds of audio
   // heard, elapsed time). Nothing is refused on its account.
