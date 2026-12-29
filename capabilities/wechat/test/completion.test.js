@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './fixture.mjs';
-import { PACING } from '../../qq/pacing.js';
+import { PACING } from '../../channels/pacing.js';
 
 // A finished background job on WeChat, as on QQ (capabilities/qq/test/completion.test.js): told to the person who
 // registered it, in that person's own private conversation, in a turn she starts (`completion`) or with that person's

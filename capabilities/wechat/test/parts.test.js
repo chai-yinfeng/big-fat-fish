@@ -9,7 +9,8 @@ import { randomBytes, createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { eventFromDriver, wechatRequestId, FACTS, LOW_CONFIDENCE } from '../source.js';
 import { DriverClient } from '../driver-client.js';
-import { forget, forgetRecords } from '../dispatch-forget.js';
+import { forget } from '../dispatch-forget.js';
+import { forgetRecords as forgetRecordsBy } from '../../channels/forget.js';
 import { validate, load } from '../config.js';
 import { startFakeDriver } from './fake-driver.mjs';
 import { teardown } from './fixture.mjs';
@@ -67,6 +68,7 @@ test('the driver client speaks DRIVER-API.md to a driver and refuses answers of 
 });
 
 test('forgetting the bridge\'s records: in its process and offline, tombstones only, the same plan again changes nothing', t => {
+  const forgetRecords = (records, sourceEvents) => forgetRecordsBy(records, sourceEvents, wechatRequestId);
   const base = temp(teardown(t)), file = path.join(base, 'wechat-data/dispatch.json');
   const source = { streamId: 'wechat:private:Z01', eventId: 'wechat:Z01:4' }, id = wechatRequestId(source);
   const records = { [id]: { status: 'sent', receipts: ['x'] }, keep: { status: 'sent' } };

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge, DIARY_CODE_PHRASE } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { GROUP, groupFrom } from '../group.js';
 import { QQMedia } from '../media.js';
 import { channel } from '../../channels/index.js';

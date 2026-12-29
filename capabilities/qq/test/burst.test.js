@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { imageProbeLines } from '../source.js';
 
 /** A bridge with a fake clock and timer: nothing waits for real time. `advance(ms)` moves the clock and fires the

@@ -32,10 +32,10 @@ import { Workspace } from '../capabilities/conversation/workspace.js';
 import { ContentClient } from '../capabilities/media/client.js';
 import { channel } from '../capabilities/channels/index.js';
 import { timedFallback, timedInput, timedTurn } from '../capabilities/channels/timed.js';
-import { splitReply } from '../capabilities/qq/split.js';
+import { splitReply } from '../capabilities/channels/split.js';
 import { FACTS, THUMBNAIL_SEEN, eventFromDriver } from '../capabilities/wechat/source.js';
 import { derivedBlock, perceive } from '../capabilities/channels/perception.js';
-import { stripDeliveryEcho, takeStickerMarker } from '../capabilities/qq/stickers.js';
+import { stripDeliveryEcho, takeStickerMarker } from '../capabilities/channels/markers.js';
 import { mockPersona, readKey } from './prompt-cache-bench.mjs';
 
 /** The most this trial may ever cost, all runs and days together (CNY). */

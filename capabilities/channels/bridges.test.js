@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { bench, privateStream, groupOf, PEOPLE } from './bridges.fixture.js';
 import { DECLINE_MARK } from '../conversation/executor.js';
-import { PACING } from '../qq/pacing.js';
+import { PACING } from './pacing.js';
 
 const SHORT = 'MOCK 早上好', LONG = Array.from({ length: 5 }, (_, i) => `MOCK 第${i}段话`).join('\n\n');
 /** The same test on both channels: `is(qq, wechat)` picks what each is expected to do where they differ. */

@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { INITIATION_POLL_MS, SEND_HOLD_MS } from './bridge.js';
-import { PACING, pacingFrom } from '../qq/pacing.js';
+import { PACING, pacingFrom } from '../channels/pacing.js';
 import { groupFrom } from './group.js';
 
 /** Every key this bridge reads. */
@@ -18,7 +18,7 @@ export const KEYS = Object.freeze({
   stateFile: { required: true, range: 'absolute path' },
   initiationPollMs: { required: false, range: 'integer 1000..600000' },
   sendHoldMs: { required: false, range: 'integer 0..3600000; how long a ready reply waits for the login' },
-  pacing: { required: false, range: 'object, keys and ranges of capabilities/qq/pacing.js', keys: Object.keys(PACING) },
+  pacing: { required: false, range: 'object, keys and ranges of capabilities/channels/pacing.js', keys: Object.keys(PACING) },
   group: { required: false, range: 'object, keys and ranges of capabilities/wechat/group.js (a bad value refuses the start)' },
 });
 /** Where this channel's pacing differs from QQ's (the rest is QQ's): the wait for a burst is longer, because the screen

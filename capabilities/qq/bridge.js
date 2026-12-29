@@ -1,29 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { messageFromOneBot, inboundNotes, MAX_SEGMENTS, MAX_TEXT_CHARS, imageProbeLines, replyProbeLines, atProbeLines, senderProbeLine, cardName, quotedText, quoteLine, pokeFromOneBot, pokeProbeLine } from './source.js';
-import { GROUP, GroupBuffer, Limiter, addressed, flat, withMentions, speaker, groupLine, groupHead, groupQuoteLine } from './group.js';
+import { GROUP, withMentions, groupQuoteLine } from './group.js';
+import { GroupBuffer, Limiter, addressed, flat, speaker, groupLine, groupHead } from '../channels/group.js';
 import { sendCall } from './media.js';
 import { qqRequestId } from './worker-route.js';
-import { forgetRecords, forgetPending } from './dispatch-forget.js';
+import { forgetRecords, forgetKept } from '../channels/forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
+import { beijingDay } from '../../authority/src/wake.js';
 import { executeConversation, reportDelivery, typedLength, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS, MAX_DELIVERY_DESCRIPTION_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
-import { splitReply } from './split.js';
-import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from './pacing.js';
+import { splitReply } from '../channels/split.js';
+import { PACING, BURST_MAX_MEDIA, BURST_MAX_CHARS, segmentGap, firstDelay } from '../channels/pacing.js';
+import { takeStickerMarker, stickerMarkers, stripDeliveryEcho } from '../channels/markers.js';
 import { replySegments } from './faces.js';
 import { channel } from '../channels/index.js';
 import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channels/turns.js';
 import { JOB_REF, aboutOf, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
 import { timedFallback, timedInput, timedTurn } from '../channels/timed.js';
-import { takeStickerMarker, stickerMarkers, stripDeliveryEcho, asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
+import { asksToKeep, asksToKeepMany, frequencyLine, RECENT_REPLIES, KEEP_WINDOW_MS, MAX_KEEP_PER_REQUEST } from './stickers.js';
 
 const identifier = value => typeof value === 'string' && /^[1-9]\d{0,19}$/.test(value);
 export const FRIEND_REFRESH_MS = 10 * 60 * 1000;
 export const CONCURRENCY = 2;
 const STREAM_QUEUE_LIMIT = 10;
-// Beijing calendar day (Asia/Shanghai has no DST), independent of the host TZ.
-export const beijingDay = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
 /** How often the bridge asks Authority for a run she starts herself (only while connected and logged in). */
 export const INITIATION_POLL_MS = 60000;
 const INITIATION_PREFIX = 'qq:init:';
@@ -88,7 +89,7 @@ export const DIARY_CODE_QUOTED = '（日记口令）';
 export const isDiaryCodeReply = message => /^\s*你的日记口令是：/.test(typeof message === 'string' ? message : Array.isArray(message) ? message.map(segment => segment?.type === 'text' && typeof segment.data?.text === 'string' ? segment.data.text : '').join('') : '');
 export class QQBridge {
   /** faces: send her `[名字]` as small faces (only where the bridge sends without the content service); by default
-   * what QQ's channel declaration says (`expression.faces`). pacing: see pacing.js. group: see group.js. random, setTimer, clearTimer: the
+   * what QQ's channel declaration says (`expression.faces`). pacing: see channels/pacing.js. group: see group.js. random, setTimer, clearTimer: the
    * random source and the timer of the burst wait (tests pass their own). log: one line to the service's output. */
   constructor({ authority, port, onebot, executor, media, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), faces = channel('qq').expression.faces,
     pacing = PACING, group = GROUP, random = Math.random, setTimer = (fn, ms) => setTimeout(fn, ms), clearTimer = timer => clearTimeout(timer), log = line => process.stderr.write(line + '\n') }) {
@@ -375,10 +376,10 @@ export class QQBridge {
    * sticker frequency) is dropped too, as a restart would. The same job again finds only tombstones. */
   forgetDispatch(job) {
     if (!Array.isArray(job?.sourceEvents)) throw new Error('QQ_FORGET_PLAN');
-    const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents);
+    const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents, qqRequestId);
     if (dispatchForgotten) this.save();
     // The kept event of a forgotten message not answered yet goes as well (it holds the message's text).
-    if (forgetPending(this.turns.pending, job.sourceEvents)) this.turns.savePending();
+    if (forgetKept(this.turns.pending, job.sourceEvents, qqRequestId)) this.turns.savePending();
     this.sentTexts.clear(); this.lastPicture.clear(); this.recentPictures.clear(); this.recentStickers.clear();
     // The group lines kept in memory go as well (one of them may be what was forgotten).
     this.sentStreams.clear(); for (const group of this.groups.values()) { group.buffer = new GroupBuffer(this.groupSettings); }

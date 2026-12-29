@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { TurnLeases } from '../../../authority/src/turns.js';
 
 // A merged turn (authority/src/initiations.js, `next {merge:true}`): her reach-out to a person and the finished jobs of

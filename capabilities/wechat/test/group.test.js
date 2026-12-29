@@ -7,7 +7,7 @@ import { fixture } from './fixture.mjs';
 import { eventFromDriver, GROUP_FACTS, GROUP_NOTICES } from '../source.js';
 import { GROUP, groupFrom, groupCode, groupStream, memberActor, heartbeatHeld, HEARTBEAT_HEAD } from '../group.js';
 import { validate } from '../config.js';
-import { groupHead } from '../../qq/group.js';
+import { groupHead } from '../../channels/group.js';
 import { GROUP_CALLED, DECLINE_MARK } from '../../conversation/executor.js';
 import { opaqueMember } from '../../../authority/src/context.js';
 import { channel } from '../../channels/index.js';

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { WeChatBridge } from '../bridge.js';
 import { DriverClient } from '../driver-client.js';
-import { PACING } from '../../qq/pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { startFakeDriver } from './fake-driver.mjs';
 import { opaqueMember } from '../../../authority/src/context.js';
 import { renderMorning } from '../../../authority/src/wake.js';

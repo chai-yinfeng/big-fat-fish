@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { QQ_FACES, MAX_FACES_PER_MESSAGE, faceText, replySegments, withoutFaceMarkers } from '../faces.js';
-import { splitReply } from '../split.js';
+import { splitReply } from '../../channels/split.js';
 import { channel } from '../../channels/index.js';
 import { FACE_NAMES } from '../../channels/qq/manifest.js';
 

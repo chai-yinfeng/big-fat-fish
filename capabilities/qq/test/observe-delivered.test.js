@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Authority, DEFAULT_ENTITY_ID } from '../../../authority/src/engine.js';
 import { consolidationMessages } from '../../memory/consolidation.js';
 import { QQBridge, observedText } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { qqRequestId } from '../worker-route.js';
 import { observationFromOneBot } from '../source.js';
 

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 import { messageFromOneBot, quotedText, quoteLine, replyProbeLines, pokeFromOneBot, pokeProbeLine, QUOTE_CHARS } from '../source.js';
 import { DECLINE_MARK } from '../../conversation/executor.js';
 

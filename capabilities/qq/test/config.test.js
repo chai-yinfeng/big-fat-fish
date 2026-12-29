@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { load, validate, KEYS, defaults } from '../config.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 
 const GOOD = { authority: { socketPath: '/w/a.sock', tokenFile: '/w/t' }, conversation: { socketPath: '/w/c.sock', tokenFile: '/w/c' }, controlSocket: '/w/q.sock', operatorTokenHash: 'a'.repeat(64), onebotTokenFile: '/w/onebot.token', settingsFile: '/w/settings.json', stateFile: '/w/dispatch.json' };
 function file(t, value) {

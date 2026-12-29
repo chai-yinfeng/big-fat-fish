@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 
 // Her night on QQ (authority/src/initiations.js "Her night"). Bot 100, owner 200, friends 201 and 202; 203 is nobody's
 // friend. Asleep, a person's message is kept by Authority and nothing else happens; awake again, each conversation the

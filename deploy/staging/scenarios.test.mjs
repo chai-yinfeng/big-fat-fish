@@ -692,7 +692,7 @@ async function stack(t) {
   edit('authority.json', c => { Object.assign(c.operator, { modelSocketPath: path.join(base, 'ipc/model-control/control.sock'), qqSocketPath: path.join(base, 'ipc/qq-control/control.sock') }); c.content = { socketPath: path.join(base, 'ipc/content/content.sock'), tokenFile: path.join(base, 'authority-content/control.token') }; });
   const onebotPort = await new Promise(resolve => { const probe = net.createServer(); probe.listen(0, '127.0.0.1', () => { const { port } = probe.address(); probe.close(() => resolve(port)); }); });
   // The bridge asks for initiated runs every second here (production: every minute).
-  // A burst is still merged, after a short wait; split replies go without pauses (production: capabilities/qq/pacing.js).
+  // A burst is still merged, after a short wait; split replies go without pauses (production: capabilities/channels/pacing.js).
   // No poke cooldown (the bridge is restarted before every segment below, as staging does, so it is not needed for that).
   edit('qq-bridge.json', c => { c.onebotPort = onebotPort; c.initiationPollMs = 1000; c.pacing = { burstQuietMs: 500, burstMaxWaitMs: 1500, gapBaseMs: 0, gapPerLogMs: 0, gapJitterMs: 0, gapMinMs: 0, gapMaxMs: 0, firstMinMs: 0, firstMaxMs: 0, pokeCooldownMs: 0 }; });
   // No image runtime here either: the staging-only switch lets the fake OneBot's small PNGs through, as in staging.

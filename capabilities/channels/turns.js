@@ -1,7 +1,7 @@
 // When a channel bridge runs a turn: the part the QQ and WeChat bridges share. One serial queue per conversation, at
 // most `concurrency` turns at once across conversations, at most `streamQueueLimit` turns queued per conversation, and
 // the burst of a person's messages in quick succession answered by one turn (the numbers are the bridge's pacing:
-// capabilities/qq/pacing.js). Also shared: the turn lease Authority holds per person (one turn of a person at a time
+// pacing.js). Also shared: the turn lease Authority holds per person (one turn of a person at a time
 // across channels: authority/src/turns.js), and the messages received but not yet answered, kept on disk until their
 // turn ends so that a restart answers them instead of dropping them. What is the channel's own (how a message is read,
 // sent, worded) stays in its bridge.

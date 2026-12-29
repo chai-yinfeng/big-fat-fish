@@ -3,14 +3,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DRIVER_VERSION } from './driver-client.js';
 import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT, FACTS, THUMBNAIL_SEEN, openedSeen } from './source.js';
-import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
-// QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
-import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
+import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
+import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../channels/group.js';
 import { opaqueMember } from '../../authority/src/context.js';
 import { NIGHT_LOOK_WAIT_MS, NightContent, nightFileOf, nightOf, withNight } from './night.js';
-import { forgetRecords, forgetPending } from './dispatch-forget.js';
+import { forgetRecords, forgetKept } from '../channels/forget.js';
 import { createCleanupParty } from '../../authority/src/cleanup-party.js';
 import { reportCeiling } from '../../authority/src/ceilings.js';
+import { beijingDay } from '../../authority/src/wake.js';
 import { executeConversation, reportDelivery, typedLength, DECLINE_MARK, MAX_DELIVERY_MARKER_CHARS } from '../conversation/executor.js';
 import { replayDelivered } from '../conversation/delivery.js';
 import { channel } from '../channels/index.js';
@@ -18,11 +18,9 @@ import { TurnQueue, pendingFileOf, morningInput, NEWER_RETRIES } from '../channe
 import { JOB_REF, MAX_TURN_CHARS, aboutOf, completionEvent, takeCarried, withCarried, carried, carryEnded } from '../channels/completion.js';
 import { perceive, perceiveFile, derivedBlock } from '../channels/perception.js';
 import { timedFallback, timedInput, timedTurn } from '../channels/timed.js';
-// Shared with the QQ bridge as they are (pure functions, no QQ state): how a reply is cut into messages, the pauses
-// between them, and how her reply is cleaned of markers this channel cannot carry.
-import { splitReply } from '../qq/split.js';
-import { PACING, BURST_MAX_CHARS, segmentGap, firstDelay } from '../qq/pacing.js';
-import { takeStickerMarker, stickerMarkers, stripDeliveryEcho } from '../qq/stickers.js';
+import { splitReply } from '../channels/split.js';
+import { PACING, BURST_MAX_CHARS, segmentGap, firstDelay } from '../channels/pacing.js';
+import { takeStickerMarker, stickerMarkers, stripDeliveryEcho } from '../channels/markers.js';
 
 export const CONCURRENCY = 2;
 const STREAM_QUEUE_LIMIT = 10;
@@ -78,7 +76,7 @@ export class WeChatBridge {
   /** driver: a DriverClient (DRIVER-API.md). content: the content service through Authority (capabilities/media/
    * client.js ContentClient, this channel's credential), always in the scope of the conversation at hand: a finished
    * background job's result, and the person's pictures and stickers (filed under their message, looked at); without it
-   * no job is told here and no picture is looked at. pacing: capabilities/qq/pacing.js.
+   * no job is told here and no picture is looked at. pacing: capabilities/channels/pacing.js.
    * holdMs: SEND_HOLD_MS. group: group.js GROUP (or its overrides). random, sleep, clock, setTimer, clearTimer: tests
    * pass their own. log: one line to the service's output (never message text). */
   constructor({ authority, port, driver, executor, content, settingsFile, stateFile, clock = Date.now, sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), pacing = PACING, holdMs = SEND_HOLD_MS, group = GROUP,
@@ -634,9 +632,9 @@ export class WeChatBridge {
    * each forgotten message becomes a tombstone, and the channel facts kept in memory go. */
   forgetDispatch(job) {
     if (!Array.isArray(job?.sourceEvents)) throw new Error('WECHAT_FORGET_PLAN');
-    const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents);
+    const dispatchForgotten = forgetRecords(this.state.records, job.sourceEvents, wechatRequestId);
     if (dispatchForgotten) this.save();
-    if (forgetPending(this.turns.pending, job.sourceEvents)) this.turns.savePending();
+    if (forgetKept(this.turns.pending, job.sourceEvents, wechatRequestId)) this.turns.savePending();
     // What is kept of a night's message, and the result of a look at its picture still under way.
     this.night.remove(job.sourceEvents.map(wechatRequestId));
     this.facts.clear(); this.wide = [];
@@ -707,7 +705,7 @@ export class WeChatBridge {
   hear(group, line) { group.buffer.push(line, this.clock()); group.pending++; }
   /** A member's message in a group. The group is remembered for the operator's list (its title, never what was said).
    * Not an enabled group: dropped at once. A code two titles share: dropped. Otherwise it is a line of that group,
-   * kept in memory only, unless it calls her (capabilities/qq/group.js `addressed`; there is no quote to her on this
+   * kept in memory only, unless it calls her (capabilities/channels/group.js `addressed`; there is no quote to her on this
    * screen): then, within the limits, it joins the group's burst and is answered by one group turn. */
   async receiveGroup(event, cfg, arrival, raw, recovered = null) {
     const { title, code, streamId, speaker, actorId, mentionsSelf, memberCount } = event.group, known = this.seenGroups.get(code);

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { QQBridge, DIARY_CODE_PHRASE, DIARY_CODE_NONE, DIARY_CODE_QUOTED, diaryCodeReply, isDiaryCodeReply } from '../bridge.js';
-import { PACING } from '../pacing.js';
+import { PACING } from '../../channels/pacing.js';
 
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };
 // Visibly fake: the bot is 100, the owner 200, a friend 301 (on the list) and another 302 (not on it).
