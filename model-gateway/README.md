@@ -215,7 +215,7 @@ and a ledger that cannot be written never fails or delays one.
   `cooldown`, `not_configured`, `busy`, `blocked`), `units` (chat and consolidation: reported
   `inputTokens` / `outputTokens`; speech: `chars`, `audioSeconds`), `costYuan`, `busyMs`.
 - A search or page read (`/v1/web/search`, `/v1/web/fetch`) marked `purpose: 'self'` is counted in the row `web-self`
-  instead of web's (and not in `webCalls`): one she makes on her own, in her own conversation (a wake-up or her work time).
+  instead of web's (and not in `webCalls`): one she makes on her own, in her own conversation (a wake-up).
   The money stays in the `web` spend category, so the cap stops them like web. Any other `purpose` is 400 and the mark is
   never sent to the provider. The content service sets it from the scope Authority bound (`personId` `person:self`,
   `capabilities/media/service.js` `webPurpose`), never from the request: `/v1/content` is closed to the declared

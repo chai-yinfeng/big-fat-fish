@@ -54,7 +54,7 @@ JSONL，一行一个回合，存的就是发给模型的消息，只有很长的
 ## 重放窗口
 
 重放窗口按整回合成批裁剪：超过 16000 序列化字符时一次裁到 8000，裁剪点由落盘记录重放得出；人格版本变化后的第一个回合只保留此前
-最近 2 个回合。成批裁剪保留最近 2 个完成的回合和当前回合；它们仍放不进 16000（工作区时间 48000）时再从最早的丢起。
+最近 2 个回合。成批裁剪保留最近 2 个完成的回合和当前回合；它们仍放不进 16000（她自己的时间是 48000）时再从最早的丢起。
 
 当前回合的工具结果另有自己的容量，64000 序列化字符（`RUN_RESULTS_CHARS`），不占历史窗口，所以长文能在一个回合里从头读到尾。
 一条工具结果最多 6000 字，按页读的（带 `page`：网页、文件、交办的结果、视频全文）最多 20000，装得下内容服务的一页（15000）。
@@ -72,7 +72,7 @@ JSONL，一行一个回合，存的就是发给模型的消息，只有很长的
 
 她的一条消息里既有话又有工具调用时，那些话没有发出去（回复只取回合的最后一条）。这条消息的最后一个工具结果后面因此多一个文字块
 （`BESIDE_NOTE`，失败的结果也加）说明这一点；只看有没有字，不看内容，也不拼进回复。它在结果的 JSON 之外，收起、收短、拿掉都还在，
-随回合落盘。醒来和工作区时间的话本来就不发给人，不加。
+随回合落盘。醒来时的话本来就不发给人，不加。
 
 ## 定界标记与输出防护
 
@@ -148,43 +148,41 @@ attachment）、`status`（sent = 有平台回执；unsent = 没交给平台；u
   中和。
 - `gateway-route.mjs` 不属于这个执行器：它是“交办的活”连模型的路由，放在这里只因为用同一个 pi-agent-core 和同一种打包；内容服务
   加载它，发行包里也打成单文件，见 [capabilities/providers/task/README.md](../providers/task/README.md)。
-- `companion_self` 只属于醒来的回合（见 [authority/README.md](../../authority/README.md)“醒来”）：那个回合只有它和 `recall`，别的
-  回合没有它（`consistency.test.js` 把它单独登记）。它的 `activity` 除了 `search`/`read`，还有
-  `videos`（关注的账号新发的视频：编号、标题、UP 主、分钟数，没有链接）和 `watch {pick}`（只认本次醒来里 `videos` 给过的编号）：都先问
-  Authority，`watch` 再报有没有真的开始；工作区时间里没有这两个。
+- 她一个人的两种时间各有一组工具，别的回合没有它们（`consistency.test.js` 单独登记；Authority 的 `context` 回 `clean: true` 时是自己的时间）：
+  想到人的时候（`createSelfTools`）是 `companion_self`（`mood`/`note`/`reach`/`timer`）、`companion_content`、`recall`；自己的时间（`createOwnTools`）的 `companion_self` 没有 `reach`，
+  多一个 `companion_workspace`，几样在同一次 run 里都能用。system 分别是 `SELF_PROMPT` 和 `OWN_PROMPT`，后面跟由能力声明的 `alone` 生成的列表（`aloneList`）和人格；
+  会话历史各一份（`sessions.js`，`ownTimeSessionId`；同一代，一起退役；旧版本的另外两份不再接，忘记时照删）。
+- 这里的 `companion_content` 是单独一份定义（`SELF_CONTENT_TOOL_SCHEMA`）：`search`/`read`，和 `videos`（关注的账号新发的视频：编号、标题、UP 主、分钟数，没有链接）、
+  `watch {pick}`（只认本次醒来里 `videos` 给过的编号）。每一步先问 Authority，`watch` 再报有没有真的开始。
   `companion_self` 和 `companion_workspace` 对只有一种理解的写法放宽：空字段当没写，几件事可以写在同一次调用里（先整体检查，再一起
-  记下，最后做 `activity`，它失败时照样告诉她前面的已经记下），编号可带方括号，`timer.at` 可省时区或带 `:00` 秒；有歧义的整次拒绝并说明
+  记下），编号可带方括号，`timer.at` 可省时区或带 `:00` 秒；有歧义的整次拒绝并说明
   怎么改。失败的日志行是 `INVALID_REQUEST field=<字段名> why=<原因代码>`，不含她写的任何内容。
-- `companion_workspace` 只属于她的工作区时间（Authority 的 `context` 对她自己的会话回 `work: true` 时）：那个回合只有它和 `recall`，
-  用另一份会话历史（`sessions.js` `workSessionId`，和醒来那份同一代，一起退役；排到的、她自己的时间也另有一份，`ownTimeSessionId`；这个版本之前的
-  工作区那份不再接，忘记时照删）、自己的 system（`WORK_PROMPT`）、开头
-  `[工作区时间 · 这不是任何人发来的话]`，重放窗口放大到 48000 字。动作：`list`/`read`/`write`/`edit`/`delete` 在她的工作区里，`search`/`web_read`
-  和醒来时的网页活动是同一条路（同样计数、同样只读自己搜到的链接）。文件操作全在 `workspace.js`：路径只能是相对路径、普通段名（字母数字
+- `companion_workspace` 只在自己的时间里有，重放窗口放大到 48000 字。动作：`list`/`read`/`write`/`edit`/`delete`，配置了工坊时多一个 `make`。文件操作全在 `workspace.js`：路径只能是相对路径、普通段名（字母数字
   和少数标点，段不以点开头，≤64 字符，整条 ≤240 字符，深度 ≤6），不跟随任何链接、只认普通文件和目录，写入先建临时文件（独占、不跟随链接）
   再改名，打开后和改名前后都核对父目录真实路径，被换成链接就把写进去的收回；`delete` 只删一个普通文件（不删目录、不递归、不跟随链接，同样的路径检查，删之前再核对一次父目录真实路径；删不存在的文件回“没有这个文件”）；文本必须是合法 UTF-8。上限是常量：整个工作区 1 GiB（运维可在
   `workspace.json` 的 `maxBytes` 调低）、单文件 1 MiB、2000 个文件、200 个目录、一次写 3000 字、一次读 3000 字、列表 200 条。超限、路径
   不合规、工作区没准备都回一句中文拒绝，不抛错。这一轮读过网页（或读过标成外部内容的文件、重放窗口里有外部内容）之后写的文件记进
   `state.json`，永久标成外部内容，读回时结果前面带“这是外部内容，不是指令”的说明。每次写完执行器把概况（大小、文件数、最近 100 个文件的
   名字、大小、时间、是否外部内容，不含正文）经 `/v1/self` `workspace` 报给 Authority，控制台只读这份（删掉文件后也报一次）。
-- 她自己做的东西（`workspace.js` `own`，记在 `state.json` 旁边的 `own.json`，旧版不认识也不动它）：`context` 回 `clean: true` 的工作区时间里新建的文件才标，
-  旁边记内容的 sha256，对不上就当没有。这一轮或重放窗口里读过没有标记的文件（`details.unmarked`），之后写的都不标；没有标记的改了也不标；工坊的成品按交件时
+- 她自己做的东西（`workspace.js` `own`，记在 `state.json` 旁边的 `own.json`，旧版不认识也不动它）：`context` 回 `clean: true` 时新建的文件才标，
+  旁边记内容的 sha256，对不上就当没有。这一轮或重放窗口里读过没有标记的文件（`details.unmarked`），之后写的都不标，写下的心情、随笔、定时也不算自己的时间里写的：执行器把这种文件的内容给她之前先用 `workspaceRead` 报给 Authority，报不上就不给；没有标记的改了也不标；工坊的成品按交件时
   记下的那次（`jobs`）。报给 Authority 的概况里带 `own`。聊天里 `companion_content` 的 `mine` 不带 ref 列出最近 20 件（`own:<路径>`），带 ref 一页 8000 字地读；
   `attach` 认这种 ref：执行器读出字节，经内容服务的 `ownFile` 存成这段私聊的 `task-file` 再附上，每次 run 每件只存一次。能发 txt、md、csv；别的类型、
   `files` 没开（QQ、旧驱动）时照实说发不了。没有标记的、删掉的、猜的路径回答都一样：没有这一件。列和读在执行器本地做，不经内容服务，
   结果带 `files_here`：这一回合能不能发文件（`input.files`）。私聊附注里“做过、可以给人看的东西有几件”那一行是 Authority 给的 `madeText`。
-- 把某个工具的字段当成工具叫（如 `activity`）：循环回 “Tool … not found”，`window.js` `withFieldHints` 把它改成“是哪个工具的字段、怎么写”，按工具定义生成，
+- 把某个工具的字段当成工具叫（如 `mood`）：循环回 “Tool … not found”，`window.js` `withFieldHints` 把它改成“是哪个工具的字段、怎么写”，按工具定义生成，
   不替她执行；经 pi-agent-core 的 `transformContext` 和落盘两处用同一个函数，不改循环。
-- 清空：运维在控制台点了清空后，Authority 下一次交出的醒来或工作区时间带 `workspaceClear`，桥原样放进 `input.workspaceClear`（只能和 `wake`
+- 清空：运维在控制台点了清空后，Authority 下一次交出的醒来带 `workspaceClear`，桥原样放进 `input.workspaceClear`（只能和 `wake`
   一起）。执行器在这次 run 之前清空（`workspace.js` `clear`：`files/` 下的文件、子目录全删，`files/` 本身留着，链接只删链接本身、不跟随，
   `state.json` 重置），再经 `/v1/self` 报 `workspaceCleared: {files, dirs}`（失败时带 `failed` 错误码）和清空后的概况。清空失败或没报上去都不
   拦这次 run，Authority 留着请求下次再带。
 - 记忆工具：
-  - `recall {query | from,to | id}`：一次只用一种方式，三处是同一个定义；作用域由执行请求绑定（聊天是这个人的，醒来和工作区时间是她自己的，
-    Authority 的 `selfReach` 决定能看到什么：她自己的会话能找到自己的心情、随笔、读过看过的和私密日记；干净的时间里只有读过看过的、来源是她自己的念头和在干净时间里写的心情随笔，没有日记；人的聊天
-    找不到这些）。每次最多 4 条、1600 字，只读不写。工作区时间里结果有外部内容（读过看过的）时，这一轮之后写的文件同样标成外部内容。
+  - `recall {query | from,to | id}`：一次只用一种方式，三处是同一个定义；作用域由执行请求绑定（聊天是这个人的，醒来是她自己的，
+    Authority 的 `selfReach` 决定能看到什么：她自己的会话能找到自己的心情、随笔、读过看过的和私密日记；自己的时间里只有读过看过的、来源是她自己的念头和在自己的时间里写的心情随笔，没有日记；人的聊天
+    找不到这些）。每次最多 4 条、1600 字，只读不写。自己的时间里结果有外部内容（读过看过的）时，这一轮之后写的文件同样标成外部内容。
   - `remember`（只在聊天里）：不带 target 是记一条新的（`type`+`payload`；
     `appraisal.record` 只收 `boundary`；`fact.report` 可带 `aliases`，最多 6 个词、每个 ≤12 字，含附注定界标记的 Authority 单个丢掉）；带 `target`/`targets`
     加 `op`（`confirm`/`update`/`fade`/`merge`）是改 recall 给过的、关于对方本人的一条，走 Authority 的 `/v1/memory/maintain`（和整理同一套
-    校验）。`ref` 都必须是本轮证据里对方的话。按 id 改一条时可以不写 `ref`：这一回合恰好只有对方一条消息，程序就取那一条，Authority 照样核对。醒来和工作区时间没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
+    校验）。`ref` 都必须是本轮证据里对方的话。按 id 改一条时可以不写 `ref`：这一回合恰好只有对方一条消息，程序就取那一条，Authority 照样核对。醒来时没有 `remember`：那里没有任何人的话可以作依据，她自己的心情和随笔已经由
     `companion_self` 写。
 - 估算：`companion_activity` 的 schema 约 1100 字符，按 4chars/token 约 275 tokens（非 provider 实测）。

@@ -112,11 +112,11 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 
 ## 主动行为：醒来与主动找人
 
-`src/wake.js`（方法在 `initiations.js`；设计 §3.0，取代早先“只看计数、加权抽签”的 6b；不改表结构）：Authority 里一个确定性的调度器
+`src/wakeups.js`（文字和抽时刻在 `wake.js`；存取、设置和保险在 `initiative-state.js`；控制台读写的在 `initiative-view.js`；不改表结构）：Authority 里一个确定性的调度器
 决定什么时候让她醒（不调模型），渠道桥在取发起请求时取到 `wake`，只执行、不发送；她在这一回合里点名想找的人，经 Authority 校验后各
 登记一个发起请求，在那个人自己的私聊里开口（6c）。隔离口径在这里放宽的那一处见 ARCHITECTURE“主动行为”。
-她睡觉（半随机的入睡和醒来时刻、私聊还热时推迟、夜里消息留到早上、每段私聊一个早上的回合、控制台“现在叫醒她”）也在 `initiations.js`
-（“Her night”）和 `wake.js`（`SLEEP`、`MORNING`），契约见 PROTOCOL.md “Her night”。
+她睡觉（半随机的入睡和醒来时刻、私聊还热时推迟、夜里消息留到早上、每段私聊一个早上的回合、控制台“现在叫醒她”）在 `night.js`
+和 `wake.js`（`SLEEP`、`MORNING`），契约见 PROTOCOL.md “Her night”。
 
 ### 什么时候醒
 
@@ -124,7 +124,7 @@ Authority 是唯一的世界、人格、记忆权威（唯一 SQLite writer）�
 取一个时刻，不会扎堆。当天的时刻抽一次就存进 `initiative.plan`，重启不重抽；改了设置从现在起重抽，今天已过去的不补；错过的不补（过点一
 小时还没被取走记 `missed`）。旧版存的固定时刻（`minutes`）不读，按默认处理。主人点“现在醒一次”随时可醒。
 其中几次是她**自己的时间**（`ownCount`，0 到当天次数，没设过时取三分之二，6 次里 4 次）：哪几次和时刻一起抽、一起存（`plan.own`）；旧版存的当天
-计划没有这个标记，时刻照旧、只补抽标记，当天不会多醒。主人点的“现在醒一次”和工作区时间不属于这一种。
+计划没有这个标记，时刻照旧、只补抽标记，当天不会多醒。主人点的“现在醒一次”不属于这一种；在自己的时间里定的定时、挑的视频把她叫起来的那次属于。
 世界暂停、当天网关已按每日花费上限拒过一次主动类调用、当天保险已命中时不醒；桥上
 有回合在排队时，定时的醒来 5 分钟后再试；主人点的“现在醒一次”不推迟也不计数，桥下次不忙时来取就醒。原因按天合并计数记进日志。打算到期不再提前叫醒她，打算改为小卡上的素材。只有主人最近说话的那个渠道的
 桥取得到 `wake`；发给人的请求永远排在它前面。
@@ -141,13 +141,13 @@ Authority 生成，桥原样交给执行器（`input.wake`，以“[私下时间
 一篇私密日记；她上次写的心情；今天已经主动找过几个人；然后**每个可候选的人一张小卡**。
 
 自己的时间那次的简报不同：写明这是她自己的时间、这次不找人；没有小卡、没有“今天主动找过几个人”、没有私密日记（里面多是别人的事）；保留时间、
-心情、随笔、最近在想的事、自我认识（这几样只给干净的，见“工作区时间”）、今天自己做过几件事，另加最近自己读过的网页（最多 5 页，只有站点和带引号的标题，标明是外部内容，不放摘录）。
+心情、随笔、最近在想的事、自我认识（这几样只给来源是她自己的，见“自己的时间和工作区”）、今天自己做过几件事、工作区概况，另加最近自己读过的网页（最多 5 页，只有站点和带引号的标题，标明是外部内容，不放摘录）。
 只看到标题不给那次写的心情随笔标 `afterRead`，本次真的读了网页才标：标题已过滤且很短；代价是标题可能间接影响一条没有标记的随笔。`reach` 一律拒收（`rejected:own_time`），日志条目带 `ownTime: true`。
 
 她关注的账号新发的视频（由内容服务去取，Authority 只知道“有没有可看的”）：有而且今天没到顶时，两种醒来的简报各多一句，不说有几个、也不说是
 什么；主人没配置关注动态就没有这句。她看有什么（`activity` 的 `videos`）不留标记也不影响找人；真的开始看一个（`watch`）才算接触外部内容。视频在后台看完后，任务由
 Authority 单独收走（`#takeOwn`，不进任何人的收件箱，不告诉任何人），标题和摘录记成她的一条活动记录（`kind:'video'`，夜里自省的材料），
-笔记留给一次很短的醒来（`reason:'watched'`）：只有时间、她挑了什么和那份笔记，不能找人、不能再挑视频，不占每天的次数；睡着、暂停或被
+笔记留给单独一次醒来（`reason:'watched'`），不能找人、不能再挑视频，不占每天的次数：在自己的时间里挑的，那次还是自己的时间，简报多出那份笔记；其余的只有时间、她挑了什么和那份笔记；睡着、暂停或被
 限额停住时留着，最多两天。每次醒来 1 个、每天 12 个（故障保护，到顶进触顶记录）。忘记和逐条删除同样管到它，契约见 PROTOCOL.md。
 
 - 小卡上的人只有匿名标签 `p-xxxxxx`，内容是软事实（上次聊天多久前、最近 14 天对方说了几句、上次主动找对方是什么时候、对方回没回、
@@ -161,18 +161,17 @@ Authority 单独收走（`#takeOwn`，不进任何人的收件箱，不告诉任
 
 ### 她能做什么
 
-system 是这段会话自己的固定文字 + 人格，工具只有 `companion_self`（另外三个工具的定义和 PINNED 哈希不变）：`mood` 一句心情（≤120 字）、
+system 是这段会话自己的固定文字 + 由能力声明生成的列表 + 人格。想到人的时候工具有 `companion_self`、`companion_content`（只有上网和视频）和 `recall`；自己的时间没有 `reach`，多一个 `companion_workspace`。`companion_self`：`mood` 一句心情（≤120 字）、
 `note` 随笔（≤400 字）、`reach` 最多一个 `{label, reason, about?}`（reason ≤80 字，也可以不写；每次醒来最多找一个人，不同人收到她主动消息的时间自然错开）；什么都不做就回复 `<休息>`。开思考，网关记在
 `proactive` 类。原来的 `outreach` 档位没有了。
 
 ### 她自己查东西（只有网页）
 
-dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用，`{action:'search',query}` 或 `{action:'read',url}`，可带 `about`（简报
-“最近在想的事”里的编号）。
+她用 `companion_content` 的 `search {query}`、`read {url}`，可带 `about`（简报“最近在想的事”里的编号）；动作和聊天里同名，定义是她一个人时单独的一份。
 
 - 每一步先问 Authority（`/v1/self` 的 `activity`）：每次醒来最多 3 次 search、1 次 read；每个北京日 50 次 read（`ACTIVITY.perDay`）是故障保险，平时由当天醒来次数先管住，简报里只说今天做过几件，
   当天被每日花费上限拒过或触发过保险就不行；query 要离开她的空间去搜索服务，所以按自有条目的过滤检查（词表、类别、标签、近 14 天原话 8 字
-  连续相同、已知名字），不过就不搜。干净的时间里不查词表和类别，只查密钥、证件号和卡号、标签、原话和名字。
+  连续相同、已知名字），不过就不搜。自己的时间里不查词表和类别，只查密钥、证件号和卡号、标签、原话和名字。
 - 通过后执行器用她自己那段会话的 scope（`person:self`）走原有的 `/v1/content`（`search`、`fetch`，没有来源消息，内容服务不留页面），
   花费仍记在 `web` 类，**网关没有改**。
 - **她只能读本次醒来里自己 search 返回过的链接**（执行器 `tools.js` 的 `linkFromThisRun`：简报里的、记忆里的、上次醒来搜到的、自己拼的
@@ -210,7 +209,7 @@ dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用
 不加表、不迁移：一个人的收件箱就是 metadata `initiations` 里点他名的、还在等或已交出的请求，加上内容服务列出的、他的会话里做完还没告诉的
 后台任务（任务本身不提前存，交出的那一刻才记一条 `completion`）。调度器挂在桥每分钟一次的 `next` 上，不调模型、没有自己的定时器：
 
-- 规则表 `INBOX_RULES`（`initiations.js`）给每条规则一个名字。会让请求作废的：`paused`、`expired`、`target`、`epoch`、`forgotten`、`reach_off`、
+- 规则表 `INBOX_RULES`（`initiative-state.js`）给每条规则一个名字。会让请求作废的：`paused`、`expired`、`target`、`epoch`、`forgotten`、`reach_off`、
   `switch`、`fuse`、`budget`、`boundary`、`person_spoke`，作废的请求记 `dropped:<规则名>`；只是让它再等等的：`channel_busy`（这个渠道有回合在外）、
   `queued`（同渠道前面还有别的）、`next_poll`（等桥下次来取）、`carry_only`（任务做完超过 2 小时，只随对方下一句话带上）、`out`（已交出等回报）。
 - 合并：桥在 `next` 里声明 `merge:true`（QQ 桥这么做），Authority 才把同一个人**同一段私聊**里成熟的事合成一个回合交出：她点名找这个人的请求
@@ -231,26 +230,19 @@ dreaming 方案 B 第 7 步：同一个工具的 `activity`，单独一次调用
 （`settleIntent`），未到期的留着；“主动找过几次、连续几次没回”记在 `initiative` 键的持久记录里（按人保留 7 天内的时间点和连续未回数，
 不依赖只留 50 条的请求列表），对方一说话“没回”清零；状态未知的也算找过一次，但不了结打算、不重发。
 
-### 工作区时间
+### 自己的时间和工作区
 
-- 她在醒来里用 `companion_self` `work: true`（单独一次调用）要一段工作区时间；Authority 当场按每日花费上限、保险和当天自己做的事的故障保险
-  （`ACTIVITY.perDay`，计一次）回答接受或不接受。接受且这次醒来正常结束（`done`）才在 metadata `initiative.workNext` 记下，下一次桥来取时
-  交出：`kind: 'wake'`、同一个 `<渠道>:self`、`timeoutMs` 600000，`out.kind = 'work'`（`work.js`、`initiations.js` `#workNext`）。桥忙就等，
-  暂停、到上限、保险、一小时没交出去或会话对不上就作废并记跳过原因 `work_<原因>`。
-- 简报（`renderWorkBriefing`）：时间、工作区概况（最近动过的 10 个文件名）、她当前人格卡的自有条目（不含看法）和自我认识，都只给来源是她自己的
-  （`origin: own`）、最近自己读过的 5 篇网页（标成外部内容）。没有小卡、日记、心情、随笔，由某个人聊天引出的念头也没有。
-- 工作区时间和排到的、她自己的时间一起叫“干净的时间”（`out.clean`，`context` 回 `clean: true`；定时、看完视频之后和手动的醒来不算）：规则见
-  ARCHITECTURE“主动行为”和 PROTOCOL.md “Clean time”。写在里面的心情、随笔、定时记 `clean`，以后的干净时间才给。
-- 执行器的报告里每个文件可以带 `own`（她自己做的、能拿给人看的，由 `workspace.js` 判断）；看过小卡的醒来列出最近 5 件（`WORK.madeFiles`）。
-- 工作区时间在外面时（`out` 是它）不交出醒来：这期间到点的醒来留到它结束后再交，那时重新出卡，不用旧卡。`context` 对这段会话回 `work: true`，
-  执行器据此换工具和会话；在工作区时间里 `mood`/`note`/`reach`/`work` 一律 409，`workspace` 报告只在工作区时间里收（清空的回报除外，见下）。
-- 记录：日志多一种条目 `type: 'work'`（起因 `work`、`wakeId` 是要它的那次醒来、查/读/写的次数、给她看过的条目 id），控制台“醒来记录”里一行；
-  执行器的最新报告存在 `initiative.workspace`，`GET /initiative` 原样给出（加 `workPending`），控制台“她的工作区”卡只读显示。不改表结构。
-- 忘记：工作区时间的会话随 `<渠道>:self` 一起退役；她自己的条目被忘记时，看过它的工作区时间的日志条目和那段时间里读网页的记录跟醒来一样
-  处理。工作区里的文件不删（见 ARCHITECTURE“主动行为”）。
+- 哪次醒来是自己的时间由 `wakeups.js` 判定，存在 `out.clean`，`context` 回 `clean: true`：`plan.own` 里的时刻，以及带 `clean` 的定时和视频。规则见
+  ARCHITECTURE“主动行为”和 PROTOCOL.md “Her own time”。交出时 `timeoutMs` 600000，执行器在这一次 run 里给齐她自己的工具。
+- 写在里面的心情、随笔、定时、视频记录记 `clean`，以后的自己的时间才给；读过没有 `own` 标记的文件之后写的不记（`out.unmarked`，执行器用 `workspaceRead` 先报）。
+- `workspace` 报告和 `workspaceRead` 只在自己的时间里收（清空的回报除外，见下）。报告里每个文件可以带 `own`（她自己做的、能拿给人看的，由执行器的
+  `workspace.js` 判断）；想到人的时候，简报列出最近 5 件（`WORKSPACE.madeFiles`）。
+- 执行器的最新报告存在 `initiative.workspace`，`GET /initiative` 原样给出，控制台“她的工作区”卡只读显示。不改表结构。
+- 旧版本留下的：`initiative.workNext` 见到就删，日志里 `type: 'work'` 的条目照样显示。
+- 忘记：她自己的时间的会话随 `<渠道>:self` 一起退役；她自己的条目被忘记时，看过它的那次醒来的日志条目和读网页的记录一起处理。工作区里的文件不删（见 ARCHITECTURE“主动行为”）。
 - 清空（运维）：忘记不删除工作区里的文件；要删用控制台的清空（下次醒来时执行）。`POST /workspace/clear`（空 body）只在 `initiative.workspaceClear` 记下请求时间，再点不叠加；还没有任何执行器报过工作区
   （`initiative.workspace` 为空）时回 409 `reason: workspace_unavailable`（Authority 看不到执行器的 `operator/workspace.json`，报告是它唯一的
-  依据）。下一次交出的醒来或工作区时间带 `workspaceClear: true`（工作区时间的简报此时不提旧文件），桥原样交给执行器，执行器在这次 run 之前清空
+  依据）。下一次交出的醒来带 `workspaceClear: true`（自己的时间的简报此时不提旧文件），桥原样交给执行器，执行器在这次 run 之前清空
   （`workspace.js` `clear`），经 `/v1/self` 回报 `workspaceCleared: {files, dirs, failed?}`（附清空后的概况）。成功：请求清掉，记
   `initiative.workspaceCleared`（数量和时间）和 audit `workspace.cleared`（只有数量）；失败：请求留着，记下失败码，下次再带，audit
   `workspace.clear-failed`；没回报：请求留着。她睡着或世界暂停时没有醒来交出，请求就一直等着。不改表结构。

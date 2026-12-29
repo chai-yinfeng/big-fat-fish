@@ -206,7 +206,7 @@ here clicks or opens anything; it is read from the frame the driver reads the ch
   encoded it as PNG and holds it **in memory only** under this id (32 lowercase hex characters, random). It is the
   thumbnail as shown in the chat, not the original picture. A sticker is
   only recognised, never added to her own sticker collection.
-- **`opened`** on an `image` event of a private chat (driver 0.6.0 on; not in production yet): `{ "mediaId", "width", "height" }`,
+- **`opened`** on an `image` event of a private chat (driver 0.6.0 on): `{ "mediaId", "width", "height" }`,
   the picture as WeChat's viewer copies it, as PNG or JPEG bytes under an id of its own, with the pixels its header says
   (before any EXIF turn). It comes beside the event's own `mediaId`, which stays the thumbnail's, so a bridge that does not
   know it works as before. It is **not promised to be the original**: that depends on what the person sent and on what

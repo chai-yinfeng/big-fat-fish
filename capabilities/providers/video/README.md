@@ -84,7 +84,7 @@ Authority 核对它确实是这段对话里的一条观察后才放行。
 她自己看的视频只有一个来源：她关注的账号新发的视频（关注动态）。没有 `operator/providers/video-feeds.json`，或看视频本身没配置，
 整个功能就是关的：醒来的简报不提，`feed` 回 `not_configured`。
 
-- 她只在自己的私下时间里、经 `companion_self` 的 `activity` 用到它（内容动作 `activity`，`capability:'video-self'`，只认 `person:self` 的
+- 她只在自己的私下时间里、经 `companion_content` 的 `videos`、`watch` 用到它（内容动作 `activity`，`capability:'video-self'`，只认 `person:self` 的
   私聊作用域）：`feed` 给最多 10 条没看过的 `{pick:'v1',title,uploader,minutes}`，新的在前，**没有链接**；`watch {feed,pick,activityId}` 按
   编号找回那一条。编号只在给出它的那次回答里有效（1 小时）。超过 `maxDurationSeconds` 的、标题或 UP 主名命中敏感词、定界标记或证件号、
   卡号的不给她看。别人分享过、公共缓存里有，也不告诉她。
