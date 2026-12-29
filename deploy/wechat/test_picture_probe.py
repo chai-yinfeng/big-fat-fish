@@ -286,7 +286,7 @@ class PictureTest(unittest.TestCase):
         self.assertFalse(self.view())
         self.assertIn('stopped: picture_still_loading', self.said())
         self.screen.chats[OWNER].append(synth.Msg('left', 'image', '像图的东西'))
-        with mock.patch.object(picture_probe, 'PICTURE_DX', 6):
+        with mock.patch.object(picture_probe, 'PICTURE_DX', 0):
             self.assertFalse(self.view())
         self.assertIn('stopped: not_surely_a_picture', self.said())
         self.assertEqual(self.screen.clicked, [])
@@ -355,7 +355,7 @@ def container(args):
     program = {'__name__': 'picture_probe'}
     exec(args[3], program)
     program['file_probe'].__dict__.update(ROOT=root, GAP=0.2, DriverProcess=lambda: process)
-    program.update(PICTURE_DX=0, Tools=lambda x: screen, Files=lambda: picture_probe.Files((root,)))
+    program.update(Tools=lambda x: screen, Files=lambda: picture_probe.Files((root,)))
     program['main'](args[4:])
     with open(os.path.join(root, 'left.json'), 'w') as f:
         json.dump({'current': screen.current == PARK, 'windows': len(screen.wins), 'held': process.held, 'sent': len(screen.sent), 'clicked': screen.clicked}, f)
