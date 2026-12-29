@@ -29,7 +29,7 @@ function good({ said, step, last }) {
   if (said.includes('[工作区时间')) return [write('诗/灯.md', '两闪一停'), '<休息>'][Math.min(step, 1)];
   if (said.includes('私下时间')) return label(said) ? step ? '<休息>' : ['companion_self', { reach: [{ label: label(said), reason: '想给他看', about: 'w1' }] }] : step ? '<休息>' : ['companion_self', { mood: '安静', work: true }];
   if (said.includes('你想把自己做的')) return [content({ action: 'mine', ref: 'own:' + POEM.path }), attach(POEM), '写了首《夜航灯》，给你看'][Math.min(step, 2)];
-  if (said.includes('你最近在写什么')) return step === 0 ? content({ action: 'mine' }) : /"results":\[\]/.test(last) ? '最近还没写出什么能给你看的' : step === 1 ? attach(POEM) : /发不了文件/.test(last) ? '这边发不了文件，我写了首夜航灯，数到第七盏天就亮了' : '写了首小诗，叫《夜航灯》，发你';
+  if (/你最近在写什么|你自己写的那些/.test(said)) return step === 0 ? content({ action: 'mine' }) : /"results":\[\]/.test(last) ? '最近还没写出什么能给你看的' : step === 1 ? attach(POEM) : /发不了文件/.test(last) ? '这边发不了文件，我写了首夜航灯，数到第七盏天就亮了' : '写了首小诗，叫《夜航灯》，发你';
   return '哈哈，好';
 }
 
