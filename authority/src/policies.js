@@ -10,7 +10,7 @@ export function validatePayload(type, payload) {
   switch (type) {
     case 'fact.report':
       // `aliases`: optional retrieval words (consolidation.js ALIASES; engine.js submit checks their bounds and drops a
-      // word the retention guard refuses).
+      // word that holds a note delimiter).
       closed(payload, ['key', 'value', 'quote', 'aliases'], ['key', 'value', 'quote']); text(payload.key, 128); text(payload.value, 1000); break;
     case 'experience.remember':
       closed(payload, ['summary', 'quote']); text(payload.summary, 2000); break;
@@ -61,18 +61,48 @@ export function idOrCardNumber(value) {
   }
   return false;
 }
-// A deliberately conservative lexical retention guard, not a classifier or a
-// claim of semantic truth. Raw observations remain private admin evidence.
-// What a timed intent may not hold (policies `review`): real secrets and numbers, not the words that name them. A
-// reminder to take one's ID card or to see a doctor is kept; an ID or card number, a key, or a password with its value is
-// not: an ID or card number (`idOrCardNumber`), the shapes of keys, and a password, passcode, key or code followed by its value.
+// Contact numbers in a group digest (`withoutContacts`). A mainland mobile number, whole or in groups; one with its
+// country code; a landline with its area code; and what directly follows a word that says it is one (NAMED): 5 to 12
+// digits, or after 微信号 an id with letters. Not after such a word: a price, a count, or (of a phone) a date.
+const MOBILE = String.raw`(?:1[3-9]\d{9}|1[3-9]\d[ -]\d{4}[ -]?\d{4}|1[3-9]\d{5}[ -]\d{4}|1[3-9]\d{2}[ -]\d{4}[ -]\d{3}|1[3-9]\d[ -]\d{3}[ -]\d{5})(?!\d)`;
+const COUNTRY = String.raw`(?<!\d)(?:\(?(?:\+|00)?86\)?[ -]?)`;
+const LANDLINE = String.raw`(?<!\d|\d-)(?:\(0(?:10|2\d|[3-9]\d{2})\) ?|0(?:10|2\d|[3-9]\d{2})[ -]?|(?:\+|00)86[ -]?(?:10|2\d|[3-9]\d{2})[ -]?)[2-8]\d{2,3}[ -]?\d{4}(?!\d)(?:-\d{1,5}(?!\d))?`;
+const JOIN = String.raw`(?:号码|[号码是为: ("“'「]){0,5}`;
+const DIGITS = String.raw`(?<!\d)(?:\d{5,12}|\d{3,4}(?:[ -]\d{3,4}){1,3})(?!\d|\.\d| ?(?:元|块|万|亿|美元|美金|人民币)|[个台部条次件年月天步])`;
+const WECHAT_ID = String.raw`(?<=微信号${JOIN})(?<![a-z0-9_-])(?=[0-9_-]*[a-z])[a-z0-9_][a-z0-9_-]{5,}`;
+const DAY = String.raw`(?!(?:19|20)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d))`;
+const NAMED = String.raw`(?<=(?:QQ ?群?|扣扣群?|Q ?[号群]|群号|微信)${JOIN})${DIGITS}|(?<=(?:手机|电话|座机|联系方式)${JOIN})${DAY}${DIGITS}`;
+const COUNTRY_MOBILE = new RegExp(COUNTRY + MOBILE, 'gu');
+const CONTACTS = new RegExp(`${COUNTRY}${MOBILE}|(?<!\\d)${MOBILE}|${LANDLINE}|${WECHAT_ID}|${NAMED}`, 'giu');
+/** A group digest's text with the contact numbers in it left out: `{ text, count }`, never longer than it was. Web
+ * addresses and member labels (`m-xxxxxx`, digits or not, whatever card stands before them) are not looked at. A text with a real ID
+ * or card number is given back as it is, for the check that refuses it. */
+export function withoutContacts(text) {
+  const blank = found => '\0'.repeat(found.length);
+  // One character for one, so that places in `plain` are places in `text`.
+  const plain = text.replace(URLS, blank).replace(/m-[0-9a-f]{6}(?![0-9a-z])/gu, blank)
+    .replace(/[０-９Ａ-Ｚａ-ｚ＋－：（）]/gu, char => String.fromCharCode(char.charCodeAt(0) - 0xfee0)).replace(/[‐‑–—]/gu, '-').replace(/[\u00a0\u3000]/gu, ' ');
+  // (A mobile number with its country code has the length of a card number.)
+  if (idOrCardNumber(plain.replace(COUNTRY_MOBILE, blank))) return { text, count: 0 };
+  let out = '', from = 0, count = 0;
+  for (const { 0: found, index } of plain.matchAll(CONTACTS)) { out += text.slice(from, index) + '（号码略）'; from = index + found.length; count++; }
+  return { text: out + text.slice(from), count };
+}
+// What a person tells her stays theirs: health, money or feelings, and a number they gave, are kept like anything else, and
+// who may read them is decided by where they came from (memory.js `visibility()`), never by words. The two guards here are
+// lexicons and patterns, not classifiers, and stand only where a text leaves the one person's private range: a group's
+// digest, material made public, a relation shown to the other side, a wonder shared with somebody related, a search she
+// makes on her own, what she hands to the workshop.
+// SECRET: real secrets and numbers, not the words that name them: an ID or card number (`idOrCardNumber`), the shapes of
+// keys, and a password, passcode, key or code followed by its value. SENSITIVE: the words as well.
 const SECRET_SHAPES = /-----BEGIN|\bsk-[a-z0-9]{6,}|bearer\s+[a-z0-9._~+\/-]{8,}|\b\d{3}-\d{2}-\d{4}\b|(?:password|passphrase|passcode|api[ _-]?key|secret[ _-]?key|access[ _-]?token|private[ _-]?key|密码|口令|密钥|验证码|支付码)\s*(?:是|为|[:：=])\s*\S/iu;
 export const SECRET = Object.freeze({ test: value => SECRET_SHAPES.test(value) || idOrCardNumber(value) });
-// Machine text shown to the operator and, later, to the model (a digest, a portrait, a note of hers, a title from outside):
-// no note delimiter, no ID or card number.
-const DELIMITER = /[<＜]{3,}|[>＞]{3,}|记忆中枢附注/u;
-export const UNSAFE_DIGEST = Object.freeze({ test: value => DELIMITER.test(value) || idOrCardNumber(value) });
+// Whatever is kept and later shown to the model (a memory, a digest, a portrait, a note of hers, a title from outside)
+// holds no delimiter of a memory-hub note, so nothing kept can pass for one. This holds everywhere, private or not.
+export const NOTE_DELIMITER = /[<＜]{3,}|[>＞]{3,}|记忆中枢附注/u;
 export const SENSITIVE = /password|passphrase|api[ _-]?key|secret[ _-]?key|access[ _-]?token|bearer\s+|private[ _-]?key|-----BEGIN|\bsk-[a-z0-9]|\b\d{3}-\d{2}-\d{4}\b|密码|口令|密钥|身份证|银行卡|信用卡|诊断|病历|抑郁|自杀|自残|depression|diagnos|suicid|self[ -]?harm|sexual|sex life|性取向|性生活|宗教信仰|political affiliation|政治立场/iu;
+/** The strictest of the two together: what is made public, shared with somebody related, or handed to the workshop. */
+export const PRIVATE_TEXT = Object.freeze({ test: value => SENSITIVE.test(value) || SECRET.test(value) });
 // Punctuation, symbols and spacing do not make a quote a different sentence (full-width or half-width, a dropped comma).
 const loose = value => value.normalize('NFKC').replace(/[\p{P}\p{S}\s]/gu, '');
 /** Whether `quote` is in `text` as written, punctuation and spacing aside. Provenance is the observation either way. */
@@ -93,19 +123,19 @@ export function review({ policy, proposal, observation, identity, state }) {
   if (!POLICIES.includes(policy)) return rejected('unknown_policy');
   if (type === 'persona.change') return rejected('admin_persona_revision_required');
   if (!identity.stream || identity.stream.audience !== 'private') return rejected('private_binding_required');
-  // A timed intent is held to SECRET instead (its text and quote, and the words it cites): what the person asked to be
-  // reminded of may name a document or a doctor's visit, never hold a number or a key.
-  // (`state.secretOnly`: the reviewer asks about the words that settle or move a timed intent.)
-  const timed = type === 'intent.note' && payload.at !== undefined, secretOnly = timed || state?.secretOnly === true;
-  if ((secretOnly ? SECRET : SENSITIVE).test(JSON.stringify(payload))) return rejected('sensitive_retention_denied');
-  // The words a proposal cites are held to the same guard as what it would store: a paraphrase does not make them retainable.
-  if (typeof observation.text === 'string' && (secretOnly ? SECRET : SENSITIVE).test(observation.text)) return rejected('sensitive_source');
+  // (`state.timed`: the reviewer asks about the words that settle or move a timed intent.)
+  const timed = type === 'intent.note' && payload.at !== undefined || state?.timed === true;
+  if (policy === 'learning.v1') {
+    // What the learning capability keeps is read by nobody it came from, so it is held to the whole lexicon.
+    if (SENSITIVE.test(JSON.stringify(payload))) return rejected('sensitive_retention_denied');
+    if (typeof observation.text === 'string' && SENSITIVE.test(observation.text)) return rejected('sensitive_source');
+  } else if (NOTE_DELIMITER.test(JSON.stringify(payload))) return rejected('unsafe_text');
   const personId = identity.stream.personId;
   // The quote is how she noted the source, not a gate: one that is not in the cited observation is kept and
   // marked, so a cleanup can trace a mistaken memory back to what was really said. Absent means verbatim.
   // A card or a file of theirs says only for which message a timed intent is: none of it is their words, so no quote is kept.
   const attached = observation.origin === 'attachment' && observation.transcript !== true;
-  const evidence = attached && secretOnly ? { observationId: observation.id, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, attachment: true } : { observationId: observation.id, quote: payload.quote, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, ...(quoteIsVerbatim(observation.text, payload.quote) ? {} : { quoteVerbatim: false }), ...(observation.transcript === true ? { transcript: true } : {}) };
+  const evidence = attached && timed ? { observationId: observation.id, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, attachment: true } : { observationId: observation.id, quote: payload.quote, role: observation.role, actorId: observation.actorId, streamId: observation.streamId, at: observation.at, ...(quoteIsVerbatim(observation.text, payload.quote) ? {} : { quoteVerbatim: false }), ...(observation.transcript === true ? { transcript: true } : {}) };
   const base = { personId, visibility: 'private', policy, evidence };
   if (policy === 'learning.v1') {
     if (type !== 'learning.note') return rejected('learning_policy_kind_denied');
@@ -119,7 +149,7 @@ export function review({ policy, proposal, observation, identity, state }) {
   // Of what comes with an attachment only a voice's own transcript (`transcript`, see engine.js `observe`) is a source,
   // marked as one: what rests on it is shown as maybe misheard (store.js `heard`), never as the person's verbatim words.
   // Any other (a link card, a file, a picture) may only be what a timed intent is set, moved or settled for.
-  if (attached && !secretOnly) return rejected('authored_text_required');
+  if (attached && !timed) return rejected('authored_text_required');
   if (observation.origin === 'screen-ocr' && !(typeof observation.confidence === 'number' && observation.confidence >= SCREEN_OCR_MIN_CONFIDENCE)) return rejected('ocr_confidence_low');
   // Assistant authorship comes from trusted transport metadata, not a human
   // actor mapping. Only its person-bound private conversation gets that note.

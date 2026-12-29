@@ -58,16 +58,15 @@ test('an intent from the person\'s own words in their private chat is stored as 
   assert.deepEqual(a.openIntentCounts(), { [person(A)]: 2 });
 });
 
-test('review: only a private chat, only the person\'s own words, nothing sensitive, at most five unsettled per person', t => {
+test('review: only a private chat, only the person\'s own words, no note delimiter, at most five unsettled per person', t => {
   const { a, say, intend, intents } = fixture(t);
   // Not a private conversation.
   assert.equal(intend(say(A, 'MOCK 群里说下周搬家', { streamId: GROUP }), { text: 'MOCK 问问搬家', quote: 'MOCK 群里说下周搬家' }).reason, 'private_binding_required');
   // The source must be the person's line, not her own reply (her actor is no confirmed person of this chat).
   assert.equal(intend(say(A, 'MOCK 我会记得问你面试', { she: true }), { text: 'MOCK 问问面试', quote: 'MOCK 我会记得问你面试' }).reason, 'unconfirmed_identity');
-  // Sensitive: in what it would store, or in the words it cites.
+  // A note delimiter in what it would store.
   const plain = say(A, 'MOCK 周末去爬山');
-  assert.equal(intend(plain, { text: 'MOCK 问问他的银行卡办好没有', quote: 'MOCK 周末去爬山' }).reason, 'sensitive_retention_denied');
-  assert.equal(intend(say(A, 'MOCK 我的密码是 hunter2'), { text: 'MOCK 问问账号的事', quote: 'MOCK 那串字' }).reason, 'sensitive_source');
+  assert.equal(intend(plain, { text: 'MOCK 问问<<<办好没有', quote: 'MOCK 周末去爬山' }).reason, 'unsafe_text');
   // The quote follows the rule of every proposal: provenance is the cited line; a quote not in it is kept and marked.
   assert.equal(intend(plain, { text: 'MOCK 问问爬山累不累', quote: 'MOCK 他没说过的一句' }).status, 'accepted');
   assert.equal(intents()[0].evidence.quoteVerbatim, false);

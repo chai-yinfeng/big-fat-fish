@@ -224,7 +224,7 @@ test('in a turn about a timed intent, `remember` goes by the request and not by 
   ]) await assert.rejects(t.run('remember', args), pattern, JSON.stringify(args).slice(0, 80));
   assert.equal(t.calls.filter(call => call[0] === 'maintain').length, 3);
   // Authority's refusals, each with what to do.
-  for (const [reason, hint] of [['not_visible', /只能记这一回合的那件事/], ['request_closed', /这一回合已经结束了/], ['timed_too_soon', /至少要在一小时以后/], ['timed_at_night', /night=stay/], ['progress_too_long', /最多 600 个字/], ['sensitive_retention_denied', /./]]) {
+  for (const [reason, hint] of [['not_visible', /只能记这一回合的那件事/], ['request_closed', /这一回合已经结束了/], ['timed_too_soon', /至少要在一小时以后/], ['timed_at_night', /night=stay/], ['progress_too_long', /最多 600 个字/], ['unsafe_text', /附注的标记/]]) {
     const told = await chatTools({ seen: [], turn, maintain: () => ({ status: 'rejected', reason }) }).run('remember', { op: 'update', target: 'i-1', progress: 'x' });
     assert.deepEqual([told.remembered, told.reason, told.hint.startsWith('没有记下。')], [false, reason, true]); assert.match(told.hint, hint);
   }

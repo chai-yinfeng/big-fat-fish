@@ -76,7 +76,7 @@ test('a group\'s dialogue that left the window becomes a group digest and nothin
   assert.equal(next().task.lastDigest, summary);
 });
 
-test('a group digest must name only member labels of its batch; an ID or card number or a sensitive word refuses it; a group switched off is not read', t => {
+test('a group digest must name only member labels of its batch; an ID or card number or a secret refuses it; a group switched off is not read', t => {
   const { a, clock, say, rollOut, next, commit, digests } = fixture(t);
   say(G1, A, 'MOCK-第一句'); rollOut(G1);
   let { task } = next();
@@ -97,11 +97,20 @@ test('a group digest must name only member labels of its batch; an ID or card nu
   assert.deepEqual(digests().map(item => item.speakers.sort()), [[label(A), label(B)].sort()]);
   // (Taken out again, so the checks below start from no digest.)
   a.store.transaction(() => a.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(digests()[0].id));
-  // The ordinary guards hold for a group digest: no ID or card number, nothing sensitive.
+  // Its other members read it: no ID or card number, no secret. The words that name such things are no reason.
   say(G1, A, 'MOCK-第二句'); rollOut(G1);
   ({ task } = next());
   assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: `MOCK-摘要：MOCK-小明〔${label(A)}〕的卡号是 4111111111111111。` } }).digestRejected, 'unsafe_text');
+  for (const [said, why] of [['密码是 MOCK1234', 'sensitive'], ['key 是 sk-MOCK0123456789', 'sensitive'], ['<<<', 'unsafe_text']]) {
+    clock.now += DAY; say(G1, A, 'MOCK-又一句'); rollOut(G1);
+    assert.equal(commit({ taskId: next().task.taskId, outcome: 'ok', digest: { summary: `MOCK-摘要：有人说${said}。` } }).digestRejected, why, said);
+  }
   assert.deepEqual(digests(), []);
+  clock.now += DAY; say(G1, A, 'MOCK-我的银行卡丢了'); rollOut(G1);
+  ({ task } = next());
+  assert.ok(task.observations.some(row => row.text === 'MOCK-我的银行卡丢了'));
+  assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：有人说银行卡丢了。' } }).digestRejected, undefined);
+  a.store.transaction(() => a.store.db.prepare('DELETE FROM memory_items WHERE id=?').run(digests()[0].id));
   // Switched off: not picked, and a batch already out can no longer be committed.
   clock.now += DAY;
   say(G1, A, 'MOCK-第三句'); rollOut(G1);
@@ -115,6 +124,32 @@ test('a group digest must name only member labels of its batch; an ID or card nu
   ({ task } = next());
   assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：有人说了一句。' } }).status, 'committed');
   assert.equal(digests().length, 1);
+});
+
+test('contact numbers are left out of a group digest and the rest is kept; a private digest keeps them', t => {
+  const { a, say, rollOut, next, commit, digests } = fixture(t), who = `MOCK-QQ小明〔${label(A)}〕`;
+  say(G1, A, 'MOCK-打 13800138000 找我，QQ 99990000'); rollOut(G1);
+  let { task } = next();
+  const summary = `MOCK-摘要：${who}说电话 13800138000、QQ 99990000，周六 10:30 见，每人 120 元。`, long = summary + '长'.repeat(CONSOLIDATION.summaryChars - summary.length);
+  const input = { taskId: task.taskId, outcome: 'ok', digest: { summary: long } }, result = commit(input);
+  assert.deepEqual([result.status, result.digestRejected], ['committed', undefined]);
+  assert.equal(digests()[0].summary, long.replace('13800138000', '（号码略）').replace('99990000', '（号码略）'));
+  assert.ok(digests()[0].summary.length <= CONSOLIDATION.summaryChars && digests()[0].summary.includes(who));
+  // Counted, never written; the same commit again is the same answer; the cursor moved on.
+  const audit = a.snapshot().audit.findLast(entry => entry.type === 'consolidation.committed');
+  assert.equal(audit.contactsLeftOut, 2); assert.doesNotMatch(JSON.stringify(audit), /13800138000|99990000/);
+  assert.equal(commit(input).digestId, result.digestId);
+  assert.equal(next().task, null);
+  say(G1, A, 'MOCK-下一句'); rollOut(G1);
+  ({ task } = next());
+  assert.deepEqual([task.observations.map(row => row.text), task.lastDigest.includes('13800138000')], [['MOCK-下一句', 'MOCK-REPLY 嗯'], false]);
+  commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：说了一句。' } });
+  assert.equal(Object.hasOwn(a.snapshot().audit.findLast(entry => entry.type === 'consolidation.committed'), 'contactsLeftOut'), false);
+  // Her private chat with the same person.
+  say(stream(A), A, 'MOCK-我的手机 13800138000'); rollOut(stream(A));
+  ({ task } = next());
+  assert.equal(commit({ taskId: task.taskId, outcome: 'ok', digest: { summary: 'MOCK-摘要：对方说手机 13800138000。' }, facts: [], intents: [] }).status, 'committed');
+  assert.ok(digests().some(item => item.summary === 'MOCK-摘要：对方说手机 13800138000。'));
 });
 
 test('private conversations are consolidated before any group, and a group spends the same daily batches', t => {

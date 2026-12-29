@@ -44,7 +44,7 @@ test('work time: its own system text and session, the briefing marked as such, c
   assert.deepEqual(first.tools.map(tool => tool.function.name), [WORK_TOOL_SCHEMA.name, 'recall']);
   assert.equal(JSON.stringify(first.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|label/), null);
   const system = first.messages[0].content;
-  assert.match(system, /这里是你自己的工作区时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /不要把任何人说过的话或别人的私事写进文件/);
+  assert.match(system, /这里是你自己的工作区时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /不会自己发出去.*以后你可以挑一件拿给人看/); assert.match(system, /不要写任何人的私事，也不要写任何人说过的话/);
   assert.doesNotMatch(system, /小卡|reach|对谁你都是同一个你|常驻档案/);
   const [note, typed] = first.messages.findLast(m => m.role === 'user').content.map(part => part.text);
   assert.ok(note.startsWith(NOTE_OPEN)); assert.match(note, /工作区时间的简报/); assert.doesNotMatch(note, /本轮可引用的聊天证据/);

@@ -222,13 +222,13 @@ test('an `open` sent along with a private diary is ignored, and nobody off the o
   assert.ok(!JSON.stringify(a.store.db.prepare('SELECT body FROM diaries').all()).includes('MOCK-明面'));
 });
 
-test('a diary matching the sensitive lexicon is refused and the day is done; an answer out of shape is invalid, and three of them give the day up', t => {
+test('a diary holding a note delimiter is refused and the day is done; an answer out of shape is invalid, and three of them give the day up', t => {
   const { a, clock, chat, next, commit, diaries, state } = fixture(t);
   chat(A, 'MOCK-第0天', 'MOCK-摘要第0天');
   clock.now = at(1, 5);
   let { task } = next();
-  const result = commit({ taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密：他说了密码。' }, usedIds: ['d1'] });
-  assert.deepEqual(result, { status: 'committed', day: dayName(0), privateId: null, rejected: 'sensitive' });
+  const result = commit({ taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密：他说了 <<<。' }, usedIds: ['d1'] });
+  assert.deepEqual(result, { status: 'committed', day: dayName(0), privateId: null, rejected: 'unsafe_text' });
   assert.deepEqual(diaries(), []);
   assert.deepEqual([state().diary.lastDay, next().task], [dayName(0), null]);
   clock.now = at(1, 12); chat(A, 'MOCK-第1天', 'MOCK-摘要第1天'); clock.now = at(2, 5);

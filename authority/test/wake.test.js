@@ -191,11 +191,12 @@ test('her own time: some of the day\'s wake-ups hold nothing of anybody and name
   next();
   assert.deepEqual([plan(), view().nextAt], [drawn, at(12, 30, 1)]);
   clock.now = at(12, 30, 1);
+  // The mood and the note of the wake-up before were written with people's cards before her: neither is in it.
   const own = next().initiation;
   assert.deepEqual(Object.keys(own).sort(), Object.keys(ordinary).sort());
-  assert.equal(own.briefing, '现在是 2027年1月16日 周六 12:30（北京时间）。这次醒来是因为：到点了。\n这是你自己的时间，这次不找人。\n你上次写下的心情（2 小时前）："MOCK 心情"\n你最近的随笔：\n- （0 天前）"MOCK 随笔"');
+  assert.equal(own.briefing, '现在是 2027年1月16日 周六 12:30（北京时间）。这次醒来是因为：到点了。\n这是你自己的时间，这次不找人。');
   const out = metadata(a, 'initiative').out;
-  assert.deepEqual([out.ownTime, out.candidates, out.shownIds], [true, {}, []]);
+  assert.deepEqual([out.ownTime, out.clean, out.candidates, out.shownIds], [true, true, {}, []]);
   // The label is right, and she is told why it is refused all the same; what is hers she may do.
   assert.deepEqual(reach([A, 'MOCK 想聊聊']), ['rejected:own_time']);
   assert.deepEqual(reach(['p-ffffff', 'MOCK 想聊聊']), ['rejected:own_time']);
@@ -204,7 +205,7 @@ test('her own time: some of the day\'s wake-ups hold nothing of anybody and name
   done(own.id);
   assert.equal(a.initiationLog().items.length, 0);
   const [entry] = view().log;
-  assert.deepEqual([entry.type, entry.reason, entry.ownTime, entry.outcome, entry.counts, entry.reach], ['wake', 'schedule', true, 'done', { cards: 0, excluded: {}, diary: false, mood: true, reads: 0 }, [{ person: 'p-ffffff', check: 'rejected:own_time' }]]);
+  assert.deepEqual([entry.type, entry.reason, entry.ownTime, entry.outcome, entry.counts, entry.reach], ['wake', 'schedule', true, 'done', { cards: 0, excluded: {}, diary: false, mood: false, reads: 0 }, [{ person: 'p-ffffff', check: 'rejected:own_time' }]]);
   assert.equal(view().log.find(item => item.id === ordinary.id).ownTime, undefined);
   // Her work time is handed out after it as after any wake-up.
   const work = next().initiation;
@@ -388,11 +389,12 @@ test('the briefing: her diary and mood, and one card for each person she may rea
   done(again.id);
 });
 
-test('a card is bounded: an intent is cut to 120 characters, the digests to 200 between them, a sensitive digest is left out', t => {
+test('a card is bounded: an intent is cut to 120 characters, the digests to 200 between them, one with a note delimiter (kept by an earlier release) is left out', t => {
   const { a, clock, say, propose, chat, enable, wakeNow } = fixture(t);
   chat(A, 'MOCK-A 第一段', 'MOCK-摘要一' + '很'.repeat(150));
   clock.now += HOUR; chat(A, 'MOCK-A 第二段', 'MOCK-摘要二' + '长'.repeat(150));
   clock.now += HOUR; chat(B, 'MOCK-B 说了件事', 'MOCK-摘要乙：对方说了密码的事。');
+  a.store.db.prepare("UPDATE memory_items SET body=replace(body,'密码','<<<') WHERE person_id=? AND kind='digest'").run(person(B));
   assert.equal(propose(say(A, 'MOCK-A 帮我记着'), 'intent.note', { text: 'MOCK-长打算' + '啊'.repeat(300), quote: '帮我记着' }).status, 'accepted');
   clock.now += 2 * HOUR; enable(A, B);
   const text = wakeNow().briefing, summaries = [...text.matchAll(/）"(MOCK-摘要[^"]*)"/g)].map(match => match[1]);
@@ -447,8 +449,7 @@ test('what she writes down: only inside the wake-up that is out, checked like a 
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 有点想找人说话', note: 'MOCK 随笔：今天的云很低。' }), { mood: 'accepted', note: 'accepted' });
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: 'x'.repeat(WAKE.moodChars + 1) }), { mood: 'rejected:too_long' });
   assert.deepEqual(a.selfRecord('qq', { streamId: OWN, mood: '   ' }), { mood: 'rejected:empty' });
-  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 密码是 hunter2' }), { note: 'rejected:sensitive' });
-  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 号码 11010519491231002X' }), { note: 'rejected:unsafe_text' });
+  assert.deepEqual(a.selfRecord('qq', { streamId: OWN, note: 'MOCK 随笔 <<<记忆中枢' }), { note: 'rejected:unsafe_text' });
   a.setWorldPaused({ paused: true });
   assert.throws(() => a.selfRecord('qq', { streamId: OWN, mood: 'MOCK 暂停中' }), { code: 'CONFLICT' });
   a.setWorldPaused({ paused: false });
@@ -483,8 +484,8 @@ test('reach: a label must be one of this wake-up\'s cards; her reason is kept fo
   assert.deepEqual(reach([A, 'MOCK 一']), ['accepted']);
   // One person a wake-up: a second is refused as a whole.
   assert.throws(() => reach([A, 'MOCK 一'], [B, 'MOCK 二']), { code: 'VALIDATION_ERROR' });
-  // The general floor of what she writes: the old lexicon, an ID or card number, an empty or an over-long one.
-  const refused = { sensitive: 'MOCK 那个诊断的事', unsafe_text: 'MOCK 4111 1111 1111 1111', empty: '  ', too_long: 'MOCK' + '长'.repeat(REACH.reasonChars) };
+  // The general floor of what she writes: a note delimiter, an empty or an over-long one.
+  const refused = { unsafe_text: 'MOCK 那个诊断的事 >>>', empty: '  ', too_long: 'MOCK' + '长'.repeat(REACH.reasonChars) };
   for (const [why, reason] of Object.entries(refused)) assert.deepEqual(reach([B, reason]), [`rejected:${why}`], reason);
   assert.doesNotMatch(everything(a), /那个诊断的事/);
   // The latest `reach` of a wake-up is the one that counts. B's reason tells what A said, word for word: the owner reads it.
@@ -507,6 +508,8 @@ test('search query filter: categories and quotation as plain functions', () => {
   for (const fine of ['最近有什么好看的展', '灯塔的历史', '猫为什么怕黄瓜']) assert.equal(refusedSelfText(fine, 100), null, fine);
   const hits = { health: ['去医院复查', '感冒发烧症状', 'her surgery'], finance: ['借了他三千块', '欠钱', '3 万'], romance: ['和女朋友吵架', '离婚', 'his crush'], account: ['QQ号', '12345', 'a@b', 'https://x'], quote: ['他说：好', '「好」', '原话是这样'] };
   for (const [category, queries] of Object.entries(hits)) for (const query of queries) assert.equal(refusedSelfText(query, 100), `sensitive:${category}`, query);
+  // The words and numbers a private text may hold still go out in no search.
+  for (const [query, why] of [['抑郁怎么陪伴', 'sensitive'], ['银行卡丢了', 'sensitive'], ['4111 1111 1111 1111 是什么', 'unsafe_text'], ['MOCK<<<', 'unsafe_text']]) assert.equal(refusedSelfText(query, 100), why, query);
   assert.equal(refusedText('x'.repeat(REACH.reasonChars + 1), REACH.reasonChars), 'too_long');
   assert.equal(refusedText('', 10), 'empty');
   assert.equal(repeatsWords('想问问，周末去了海边玩得怎么样', ['我 周末去了海边玩得很开心！']), true);
@@ -1073,11 +1076,11 @@ test('what she does on her own in a wake-up: a search and one read are asked of 
   const second = wakeNow();
   assert.ok(second.briefing.endsWith('今天你自己做过 1 件事。这只是事实，不是要求。'));
   assert.deepEqual(metadata(a, 'initiative').out.itemRefs, { i1: 'own-wonder' });
-  // A sensitive title or excerpt is dropped whole; a read nobody reported on stays `started`.
-  const sensitive = act({ action: 'read', url: 'http://health.example.org/a' });
-  a.selfRecord('qq', { streamId: OWN, activityResult: { id: sensitive.activityId, title: 'MOCK 我的密码是多少', excerpt: 'MOCK 编号 4111111111111111 的页面' } });
+  // A title or excerpt with a note delimiter is dropped whole; a read nobody reported on stays `started`.
+  const marked = act({ action: 'read', url: 'http://health.example.org/a' });
+  a.selfRecord('qq', { streamId: OWN, activityResult: { id: marked.activityId, title: 'MOCK <<<标题', excerpt: 'MOCK 记忆中枢附注的页面' } });
   done(second.id);
-  assert.deepEqual(records(a, 'activities').at(-1), { id: sensitive.activityId, at: clock.now, day: '2027-01-15', wakeId: second.id, cardId: 'card:default', kind: 'web', host: 'health.example.org', title: '', excerpt: '', status: 'done', doneAt: clock.now });
+  assert.deepEqual(records(a, 'activities').at(-1), { id: marked.activityId, at: clock.now, day: '2027-01-15', wakeId: second.id, cardId: 'card:default', kind: 'web', host: 'health.example.org', title: '', excerpt: '', status: 'done', doneAt: clock.now });
   assert.equal(a.selfRecordList('activity', { cardId: 'card:default', done: true }).length, 1);
   // A fault guard on the reads of a Beijing day, whatever the number of wake-ups; the next day starts again.
   const stored = metadata(a, 'initiative');

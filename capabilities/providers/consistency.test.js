@@ -35,8 +35,8 @@ test('declarations: the new fields have one closed shape, and `rules` only picks
       const activity = action.model.tool === ACTIVITY_TOOL;
       assert.deepEqual(Object.keys(action.model).sort(), activity ? ['description', 'input', 'rules', 'tool'] : ['input', 'rules', 'tool'], where);
       assert.ok([ACTIVITY_TOOL, CONTENT_TOOL].includes(action.model.tool), where);
-      // What the model may call is reached through /v1/content.
-      assert.notEqual(action.content, null, where);
+      // What the model may call is reached through /v1/content; only her own workspace is read by the executor itself.
+      assert.equal(action.content === null, where === 'media.mine', where);
       for (const [key, field] of Object.entries(action.model.input)) {
         assert.equal(typeof field.required, 'boolean', `${where} ${key}`);
         // Only a generated tool carries what the model is shown; the frozen tool's schema stays in tools.js.
@@ -64,8 +64,8 @@ test('declarations: the new fields have one closed shape, and `rules` only picks
   // Name -> function: each rule is code of the tool layer, run at one of its stages.
   assert.ok(Object.isFrozen(TOOL_RULES) && Object.values(TOOL_RULES).every(rule => typeof rule === 'function' && ['turn', 'request', 'call', 'result'].includes(rule.stage) && typeof rule.text === 'string' && rule.text.length > 0));
   // The seven actions that had no declaration now have one, none of them with a ledger row.
-  const unmetered = DECLARATIONS.filter(item => !item.meter).flatMap(item => item.actions.map(action => action.content.action));
-  assert.deepEqual(unmetered, ['ingest', 'asset', 'attach', 'pending', 'stickerKeep', 'stickerPick', 'jobResult']);
+  const unmetered = DECLARATIONS.filter(item => !item.meter).flatMap(item => item.actions.map(action => action.content?.action ?? null));
+  assert.deepEqual(unmetered, ['ingest', 'asset', 'attach', null, 'ownFile', 'pending', 'stickerKeep', 'stickerPick', 'jobResult']);
 });
 
 test('executor (tools.js): the companion_activity definition is the generated one', () => {
@@ -108,7 +108,9 @@ const FROZEN_TOOLS = Object.freeze({
   // the tool definition changed and the prompt cache is lost once.
   // `readfile` (the text of a file somebody sent, in pages) was added for the owner's request of 12-25 for reading files
   // (主人 12-25 要求补上文件内容); the tool definition changed and the prompt cache is lost once.
-  companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach', 'readfile'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'file.readfile', 'media.attach'] }),
+  // `mine` (what she made herself in her workspace: the list, or one piece in pages; `attach` takes its ref) was added with the
+  // owner's approval of 12-28 (主人 12-28 批准); the tool definition changed and the prompt cache is lost once.
+  companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach', 'readfile', 'mine'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'file.readfile', 'media.attach', 'media.mine'] }),
 });
 
 test('frozen tools: recall, remember and companion_content offer the written-out actions, and no declaration adds one', () => {
@@ -174,6 +176,7 @@ test('executor (tools.js): every declared model action runs with its declared fi
     for (const keys of new Set([action.required, action.keys])) {
       asked.length = 0;
       await tool(action.tool).execute('call', call(pick(keys)));
+      if (action.contentAction === null) { assert.equal(asked.length, 0, where); continue; }
       assert.equal(asked.length, 1, where);
       const [request] = asked, used = CONTENT_ACTIONS.find(row => row.action === action.contentAction).uses.find(use => use.capability === action.capability && use.name === action.action);
       assert.equal(request.action, action.contentAction, where);

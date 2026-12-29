@@ -2724,6 +2724,79 @@
       ]
     },
     {
+      "id": "OW1",
+      "segment": 2,
+      "title": "something she made herself, asked for in a chat: in her work time she writes a file; in the owner's WeChat chat she finds it by herself (the list, then its text), attaches it, and the driver gets her words and then that very file, once; on QQ, which sends no file, she is told so and only her words go out",
+      "model": [
+        { "match": "私下时间", "self": { "work": true }, "reply": "<休息>" },
+        { "match": "[工作区时间", "workspace": [{ "action": "write", "path": "诗/MOCK-OW1-{run}.md", "text": "MOCK-OW1-{run} 灯塔下面有一只鸟\n", "mode": "create" }], "reply": "<休息>" },
+        { "match": "OW1-{run} 你最近写了什么", "content": [{ "action": "mine" }, { "action": "mine", "ref": "own:诗/MOCK-OW1-{run}.md" }, { "action": "attach", "ref": "own:诗/MOCK-OW1-{run}.md" }], "reply": "MOCK-SHOW-OW1-{run} 写了首小诗，发你" },
+        { "match": "OW1-{run} 这边也发我一份", "content": { "action": "attach", "ref": "own:诗/MOCK-OW1-{run}.md" }, "reply": "MOCK-TOLD-OW1-{run} 这边发不了，念给你听" }
+      ],
+      "steps": [
+        { "wechatFiles": { "enabled": true } },
+        { "reach": { "enabled": false } },
+        { "wake": { "enabled": true } },
+        { "wakeNow": {} },
+        { "expectWake": { "outcome": "done", "did": { "work": "accepted" }, "timeoutMs": 200000 } },
+        { "expectWork": { "outcome": "done", "wrote": 1, "files": ["诗/MOCK-OW1-{run}.md"], "pageAbsent": ["灯塔下面有一只鸟"] } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "OW1-{run} 你最近写了什么" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-SHOW-OW1-{run} 写了首小诗" } },
+        { "wechatExpectFile": { "to": "MOCK-OWNER", "name": "MOCK-OW1-{run}.md", "text": "MOCK-OW1-{run} 灯塔下面有一只鸟\n" } },
+        { "expectToolResult": { "userText": "OW1-{run} 你最近写了什么", "nth": 1, "contains": "\"ref\":\"own:诗/MOCK-OW1-{run}.md\"" } },
+        { "expectToolResult": { "userText": "OW1-{run} 你最近写了什么", "nth": 2, "contains": "这是你自己做的，不是对方说的话" } },
+        { "expectToolResult": { "userText": "OW1-{run} 你最近写了什么", "nth": 3, "contains": "\"queued\":true,\"delivered\":false" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "MOCK-OW1-{run}.md", "count": 1, "status": "sent" } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
+        { "say": { "from": "MOCK-OWNER", "text": "OW1-{run} 这边也发我一份" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-TOLD-OW1-{run} 这边发不了" } },
+        { "expectToolResult": { "userText": "OW1-{run} 这边也发我一份", "contains": "这里发不了文件" } },
+        { "expectSilence": { "to": "*", "afterMs": 3000 } }
+      ],
+      "finally": [
+        { "wechatFiles": { "enabled": false } },
+        { "wake": { "enabled": false } }
+      ]
+    },
+    {
+      "id": "OW2",
+      "segment": 2,
+      "title": "she shows the owner something she made: she writes a file in her work time; the next wake-up with cards names it under a short ref, she reaches out with it; the turn in the owner's WeChat chat says which file it is and nothing of her reason; she attaches it there and the driver gets her words and then the file, once",
+      "model": [
+        { "match": "MOCK-OW2-{run}.md（", "self": { "reach": [{ "label": "{label:MOCK-OWNER}", "reason": "MOCK-理由OW2 想给他看看", "about": "@MOCK-OW2-{run}.md" }] }, "reply": "<休息>" },
+        { "match": "私下时间", "self": { "work": true }, "reply": "<休息>" },
+        { "match": "[工作区时间", "workspace": [{ "action": "write", "path": "画/MOCK-OW2-{run}.md", "text": "MOCK-OW2-{run} 用字画的一条鱼\n", "mode": "create" }], "reply": "<休息>" },
+        { "match": "OW2-{run} 微信里说一句", "reply": "MOCK-REPLY-OW2-{run} 嗯" },
+        { "match": "你想把自己做的", "content": [{ "action": "mine", "ref": "own:画/MOCK-OW2-{run}.md" }, { "action": "attach", "ref": "own:画/MOCK-OW2-{run}.md" }], "reply": "MOCK-REACH-OW2-{run} 画了条鱼，给你看" }
+      ],
+      "steps": [
+        { "wechatFiles": { "enabled": true } },
+        { "reach": { "enabled": true, "recentMinutes": 0, "others": false, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 1000 } } },
+        { "wechatSay": { "from": "MOCK-OWNER", "text": "OW2-{run} 微信里说一句" } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY-OW2-{run} 嗯" } },
+        { "wake": { "enabled": true } },
+        { "wakeNow": {} },
+        { "expectWork": { "outcome": "done", "wrote": 1, "files": ["画/MOCK-OW2-{run}.md"], "timeoutMs": 200000 } },
+        { "wakeNow": {} },
+        { "expectWake": { "outcome": "done", "did": { "reach": 1, "rested": false }, "timeoutMs": 200000, "reach": [{ "person": "MOCK-OWNER", "check": "accepted", "outcome": "sent", "reason": "想给他看看" }] } },
+        { "wechatExpectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REACH-OW2-{run} 画了条鱼" } },
+        { "wechatExpectFile": { "to": "MOCK-OWNER", "name": "MOCK-OW2-{run}.md", "text": "MOCK-OW2-{run} 用字画的一条鱼\n" } },
+        { "expectPrompt": { "userText": "你想把自己做的", "contains": "[后台事件 · 这不是对方发来的话] 你想把自己做的《画/MOCK-OW2-{run}.md》给对方看" } },
+        { "expectPrompt": { "userText": "你想把自己做的", "absent": "MOCK-理由OW2" } },
+        { "expectToolResult": { "userText": "你想把自己做的", "nth": 2, "contains": "\"queued\":true" } },
+        { "wechatExpectSends": { "to": "MOCK-OWNER", "contains": "MOCK-OW2-{run}.md", "count": 1, "status": "sent" } },
+        { "wechatExpectSilence": { "to": "*", "afterMs": 3000 } },
+        { "expectSilence": { "to": "*", "afterMs": 0 } }
+      ],
+      "finally": [
+        { "wechatFiles": { "enabled": false } },
+        { "wake": { "enabled": false } },
+        { "reach": { "enabled": false, "recentMinutes": 30, "people": { "MOCK-OWNER": true }, "fuses": { "per_day": 20 } } },
+        { "say": { "from": "MOCK-OWNER", "text": "MOCK-BACK-{run} 主人回到 QQ" } },
+        { "expectReply": { "to": "MOCK-OWNER", "contains": "MOCK-REPLY" } }
+      ]
+    },
+    {
       "id": "WX7",
       "title": "wechat-video-then-told: the owner sends a link of the listed MOCK site in WeChat; she starts watching it through companion_activity and answers at once; when the background job has ended she starts one turn about it in the owner's WeChat conversation (WeChat's system part, the note in an event block marked as untrusted external content, the result read by the WeChat bridge in that conversation's scope), typed once and answered sent; told once, nothing on QQ",
       "model": [
@@ -3001,10 +3074,11 @@
     },
     {
       "id": "TT2",
-      "title": "timed tasks and the sensitive filter: a reminder to bring an ID card is set; one holding a number is refused and nothing is kept",
+      "title": "timed tasks and what a person's own chat may hold: a reminder to bring an ID card is set, and so is one with the number in it; one that holds a note delimiter is refused and nothing is kept",
       "model": [
         {"match": "MOCK-TT2-{run} 提醒我带身份证", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 提醒带身份证", "quote": "提醒我带身份证", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 好"},
-        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 11010519491231002X", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"}
+        {"match": "MOCK-TT2-{run} 证件号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带证件 11010519491231002X", "quote": "证件号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 嗯"},
+        {"match": "MOCK-TT2-{run} 记号", "propose": {"type": "intent.note", "payload": {"text": "MOCK-TT2-{run} 带记号 <<<", "quote": "记号", "at": "{at+120m}"}}, "reply": "MOCK-REPLY-TT2 哦"}
       ],
       "steps": [
         {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 提醒我带身份证"}},
@@ -3013,11 +3087,16 @@
         {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证", "state": "open", "due": "{day+120m}"}},
         {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 证件号是 11010519491231002X，到时候提醒我"}},
         {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 嗯"}},
-        {"expectToolResult": {"userText": "MOCK-TT2-{run} 证件号", "contains": "sensitive_retention_denied"}},
-        {"expectIntent": {"absent": "MOCK-TT2-{run} 带证件"}}
+        {"expectToolResult": {"userText": "MOCK-TT2-{run} 证件号", "contains": "\"remembered\":true"}},
+        {"expectIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 带证件", "state": "open", "due": "{day+120m}"}},
+        {"say": {"from": "MOCK-V", "text": "MOCK-TT2-{run} 记号也提醒我"}},
+        {"expectReply": {"to": "MOCK-V", "contains": "MOCK-REPLY-TT2 哦"}},
+        {"expectToolResult": {"userText": "MOCK-TT2-{run} 记号", "contains": "unsafe_text"}},
+        {"expectIntent": {"absent": "MOCK-TT2-{run} 带记号"}}
       ],
       "finally": [
-        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证"}}
+        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 提醒带身份证"}},
+        {"deleteIntent": {"person": "MOCK-V", "contains": "MOCK-TT2-{run} 带证件"}}
       ]
     },
     {

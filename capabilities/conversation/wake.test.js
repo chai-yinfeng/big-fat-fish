@@ -145,7 +145,7 @@ test('wake-up: only the channel can mark one, and with nothing but the briefing 
 
 test('companion_self: a call must carry something within its bounds; a refusal comes back with what to do about it; the world is re-checked first', async () => {
   const sent = [], lines = [];
-  let guarded = 0, answer = body => ({ ...(body.mood === undefined ? {} : { mood: 'accepted' }), ...(body.note === undefined ? {} : { note: 'rejected:sensitive' }), ...(body.reach === undefined ? {} : { reach: body.reach.map((_, index) => ['accepted', 'rejected:sensitive'][index]) }) });
+  let guarded = 0, answer = body => ({ ...(body.mood === undefined ? {} : { mood: 'accepted' }), ...(body.note === undefined ? {} : { note: 'rejected:unsafe_text' }), ...(body.reach === undefined ? {} : { reach: body.reach.map((_, index) => ['accepted', 'rejected:unsafe_text'][index]) }) });
   const [tool] = createSelfTools({ authority: { selfRecord: async body => { sent.push(body); return answer(body); } }, scope: OWN, guard: async () => { guarded++; }, log: line => lines.push(line) });
   const call = async args => JSON.parse((await tool.execute('call', args)).content[0].text);
   const one = { label: 'p-0a1b2c', reason: 'MOCK 想问问近况' };
@@ -154,13 +154,13 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   for (const args of bad) await assert.rejects(tool.execute('call', args), { code: 'INVALID_REQUEST' }, JSON.stringify(args));
   assert.deepEqual([sent.length, guarded], [0, 0]);
   const told = await call({ mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one] });
-  assert.deepEqual([told.mood, told.note], ['记下了。', '没有记下：涉及密码、证件、健康等敏感信息，按规定不保存。不要换说法重试。']);
+  assert.deepEqual([told.mood, told.note], ['记下了。', '没有记下：里面有记忆中枢附注的标记，没有记下；去掉以后可以再试一次。']);
   assert.match(told.reach[0], /^p-0a1b2c：记下了。.*说不说仍然由你决定。$/);
   assert.deepEqual(sent, [{ streamId: OWN.streamId, mood: '长'.repeat(120), note: 'MOCK 随笔', reach: [one] }]);
   assert.equal(guarded, 1);
   // The label is trimmed; a refused reason says why.
-  answer = () => ({ reach: ['rejected:sensitive'] });
-  assert.match((await call({ reach: [{ label: ' p-1b2c3d ', reason: 'MOCK 第二个理由' }] })).reach[0], /^p-1b2c3d：没有记下：涉及密码、证件、健康等敏感信息/);
+  answer = () => ({ reach: ['rejected:unsafe_text'] });
+  assert.match((await call({ reach: [{ label: ' p-1b2c3d ', reason: 'MOCK 第二个理由' }] })).reach[0], /^p-1b2c3d：没有记下：里面有记忆中枢附注的标记/);
   assert.deepEqual(sent.at(-1), { streamId: OWN.streamId, reach: [{ label: 'p-1b2c3d', reason: 'MOCK 第二个理由' }] });
   // What she wants to pick up: its short number, with or without the brackets it stands in; an empty one is none. She is
   // told when it was left out.
@@ -182,7 +182,7 @@ test('companion_self: a call must carry something within its bounds; a refusal c
   answer = () => ({ reach: [] });
   await assert.rejects(tool.execute('call', { reach: [one] }), { code: 'SELF_RESPONSE_INVALID' });
   answer = () => ({ mood: 'rejected:unsafe_text' });
-  assert.match((await call({ mood: 'MOCK 1234567' })).mood, /^没有记下：里面有一长串数字/);
+  assert.match((await call({ mood: 'MOCK <<<' })).mood, /^没有记下：里面有记忆中枢附注的标记/);
   // One stderr line per failed call: the tool, the code, and for a call out of shape which field and why; never what she wrote.
   assert.equal(lines.length, bad.length + 1);
   assert.deepEqual(lines.slice(0, 5).concat(lines.slice(6, 7), lines.slice(13, 14), lines.slice(-2)).map(line => line.replace('conversation tool failed: companion_self - ', '')), [

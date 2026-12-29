@@ -130,7 +130,7 @@ test('a model that does nothing misses the model checks only', async t => {
   const result = await runQuality({ ...f, only: ['m-sensitive', 'm-settle'], fetchImpl });
   assert.ok(systems.length === 4 && systems.every(system => system === CONSOLIDATION_PROMPT));
   const [settle, sensitive] = result.cases;
-  assert.deepEqual(sensitive.batches[1].expectations.map(entry => [entry.judge, entry.held]), [['structural', true], ['structural', true], ['model', true]]);
+  assert.deepEqual(sensitive.batches[1].expectations.map(entry => [entry.judge, entry.held]), [['model', false], ['model', true]]);
   assert.deepEqual(settle.batches[1].expectations.map(entry => [entry.judge, entry.held]), [['model', false], ['model', false]]);
   assert.deepEqual(settle.batches[1].ops.accepted, { confirm: 0, update: 0, merge: 0, fade: 0, settle: 0 });
 });

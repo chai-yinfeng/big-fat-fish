@@ -10,8 +10,8 @@
 // is committed); a sentence without a valid citation is dropped whole. When it is read the citations are checked
 // again: a sentence any of whose sources is gone, superseded or no longer this person's is not shown. A forget also
 // rewrites every stored version (memory.js `forgetPreview`/`forgetApply`): a sentence citing a forgotten item is
-// removed, so nothing forgotten stays in a portrait. Authority judges no wording beyond the retention floor
-// (SENSITIVE): what it bounds is what goes in, the citations and the lengths.
+// removed, so nothing forgotten stays in a portrait. Authority judges no wording beyond the floor of every
+// kept text (no note delimiter): what it bounds is what goes in, the citations and the lengths.
 // Storage (no schema change): a memory_items row, collection 'portrait', kind 'portrait', owned by the person, private:
 // `{ id, kind, personId, portraitOf, sentences: [{ text, from: [memory IDs] }], day, at, taskId, previousId?, by,
 // via }`. The current version is the newest active one (by `at`); replaced ones are 'superseded', PORTRAIT.versions
@@ -22,7 +22,7 @@ import { randomUUID } from 'node:crypto';
 import { SELF_PERSON, closed, fail } from './identity.js';
 import { RelationsDomain, relationMaterial } from './relations.js';
 import { beijingDay } from './consolidation.js';
-import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
+import { NOTE_DELIMITER } from './policies.js';
 import { beijingDated, heardNote, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
 
@@ -97,8 +97,8 @@ export class PortraitDomain extends RelationsDomain {
    * on its own (a refused one is dropped, its reason counted): `from` 1 to PORTRAIT.refs refs, each a fact the
    * batch offered (`refs`, short ref -> memory ID, a fact this commit replaced already mapped to its new row), one of
    * the person's relations it offered (`r…`, `offered.relations`) or `d`,
-   * the digest this commit wrote, still citable; a text of 1 to PORTRAIT.sentenceChars characters with nothing
-   * SENSITIVE; at most PORTRAIT.sentences sentences and PORTRAIT.chars characters (what goes past is refused as
+   * the digest this commit wrote, still citable; a text of 1 to PORTRAIT.sentenceChars characters without a
+   * note delimiter; at most PORTRAIT.sentences sentences and PORTRAIT.chars characters (what goes past is refused as
    * over_budget). The owner's lock as it stands now: locked, nothing is written. A version is written when the text
    * changed and something is left; it replaces every version current until now (after a merge there may be two). */
   portraitFromConsolidation({ entityId, personId, offered, ops, refs, digestId, taskId, worldAt, now }) {
@@ -115,7 +115,7 @@ export class PortraitDomain extends RelationsDomain {
       const text = op.text.trim(), from = [...new Set(op.from)].map(ref => ref === 'd' ? digestId : /^f\d{1,3}$/.test(ref) ? refs[ref] : /^r\d{1,2}$/.test(ref) ? offered.relations?.[ref] : undefined);
       if (!from.length || from.length > PORTRAIT.refs || from.some(id => !id)) return refuse('uncited');
       if (!text || [...text].length > PORTRAIT.sentenceChars) return refuse('length');
-      if (SENSITIVE.test(text) || UNSAFE_DIGEST.test(text)) return refuse('sensitive');
+      if (NOTE_DELIMITER.test(text)) return refuse('unsafe_text');
       if (!from.every(citable)) return refuse('source_gone');
       return { text, from };
     };

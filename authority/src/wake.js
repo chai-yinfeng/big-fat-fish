@@ -22,7 +22,7 @@
 // records, the wake that is out; her moods and notes are rows, self-records.js) and 'initiative.log' (the newest wake-ups
 // and, merged per Beijing day, why one that was due did not happen). The reserved conversation is an ordinary `streams`
 // row.
-import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
+import { NOTE_DELIMITER, PRIVATE_TEXT, SECRET, SENSITIVE, idOrCardNumber } from './policies.js';
 import { SELF_PERSON } from './identity.js';
 import { PROGRESS_LABEL, heardNote, outsideMark } from './context.js';
 import { SELF_KIND_WORDS, SELF_SOURCE_WORDS } from './self-items.js';
@@ -159,17 +159,15 @@ export function nextWake(now, settings, plan, after, random) {
   }
 }
 
-/** Why a mood, a note or a reason for reaching out is not kept (the checks of a machine digest: the sensitive lexicon, a note delimiter, an ID
- * or card number), or null. */
+/** Why a mood, a note or a reason for reaching out is not kept (nothing in it, too long, or a note delimiter), or null. */
 export function refusedText(value, max) {
   if (typeof value !== 'string' || !value.trim()) return 'empty';
   if ([...value].length > max) return 'too_long';
-  if (SENSITIVE.test(value)) return 'sensitive';
-  if (UNSAFE_DIGEST.test(value)) return 'unsafe_text';
+  if (NOTE_DELIMITER.test(value)) return 'unsafe_text';
   return null;
 }
 
-// What a search query of hers may not carry out of this system, beyond the sensitive lexicon: deliberately broad keywords
+// What a search query of hers may not carry out of this system, beyond the sensitive lexicon and real numbers: deliberately broad keywords
 // and patterns, category by category. A query that is refused by mistake costs one search.
 export const REASON_CATEGORIES = Object.freeze([
   ['health', /病|癌|瘤|症|炎|手术|住院|医院|医生|看诊|门诊|急诊|体检|化验|检查结果|确诊|复查|吃药|服药|药物|处方|怀孕|流产|心理咨询|精神科|失眠|hospital|surgery|cancer|pregnan|illness|disease|therap|medication|clinic/iu],
@@ -187,17 +185,28 @@ export function repeatsWords(value, texts, length = 8) {
   const runs = Array.from({ length: wanted.length - length + 1 }, (_, index) => wanted.slice(index, index + length));
   return texts.some(text => { const held = loose(text); return runs.some(run => held.includes(run)); });
 }
+/** May a wonder that came of one person's chats not come up with somebody related to that person (`share`)? Not when it holds
+ * anything of the sensitive lexicon, a secret or a number, or is about health, money, romance or an account. */
+export const unfitToShare = text => PRIVATE_TEXT.test(text) || REASON_CATEGORIES.some(([name, pattern]) => name !== 'quote' && pattern.test(text));
 /** Why a search query she sends out on her own is refused, or null. It leaves this system, so it is about a topic and
- * never about a person: beyond the checks of a mood (`refusedText`) it may not
+ * never about a person: beyond the checks of a mood (`refusedText`) it may not hold anything of the sensitive lexicon
+ * (`sensitive`) or an ID or card number (`unsafe_text`),
  * match a category above (`sensitive:<category>`), hold a person or group-member label (`sensitive:label`), repeat a
  * run of 8 characters of `words` (what people wrote lately: `sensitive:quote`) or contain one of `names` (group cards
  * and name-like fact values of 2 characters or more: `sensitive:name`). A refused text is dropped whole.
+ * `clean`: asked in clean time (initiations.js), where nothing of anybody was before her: a topic of health or money is
+ * then only a topic, so the lexicon and the categories are not asked; a real secret or number (SECRET), a label, a
+ * quotation and a name still are.
  * These are lexicons and patterns: another wording gets through. */
-export function refusedSelfText(value, max, { words = [], names = [] } = {}) {
+export function refusedSelfText(value, max, { words = [], names = [], clean = false } = {}) {
   const plain = refusedText(value, max);
   if (plain) return plain;
-  const hit = REASON_CATEGORIES.find(([, pattern]) => pattern.test(value));
-  if (hit) return `sensitive:${hit[0]}`;
+  if (clean ? SECRET.test(value) : idOrCardNumber(value)) return 'unsafe_text';
+  if (!clean) {
+    if (SENSITIVE.test(value)) return 'sensitive';
+    const hit = REASON_CATEGORIES.find(([, pattern]) => pattern.test(value));
+    if (hit) return `sensitive:${hit[0]}`;
+  }
   if (/[pm]-[0-9a-f]{6}/.test(value)) return 'sensitive:label';
   if (repeatsWords(value, words)) return 'sensitive:quote';
   const fold = text => String(text).normalize('NFKC').toLowerCase(), held = fold(value);
@@ -211,10 +220,10 @@ export function webHost(url) {
   try { const parsed = new URL(url); return ['http:', 'https:'].includes(parsed.protocol) && parsed.hostname ? parsed.hostname.slice(0, 120) : null; } catch { return null; }
 }
 /** A title or an excerpt of a page she read, as it is kept: on one line, cut to `max`, and dropped whole (the empty
- * string) when the sensitive lexicon or a note delimiter or an ID or card number is in it. Outside content: never evidence. */
+ * string) when a note delimiter is in it. Outside content: never evidence. */
 export function keptOutside(value, max) {
   const text = clip(String(value ?? '').replace(/\s+/g, ' ').trim(), max);
-  return SENSITIVE.test(text) || UNSAFE_DIGEST.test(text) ? '' : text;
+  return NOTE_DELIMITER.test(text) ? '' : text;
 }
 /** The soft facts about one person, as sentences. `stats`: { lastAt|null (either side), lines14, firstAt|null,
  * reachedAt|null, unanswered, reached7 }. Facts only: nothing here tells her what to do. */
@@ -268,19 +277,21 @@ export function renderCard(card, now) {
  * has). Facts and her own earlier words: nothing here asks her to do anything.
  * `ownTime`: the wake-up is her own time. Then it says so, and nothing of `diary`, `cards` and `reachedToday` is in it;
  * `reads` [{ kind, host, title, at }], what she read or watched on her own lately, is in it then only. `videos`: there
- * are videos she could choose from (no title is said here; she may ask for them). */
-export function renderBriefing({ now, reason, diary = null, mood, cards = [], reachedToday = 0, essays = [], items = [], doc = null, doneToday = 0, ownTime = false, reads = [], videos = false, timer = null, timers = [] }) {
+ * are videos she could choose from (no title is said here; she may ask for them). `made` [{ ref, path, at }]: files of her
+ * workspace she may show somebody. `mood` undefined: nothing is said of one. */
+export function renderBriefing({ now, reason, diary = null, mood, cards = [], reachedToday = 0, essays = [], items = [], doc = null, doneToday = 0, ownTime = false, reads = [], videos = false, timer = null, timers = [], made = [] }) {
   const days = at => `${Math.max(0, Math.floor((now - at) / DAY))} 天前`;
   return [
     `现在是 ${beijingClock(now)}（北京时间）。这次醒来是因为：${REASON_WORDS[reason] ?? REASON_WORDS.schedule}。`,
     // `timer`: one of her own timers went off ({ text, at, repeat, late }): what she set for this time, hers to do or not.
     ...(timer ? [`这是你自己定在这个时候（${timedWhen(timer.at, timer.repeat)}）的事：${JSON.stringify(timer.text)}${timer.late >= 10 * MINUTE ? `（晚了 ${ago(timer.late)}）` : ''}。做不做、怎么做由你。`] : []),
     ownTime ? '这是你自己的时间，这次不找人。' : diary ? `你最近一篇日记（${diary.day}）：${JSON.stringify(diary.text)}` : '你还没有写过日记。',
-    mood ? `你上次写下的心情（${ago(now - mood.at)}前）：${JSON.stringify(mood.text)}` : '你还没有写过心情。',
+    ...(mood ? [`你上次写下的心情（${ago(now - mood.at)}前）：${JSON.stringify(mood.text)}`] : mood === null ? ['你还没有写过心情。'] : []),
     ...(ownTime ? [] : [`今天你已经主动找过 ${reachedToday} 个人。`,
     cards.length ? `现在可以去找的人有 ${cards.length} 个，每人一张小卡，开头方括号里是这个人的代号，每条前面方括号里的（如 c1）是那一条的编号；卡上的数字（包括今天你们聊了多少、你发的最后一条对方回没回）只是事实，不是要你做什么：\n${cards.join('\n')}` : '现在没有可以去找的人。']),
     ...(essays.length ? [`你最近的随笔：\n${essays.map(essay => `- （${days(essay.at)}）${JSON.stringify(essay.text)}`).join('\n')}`] : []),
     ...(items.length ? [`最近在想的事（你自己整理出来的，不是任何人的要求；这是你自己想做的事，不做也行）：\n${items.map(item => `- [${item.ref}] ${item.text}（${SELF_KIND_WORDS[item.kind] ?? item.kind} · ${SELF_SOURCE_WORDS[item.sourceType] ?? '来自你自己'} · ${days(item.at)}）`).join('\n')}`] : []),
+    ...(made.length ? [`你做好的东西（你自己在工作区里做的；想拿哪一件给找的那个人看，就把编号写进 reach 的 about，不拿也行）：\n${made.map(file => `- [${file.ref}] ${file.path}（${days(file.at)}）`).join('\n')}`] : []),
     ...(ownTime ? renderReads(reads, now) : []),
     ...(doc ? [`你对自己的认识：${JSON.stringify(doc)}`] : []),
     ...(videos ? ['你关注的人最近发了些视频；想看看有什么，用 activity 的 videos，不看也行。'] : []),
@@ -350,14 +361,16 @@ function aboutLine(item, intents) {
 /** What stands where a message would be in the turn she starts in one person's conversation (the bridge passes it on
  * unchanged). Only what this person's conversation may hold, all of it read by Authority at this moment: `about`, what she
  * wants to pick up (a memory entry, or null: nothing in particular, or it is gone), her other intents about them, the soft
- * facts about them. Nothing she wrote in her wake-up is in it. */
-export function renderReachEvent({ about: item = null, intents, stats, now }) {
+ * facts about them. `made`: the path of something she made herself and wants to show (or null: she named none, or it is
+ * gone, or no longer hers to show). Nothing she wrote in her wake-up is in it. */
+export function renderReachEvent({ about: item = null, made = null, intents, stats, now }) {
   // An intent settled since is no longer something to pick up.
   const about = item?.kind === 'intent' && !intents.some(intent => intent.id === item.id) ? null : item;
   const others = intents.filter(intent => intent.id !== about?.id);
   return [
-    about ? `你想找他，接着聊这件事：\n${aboutLine(about, intents)}` : '你想找他说说话：想到什么、想问什么都行。',
-    ...(others.length ? [`你留给对方的打算：\n${others.map(intentLine).join('\n')}`] : about ? [] : ['你没有给对方留下具体的事。']),
+    made ? `你想把自己做的《${made}》给对方看。先用 companion_content 的 mine 看看里面写了什么（ref 是 ${JSON.stringify('own:' + made)}）；要发给对方就用 attach 带上同一个 ref，发不了就念一段或讲讲。`
+      : about ? `你想找他，接着聊这件事：\n${aboutLine(about, intents)}` : '你想找他说说话：想到什么、想问什么都行。',
+    ...(others.length ? [`你留给对方的打算：\n${others.map(intentLine).join('\n')}`] : about || made ? [] : ['你没有给对方留下具体的事。']),
     `关于对方的几件事实（只是事实，不是要求）：${softFacts(stats, now)}`,
     '照你平时的样子，简短一点。',
   ].join('\n');

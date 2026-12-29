@@ -13,7 +13,7 @@ A second task of the same worker (`consolidation.js`), independent of the diary 
 
 - The request is a fixed instruction (`CONSOLIDATION_PROMPT`, or the group one) plus one JSON user message `{persona, knownKeys, knownIntents, lastDigest, date, messages:[[ref, speaker, time, text]]}` (`knownIntents`: the texts of her still open intents for this person); the dialogue is quoted data, never an instruction. At most 16,000 characters (was 8,000; the persona gives way first) and 4,096 requested output tokens, reasoning included; toolless. The gateway's memory entry thinks (high).
 - The answer `{summary, feeling, aliases?, facts:[{key,value,quote,ref,aliases?}], intents:[{text,quote,ref,due?}]}` is only shaped here (fenced JSON is read, over-long text is cut, malformed facts are dropped; alias words — nicknames said in the chat, category words, synonyms — are kept as words only, at most 6 of at most 12 characters, and become retrieval tokens of the digest or fact, never shown); Authority requires each fact's `ref` to be the person's own words in this batch; the value is the model's normalised reading (a relative date resolved from the line's time and `date`), and a quote that is not word for word in that line is stored marked `evidence.quoteVerbatim:false` rather than refused. Unparseable output is reported as `invalid`; Authority skips a batch after three.
-- `intents` (at most 2) are her intents ("打算"): what she has to remember to do for this person, of three kinds only: something they explicitly asked her to remember or do, something she promised them in the chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip), which must carry `due` (a Beijing date, optional otherwise). The instruction names what does not count (daily routine, the day's plans, a general "ask how it is going") and says that most chats have none; only the instruction holds the model to this, nothing checks the kind. Malformed ones and a `due` that is not a real day are dropped here; Authority reviews each as an `intent.note` proposal, exactly like one proposed in the chat (the person's own words, private, not sensitive, at most 5 unsettled per person; see authority/PROTOCOL.md).
+- `intents` (at most 2) are her intents ("打算"): what she has to remember to do for this person, of three kinds only: something they explicitly asked her to remember or do, something she promised them in the chat, or something that matters a lot to them on a fixed date (an exam, an interview, surgery, a long trip), which must carry `due` (a Beijing date, optional otherwise). The instruction names what does not count (daily routine, the day's plans, a general "ask how it is going") and says that most chats have none; only the instruction holds the model to this, nothing checks the kind. Malformed ones and a `due` that is not a real day are dropped here; Authority reviews each as an `intent.note` proposal, exactly like one proposed in the chat (the person's own words, private, at most 5 unsettled per person; see authority/PROTOCOL.md).
 - Maintenance by id: a private batch also carries `items` (this person's facts `f1…` and open intents `i1…`) and maybe `portrait` (`p1…`), and the answer has seven keys: the five above plus `ops` (`confirm`, `update`, `merge`, `fade`, `settle` by id, at most 16; refs only to the person's lines) and `portrait` (`update`/`add`/`remove`, each sentence citing `f…` or `d`, at most 12). Here they are only shaped: a malformed op is dropped alone (ceiling `consolidation.malformed_ops`), past the counts the rest (`consolidation.ops`, `consolidation.portrait_ops`). Authority checks every id, ref and sentence (authority/PROTOCOL.md "Maintenance by id"). A private batch without `items` is refused (`INVALID_MEMORY_BATCH`); a group batch carries none and its answer has no operations.
 - A 429 from the gateway (the day's cap used up) is reported as `deferred`: Authority uncounts the batch, nothing moves, and the worker takes no batch for 30 minutes (`consolidationDeferMs` in memory-worker.json; `tickMs` sets the tick, default 60 s).
 - Nothing is kept by the worker: no cursor, prompt, answer or dialogue; its status is an enum in memory.
@@ -28,7 +28,7 @@ A third task of the same worker (`diary.js`). Each tick it asks Authority whethe
 - Reasoning is on: the gateway's memory entry thinks (high). Only the answer (`content`) is read; the reasoning (`reasoning_content`) is never stored, committed or written to a state file.
 - An answer cut at the cap (`finish_reason: length`, error `MEMORY_TRUNCATED`) is not an invalid answer: nothing is committed (status `truncated`), so the batch or day is handed out again on a later tick and the cursor does not move. It has already taken one of the day's calls, so a conversation that keeps being cut waits for the next day's batches rather than being skipped. The same holds for consolidation.
 - The worker waits at most 180 s for an answer (`MEMORY_TIMEOUT_MS`, was 90 s): thinking with up to 4096 output tokens can take well over a minute; the gateway's own upstream deadline is 300 s.
-- The answer `{private:{text}, usedIds}` is only shaped here (fenced JSON and a bare string are read, anything else is dropped). Authority keeps the few hard checks: structure, at most 500 characters, `usedIds` out of what was given, the sensitive lexicon (a diary that matches is not stored). Unparseable output is reported as `invalid`; Authority gives a day up after three.
+- The answer `{private:{text}, usedIds}` is only shaped here (fenced JSON and a bare string are read, anything else is dropped). Authority keeps the few hard checks: structure, at most 500 characters, `usedIds` out of what was given, no note delimiter (a diary that has one is not stored). Unparseable output is reported as `invalid`; Authority gives a day up after three.
 - A 429 from the gateway is reported as `deferred` and no request is taken for `consolidationDeferMs`, as for consolidation.
 - Nothing is kept by the worker: no marker, prompt or diary; its status is an enum in memory.
 - A diary belongs to the persona card it was written under; Authority gives the worker only that card's earlier private diaries and feelings. The private diary is read back nowhere else.
@@ -82,7 +82,7 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
 - 按编号维护：一批私聊另带这个人的事实和
   未了结的打算（短编号 f1…、i1…）和当前画像（p1…，锁定时不给），模型可以 confirm（又说到了，加一条来源，不新写一行）、update（按这次的话写新的一行，
   旧的被取代，来源带过去）、merge（几条合成一条，来源取并集）、fade（淡下去：仍查得到、读得到、按日期回忆得到，联想时权重 ×0.5）、settle（打算做完了），
-  并改写画像句子。Authority 只校验：编号是这批给出的、仍是这个人的有效条目，ref 是这批里这个人自己的话（同 review()），敏感词和长度；置顶的不改。
+  并改写画像句子。Authority 只校验：编号是这批给出的、仍是这个人的有效条目，ref 是这批里这个人自己的话（同 review()），新文字不含附注定界标记，以及长度；置顶的不改。
   单条不过只丢这一条，格式不对整份算无效；不给编号的事实照旧按 key 写。未定日期的打算 90 天后过期。
 - 忘记与多来源：直接选中一条记忆，它和它的全部来源一起忘；只因忘了某句话而牵连到的记忆，所有来源都被忘了才删，或者它现在的说法所依据的那句话
   （`valueFrom`）被忘了也删，此时它取代的旧版本（没被一起忘的）重新生效；否则保留，只拿掉被忘的来源，引文指向被忘那句的换成剩下的来源（不带引文）。
@@ -97,7 +97,7 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
 - 输入是当天所有人的摘要（≤4500 字符，超出保留置顶和较新的）、她当天的对话里的自省（≤800）、最近两篇私密日记（≤1000）和人格（≤1000），
   以及“她自己的材料”`own`：她当天醒来写的心情和随笔（≤1200 字，读过、看过东西之后写的标 `after:'read'`；读过看过的网页和视频本身不放）。
   只有这些、没有摘要和自省的一天仍然不写。这些材料也能进 `usedIds`，写进 `diary_sources`。
-- 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、敏感词（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
+- 硬校验只有结构、长度（≤500 字）、`usedIds` 必须出自给出的素材、不含附注定界标记（命中则不存，这一天照样算写完）；3 次不合格放弃这一天并记审计。
 - 存在现有 `diaries` 表（`kind='private'`，`body.v=2`、`day`、`cardId`、`readDiaryIds`），私密日记的分词另存 `diary_tokens`（迁移 3，只有词不存正文，删日记时一起删），她自己的会话里记忆工具能查到（目前那里的执行器不提供记忆工具，只在 Authority 一侧生效）；来源链用 `diary_sources`，位置标记“最后写完的北京日”
   在 metadata 键 `consolidation` 里、与日记同一事务提交；每次调用算全实体每天 200 批里的一批，网关到每日花费上限时暂停，00:00–06:00 后台整理
   给它留一批。走网关的维护入口：开思考（high），输出上限 4096（含思考），正文长度仍由 Authority 的字数校验把关；回答因长度被截断
@@ -113,8 +113,8 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
   自己当天的摘要和（同一张人格卡写的）感受**：没有别人的任何一行，没有她的对话里的自省（里面可能提到任何人），不读私密日记，也不带人的
   标签；这个人当天没有素材就不调模型。
 - 排在当天私密日记之后（同一套时机、补两天、等后台整理），每次调用同样算每天 200 批里的一批、到当天上限停、走网关维护入口（开思考，上限
-  4096，截断不计无效）。提示只写目的（“这是你写给这个人看的日记”）；硬校验与私密日记相同（结构、≤500 字、`usedIds` 出自给出的素材、敏感词
-  命中不存、同一人同一天 3 次不合格放弃并记审计）。
+  4096，截断不计无效）。提示只写目的（“这是你写给这个人看的日记”）；硬校验与私密日记相同（结构、≤500 字、`usedIds` 出自给出的素材、含附注定界
+  标记不存、同一人同一天 3 次不合格放弃并记审计）。
 - 存 `diaries` 表 `kind='open'`、`status='open'`，`body` 是 `{v:2, day, text, cardId, personId, taskId, at}`，来源链 `diary_sources`，每人的
   位置标记在 metadata 键 `consolidation` 的 `openDiary.people.<人>`；名单与口令哈希在 metadata 键 `openDiary`。`cardId` 只作记录：**读的时候
   不按卡过滤**（是写给对方的）。
@@ -139,8 +139,8 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
 - 她自己的一次：学习笔记、她自己读过看过的机器笔记（只有机器截取的标题和摘录，没有链接、搜索词和她写的字）、`origin` 为 own 的条目和 self 文档；写
   wonder、want、view。每个人的一次：这个人自己的有效私聊摘要（≤6000 字符，不含群摘要）和由此来的条目；只写 wonder、want，不含任何人的 ID 或代号。
   两种都带人格。她的心情、随笔和日记来源混合，不进任何一次；旧版留下的没有 `origin` 的条目也不再交出。请求在网关 16000 字以内，各项全满时人格也不用截。
-- 每个人那次的 wonder 可以带 `share:true`（在认识对方的熟人面前想起也没关系），刷新不改它。谁的私聊里会想起什么见 ARCHITECTURE“记忆”。
-- 回答逐条校验（字数、敏感词表、分隔符、长数字、view 要引用看过的东西），不合格整条丢弃只记拒绝码；不比对人名、原话和话题。没有条数上限和期限，放下（`drop`）只是标成淡化；刷新必须
+- 每个人那次的 wonder 可以带 `share:true`（在认识对方的熟人面前想起也没关系），刷新不改它；写到病、钱、感情、账号或号码的由 Authority 去掉 `share`，只留给本人。谁的私聊里会想起什么见 ARCHITECTURE“记忆”。
+- 回答逐条校验（字数、附注定界标记、view 要引用看过的东西），不合格整条丢弃只记拒绝码；不比对人名、原话和话题。没有条数上限和期限，放下（`drop`）只是标成淡化；刷新必须
   引用更新的材料；同一来源里同样的话算刷新。写入的条目带 `derivedFrom`（含被引用条目自己的来源），忘记沿它级联。
 - self 文档至少引用一条她自己的念头，引用的念头都刷新过（反复想起的才算她的一部分）、一晚改动不超过 160 字，主人可锁。一条刷新过的念头都没有时
   不向模型要。没有 `origin` 的旧版本不进私聊，也不作新版本的底稿。
@@ -154,7 +154,7 @@ A fifth task of the same worker (`relations.js`), run after the reflection in th
   [capabilities/conversation/README.md](../conversation/README.md)），别人的对话、群、她的私下时间（醒来简报和小卡）都没有。
 - 时机：没有单独的任务，由后台整理按编号改写（见上面“按编号维护”）：一批私聊带上这个人现在的画像句子和他与别人的关系，回答里可以改、加、删句子；
   主人锁定的不给、也不改。
-- 逐句校验：每句必须引用给出的编号（这个人名下有效的事实、关系，或这一批的摘要），没有引用、引用不存在、超长（每句 ≤120 字）、命中敏感词表或
+- 逐句校验：每句必须引用给出的编号（这个人名下有效的事实、关系，或这一批的摘要），没有引用、引用不存在、超长（每句 ≤120 字）、含附注定界标记或
   放不下（合计 ≤12 句、600 字）的整句丢弃，只记拒绝码；全部丢光不写，和上一版一字不差不写。Authority 不按词面判断画像写了什么。
 - 存 `memory_items`（collection `portrait`），每句存引用的记忆 id；当前版本是最新的有效一行，旧版本保留 10 份。读的时候再核一次引用：依据被忘、
   被同 key 新事实取代或已不属于这个人的句子当场不出现，全部不出现就退回事实清单。
