@@ -92,7 +92,7 @@ export async function fixture(t, { configure = true, holdMs, dir: given, pacing 
   return { dir, after, bridge, make, driver, authority, executor, world, observations, requests, delivered, admitted, acks, logs, timers, sleeps, hooks, say, send, poll, advance, exchange, settle, records, members, groupSay, beat,
     setEpoch: value => { epoch = value; }, tick: ms => { now += ms; }, get now() { return now; } };
 }
-/** The morning request Authority makes of the messages it kept (`f.authority.kept`; authority/src/initiations.js):
+/** The morning request Authority makes of the messages it kept (`f.authority.kept`; authority/src/night.js):
  * `shown` the newest ones, the others only counted. */
 export function morningHandOut(f, streamId, id, { shown = f.authority.kept.length, carried = false, ...extra } = {}) {
   const { kept } = f.authority, newest = kept.slice(-shown), before = { earlier: kept.length - newest.length }, lines = newest.map(row => row.text);

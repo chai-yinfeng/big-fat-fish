@@ -1,4 +1,4 @@
-// Videos she chooses for herself (initiations.js selfRecord `activity` videos/watch, `#takeOwn`,
+// Videos she chooses for herself (wakeups.js selfRecord `activity` videos/watch, `#takeOwn`,
 // the short wake-up after one). The list, the links and the watching are the content service's (capabilities/media).
 import test from 'node:test';
 import assert from 'node:assert/strict';

@@ -6,7 +6,7 @@ import path from 'node:path';
 import { QQBridge } from '../bridge.js';
 import { PACING } from '../pacing.js';
 
-// Her night on QQ (authority/src/initiations.js "Her night"). Bot 100, owner 200, friends 201 and 202; 203 is nobody's
+// Her night on QQ (authority/src/night.js). Bot 100, owner 200, friends 201 and 202; 203 is nobody's
 // friend. Asleep, a person's message is kept by Authority and nothing else happens; awake again, each conversation the
 // person wrote in gets one morning turn, handed out by Authority or riding on the person's next message.
 const QUICK = { pacing: { ...PACING, burstQuietMs: 0, burstMaxWaitMs: 0 }, random: () => 0.5 };

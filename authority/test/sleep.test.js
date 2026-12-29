@@ -1,4 +1,4 @@
-// Her night (notes: sleep.md; authority/src/initiations.js "Her night", wake.js SLEEP and MORNING).
+// Her night (notes: sleep.md; authority/src/night.js, wake.js SLEEP and MORNING).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

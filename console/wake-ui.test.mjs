@@ -248,11 +248,11 @@ test('wake strings exist in both locales for every reason, outcome, check and re
       did: ['wrote', 'work'],
       person: ['person', 'allowed', 'lastAt', 'reachedAt', 'unanswered', 'reached7', 'openIntents'] }))
       for (const key of names) assert.equal(typeof wake[group][key], 'string', `${locale} ${group}.${key}`);
-    // Every rule of the scheduler (authority/src/initiations.js INBOX_RULES), kind and status the inbox can show.
+    // Every rule of the scheduler (authority/src/initiative-state.js INBOX_RULES), kind and status the inbox can show.
     for (const [group, names] of Object.entries({ rule: ['paused', 'expired', 'target', 'epoch', 'forgotten', 'reach_off', 'switch', 'fuse', 'budget', 'boundary', 'person_spoke', 'channel_busy', 'queued', 'next_poll', 'carry_only', 'out', 'asleep', 'summary', 'held_paused'],
       kind: ['reach', 'poke', 'notice', 'job', 'night'], status: ['waiting', 'issued', 'ready'], columns: ['person', 'kind', 'status', 'rule', 'since'] }))
       for (const key of names) assert.equal(typeof wake.inbox[group][key], 'string', `${locale} inbox.${group}.${key}`);
-    // Her night: how a night ended (authority/src/initiations.js `#nightEnd`).
+    // Her night: how a night ended (authority/src/night.js `#nightEnd`).
     for (const key of ['schedule', 'chatting', 'manual']) assert.equal(typeof wake.sleep.ended[key], 'string', `${locale} sleep.ended.${key}`);
     assert.equal(typeof DICTIONARIES[locale].params.sleepWindow.label, 'string');
   }

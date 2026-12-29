@@ -60,7 +60,7 @@ test('/world hides her own conversation (the reserved person:self) from the bind
   authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
   authority.bindActor({ capabilityId: 'qq', externalActorId: 'qq:999900000001:user:999900000002', personId: 'person:owner' });
   authority.bindStream({ capabilityId: 'qq', streamId: 'qq:999900000001:private:999900000002', personId: 'person:owner', audience: 'private' });
-  // As the wake-up binds it (initiations.js): an ordinary private stream of the reserved person.
+  // As the wake-up binds it (wakeups.js): an ordinary private stream of the reserved person.
   authority.store.db.prepare('INSERT INTO streams(capability_id,stream_id,person_id,audience,entity_id) VALUES(?,?,?,?,?)').run('qq', 'qq:999900000001:private:999900000001', SELF_PERSON, 'private', authority.snapshot().streams[0].entityId);
   const token = 'o'.repeat(43), socketPath = path.join(dir, 'operator.sock');
   const app = createOperatorServer({ authority, socketPath, tokenHash: createHash('sha256').update(token).digest('hex'), origins: [] });

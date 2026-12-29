@@ -530,7 +530,7 @@ export class ConsolidationDomain extends MemoryDomain {
    * observationId, value?, key?, quote?, aliases?}` -> `{status:'accepted', id}` (the item that now holds it) or
    * `{status:'rejected', reason}`. The new row of an update or a merge is the conversation's, ranked as one it proposed. */
   memoryMaintain(capabilityId, input) {
-    // In a turn of a timed intent there is no message of the person to go by: the request itself is (initiations.js).
+    // In a turn of a timed intent there is no message of the person to go by: the request itself is (timed.js).
     if (input?.requestId !== undefined) return this.timedMaintain(capabilityId, input);
     closed(input, ['streamId', 'op', 'target', 'targets', 'observationId', 'value', 'key', 'quote', 'aliases', 'at', 'repeat', 'night', 'quiet'], ['streamId', 'op', 'observationId']);
     identifier(input.observationId);

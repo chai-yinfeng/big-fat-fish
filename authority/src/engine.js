@@ -648,7 +648,7 @@ export class Authority extends PortraitDomain {
     return { ...this.tagged(scope), capabilityId, memoryEpoch, worldRevision: world.revision };
   }
   /** `night` (the route /v1/sleep/observe, a private message of the person): only while she is asleep, settled in the
-   * same transaction (initiations.js `asleepNow`), so a message is either kept for her morning or answered, never
+   * same transaction (night.js `asleepNow`), so a message is either kept for her morning or answered, never
    * neither: `{asleep:false}` and nothing is written when she is awake; otherwise the answer of an observation with
    * `asleep:true`. */
   observe(capabilityId,input,night=false){
@@ -886,7 +886,7 @@ export class Authority extends PortraitDomain {
     // `selfDoc`: also return her self document (the current persona card's current version, when its origin is 'own') for the system text.
     // Outside `budgetChars`; the same bytes all day unless a new version is written (at most one a night).
     const selfDoc=renderSelfDoc(input.selfDoc===true&&personal?this.ownSelfDoc(e.id,this.currentCardId(e.id)):null);
-    // In her own time (initiations.js `clean`) what she thinks is called up by its origin only (memory.js visibility()).
+    // In her own time (wakeups.js `clean`) what she thinks is called up by its origin only (memory.js visibility()).
     const clean=scope.personId===SELF_PERSON&&this.cleanOut(capabilityId,input.streamId);
     const budget=integer(input.budgetChars===undefined?DEFAULT_CONTEXT_CHARS:input.budgetChars,0,16000),
     recent=input.recent??[],
@@ -906,7 +906,7 @@ export class Authority extends PortraitDomain {
       capabilityId,
       // Her own conversation (wake.js): the executor runs her private wake-up there and nothing else, and never anywhere else.
       ...(scope.personId===SELF_PERSON?{own:true}:{}),
-      // Her own time (initiations.js): nothing of anybody is before her. The executor runs it in a session of its own, with her
+      // Her own time (wakeups.js): nothing of anybody is before her. The executor runs it in a session of its own, with her
       // workspace, and only what she makes in it may be shown to anybody. `outside`: outside content is before her already (the
       // note of a video), so what she writes in it is marked as such.
       ...(clean?{clean:true,...(this.outsideOut()?{outside:true}:{})}:{}),
@@ -999,7 +999,7 @@ export class Authority extends PortraitDomain {
   }
   /** A conversation channel's credential: the day's cap (`kind`: `budget_exhausted`, the only one) stopped a turn in
    * `streamId`, a conversation of the caller's own channel. The first report of a Beijing day queues one fixed notice
-   * to the owner (initiations.js queueOwnerNotice); any later one changes nothing. The answer says only that. */
+   * to the owner (initiative-state.js queueOwnerNotice); any later one changes nothing. The answer says only that. */
   limitsHit(capabilityId,input){
     closed(input,['streamId','kind'],['streamId','kind']);
     identifier(input.streamId);

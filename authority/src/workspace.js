@@ -1,5 +1,5 @@
 // Authority's side of her workspace: a folder of hers that the conversation executor keeps on the data root
-// (capabilities/conversation/workspace.js) and that she reaches in her own time only (initiations.js, `clean`). Authority
+// (capabilities/conversation/workspace.js) and that she reaches in her own time only (wakeups.js, `clean`). Authority
 // holds none of it: it keeps what the executor reports (sizes, names and times; never a file's text) for the operator's
 // page, for her briefing (wake.js) and for the line of a private chat's note that says what she may show.
 // A file she makes in her own time may be shown to somebody later: the report marks it `own` (workspace.js). One without the

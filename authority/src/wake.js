@@ -13,7 +13,7 @@
 // holds nothing of anybody (no card, no diary, no count of reach-outs) but her mood, her notes, what she has been
 // thinking about, how she sees herself, the pages she read lately and what is in her workspace, and `reach` is refused
 // (`own_time`). A timer she set there and a video she chose there wake her into her own time again. Every other wake-up is
-// one with cards (initiations.js decides which of the two it is, `clean`).
+// one with cards (wakeups.js decides which of the two it is, `clean`).
 // What leaves that space is decided by where it came from, never by what she wrote: a label must be one of this wake-up's
 // cards, the forced rules and the high fuses apply, and nothing she writes there reaches a person's conversation. Her
 // reason stays in the wake log, for the owner. Of `about` Authority keeps which item it points to: one on that person's
@@ -46,7 +46,7 @@ export const WAKE = Object.freeze({
   moodChars: 120, noteChars: 400,
   /** How long her own time may run (the conversation executor's longest run). */
   ownTimeoutMs: 10 * MINUTE,
-  /** The wake log keeps this many days of entries (initiations.js `#saveWakeLog`). Her moods and notes are all kept (self-records.js). */
+  /** The wake log keeps this many days of entries (initiative-state.js `_saveWakeLog`). Her moods and notes are all kept (self-records.js). */
   logDays: 90,
 });
 /** Her night (she sleeps; not quiet hours: it holds back whom she answers, not what she says on her own). The two
@@ -197,7 +197,7 @@ export const unfitToShare = text => PRIVATE_TEXT.test(text) || REASON_CATEGORIES
  * match a category above (`sensitive:<category>`), hold a person or group-member label (`sensitive:label`), repeat a
  * run of 8 characters of `words` (what people wrote lately: `sensitive:quote`) or contain one of `names` (group cards
  * and name-like fact values of 2 characters or more: `sensitive:name`). A refused text is dropped whole.
- * `clean`: asked in her own time (initiations.js), where nothing of anybody was before her: a topic of health or money is
+ * `clean`: asked in her own time (wakeups.js), where nothing of anybody was before her: a topic of health or money is
  * then only a topic, so the lexicon and the categories are not asked; a real secret or number (SECRET), a label, a
  * quotation and a name still are.
  * These are lexicons and patterns: another wording gets through. */
@@ -245,7 +245,7 @@ export const timedWhen = (at, repeat = 'once') => `${beijingClock(at)}${REPEAT_W
 // A timed one (intents.js TIMED) says its next time (or the one it had) and how it repeats. `ref`: its number on a card.
 const refMark = ref => ref ? `[${ref}] ` : '';
 const intentLine = intent => `- ${refMark(intent.ref)}${intent.at !== undefined ? `（定在 ${timedWhen(intent.nextAt ?? parseAt(intent.at), intent.repeat)}）` : intent.dueDate ? `（到 ${intent.dueDate}）` : '（没定日子）'}${JSON.stringify(clip(intent.text, REACH.intentChars))}${heardNote(intent)}`;
-/** Has her last message to this person had no answer yet (`stats` of initiations.js #personStats)? Then since when,
+/** Has her last message to this person had no answer yet (`stats` of initiative-state.js _personStats)? Then since when,
  * and whether it was her reach-out (her reach-out record is the newest thing she did there). Null otherwise. */
 export function waitingOn(stats) {
   if (!Number.isSafeInteger(stats.lastSelfAt) || Number.isSafeInteger(stats.lastUserAt) && stats.lastUserAt >= stats.lastSelfAt) return null;
@@ -321,7 +321,7 @@ export function renderWatchedBriefing({ now, title, note, chosenAt }) {
     ...watchedLines({ title, note, chosenAt }, now),
   ].join('\n');
 }
-/** What stands where a message would be in a timed turn (initiations.js, kind `timed`): what she promised to do at this
+/** What stands where a message would be in a timed turn (timed.js, kind `timed`): what she promised to do at this
  * time, in that person's own conversation only. `late` (ms, 0 when on time): handed out that much after its time (a
  * bridge was down); then she may say nothing, otherwise she says it. `at`: the time it was set for (ms). `heard`: it was
  * taken from a voice's transcript. */

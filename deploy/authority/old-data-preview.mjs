@@ -168,13 +168,13 @@ export function preview(base = DEFAULT_BASE) {
   {
     const value = fromDb ? metaValue(db, 'initiative') : null, own = isObject(value?.value) ? value.value : {};
     const present = { perDay: isObject(own.wake) && Object.hasOwn(own.wake, 'perDay'), ...Object.fromEntries(OLD_INITIATIVE.map(key => [key, Object.hasOwn(own, key)])) };
-    rows.push(row('initiative.oldFields', "metadata 'initiative' 里的旧字段（wake.perDay、outreach、due、nextReason）", "Authority 库 metadata 'initiative'（authority/src/initiations.js #wakeSettings 注释）",
+    rows.push(row('initiative.oldFields', "metadata 'initiative' 里的旧字段（wake.perDay、outreach、due、nextReason）", "Authority 库 metadata 'initiative'（authority/src/initiative-state.js _wakeSettings 注释）",
       '新版不读；这些是 6b 版醒来（e7b923e，早于 f8ebe02）的字段，f8ebe02 起就不再读，回退到 f8ebe02 也不受影响。',
       { status: dbStatus, count: Object.values(present).filter(Boolean).length, times: [own.outreach?.at],
         bytes: (present.perDay ? bytesOf(own.wake.perDay) : 0) + OLD_INITIATIVE.reduce((sum, key) => sum + (present[key] ? bytesOf(own[key]) : 0), 0),
         detail: Object.fromEntries(Object.entries(present).map(([key, on]) => [key, on ? 1 : 0])) }));
     // The three reach-out fuses besides `per_day` (authority/src/wake.js REACH.fuses: only `per_day` is read now;
-    // initiations.js keeps the stored ones as they are when the fuse is written).
+    // initiative-state.js keeps the stored ones as they are when the fuse is written).
     const fuses = isObject(own.reach?.fuses) ? own.reach.fuses : {}, oldFuses = OLD_FUSES.filter(key => Object.hasOwn(fuses, key));
     rows.push(row('initiative.oldFuses', "metadata 'initiative' 里的旧保险（reach.fuses 的 per_person_day、per_person_week、per_hour）", "Authority 库 metadata 'initiative'.reach.fuses（authority/src/wake.js REACH.fuses 注释）",
       '新版只读 per_day（每天找人次数），这三项不读；改保险时原样保留。回退到这一版之前的版本时它们照旧生效；删掉的话回退后这三个保险回到默认 4 / 12 / 3。',

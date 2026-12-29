@@ -266,7 +266,7 @@ export const SELF_CONTENT_TOOL_SCHEMA = {
     },
   },
 };
-/** Authority's reasons for not letting her do something on her own now (authority/src/initiations.js selfRecord). */
+/** Authority's reasons for not letting her do something on her own now (authority/src/wakeups.js selfRecord). */
 const ACTIVITY_REFUSALS = {
   budget: '今天的开销已经到了限度，现在不能查。不要重试。', fuse: '今天不能再做这些了。不要重试。',
   about: 'about 只能是这次简报“最近在想的事”里方括号中的编号（如 i1）；不确定就不填。',
@@ -297,7 +297,7 @@ const SELF_REFUSALS = {
 };
 /** A short number of the briefing as she gave it, without the square brackets it stands in there; '' for none. */
 const refOf = value => String(value ?? '').trim().replace(/^[\[［](.*)[\]］]$/u, '$1').slice(0, 64);
-/** Authority's answer about one of her own timers (authority/src/initiations.js `#setTimer`), in her words. */
+/** Authority's answer about one of her own timers (authority/src/timed.js `#setTimer`), in her words. */
 function timerTold(check, nextAt, timer) {
   if (check === 'accepted') return timer.cancel ? '取消了。' : `定好了${Number.isSafeInteger(nextAt) ? `：下一次在北京时间 ${beijingMinute(nextAt)}${REPEAT_TOLD[timer.repeat ?? 'once'] ?? ''}` : ''}。到时候你会醒一次，这件事会在你面前。`;
   const why = String(check).replace(/^rejected:/, '');
@@ -307,7 +307,7 @@ function timerTold(check, nextAt, timer) {
   };
   return `没有定上：${reasons[why] ?? SELF_REFUSALS[why] ?? '被拒收。'}`;
 }
-/** Authority's answer about one person she named (authority/src/initiations.js selfRecord), in her words. `ignored`: the
+/** Authority's answer about one person she named (authority/src/wakeups.js selfRecord), in her words. `ignored`: the
  * `about` she gave was left out. */
 function reachTold(check, ignored = false) {
   if (check === 'accepted') return '记下了。这次醒来结束以后，你会在对方自己的聊天里得到一次开口的机会；到时候说不说仍然由你决定。' + (ignored ? 'about 指的那条不能带到对方那里（只能是对方自己小卡上的，能跟对方说的好奇，或你做好的一件），这次不带。' : '');
@@ -844,7 +844,7 @@ export function createOwnTools({ authority, content, scope, guard, workspace, wo
   const keysOf = { list: ['path'], read: ['path', 'from'], write: ['path', 'text', 'mode'], edit: ['path', 'old', 'new'], delete: ['path'], ...(workshop ? { make: ['name', 'task', 'files', 'about'] } : {}) };
   const requiredOf = { list: [], read: ['path'], write: ['path', 'text'], edit: ['path', 'old', 'new'], delete: ['path'], make: ['name', 'task'] };
   /** What a file she read holds is told to Authority before she has it, once a run each: what she writes down after it is
-   * marked by it (initiations.js `workspaceRead`). */
+   * marked by it (wakeups.js `workspaceRead`). */
   const told = {};
   async function tellRead(marks) {
     const fresh = Object.fromEntries(Object.entries(marks).filter(([key, value]) => value && !told[key]));

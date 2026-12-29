@@ -1,4 +1,4 @@
-// Her own time (initiations.js `clean`) and her workspace (workspace.js): an ordinary scheduled wake-up told nothing of any
+// Her own time (wakeups.js `clean`) and her workspace (workspace.js): an ordinary scheduled wake-up told nothing of any
 // person, long enough to work in; a timer set there and a video chosen there wake her into her own time again. A wake-up
 // that comes due meanwhile waits for it, and its cards are drawn when it is handed out.
 import test from 'node:test';

@@ -178,7 +178,7 @@ export class MemoryDomain {
    * retrieval of a context (her briefing already gives her the newest). NOT_SELF keeps them out of every other.
    * Her wake-ups reach them by the `recall` tool (capabilities/conversation/tools.js),
    * which runs in her own conversation's scope; a person's chat runs in that person's scope
-   * and never reaches them. In her own time (`clean`, initiations.js) of her
+   * and never reaches them. In her own time (`clean`, wakeups.js) of her
    * thoughts only those of her own material (origin 'own'), of her moods and essays only those written in an own time
    * (the mark `clean`), what she read or watched as ever, and no diary (`selfReach`): nothing that rests on a person.
    * Whatever is subjective (cards.js `CARD_BOUND_SQL`) is read only under the persona card it was written under. */
@@ -193,7 +193,7 @@ export class MemoryDomain {
   }
   /** One item that this person's own private conversation may read (`visibility()`, her thoughts by origin included), as it
    * stands now, or null: gone, settled, or not theirs to see. A digest of theirs counts whether or not its dialogue is
-   * still replayed. For what she points to when she wants to reach out to them (initiations.js); not a route. */
+   * still replayed. For what she points to when she wants to reach out to them (wakeups.js); not a route. */
   readableBy(entityId,personId,id){
     const v=this.visibility({audience:'private',entityId,personId,streamId:''},'conversation.v1',{digestsBefore:Number.MAX_SAFE_INTEGER,thoughts:true});
     const row=this.store.db.prepare(`SELECT m.* FROM memory_items m WHERE m.id=? AND m.entity_id=? AND ${v.sql} AND m.status='active' AND m.collection IN ('notes','experiences')`).get(id,entityId,...v.args);
@@ -366,7 +366,7 @@ export class MemoryDomain {
     return policy==='conversation.v1'&&(scope.audience==='private'||groupScope(this.store,capabilityId,scope.streamId))?Math.min(windowFromAt,this.now()):undefined;
   }
   /** What her memory tools reach of her own records in her own conversation (`self`): all of them and her private
-   * diaries (`diaries`) in a wake-up; in her own time (`clean`, initiations.js `cleanOut`) only those visibility() lets
+   * diaries (`diaries`) in a wake-up; in her own time (`clean`, wakeups.js `cleanOut`) only those visibility() lets
    * through for it, and no diary. Elsewhere nothing of them. */
   selfReach(scope,capabilityId,streamId){
     if(scope.personId!==SELF_PERSON)return{self:false,records:false,diaries:false,clean:false};
@@ -398,7 +398,7 @@ export class MemoryDomain {
       .all(entityId,DEFAULT_CARD_ID,this.currentCardId(entityId),...tokens,limit).map(row=>({id:row.id,kind:'diary',hits:row.hits,diary:row}));
   }
   /** What her memory tools gave back in her own conversation is told to the wake-up out there
-   * (initiations.js `recalledInRun`), as what its briefing showed her: by IDs, and whether any of it was made from
+   * (wakeups.js `recalledInRun`), as what its briefing showed her: by IDs, and whether any of it was made from
    * outside content (what she read or watched; a mood or an essay written after a read; a thought of a page or a video). */
   #recalled(capabilityId,streamId,scope,value){
     if(scope.personId!==SELF_PERSON||typeof this.recalledInRun!=='function')return value;
@@ -690,7 +690,7 @@ export class MemoryDomain {
     for(const id of readerDiaryIds)diaryIds.add(id);
     // Her own items made from a diary that goes for that reason go as well (the hop above is not taken again).
     expand();
-    // Her private time (initiations.js `forgetInitiative`): a wake-up whose briefing showed something that goes
+    // Her private time (wakeups.js `forgetInitiative`): a wake-up whose briefing showed something that goes
     // loses the moods and notes she wrote in it and her reasons for reaching out; her own items made from those
     // moods and notes go too, and what was made from them. One hop: a wake-up that only showed an item removed
     // from here on is not looked for again.
@@ -912,7 +912,7 @@ export class MemoryDomain {
       else for(const stream of preview.affectedStreams)this.store.db.prepare(`${progress} AND person_id=(SELECT person_id FROM streams WHERE capability_id=? AND stream_id=?)`).run(input.entityId,stream.capabilityId,stream.streamId);
       // Her private time: the moods, notes and reasons made after reading what is now gone (the same set the preview listed).
       this.forgetInitiativeApply(preview.initiative);
-      // Her night: a summary made from a forgotten message is dropped and made again (initiations.js `forgetNight`).
+      // Her night: a summary made from a forgotten message is dropped and made again (night.js `forgetNight`).
       this.forgetNight(preview);
       // Entity-wide: bump the entity epoch (every conversation restarts). Scoped:
       // bump only the affected streams, so other people's sessions survive.
@@ -947,7 +947,7 @@ export class MemoryDomain {
     });
   }
   /** Removes her own items (self-items.js) made from one of her moods or notes (`derivedFrom.initiative`), and what
-   * was made from those items; returns their IDs. Inside the caller's transaction (initiations.js `deleteSelfRecord`). */
+   * was made from those items; returns their IDs. Inside the caller's transaction (initiative-view.js `deleteSelfRecord`). */
   removeSelfItemsFrom(recordId){
     const derived=field=>this.store.db.prepare(`SELECT m.id FROM memory_items m,json_each(m.body,'$.derivedFrom.${field}') j WHERE m.collection='notes' AND m.kind IN (${SELF_ITEM_KINDS_SQL}) AND j.value=?`),
     fromMemory=derived('memories'),laterDoc=this.store.db.prepare("SELECT id FROM memory_items WHERE collection='notes' AND kind='selfdoc' AND json_extract(body,'$.previousId')=?"),

@@ -570,7 +570,7 @@ test('forgetting a line removes the digest derived from it and restarts only tha
 test('her own conversation (person:self) is never consolidated, nightly or not, and is not in the status', t => {
   const { a, clock, say, next, commit, digests } = fixture(t);
   const at = clock.now, OWN = `qq:${SELF}:private:${SELF}`;
-  // As the wake-up binds it (initiations.js). observe() refuses this conversation; rows are written directly here
+  // As the wake-up binds it (wakeups.js). observe() refuses this conversation; rows are written directly here
   // as if a briefing and her answer had been stored, carrying another person's words.
   a.store.db.prepare('INSERT INTO streams(capability_id,stream_id,person_id,audience,entity_id) VALUES(?,?,?,?,?)').run('qq', OWN, SELF_PERSON, 'private', DEFAULT_ENTITY_ID);
   for (let i = 0; i < 5; i++) {

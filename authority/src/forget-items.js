@@ -92,7 +92,7 @@ function forgetGroups(domain, preview) {
     info.set(`pe:${portrait.id}`, { category: 'portraitEdit', id: portrait.id, at: row ? JSON.parse(row.body).at ?? null : null, text: gone.map(sentence => sentence.text ?? '').join(' '), removed: portrait.removed, left: portrait.left });
   }
 
-  // The links, as memory.js `forgetPreview` and initiations.js `forgetInitiative` follow them, kept inside the sets.
+  // The links, as memory.js `forgetPreview` and wakeups.js `forgetInitiative` follow them, kept inside the sets.
   const selfRows = db.prepare(`SELECT id,body FROM memory_items WHERE person_id=? AND collection='notes' AND kind IN (${SELF_ITEM_KINDS.map(() => '?').join(',')})`).all(SELF_PERSON, ...SELF_ITEM_KINDS).map(row => ({ id: row.id, body: JSON.parse(row.body) }));
   const madeFrom = (field, id) => selfRows.filter(row => list(row.body.derivedFrom?.[field]).includes(id)).map(row => `m:${row.id}`);
   const readers = db.prepare("SELECT d.id AS id,j.value AS readId FROM diaries d,json_each(d.body,'$.readDiaryIds') j").all();

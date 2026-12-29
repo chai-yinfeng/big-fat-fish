@@ -1,4 +1,4 @@
-// Timed tasks (intents.js TIMED; initiations.js kind `timed` and her own timers `own.timers`): acceptance scenarios
+// Timed tasks (intents.js TIMED; timed.js, kind `timed` and her own timers `own.timers`): acceptance scenarios
 // A-J on Authority's side. The bridges' fixed line is tested with each bridge (capabilities/qq, capabilities/wechat).
 import test from 'node:test';
 import assert from 'node:assert/strict';

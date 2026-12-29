@@ -17,7 +17,7 @@ function state(now, activity, since) {
     lamp: activity !== 'sleeping' && (phase === 'dusk' || phase === 'night') ? 'on' : 'off', activity, pose: POSE[activity] };
 }
 /** `now` in milliseconds; `paused` the world; `quiet` `{ now, since }` (she is asleep, and since when: Authority's
- * stored night, authority/src/initiations.js; `fromMinute`, the minute of the Beijing day it began, is still read when
+ * stored night, authority/src/night.js; `fromMinute`, the minute of the Beijing day it began, is still read when
  * `since` is not given); `jobs` the content service's job rows (only `status` and `startedAt` are read);
  * `lastAts` times of her recent messages. A missing or malformed input is ignored. In order: a conversation moved just
  * now -> phone; asleep -> asleep; a job is running -> working; otherwise idle. */

@@ -12,7 +12,7 @@ import { opaquePerson } from '../src/context.js';
 import { renderMade } from '../src/workspace.js';
 import { ContentClient } from '../../capabilities/media/client.js';
 
-// Her own time (initiations.js `clean`): it holds nothing that rests on a person, by where it
+// Her own time (wakeups.js `clean`): it holds nothing that rests on a person, by where it
 // came from; what she makes there she may show somebody. Visibly fake accounts.
 const SELF = '999900000001', OWNER = '999900000002', A = '999900000011', B = '999900000012', OWN = 'qq:self', MINUTE = 60_000, HOUR = 3600_000;
 const stream = uid => `qq:${SELF}:private:${uid}`, actor = uid => `qq:${SELF}:user:${uid}`, person = uid => `person:qq:${uid}`;

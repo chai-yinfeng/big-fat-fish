@@ -4,7 +4,7 @@
 // operator asks (the console's request and its token, forwarded as for `/spend`); Authority holds no credential of
 // the gateway and keeps no amount.
 // The only limit is the day's cap. When a bridge meets it it reports it (`POST /v1/limits/hit`, its own channel's
-// conversation only): Authority queues one fixed notice to the owner a Beijing day (initiations.js queueOwnerNotice).
+// conversation only): Authority queues one fixed notice to the owner a Beijing day (initiative-state.js queueOwnerNotice).
 // Entries an older release kept under the metadata key 'ownerDecisions' are left as they are and not read.
 
 /** What a bridge may report: the day's cap used up. */

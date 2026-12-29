@@ -174,7 +174,7 @@ export function review({ policy, proposal, observation, identity, state }) {
       return { status: 'accepted', effects: [{ ...base, collection: 'notes', kind: 'intent', text: payload.text, dueDate, state: 'open', expiresAt }] };
     }
     case 'appraisal.record': {
-      // Only a boundary is kept (initiations.js reads it before she reaches out); gratitude, support and repair were
+      // Only a boundary is kept (initiative-state.js reads it before she reaches out); gratitude, support and repair were
       // written and never read, and are no longer written.
       if (payload.kind !== 'boundary') return rejected('appraisal_kind_retired');
       if (state.alreadyAppraised || state.appraisals?.some(entry => entry.evidence.observationId === observation.id)) return rejected('observation_already_appraised');

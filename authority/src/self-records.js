@@ -1,6 +1,6 @@
 // Her own records (方案 B): the moods and essays she writes when she wakes, and what she read or watched on her own
 // (an activity record), are memory_items rows, collection 'notes', owned by the reserved person `person:self` (who is
-// nobody), private, kind 'mood', 'essay' or 'activity'. All are kept; what limits them is what is read back (initiations.js:
+// nobody), private, kind 'mood', 'essay' or 'activity'. All are kept; what limits them is what is read back (wakeups.js:
 // her briefings read the newest by time, her nightly reflection only what she read or watched; the rest is found by her memory
 // tools in her own conversation only, memory.js `visibility()`).
 // The body is the record as the metadata key 'initiative' kept it (`moods`, `notes`, `activities`), every field kept,

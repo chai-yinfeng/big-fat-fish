@@ -40,7 +40,7 @@ export const OPEN_INTENT_SQL = "(COALESCE(m.kind,'')<>'intent' OR (json_extract(
 
 // Timed intents (定时任务, the half of what she does on her own that is not her wake-up): an intent with a time of day
 // (`timedAt`, Beijing, to the minute; `at` in what is proposed) she promised one person, optionally repeated. At that time a turn is started in that
-// person's private chat (initiations.js, kind `timed`). The body carries, besides the fields above: `timedAt` (the time as
+// person's private chat (timed.js, kind `timed`). The body carries, besides the fields above: `timedAt` (the time as
 // given, `YYYY-MM-DDTHH:MM+08:00`), `repeat` ('once' | 'daily' | 'weekly'), `night` ('stay' | 'rise', only when the time
 // falls in her night) and `nextAt` (ms of the occurrence still to come, null once a 'once' one went out). `dueDate` is
 // the Beijing day of `nextAt` (of `timedAt` once it went out); one that repeats never lapses (`expiresAt` TIMED.foreverAt).
@@ -50,12 +50,12 @@ export const OPEN_INTENT_SQL = "(COALESCE(m.kind,'')<>'intent' OR (json_extract(
 // Of such a one the body also keeps `toldAt` (ms, when the person last heard of it), `failures` (turns in a row that came to
 // nothing) and `last` (true: it had come to its end unsettled and was given one more turn, in which she must speak). Any
 // timed one may carry `progress` and `progressAt`: how far she got, her own machine record written in a turn of that very
-// intent (initiations.js `timedMaintain`), never evidence of anything and never shown to consolidation or the portrait.
+// intent (timed.js `timedMaintain`), never evidence of anything and never shown to consolidation or the portrait.
 const MINUTE = 60000, HOUR = 60 * MINUTE;
 export const TIMED = Object.freeze({
   /** Unsettled timed intents one person may have (a fault guard, not a limit she plans by): `timed_limit_reached`. */
   perPerson: 50,
-  /** Her own timers (initiations.js `own.timers`), the same kind of guard. */
+  /** Her own timers (timed.js `own.timers`), the same kind of guard. */
   selfMax: 50,
   /** An occurrence that could not go out at its time (no bridge asked, the world paused) still goes out this late; later
    * it is closed as `dropped:late` (a 'once' one stays open: she sees it in the next chat). */

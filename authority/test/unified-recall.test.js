@@ -109,7 +109,7 @@ test('recall in her own time reaches what she read or watched, and no diary, moo
   const { task } = a.diaryNext(DEFAULT_ENTITY_ID);
   const diary = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密日记 灯塔' }, usedIds: ['m1'] }).privateId;
   const ids = Object.fromEntries(a.store.db.prepare("SELECT id,kind FROM memory_items WHERE person_id=? AND kind IN ('mood','essay','activity')").all(SELF_PERSON).map(row => [row.kind, row.id]));
-  // Her own time (initiations.js `clean`) is out in her own conversation.
+  // Her own time (wakeups.js `clean`) is out in her own conversation.
   a.cleanOut = (capabilityId, streamId) => capabilityId === 'qq' && streamId === OWN;
   const kinds = value => value.items.map(item => item.kind).sort();
   assert.deepEqual(kinds(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 8 })), ['activity']);

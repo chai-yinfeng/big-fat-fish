@@ -282,7 +282,7 @@ export function createAuthorityServer({ authority, socketPath, credentials, cont
         else if (route === '/v1/maintenance/diary/commit') value = authority.diaryCommit(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/next') value = authority.reflectionNext(grant.entityId, body);
         else if (route === '/v1/maintenance/reflection/commit') value = authority.reflectionCommit(grant.entityId, body);
-        // Her night: a summary of the earlier messages a person sent while she slept (initiations.js).
+        // Her night: a summary of the earlier messages a person sent while she slept (night.js).
         else if (route === '/v1/maintenance/night/next') value = authority.nightNext(grant.entityId, body);
         else if (route === '/v1/maintenance/night/commit') value = authority.nightCommit(grant.entityId, body);
         // Relations between two people she talks with (relations.js).
