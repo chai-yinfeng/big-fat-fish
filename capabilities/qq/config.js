@@ -4,7 +4,7 @@
 // release reads any more (LEGACY) are left out silently; the preflight lists them as warnings.
 import fs from 'node:fs';
 import path from 'node:path';
-import { INITIATION_POLL_MS } from './bridge.js';
+import { INITIATION_POLL_MS } from '../channels/initiations.js';
 import { PACING, pacingFrom } from '../channels/pacing.js';
 import { GROUP, groupFrom } from './group.js';
 

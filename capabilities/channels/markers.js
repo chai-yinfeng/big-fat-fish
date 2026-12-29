@@ -1,5 +1,10 @@
 // The markers in her reply that never reach a chat: `[表情:词]`, her request for a sticker (sent on a channel that has her
-// library; a channel without one takes it out all the same), and what imitates the delivery lines of her history.
+// library; a channel without one takes it out all the same), what imitates the delivery lines of her history, and the mark
+// that she says nothing.
+import { DECLINE_MARK } from '../conversation/executor.js';
+
+/** She chose to say nothing: the mark anywhere in the reply (full-width brackets too) means nothing is sent. */
+export const DECLINED = new RegExp(`[<＜]\\s*${DECLINE_MARK.slice(1, -1)}\\s*[>＞]`, 'u');
 /** Safety value, not a style rule: at most this many stickers for one reply; later markers are dropped (logged). */
 export const MAX_STICKERS_PER_REPLY = 1;
 const MARKER = /\[表情[:：]\s*([^[\]\n]{1,12}?)\s*\]/g;

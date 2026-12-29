@@ -34,17 +34,3 @@ export const GROUP_STREAM = /^wechat:group:([0-9a-f]{16})$/;
 export const memberActor = (code, nickname) => `wechat:member:${code}:${digest(`${code}\0${normal(nickname)}`).slice(0, 16)}`;
 /** A nickname as she sees it on a line (untrusted, like a QQ card): no brackets of any kind, at most 12 characters. */
 export const cardOf = nickname => [...normal(nickname).replace(/[[\]［］【】〔〕〖〗「」『』《》〈〉<>＜＞(){}（）｛｝]/gu, '')].slice(0, 12).join('').trim();
-/** The head of a heartbeat's text (in place of capabilities/channels/group.js `groupHead`): nobody called her. */
-export const HEARTBEAT_HEAD = '[群聊 · 下面是你上次说话之后群里的几句，没有人叫你]';
-
-/** Whether a heartbeat of one group is due now: null when it is, otherwise the first condition that holds it back.
- * `group`: { pending (new uncalled lines since her last turn or the last heartbeat), lastHeartbeatAt, busy (a call is
- * queued or running) }; `hour` / `day`: heartbeats of this group in the last hour / this Beijing day. */
-export function heartbeatHeld({ pending, lastHeartbeatAt, busy }, { hour, day }, settings, now) {
-  if (busy) return 'busy';
-  if (pending < settings.heartbeatMinNew) return 'quiet';
-  if (now - lastHeartbeatAt < settings.heartbeatIntervalMs) return 'interval';
-  if (hour >= settings.heartbeatPerHour) return 'perHour';
-  if (day >= settings.heartbeatPerDay) return 'perDay';
-  return null;
-}

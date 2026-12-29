@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { QQBridge, noticeText } from '../bridge.js';
+import { QQBridge } from '../bridge.js';
+import { noticeText } from '../../channels/initiations.js';
 import { beijingDay } from '../../../authority/src/wake.js';
 import { PACING } from '../../channels/pacing.js';
 

@@ -13,6 +13,10 @@ import { morningInput } from './turns.js';
 export const JOB_REF = /^job:[a-f0-9-]{36}$/;
 /** The longest text of one turn the executor takes (capabilities/conversation/agent.js, `input.text`). */
 export const MAX_TURN_CHARS = 24000;
+/** Most media refs one turn's input carries (the same, `input.mediaRefs`). */
+export const MAX_MEDIA_REFS = 12;
+/** How long a run with material to look at may take; any other has the executor's default. */
+export const MEDIA_TIMEOUT_MS = 420000;
 /** The longest event block that rides on a turn (the same, `input.event`). */
 const MAX_EVENT_CHARS = 4000;
 /** What she is told when a background job of this conversation ended, from what the content service returned for it

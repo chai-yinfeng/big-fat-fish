@@ -3,7 +3,8 @@
 // The example with every key: wechat-bridge.example.json (placeholder values only).
 import fs from 'node:fs';
 import path from 'node:path';
-import { INITIATION_POLL_MS, SEND_HOLD_MS } from './bridge.js';
+import { SEND_HOLD_MS } from './bridge.js';
+import { INITIATION_POLL_MS } from '../channels/initiations.js';
 import { PACING, pacingFrom } from '../channels/pacing.js';
 import { groupFrom } from './group.js';
 
