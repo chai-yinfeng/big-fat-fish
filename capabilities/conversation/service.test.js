@@ -776,8 +776,9 @@ test('carried event: a background result rides on a real message of the person, 
 // profile says it was put together from earlier chats about this person, not words the person is saying now.
 // Both once more, deliberately (owner-decided 12-28): the base prompt no longer says that talking is all she can do, and after
 // the channel's part comes the list of what she can do there (capabilities/providers `abilityList`).
+// The QQ one once more, deliberately (owner-decided 12-28): each line of that list also says when it is of use.
 const PINNED_NEUTRAL_SYSTEM_SHA256 = '29d6a81ad76d7a509682ba48e2ac840b9e12db7c73f5103b48057c0cc93d6867';
-const PINNED_SYSTEM_SHA256 = '163fa26dea4790291ca37394151f2b18a247123e674a570574651b37cfa9c31c';
+const PINNED_SYSTEM_SHA256 = 'cfc8f057fedf20da08761150524b573cc73f25a557dae28c422c5f5a0eb82678';
 // The four tool definitions together, to be changed only on purpose. Changed for `task` in companion_activity (12-27), for the files a task makes (12-28), and for what she made herself (`mine`, `own:` refs) and what remember never keeps (12-28).
 const PINNED_ALL_TOOLS_SHA256 = '9cf238b9267719df7cab79e2d84e1097ce54408189c50891830c73b698beb7ee';
 test('the cached prefix is pinned: the base prompt and the tool definitions, byte for byte, in every kind of run', async t => {

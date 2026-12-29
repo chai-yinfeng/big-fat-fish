@@ -1,7 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour. The implementation is ./provider.js, run by the content service.
 export default {
   id: 'task', title: '交办的活',
-  ability: { does: '把花时间的活（读扫描件、算表格、对照材料、整理长东西）交到后台做，做完来说', where: { field: 'expression.files', yes: '，做好的文件可以发给对方', no: '，结果用文字说' } },
+  ability: { does: '对方有花时间的活（读扫描件、算表格、对照材料、整理长东西）时，能交到后台做，做完来说', where: { field: 'expression.files', yes: '，做好的文件可以发给对方', no: '，结果用文字说' } },
   // A piece of work that takes time, handed to an agent in a sandbox by the person's conversation (anyone Authority
   // admitted, each in their own private conversation). `model` as in ../video/manifest.js: changing a `description` or a
   // `schema` changes the tool definition (prompt cache).

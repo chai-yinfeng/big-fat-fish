@@ -2,6 +2,7 @@
 // The service is the real one behind its socket, with a pretend executor.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { aloneList } from '../providers/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -102,7 +103,7 @@ test('only in her own time, and only with a workshop: her wake-up and a conversa
   assert.deepEqual([offered.name, offered.description, JSON.stringify(offered.parameters)], [WORKSPACE_TOOL_SCHEMA.name, WORKSPACE_TOOL_SCHEMA.description, JSON.stringify(WORKSPACE_TOOL_SCHEMA.parameters)]);
   // The definition without a workshop (changed on purpose 12-29: the web is companion_content's): a change here costs the prompt cache of every deployment.
   assert.equal(createHash('sha256').update(JSON.stringify(WORKSPACE_TOOL_SCHEMA)).digest('hex'), '7942937cdbf655523711a2e928b1bf10491f2798bf9cab32094440ba37c74eaa');
-  assert.doesNotMatch(JSON.stringify(first), /工坊|workshop|"make"/); assert.match(JSON.stringify(second.messages.at(-1)), /action/); assert.equal(none.seen.length, 0);
+  assert.doesNotMatch(JSON.stringify(first), /工坊|workshop|"make"/); assert.ok(first.messages[0].content.includes(aloneList('own'))); assert.match(JSON.stringify(second.messages.at(-1)), /action/); assert.equal(none.seen.length, 0);
   assert.deepEqual(WORKSPACE_TOOL_SCHEMA.parameters.properties.action.enum, ['list', 'read', 'write', 'edit', 'delete']);
   // With one: the old fields as they are, and the new ones.
   const old = WORKSPACE_TOOL_SCHEMA.parameters.properties, now = WORKSHOP_TOOL_SCHEMA.parameters.properties;

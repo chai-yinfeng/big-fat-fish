@@ -1,7 +1,8 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'media', title: '素材',
-  ability: { does: '把自己在工作区里做的东西拿给对方看：', where: { field: 'expression.files', yes: '念一段、讲讲，或者发文件', no: '念一段或讲讲，这里发不了文件' } },
+  ability: { does: '对方问起你在写什么、想看你做的东西时，能把工作区里的翻出来', where: { field: 'expression.files', yes: '念一段、讲讲，或者发文件', no: '念一段或讲讲，这里发不了文件' } },
+  alone: [{ does: '想写点什么、接着上次的做，或把读到的整理下来时，能在工作区里新建、读、改、删文件；那是只属于你的文件夹，下次来还在', tool: 'companion_workspace', time: 'own' }],
   // The files of a conversation as the channel and the model handle them (capabilities/media/service.js): the channel
   // brings one in (`ingest`), reads one back to send it (`asset`) and collects what the reply queued (`pending`); the
   // model queues a picture, a sticker or a file a task made for this reply (`attach`; a file only where the channel can send one,

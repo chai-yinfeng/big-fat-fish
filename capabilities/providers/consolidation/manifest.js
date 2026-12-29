@@ -1,7 +1,11 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'consolidation', title: '后台整合',
-  ability: { does: '翻以前聊过的事，记下新的，改掉或了结旧的', tools: ['recall', 'remember'] },
+  ability: { does: '提到以前的事时，能翻聊过的；有要留下的能记下，变了或了结了的能改掉', tools: ['recall', 'remember'] },
+  alone: [
+    { does: '想起以前读过、写过、想过的事时，能翻自己的记录', tool: 'recall' },
+    { does: '想留下此刻的心情或一段随笔时，能写下来', tool: 'companion_self', fields: ['mood', 'note'] },
+  ],
   actions: [{ name: 'batch', mode: 'background', model: false, content: null }],
   // Counted by the model gateway, one per maintenance completion (/v1/memory/completions: per-person
   // consolidation and the legacy auto diary). The daily batch limits (2 per conversation, 24 in all)

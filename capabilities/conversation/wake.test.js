@@ -2,6 +2,7 @@
 // briefing the channel handed over and nothing of any person; its tools are companion_self, companion_content (the web and the videos) and recall.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { aloneList } from '../providers/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AuthorityClient } from '../../authority/src/client.js';
@@ -52,7 +53,7 @@ test('wake-up: her own system text and session, the briefing where a message wou
   const system = body.messages[0].content;
   // It holds with cards and without (asleep, or a video chosen in such a wake-up is finished), and has no workspace in it.
   assert.match(system, /多半还有你最近一篇日记，和现在可以去找的每个人一张小卡/); assert.match(system, /没有小卡的时候，这次就不找人/); assert.doesNotMatch(system, /工作区里|工坊/);
-  assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /只回复 <休息>/);
+  assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /只回复 <休息>/); assert.ok(system.includes(`\n\n${aloneList('people')}\n\n`));
   assert.doesNotMatch(system, /对谁你都是同一个你|语音|QQ|常驻档案/);
   // The note says nobody wrote; there is no evidence line; then the briefing, marked.
   const [note, typed] = blocks(lastUser(body));

@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour. The implementation is ../video/own.js, run by the content service.
 export default {
   id: 'video-self', title: '自己看视频',
+  alone: [{ does: '想看点视频时，能从关注的账号最近发的里挑一个在后台看，看完会为它醒来', tool: 'companion_content', fields: ['videos', 'watch'] }],
   // A video she chose herself, in her own private time, among what the accounts she follows posted: `feed` is what
   // she may choose from (titles and lengths, no link), `watch` names one of its numbers and starts the background job. Not
   // offered through a tool of a conversation with anybody: the companion_content of her private wake-ups

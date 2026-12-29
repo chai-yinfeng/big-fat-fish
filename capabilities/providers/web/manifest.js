@@ -1,7 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'web', title: '联网',
-  ability: { does: '上网搜东西，打开网页来读，长的能一页页读完' },
+  ability: { does: '聊到你不清楚或最近才有的事、对方发来链接时，能上网搜、打开网页读，长的一页页读完' },
   // The model's `read` is the content action `fetch`. Its `page` reads on in a page this conversation read before; the
   // source (the message of this turn, when there is one) is what the kept text is filed under.
   actions: [

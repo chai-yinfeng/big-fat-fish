@@ -4,9 +4,13 @@
 // live (locations only, never values), what it produces and what it needs to run.
 //
 // `ability` (only on what she can do in a private chat): the one line of the list she is given there (`abilityList`), a
-// plain fact in Chinese. `does`: the text. `needs`: a field of the channel's declaration ('expression.voice') without which
+// plain fact in Chinese: when it is of use, and what she can do then. `does`: the text. `needs`: a field of the channel's declaration ('expression.voice') without which
 // it is not listed. `where`: how the line ends by such a field (`yes`, `no`). `tools`: older tools of a chat that are no
-// declared action (recall, remember) and belong to it. What has none is not listed: internal, or her own time's.
+// declared action (recall, remember) and belong to it. What has none is not listed: internal, or only for her time alone.
+// `alone` (what she can do when she is by herself): the same for the list of a wake-up (`aloneList`), one entry per line.
+// `tool`: the model tool behind it, with `fields` the fields or actions of it; both are shown at the end of the line.
+// `time`: 'own' (only her own time) or 'people' (only a wake-up with people's cards); left out: both. `needs`: 'workshop',
+// listed only when there is one.
 //
 // Adding a capability = one directory with a manifest, plus one import line here. A declaration without a `meter`
 // (meter: null) is a set of content actions that are not counted: it has no ledger row.
@@ -86,6 +90,13 @@ export function abilityList(channel) {
   const lines = DECLARATIONS.map(item => item.ability).filter(ability => ability && (!ability.needs || has(ability.needs)))
     .map(({ does, where }) => `- ${does}${where ? (has(where.field) ? where.yes : where.no) : ''}`);
   return ['你会做的事：', ...lines].join('\n');
+}
+/** The same list for a wake-up, from `alone`: `time` is 'own' (her own time) or 'people' (any other wake-up); `workshop`:
+ * is there one. */
+export function aloneList(time, { workshop = false } = {}) {
+  const lines = DECLARATIONS.flatMap(item => item.alone ?? []).filter(entry => (!entry.time || entry.time === time) && (entry.needs !== 'workshop' || workshop))
+    .map(({ does, tool, fields }) => `- ${does}（${tool}${fields ? ` 的 ${fields.join('、')}` : ''}）`);
+  return ['这段时间里你会做的事：', ...lines].join('\n');
 }
 
 // ---- Derived tables. Each is computed from the declarations above and from nothing else. ----

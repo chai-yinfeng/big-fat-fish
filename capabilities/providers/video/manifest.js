@@ -1,7 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour. The implementation is ./provider.js, run by the content service.
 export default {
   id: 'video', title: '看视频',
-  ability: { does: '看对方发来的视频链接（只有部分网站）：在后台看，看完来说' },
+  ability: { does: '对方发来视频链接时，能在后台看（只有部分网站），看完来说' },
   // A video somebody shared as a link: fetched with yt-dlp, listened to with the local speech recognizer and filed as
   // a machine-made note; on request (or when it has no usable voice) a few stills are looked at too. `model.tool` names the model tool these actions are offered through (companion_activity); the
   // tool's definition is generated from the declarations that carry it (../index.js ACTIVITY_TOOL_DEFINITION): `description` is the

@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'web-self', title: '自己联网',
+  alone: [{ does: '好奇什么、想弄清一件事时，能上网搜，再打开搜到的一页来读', tool: 'companion_content', fields: ['search', 'read'] }],
   // A search or a page read she makes on her own, in her own conversation (person:self):
   // the calls of `web`, marked by the content service (`purpose: 'self'`) so that they are counted in this row. The
   // content service sets the mark from the scope Authority bound (its person), never from anything the model sends:

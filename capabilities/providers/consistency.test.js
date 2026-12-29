@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, abilityList, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
+import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, abilityList, aloneList, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
 import { TOOL_RULES } from '../conversation/tool-rules.js';
 import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, SELF_TOOL_SCHEMA, OWN_SELF_TOOL_SCHEMA, SELF_CONTENT_TOOL_SCHEMA, WORKSPACE_TOOL_SCHEMA, WORKSHOP_TOOL_SCHEMA, createCompanionTools, createOwnTools, createSelfTools } from '../conversation/tools.js';
 import { CATEGORIES, RESERVED_CATEGORIES } from '../../model-gateway/spend.mjs';
@@ -134,7 +134,7 @@ test('the list of what she can do in a private chat: every line has something be
   const has = (channel, field) => field.split('.').reduce((value, key) => value?.[key], channel);
   for (const { id, ability, actions } of listed) {
     assert.deepEqual(Object.keys(ability).filter(key => !['does', 'needs', 'where', 'tools'].includes(key)), [], id);
-    assert.ok(ability.does.length > 0 && !/\n|<<<|>>>|应该|记得|一定要/.test(JSON.stringify(ability)), id);
+    assert.ok(ability.does.length > 0 && !/\n|<<<|>>>|应该|记得|必须|一定要/.test(JSON.stringify(ability)), id);
     for (const field of [ability.needs, ability.where?.field].filter(Boolean)) for (const channel of CHANNELS) assert.equal(typeof has(channel, field), 'boolean', `${id}: ${field} on ${channel.id}`);
     if (ability.where) assert.deepEqual(Object.keys(ability.where), ['field', 'yes', 'no'], id);
     // Behind a line: an action of this capability the model can call, an older tool of the chat, or what a reply itself
@@ -152,14 +152,37 @@ test('the list of what she can do in a private chat: every line has something be
 
 test('the list by channel: what a channel cannot do is not offered or said otherwise, by its declaration; the same bytes each time and short', () => {
   const of = Object.fromEntries(CHANNELS.map(channel => [channel.id, abilityList(channel)]));
-  for (const channel of CHANNELS) { assert.equal(abilityList(channel), of[channel.id]); assert.ok(of[channel.id].length <= 400 && of[channel.id].startsWith('你会做的事：\n- '), channel.id); assert.doesNotMatch(of[channel.id], /工坊/); }
-  const say = { voice: /以语音发出/, heard: /听对方发来的语音/, files: /读对方发来的文件/, stickers: /表情包/, send: /或者发文件/, none: /念一段或讲讲，这里发不了文件/ };
+  for (const channel of CHANNELS) { assert.equal(abilityList(channel), of[channel.id]); assert.ok(of[channel.id].length <= 450 && of[channel.id].startsWith('你会做的事：\n- '), channel.id); assert.doesNotMatch(of[channel.id], /工坊/); }
+  const say = { voice: /以语音发出/, heard: /对方发来语音时，能听/, files: /对方发来文件（.*）时，能读/, stickers: /表情包/, send: /或者发文件/, none: /念一段或讲讲，这里发不了文件/ };
   const said = id => Object.keys(say).filter(key => say[key].test(of[id]));
   assert.deepEqual([said('qq'), said('wechat'), said('mock')], [['voice', 'heard', 'stickers', 'none'], ['files', 'send'], ['none']]);
   // It follows the declaration, not the channel's name.
   const changed = structuredClone(CHANNELS.find(channel => channel.id === 'qq')); changed.expression.files = true; changed.expression.voice = false;
   assert.match(abilityList(changed), say.send); assert.doesNotMatch(abilityList(changed), say.voice);
   assert.equal(abilityList(null), '');
+});
+
+test('the lists of her time alone, own time and people time: each line names a tool of that time, every field and action of its tools is under a line, and nothing of the other time is in it', () => {
+  const values = schema => [...Object.keys(schema.parameters.properties).filter(key => key !== 'action'), ...(schema.parameters.properties.action?.enum ?? [])];
+  const kinds = {
+    own: { tools: [OWN_SELF_TOOL_SCHEMA, SELF_CONTENT_TOOL_SCHEMA, WORKSHOP_TOOL_SCHEMA, RECALL_TOOL_SCHEMA], needed: ['mood', 'note', 'timer', 'search', 'read', 'videos', 'watch', 'make'] },
+    people: { tools: [SELF_TOOL_SCHEMA, SELF_CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA], needed: ['mood', 'note', 'reach', 'timer', 'search', 'read', 'videos', 'watch'] },
+  };
+  for (const [time, { tools, needed }] of Object.entries(kinds)) {
+    const entries = DECLARATIONS.flatMap(item => item.alone ?? []).filter(entry => !entry.time || entry.time === time), text = aloneList(time, { workshop: true });
+    for (const entry of entries) {
+      assert.deepEqual(Object.keys(entry).filter(key => !['does', 'tool', 'fields', 'time', 'needs'].includes(key)), []);
+      assert.ok(!/\n|<<<|>>>|应该|记得|必须|一定要/.test(entry.does) && text.includes(entry.does));
+      const tool = tools.find(schema => schema.name === entry.tool); assert.ok(tool, `${time}: ${entry.tool}`);
+      for (const field of entry.fields ?? []) assert.ok(values(tool).includes(field), `${time}: ${entry.tool} ${field}`);
+    }
+    assert.deepEqual(sorted(new Set(entries.map(entry => entry.tool))), sorted(tools.map(schema => schema.name)), time);
+    assert.deepEqual(sorted(entries.flatMap(entry => entry.fields ?? [])), sorted(needed), time);
+    assert.ok(text.length <= 450 && text === aloneList(time, { workshop: true }), time);
+  }
+  // Her own time names nobody; the other has no workspace. The workshop is there only when one is.
+  assert.doesNotMatch(aloneList('own', { workshop: true }), /小卡|reach/); assert.doesNotMatch(aloneList('people', { workshop: true }), /工坊|companion_workspace/);
+  assert.match(aloneList('own', { workshop: true }), /工坊/); assert.doesNotMatch(aloneList('own'), /工坊|make/);
 });
 
 // The tools of her private wake-ups, written out: companion_self (what she writes down), and companion_content as it is

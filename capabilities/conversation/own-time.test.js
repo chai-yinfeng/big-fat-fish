@@ -2,6 +2,7 @@
 // window; her own tools with the workspace among them, and nothing of any person in it.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { aloneList } from '../providers/index.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AuthorityClient } from '../../authority/src/client.js';
@@ -47,6 +48,7 @@ test('her own time: its own system text and session, the briefing marked as such
   assert.equal(JSON.stringify(first.tools).match(/streamId|memoryEpoch|entityId|personId|requestId|label/), null);
   const system = first.messages[0].content;
   assert.match(system, /这里是你自己的时间/); assert.match(system, /大肥鱼，说话简短/); assert.match(system, /不会自己发给任何人/); assert.match(system, /以后你可能挑一件拿给人看，所以不要写任何人的私事，也不要写任何人说过的话/);
+  assert.ok(system.includes(`\n\n${aloneList('own')}\n\n`));
   assert.doesNotMatch(system, /小卡|reach|对谁你都是同一个你|常驻档案|工坊/);
   const [note, typed] = first.messages.findLast(m => m.role === 'user').content.map(part => part.text);
   assert.ok(note.startsWith(NOTE_OPEN)); assert.doesNotMatch(note, /本轮可引用的聊天证据/);
