@@ -182,7 +182,7 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     if (input.question !== undefined) {
       // A question of her own is asked every time and not remembered for others.
       const image = await this.normalizeImage(original.data);
-      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: input.question, detail: 'low' }, scope.spendTag);
+      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: input.question, detail: image.detail }, scope.spendTag);
       if (typeof result.description !== 'string' || !result.description.trim() || result.description.length > 8000) throw fail('MEDIA_DESCRIPTION_INVALID');
       return { ...result, ref: keep(result.description).id, ...derived };
     }
@@ -192,9 +192,9 @@ export const CONTENT_SERVICE_ACTIONS = Object.freeze({
     let known = this.stickers.described(hash), cached = Boolean(known), model;
     if (!known && input.name !== undefined) known = this.stickers.remember(hash, { kind: 'mall', description: `商城表情「${input.name}」`, tags: [input.name], name: input.name });
     if (!known) {
-      const image = await this.normalizeImage(original.data);
+      const image = await this.normalizeImage(original.data, { small: sticker });
       // A first look at a sticker counts in its own daily row (`purpose`), not in vision's.
-      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: sticker ? STICKER_QUESTION : DEFAULT_QUESTION, detail: 'low', ...(sticker ? { purpose: 'sticker' } : {}) }, scope.spendTag);
+      const result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: sticker ? STICKER_QUESTION : DEFAULT_QUESTION, detail: image.detail, ...(sticker ? { purpose: 'sticker' } : {}) }, scope.spendTag);
       if (typeof result.description !== 'string' || !result.description.trim() || result.description.length > 8000) throw fail('MEDIA_DESCRIPTION_INVALID');
       const { description, tags } = sticker ? splitTags(result.description) : { description: result.description.trim(), tags: [] };
       known = this.stickers.remember(hash, { kind: sticker ? 'sticker' : 'image', description, tags }); model = result.model;
@@ -326,9 +326,9 @@ export class MediaService {
       const { data, hash } = picture();
       let known = this.stickers.described(hash); const cached = Boolean(known);
       if (!known) {
-        const image = await this.normalizeImage(data);
+        const image = await this.normalizeImage(data, { small: true });
         let result;
-        try { result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: STICKER_QUESTION, detail: 'low', purpose: 'sticker' }); }
+        try { result = await this.vision({ imageBase64: image.data.toString('base64'), mime: image.mime, question: STICKER_QUESTION, detail: image.detail, purpose: 'sticker' }); }
         catch (error) { if (['CONTENT_BUDGET_EXHAUSTED', 'CONTENT_SPEND_RESTRICTED'].includes(error?.code)) return { recognized: false, reason: error.code === 'CONTENT_BUDGET_EXHAUSTED' ? 'budget' : 'spend' }; throw error; }
         if (typeof result.description !== 'string' || !result.description.trim() || result.description.length > 8000) throw fail('MEDIA_DESCRIPTION_INVALID');
         known = this.stickers.remember(hash, { kind: 'sticker', ...splitTags(result.description) });

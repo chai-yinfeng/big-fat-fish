@@ -70,6 +70,28 @@ class XdotoolCommandsTest(unittest.TestCase):
         plain.click(1, 2)
         self.assertEqual(plain.calls, [['xdotool', 'mousemove', '--sync', '1', '2', 'click', '1']])
 
+    def test_a_key_goes_to_one_window_or_none(self):
+        x = Recording()
+        win = WindowInfo(1, 1, 200, 200, wid='42')
+        active = b'42\n'
+
+        def run(args, timeout=20):
+            x.calls.append(args)
+            return 0, active if args[1] == 'windowactivate' else b''
+        x._run = run
+        self.assertTrue(x.key_in(win, 'ctrl+c'))
+        self.assertEqual(x.calls[-1], ['xdotool', 'key', '--clearmodifiers', 'ctrl+c'])
+        active, x.calls = b'7\n', []
+        self.assertFalse(x.key_in(win, 'ctrl+c'))
+        self.assertFalse(x.key_in(WindowInfo(1, 1, 200, 200), 'ctrl+c'))
+        self.assertEqual([c[1] for c in x.calls], ['windowactivate'])
+
+    def test_only_a_files_address_is_read_from_the_clipboard(self):
+        x = Recording()
+        for rc, out, want in ((0, b'file:///a/b.jpg\r\n', 'file:///a/b.jpg\r\n'), (0, b' ', ''), (1, b'file:///a', '')):
+            x._run = lambda args, timeout=20: (rc, out)
+            self.assertEqual(x.clipboard_files(), want)
+
     def test_a_file_is_offered_by_address_as_one_clipboard_type(self):
         with mock.patch('subprocess.run', return_value=subprocess.CompletedProcess([], 0)) as run:
             Recording().set_clipboard_file('/run/wx/out/a b/表#1.xlsx')

@@ -9,8 +9,8 @@ Each tick:
      find unread badges; for each: open the row, check the title code,
      read the visible messages, align with the tail, emit events, park
   4. look again at a private chat where a voice has no transcript yet, a
-     picture is still loading, a file is not saved yet or a link's address
-     has not been asked for (Wait): its messages from that one on are held, in
+     picture is still loading or not opened yet, a file is not saved yet or a
+     link's address has not been asked for (Wait): its messages from that one on are held, in
      order, until it is ready or its time is up; sends and other chats' badges
      go on between the looks
   5. heartbeat every 5 minutes (state, since, last receive/send time)
@@ -29,6 +29,8 @@ import threading
 import time
 from dataclasses import replace
 
+import numpy as np
+
 import attribution
 import badges as bd
 import bubbles
@@ -46,12 +48,13 @@ from log import Log
 from media import MediaStore
 from nav import Navigator
 from ocr import OcrUnavailable, UnavailableOcr, load_engine
+from pictures import CopiedPictures, fits
 from sender import SendLedger, Sender, own_digest, own_file, result_of
 
 EMIT_LEFT = ('text', 'image', 'voice', 'card', 'sticker')
 NEWER = EMIT_LEFT                 # what makes a checkNewer send wait (newer_messages)
 SEND_WAIT = 90.0
-LINK_TRIES = 3                    # looks for a link card that is not where it had been; it is clicked once
+LINK_TRIES = 3                    # looks for a link card or picture that is not where it had been; it is clicked once
 CLOSE_TRIES = 3                   # a window that is still there after that is put behind the main one
 
 
@@ -78,8 +81,9 @@ class Held:
         self.read = False          # card: its lines have been read
         self.card = None           # ... and say this
         self.file = None           # file card: its bytes
-        self.done = False          # file or link card: got, or given up (logged then)
-        self.tries = 0             # link card: how often it was looked for
+        self.opened = None         # picture: (bytes, (w, h)) from the viewer
+        self.done = False          # file or link card, picture: got, or given up (logged then)
+        self.tries = 0             # link card, picture: how often it was looked for
         self.url = None            # ... and what came
         self.clicked = False       # file card: clicked once to have it downloaded
 
@@ -94,6 +98,7 @@ class Wait:
         self.looked = None         # when the chat was last looked at
         self.pressed = None        # when the 转文字 button was last clicked
         self.settling = False      # a transcript has been seen once: look again
+        self.pictures = 0          # how many were opened
         self.failed = 0            # looks in a row that could not open the chat or find its place in it
 
 
@@ -133,6 +138,7 @@ class Driver:
         self.looks = {}               # account -> the looks of its tail (in memory only: dedup.alike)
         self.links = OpenedLinks(cfg['link_dir'])
         self.files = ReceivedFiles(cfg['files_root'])
+        self.pictures = CopiedPictures(cfg['files_root'])
         self.opened = None            # (when, the windows there were) of the last click on a card
         self.stuck = {}               # window it opened -> how often it did not close
         self.last_chat = None         # chat area of the frame read last (for _reread)
@@ -355,7 +361,8 @@ class Driver:
     def _hold(self, account, new):
         """-> (how many of the new [(entry, item)] can be reported now, what to
         do on the screen meanwhile: None, 'ask' (transcripts), ('again',
-        item), ('download', item, its Held) or ('link', item, its Held)). The
+        item), ('download', item, its Held), ('link', item, its Held) or
+        ('picture', item, its Held)). The
         first one that is not ready and was first seen less than its time ago
         holds itself and all after it back."""
         now = self.mono()
@@ -402,6 +409,8 @@ class Driver:
             return t['transcript_wait'], True, ('again', item)
         if item.loading:
             return t['picture_wait'], False, None
+        if item.kind == 'image' and not h.done and item.crop is not None and self.pictures.there():
+            return self._picture_pending(h, item, wait)
         if item.kind == 'card' and not h.read:
             h.card, h.read = bubbles.read_card(item, self.ocr, self.cal), True
         if item.kind == 'card' and h.card and h.card.get('type') == 'file':
@@ -410,6 +419,17 @@ class Driver:
             if self.mono() - h.seen < t['link_wait']:
                 return t['link_wait'], True, ('link', item, h)
             self._link_done(h, 'not_found', h.tries)
+        return 0, False, None
+
+    def _picture_pending(self, h, item, wait):
+        turn = self.cal['timing']['picture_turn']
+        why = ('not_a_picture' if not bubbles.is_picture(item, self.cal)
+               else 'limit' if wait.pictures >= self.cal['picture']['most']
+               else 'not_found' if self.mono() - h.seen >= turn
+               else 'window' if self.stuck else None)       # a viewer that would not close may show this one behind our back
+        if why is None:
+            return turn, True, ('picture', item, h)
+        self._picture_done(h, why)
         return 0, False, None
 
     def _file_pending(self, h, item):
@@ -434,32 +454,34 @@ class Driver:
             return self._ask_transcripts(account, do[1].box)
         if do[0] == 'link':
             return self._ask_link(account, do[1], do[2])
+        if do[0] == 'picture':
+            return self._ask_picture(account, do[1], do[2])
         do[2].clicked = self._click_card(account, do[1])
         return do[2].clicked
 
-    def _find_card(self, account, item):
-        """A card of the open chat, found again in a fresh frame of that very
-        chat with nothing over it. -> (windows, where to click) or None."""
+    def _find(self, account, item, find):
+        """A card or picture of the open chat, found again in a fresh frame of that
+        very chat with nothing over it. -> (windows, its box) or None."""
         self._uncover()
         img, wins = self.x.capture(), self._windows()
         if self._close_opened():
             return None             # of the card before, only now: `wins` may have it
-        box = bubbles.find_card(img, item, self.cal)
+        box = find(img, item, self.cal)
         if (box is None or health.classify(True, wins, img, self.cal) != health.LOGGED_IN
                 or not self.nav.attribution(img, expect=account).ok):
             return None
-        dx, dy = self.cal['card']['click']
-        return wins, (box[0] + dx, box[1] + dy)
+        return wins, box
 
     def _click_card(self, account, item):
         """One left click on a card. -> whether it was. What it may open is
         closed again (_close_opened)."""
-        found = self._find_card(account, item)
+        found = self._find(account, item, bubbles.find_card)
         if found is None:
             return False
-        wins, at = found
+        wins, box = found
+        dx, dy = self.cal['card']['click']
         self.opened = (self.mono(), wins)
-        self.x.click(*at)
+        self.x.click(box[0] + dx, box[1] + dy)
         self.log('card_click')
         self.nav.pause()
         return True
@@ -492,6 +514,89 @@ class Driver:
     def _link_done(self, h, status, count):
         h.done = True
         self.log('link', status=status, count=count)
+
+    def _ask_picture(self, account, item, h):
+        """A peer's picture as WeChat's viewer copies it (h.opened): one click
+        opens the viewer in a window of its own, Ctrl+C there writes the file,
+        Escape closes it. Whatever goes otherwise, the message goes with its
+        thumbnail. -> whether the picture was found."""
+        h.tries += 1
+        found = self._find(account, item, bubbles.find_picture)
+        if found is None:
+            if h.tries >= LINK_TRIES:
+                self._picture_done(h, 'not_found')
+            return False
+        wins, box = found
+        self.waits[account].pictures += 1
+        h.done = True                # once, whatever comes of it
+        start, viewer, status = self.mono(), None, 'error'
+        self.opened = (start, wins)
+        try:
+            self.x.click((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+            viewer = self._viewer(wins, start + self.cal['timing']['picture_window'])
+            status = self._copy_picture(viewer, start, (box[2] - box[0], box[3] - box[1]), h) if viewer else 'no_window'
+        except (OSError, RuntimeError, ValueError):
+            pass                     # xclip, or a frame that could not be read
+        finally:
+            self._close_viewer(viewer)
+        self._picture_done(h, status, start)
+        return True
+
+    def _viewer(self, before, until):
+        """The one window the click opened, or None: none came, or several."""
+        known = {_window(w) for w in before}
+        while True:
+            new = [w for w in self.x.windows() if _window(w) not in known and min(w.w, w.h) >= self.cal['windows']['min_side']]
+            if new or self.mono() >= until:
+                return new[0] if len(new) == 1 and not health.is_login(new[0], self.cal) else None
+            self.sleep(0.1)
+
+    def _copy_picture(self, viewer, start, shown, h):
+        """-> what became of it ('copied': h.opened is set)."""
+        t, box = self.cal['timing'], (max(0, viewer.x), max(0, viewer.y), viewer.x + viewer.w, viewer.y + viewer.h)
+        last, since = None, self.mono()
+        while last is None or self.mono() - since < t['picture_still']:
+            if self.mono() - start >= t['picture_open']:
+                return 'not_still'
+            now = fr.crop(self.x.capture(), box).copy()
+            if last is None or not np.array_equal(now, last):
+                last, since = now, self.mono()
+            self.sleep(0.25)
+        self.x.set_clipboard(' ')            # so that what is there afterwards is of this Ctrl+C
+        pressed = self.clock()
+        if not self.x.key_in(viewer, 'ctrl+c'):
+            return 'not_in_front'
+        until = self.mono() + t['picture_copy']
+        uris = self.x.clipboard_files()
+        while not uris:
+            if self.mono() >= until:
+                return 'not_copied'
+            self.sleep(0.1)
+            uris = self.x.clipboard_files()
+        status, data, size, left = self.pictures.take(uris, pressed, self.sleep)
+        if left:
+            self.log('picture_left')         # our copy could not be deleted
+        if status == 'copied':
+            status = fits(size, shown)
+        if status == 'copied':
+            h.opened = (data, size)
+        return status
+
+    def _close_viewer(self, viewer):
+        try:
+            if viewer is not None and self.x.key_in(viewer, 'Escape'):
+                until = self.mono() + self.cal['timing']['window_close']
+                while _window(viewer) in {_window(w) for w in self.x.windows()} and self.mono() < until:
+                    self.sleep(0.1)
+            self.x.set_clipboard(' ')        # not the address of a file that is gone
+        except (OSError, RuntimeError):
+            pass
+        self._uncover()                      # still there, or another one: as for any window a click opened
+
+    def _picture_done(self, h, status, start=None):
+        h.done = True
+        self.log('picture', status=status, len=len(h.opened[0]) if h.opened else None,
+                 ms=None if start is None else (self.mono() - start) * 1000)
 
     def _windows(self):
         """The windows there are, but for those put behind the main one."""
@@ -709,6 +814,8 @@ class Driver:
             return replace(item, transcript=bubbles.read_transcript(item, self.ocr, self.cal))
         if item.side == bubbles.LEFT and item.kind == 'card':
             return replace(item, card=dict(h.card, url=h.url) if h.url else h.card, file=h.file)
+        if item.side == bubbles.LEFT and item.kind == 'image':
+            return replace(item, opened=h.opened)
         return item
 
     def _saw_group(self, account):
@@ -766,6 +873,10 @@ class Driver:
                     fields['quote'] = dict(item.quote)
             elif item.kind in ('image', 'sticker'):
                 fields = {'mediaId': self._keep_media(item)}
+                if item.opened is not None:
+                    data, (w, h) = item.opened
+                    mid = self._keep(item.kind, data)
+                    fields['opened'] = {'mediaId': mid, 'width': w, 'height': h} if mid else None
             elif item.kind == 'voice':
                 fields = {'ocrConfidence': item.conf}
                 if item.voice_seconds is not None:

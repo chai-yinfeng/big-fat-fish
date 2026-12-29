@@ -39,6 +39,15 @@ class XBackend:
         """Offer one file, as a file manager does."""
         raise NotImplementedError
 
+    def clipboard_files(self):
+        """The text/uri-list on the clipboard, or '' when it offers no file."""
+        raise NotImplementedError
+
+    def key_in(self, win, combo):
+        """Press a key in one window (a WindowInfo from windows()), which is
+        brought to the front. -> False, nothing pressed, when it is not there."""
+        raise NotImplementedError
+
     def scroll(self, x, y, direction, clicks):
         """Mouse wheel at (x, y); direction 'up' or 'down'."""
         raise NotImplementedError
@@ -69,9 +78,9 @@ class XdotoolBackend(XBackend):
         self.proc_name = proc_name
         self.rest = ['mousemove', str(int(rest[0])), str(int(rest[1]))] if rest else []
 
-    def _run(self, args):
+    def _run(self, args, timeout=20):
         try:
-            r = subprocess.run(args, env=self.env, capture_output=True, timeout=20)
+            r = subprocess.run(args, env=self.env, capture_output=True, timeout=timeout)
         except (OSError, subprocess.TimeoutExpired):
             return 1, b''
         return r.returncode, r.stdout
@@ -116,6 +125,11 @@ class XdotoolBackend(XBackend):
         # The one type WeChat takes a file from (tried on the real client, 2026-12-28).
         self._xclip(['-t', 'text/uri-list'], 'file://' + quote(path) + '\r\n')
 
+    def clipboard_files(self):
+        rc, out = self._run(['xclip', '-selection', 'clipboard', '-o', '-t', 'text/uri-list'], timeout=2)
+        text = out.decode('utf-8', 'replace') if rc == 0 else ''
+        return text if text.startswith('file://') else ''      # xclip hands out its own text whatever is asked for
+
     def _xclip(self, args, text):
         # xclip forks to own the selection; with captured stdout run() would
         # wait for that child, so its output goes to /dev/null instead.
@@ -133,13 +147,18 @@ class XdotoolBackend(XBackend):
         self._run(['xdotool', 'mousemove', '--sync', str(int(x)), str(int(y)),
                    'click', '--repeat', str(int(clicks)), button] + self.rest)
 
-    def close_window(self, win):
+    def key_in(self, win, combo):
         if win.wid is None:
-            return
+            return False
         wid = str(win.wid)
         rc, out = self._run(['xdotool', 'windowactivate', wid, 'sleep', '0.3', 'getactivewindow'])
-        if rc == 0 and out.decode().split()[-1:] == [wid]:      # openbox closes the active window: this one or none
-            self._run(['xdotool', 'key', '--clearmodifiers', 'alt+F4'])
+        if rc != 0 or out.decode().split()[-1:] != [wid]:
+            return False
+        self.key(combo)
+        return True
+
+    def close_window(self, win):
+        self.key_in(win, 'alt+F4')          # openbox closes the active window: this one or none
 
     def activate(self, win):
         if win.wid is not None:

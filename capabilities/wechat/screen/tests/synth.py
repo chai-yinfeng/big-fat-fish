@@ -188,6 +188,13 @@ class FakeWeChat(XBackend):
         self.button = None           # (box, message) of the 转文字 button on the last frame
         self.button_clicks = 0
         self.cards = []              # [(box, message)] of the peer's cards on the last frame
+        self.pictures = []           # the same of the peer's pictures
+        self.picture_clicks = []
+        self.on_picture = None
+        self.on_copy = None          # called for ctrl+c in a window of its own
+        self.copied = ''             # the text/uri-list WeChat put on the clipboard
+        self.takes_keys = True       # such a window comes to the front when told to
+        self.escape_works = True
         self.card_clicks = []        # the messages whose card was left-clicked
         self.on_card = None          # called with the message then
         self.webs = []               # windows a card opened (open_web), the topmost last
@@ -232,7 +239,7 @@ class FakeWeChat(XBackend):
         return list(self.wins) + ([popup[0]] if popup else [])
 
     def set_clipboard(self, text):
-        self.clipboard, self.clipboard_file = text, None
+        self.clipboard, self.clipboard_file, self.copied = text, None, ''
 
     def set_clipboard_file(self, path):
         self.clipboard, self.clipboard_file = '', path
@@ -271,6 +278,10 @@ class FakeWeChat(XBackend):
             self.card_clicks.append(next(m for b, m in self.cards if b[0] <= x < b[2] and b[1] <= y < b[3]))
             if self.on_card:
                 self.on_card(self.card_clicks[-1])
+        elif any(b[0] <= x < b[2] and b[1] <= y < b[3] for b, _ in self.pictures):
+            self.picture_clicks.append(next(m for b, m in self.pictures if b[0] <= x < b[2] and b[1] <= y < b[3]))
+            if self.on_picture:
+                self.on_picture(self.picture_clicks[-1])
         else:
             self.other_chat_clicks += 1
 
@@ -344,6 +355,20 @@ class FakeWeChat(XBackend):
 
     def activate(self, win):
         self.behind = [w for w in self.webs if w != win]
+
+    def clipboard_files(self):
+        return self.copied
+
+    def key_in(self, win, combo):
+        self._step()
+        if win.wid not in {w.wid for w in self.wins} or not self.takes_keys:
+            return False
+        self.keys.append(combo)
+        if combo == 'ctrl+c' and self.on_copy:
+            self.on_copy()
+        elif combo == 'Escape' and self.escape_works:
+            self.wins = [w for w in self.wins if w.wid != win.wid]
+        return True
 
     def close_window(self, win):
         if not self.close_works:
@@ -520,7 +545,7 @@ class FakeWeChat(XBackend):
         sub_reg = []
         y = chat.shape[0] - 10
         centre = (cx1 - cx0) // 2
-        self.button, offered, self.cards = None, [], []
+        self.button, offered, self.cards, self.pictures = None, [], [], []
         for m in reversed(msgs):
             h, w = self._size(m)
             extra = SPEAKER_H + self.speaker_gap if (m.speaker and m.side == 'left') else 0
@@ -530,7 +555,7 @@ class FakeWeChat(XBackend):
                 qextra = RESULT_GAP + self._result_size(m)[0]
             y0 = y - h - extra - qextra
             if m.side == 'left':
-                x0 = bc['content_left'] - cx0
+                x0 = bc['content_left'] - cx0 + (cal['picture']['dx'] if m.kind == 'image' else 0)
                 fill(chat, (bc['avatar_left'][0] - cx0, y0, bc['avatar_left'][1] - cx0, y0 + 36), AVATAR)
             elif m.side == 'right':
                 x0 = bc['content_right'] - cx0 - w
@@ -546,6 +571,8 @@ class FakeWeChat(XBackend):
             self._draw_msg(chat, sub_reg, m, x0, y0 + extra, w, h)
             if m.kind == 'card' and m.side == 'left':
                 self.cards.append(((x0 + cx0, y0 + extra + cy0, x0 + w + cx0, y0 + extra + h + cy0), m))
+            if m.kind == 'image' and m.side == 'left':
+                self.pictures.append(((x0 + cx0, y0 + extra + cy0, x0 + w + cx0, y0 + extra + h + cy0), m))
             if m.kind == 'voice' and m.status == 'new' and (m.result is None or m.result == 'failed' and self.button_after_failure):
                 offered.append((m, x0 + w, y0 + extra, h))
             if m.result:

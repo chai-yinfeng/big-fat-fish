@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { DRIVER_VERSION } from './driver-client.js';
-import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT, FACTS, THUMBNAIL_SEEN } from './source.js';
+import { ACCOUNT, MAX_TEXT_CHARS, eventFromDriver, streamOf, actorOf, wechatRequestId, GROUP_FACTS, GROUP_ACCOUNT, FACTS, THUMBNAIL_SEEN, openedSeen } from './source.js';
 import { GROUP, GROUP_STREAM, HEARTBEAT_HEAD, MAX_TITLE_CHARS, beijingDay, cardOf, groupCode, groupStream, heartbeatHeld, normal } from './group.js';
 // QQ's group rules as they are (pure functions, no QQ state): who called her, how a line is written, the kept lines.
 import { GroupBuffer, Limiter, addressed, flat, groupLine, groupHead } from '../qq/group.js';
@@ -266,17 +266,21 @@ export class WeChatBridge {
   }
   /** A picture or sticker of the person with a thumbnail, or a file whose bytes the driver has (`mediaId`): fetched once
    * from the driver (each id is answered once, for 10 minutes), kept on the message in memory only until its turn looks
-   * at it. Not fetched (no content service, the driver no longer has it, or it did not answer): the message keeps its
+   * at it. A picture the driver opened (`opened`) comes instead of its thumbnail when it is there. Not fetched (no content service, the driver no longer has it, or it did not answer): the message keeps its
    * line. */
   async fetchMedia(message) {
     if (!message.mediaId || !this.content) return;
-    const what = message.file ? 'file' : 'picture';
+    const what = message.file ? 'file' : 'picture', { opened } = message;
+    if (opened) {
+      try { const data = await this.driver.picture(opened.mediaId); if (data) { message.media = data; message.seen = openedSeen(opened); return; } }
+      catch (error) { this.log(`wechat picture: the opened one not fetched - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`); }
+    }
     try { const data = await (message.file ? this.driver.file(message.mediaId) : this.driver.media(message.mediaId)); if (data) message.media = data; else this.log(`wechat ${what}: no longer held by the driver`); }
     catch (error) { this.log(`wechat ${what}: not fetched - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`); }
   }
   /** The line of a picture, sticker or file message that was fetched, once its observation is filed: its own line and
    * what the content service made of it (shared with QQ: capabilities/channels/perception.js), each description
-   * labelled machine-made, from a thumbnail cut from a screenshot. A sticker is only recognised, never collected into
+   * labelled machine-made, and what it is of: a thumbnail cut from a screenshot, or the opened picture. A sticker is only recognised, never collected into
    * her library (`collect: false`); a file is read as its text or the reason it could not be. Anything that goes wrong: the "not read" line, as without the bytes. The
    * bytes leave the message here, whatever happens. -> { line, refs } */
   async seeMedia(scope, entry) {
@@ -289,7 +293,7 @@ export class WeChatBridge {
         const { refs, descriptions } = await perceiveFile(call, message.observation.eventId, { data: media, name: file.name });
         return { line: file.line + derivedBlock(descriptions, refs), refs };
       }
-      const { refs, descriptions } = await perceive(call, message.observation.eventId, [{ kind: 'image', ...(sticker ? { sticker: true, collect: false } : {}) }], { bytes: () => media.toString('base64'), seen: THUMBNAIL_SEEN });
+      const { refs, descriptions } = await perceive(call, message.observation.eventId, [{ kind: 'image', ...(sticker ? { sticker: true, collect: false } : {}) }], { bytes: () => media.toString('base64'), seen: message.seen ?? THUMBNAIL_SEEN });
       return { line: FACTS[sticker ? 'stickerShown' : 'imageShown'] + derivedBlock(descriptions, refs), refs };
     } catch (error) {
       this.log(`wechat ${file ? 'file: not read' : 'picture: not looked at'} - ${typeof error?.code === 'string' && /^[A-Z_]{1,64}$/.test(error.code) ? error.code : 'failed'}`);

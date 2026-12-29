@@ -32,6 +32,7 @@ from dataclasses import dataclass, field, replace
 
 import numpy as np
 
+import dedup
 import emoji
 import frame as fr
 from badges import red_mask
@@ -66,6 +67,7 @@ class Item:
     transcript: object = None    # voice: {text, ocrConfidence}
     card: object = None          # card: {type?, title?, description?, source?, size?, ocrConfidence}
     file: object = field(default=None, compare=False, repr=False)    # a file card: the file's bytes (files.py)
+    opened: object = field(default=None, compare=False, repr=False)  # image: (bytes, (w, h)) from the viewer (pictures.py)
     # a peer's image or sticker: the pixels of its box (in memory only, never
     # compared or hashed; loop.py turns it into a PNG for /media)
     crop: object = field(default=None, compare=False, repr=False)
@@ -616,9 +618,24 @@ def read_card(item, ocr, cal):
 def find_card(img, item, cal):
     """The box of a peer's card in another frame, by its title's pixels, or
     None: not there, or there twice and neither at its old place."""
+    return _find(img, item, cal, lambda look: look == item.look)
+
+
+def find_picture(img, item, cal):
+    """The same for a peer's picture, by how it looks."""
+    return _find(img, item, cal, lambda look: dedup.alike([look], [item.look], **cal['alike']) > 0)
+
+
+def _find(img, item, cal, same):
     boxes = [b.box for b in segment(img, cal)
-             if b.side == LEFT and b.kind == 'card' and item.look is not None and _look(img, b, cal) == item.look]
+             if b.side == LEFT and b.kind == item.kind and item.look is not None and same(_look(img, b, cal))]
     return boxes[0] if len(boxes) == 1 else item.box if item.box in boxes else None
+
+
+def is_picture(item, cal):
+    """Does an 'image' begin where WeChat's pictures do? Another thing taken
+    for one (a strip where a bubble's tip is) is not clicked."""
+    return abs(item.box[0] - cal['bubbles']['content_left'] - cal['picture']['dx']) <= 1
 
 
 def media_box(box, cal):

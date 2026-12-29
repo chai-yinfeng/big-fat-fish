@@ -4,7 +4,7 @@
 `open-login.mjs` 在 Mac 上开登录窗口。不同的是镜像：微信驱动镜像由 agent 在开发账号下构建、`docker save` 成文件，主人核对后 `sudo docker load`，
 主机上**从不 pull、从不 build**（compose 里 `pull_policy: never`）。主人首次上线的完整命令按顺序在
 [docs/WECHAT_DRIVER.md](../../docs/WECHAT_DRIVER.md)“微信驱动：构建、首次登录、日常、回退”。
-生产上跑的是 `companion-wechat-driver:0.4.1-wechat4.1.13.29`；`prepare.mjs` 的 `IMAGE` 已是 0.5.0（多了发文件），还没有构建。
+生产上跑的是 `companion-wechat-driver:0.5.0-wechat4.1.13.29`（2026-12-29T03:32Z 上线）；`prepare.mjs` 的 `IMAGE` 已是 0.6.0（多了点开对方的图片），未构建、未上线。
 
 | 文件 | 作用 |
 |---|---|
@@ -102,7 +102,7 @@ node deploy/wechat/file-probe.mjs Z01 --clean             # 上次中断后收�
 
 ## 试拿原图（主人，会动屏幕）
 
-她现在看到的图是聊天窗口里缩略图的截屏。这个脚本在主人自己的私聊里，对主人最近发的那张图试三条路。先从手机发一张图（勾“原图”，记下它的像素尺寸），等她回完、再过一分钟，在 Mac 的项目根运行：
+2026-12-29 在真机上跑过：第 1 条路走通（驱动 0.6.0 照它做），右键没认出菜单，不再走。驱动 0.6.0 上线之前她看到的图是聊天窗口里缩略图的截屏。这个脚本在主人自己的私聊里，对主人最近发的那张图试三条路。先从手机发一张图（勾“原图”，记下它的像素尺寸），等她回完、再过一分钟，在 Mac 的项目根运行：
 
 ```sh
 node deploy/wechat/picture-probe.mjs Z01                               # 第一轮左键点开，第二轮只看右键菜单

@@ -19,7 +19,7 @@ test('WeChat: text only, friends by remark code, receipts unreliable, groups wit
 
 test('WeChat\'s private part says what she reads of the person\'s pictures, stickers and quotes, and that she still sends text only', () => {
   const { prompt, expression } = channel('wechat');
-  assert.ok(prompt.includes('缩略图的机器描述，不是原图') && prompt.includes('一行引用') && prompt.includes('只能发文字'));
+  assert.ok(prompt.includes('是缩略图还是点开后的图，以那条消息上写的为准') && prompt.includes('一行引用') && prompt.includes('只能发文字'));
   assert.ok([prompt, channel('qq').prompt].every(text => text.includes('没配字的消息，也是在跟你说话，照你看到的自然地回一句，链接要不要打开由你定') && text.includes('没看过的内容不要装作看过')));
   assert.equal(expression.images, false, 'what she sends: unchanged');
 });

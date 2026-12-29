@@ -60,8 +60,8 @@ Long poll. Answers as soon as there is at least one event with `seq > after`, or
 - `kind`:
   - `text`: the person's message, `text` as OCR read it (1..4000 characters) and `ocrConfidence` (a number in
     0..1: how sure the OCR is of the whole message).
-  - `image`, `sticker`: the person sent this; may carry `mediaId` (the bubble's thumbnail, see "Pictures, stickers and
-    quotes"). `card` (link, contact card, mini-program or file): may carry `card`, what it shows of itself. `voice`: may
+  - `image`, `sticker`: the person sent this; may carry `mediaId` (the bubble's thumbnail) and, an `image`, `opened` (see
+    "Pictures, stickers and quotes"). `card` (link, contact card, mini-program or file): may carry `card`, what it shows of itself. `voice`: may
     carry `voiceSeconds` (integer 1..60) as shown on the bubble and `transcript` (both: see "Voices, cards and files").
   - A `text` may carry `quote` (the quote block under it, see "Pictures, stickers and quotes").
   - `recall`: the person withdrew a message.
@@ -125,7 +125,7 @@ only on `sent`, and never sends again what is `unknown`.
 
 ## `POST /send-file`
 
-One file, sent as a file card. Since 0.5.0, whose image is not in production yet. Ask first: only a driver whose
+One file, sent as a file card. Since 0.5.0 (in production since 2026-12-29T03:32Z). Ask first: only a driver whose
 `GET /health` says `files: true` can do it; one that does not say so (0.4.1 and older) cannot and answers 404, which
 `driver-client.js` `sendFile` turns into `failed` with reason `unsupported`.
 
@@ -175,7 +175,7 @@ The card of a file sent this way is known as ours and gives no `self_sent_elsewh
 ## `GET /health`
 
 ```json
-{ "ok": true, "version": "0.5.0", "files": true }
+{ "ok": true, "version": "0.6.0", "files": true }
 ```
 
 Liveness of the driver process only; says nothing about the login (that is `/state`). `files`: `true` when this driver
@@ -195,8 +195,8 @@ the driver's reading, like the rest of the OCR text.
 
 ## Pictures, stickers and quotes
 
-All of it is optional: a bridge that does not know these fields ignores them and works as before. Nothing here
-clicks, right-clicks or opens anything; it is read from the frame the driver reads the chat from anyway.
+All of it is optional: a bridge that does not know these fields ignores them and works as before. But for `opened`, nothing
+here clicks or opens anything; it is read from the frame the driver reads the chat from anyway.
 
 - A picture that is still loading (4.1 shows an empty frame first) is waited for, at most 20 s (`picture_wait`); it is
   then reported without `mediaId`. See "Held messages" below.
@@ -204,9 +204,17 @@ clicks, right-clicks or opens anything; it is read from the frame the driver rea
 - **`mediaId`** on an `image` or `sticker` event (left side only): when the driver recognised the bubble it cut out
   the bubble's box (the chat area between the two avatar columns, nothing of the list, the title or another bubble),
   encoded it as PNG and holds it **in memory only** under this id (32 lowercase hex characters, random). It is the
-  thumbnail as shown in the chat, not the original picture (the driver never opens the big picture). A sticker is
+  thumbnail as shown in the chat, not the original picture. A sticker is
   only recognised, never added to her own sticker collection.
-- **`GET /media/<mediaId>`** → 200, `content-type: image/png`, the PNG bytes. **Each id is answered once**: the
+- **`opened`** on an `image` event of a private chat (driver 0.6.0 on; not in production yet): `{ "mediaId", "width", "height" }`,
+  the picture as WeChat's viewer copies it, as PNG or JPEG bytes under an id of its own, with the pixels its header says
+  (before any EXIF turn). It comes beside the event's own `mediaId`, which stays the thumbnail's, so a bridge that does not
+  know it works as before. It is **not promised to be the original**: that depends on what the person sent and on what
+  WeChat had downloaded; `width` and `height` say what came. How: one click on the picture, Ctrl+C in the viewer's
+  window, the one new file that names (`temp/RWTemp/<YYYY-MM>/` of WeChat's data) read and deleted, Escape. At most 3 of the
+  pictures held together (`picture.most`). No `opened`: anything on the way failed, above 8 MiB or 40 megapixels, no
+  larger than the thumbnail, not the shape of the one clicked, or a cap; the event goes out as before, a few seconds later.
+- **`GET /media/<mediaId>`** → 200, `content-type: image/png`, the PNG bytes (an `opened` one: `image/png` or `image/jpeg`). **Each id is answered once**: the
   driver drops the picture as it answers, and a second call answers 404 `{error: 'not_found'}`. So does an id it
   never had, one older than **10 minutes** (`media_ttl`, counted from when the event was produced; dropped whether or
   not it was taken) and one from before a driver restart. A malformed id is 404 too. Fetch it while taking the event
@@ -228,7 +236,8 @@ clicks, right-clicks or opens anything; it is read from the frame the driver rea
   read as it was before (see screen/README.md, calibration of `quote`).
 
 ```json
-{ "seq": 44, "eventId": "wechat:Z01:44", "account": "Z01", "kind": "image", "mediaId": "3f9c0a…", "at": "…" }
+{ "seq": 44, "eventId": "wechat:Z01:44", "account": "Z01", "kind": "image", "mediaId": "3f9c0a…",
+  "opened": { "mediaId": "81d2e7…", "width": 4032, "height": 3024 }, "at": "…" }
 { "seq": 45, "eventId": "wechat:Z01:45", "account": "Z01", "kind": "text", "text": "好啊", "ocrConfidence": 0.95,
   "quote": { "text": "小鱼：周六去公园吗", "ocrConfidence": 0.92 }, "at": "…" }
 ```
@@ -255,13 +264,13 @@ Optional fields too, only on the peer's messages in a private chat (never in a g
   on). A window the click opened is closed, also when it comes late. A mini-program and a group's card are never clicked. What changes
   on a card later (its thumbnail, a file's download state) is not a new message.
 - **`mediaId`** on a `card` event of type `file`: the driver has the file's bytes, and `GET /media/<mediaId>` answers them
-  once, as for a picture (same caps, same 10 minutes; `content-type: application/octet-stream`, or `image/png` when they
-  are a PNG's). They come from where WeChat saves received files (`msg/file/<YYYY-MM>`, this month and last; read only,
+  once, as for a picture (same caps, same 10 minutes; `content-type: application/octet-stream`, or `image/png` or `image/jpeg`
+  when they are one's). They come from where WeChat saves received files (`msg/file/<YYYY-MM>`, this month and last; read only,
   nothing else is read, no link followed), found by name (OCR's, small mistakes allowed), size and the
   time it came to that machine. When it is not
   there after 5 s the card is clicked once, so that WeChat downloads it, and it is waited for 30 s in all
   (`file_click`, `file_wait`). Without `mediaId`: not found, more than one that fits, above 8 MiB, or a cap.
-- **Held messages**: while the driver waits for a transcript, a picture, a file or a link's address, that
+- **Held messages**: while the driver waits for a transcript, a picture (to load, or to be opened), a file or a link's address, that
   message and those after it in the chat are held and reported in order once it is there or its time is up. Sends and other chats go on meanwhile.
 
 ```json
@@ -311,5 +320,5 @@ driver knows the group only by its title and a member only by the nickname shown
 
 Its seq counter, the `sendId`s it has seen with their results, how many messages it holds back per chat, and whatever it needs to tell new bubbles from old ones.
 Not the conversation text: event texts are handed to the bridge and not stored beyond what deduplicating the screen
-needs; where it keeps a fingerprint of a bubble, it is a hash, not the text. Thumbnails of pictures and stickers are held in
+needs; where it keeps a fingerprint of a bubble, it is a hash, not the text. Pictures and stickers are held in
 memory only, each until it is fetched once or for at most 10 minutes, and never written to disk or the log.

@@ -129,6 +129,20 @@ test('the scope\'s spend tag goes to the gateway with vision, web, activity and 
   }
 });
 
+test('a picture is sent as the image runtime made it, with the detail that goes with its size; a sticker is asked for small', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-content-detail-')), asked = [];
+  t.after(() => { assert.match(path.basename(root), /^fish-content-detail-/); fs.rmSync(root, { recursive: true }); });
+  const service = new MediaService({ store: new ArtifactStore({ root: path.join(root, 'media') }), workRoot: path.join(root, 'work'), speech: {}, search: null, fetchPage: null,
+    normalizeImage: async (data, { small = false } = {}) => ({ data, mime: 'image/gif', detail: small ? 'low' : 'high' }), vision: async body => { asked.push([body.detail, body.purpose ?? null]); return { description: 'MOCK' }; } });
+  const scope = { entityId: 'entity:test', streamId: 'private', personId: 'person:friend', audience: 'private', memoryEpoch: 0 }, gif = 'R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+  const { id: ref } = await service.call(scope, { action: 'ingest', kind: 'image', sourceEventId: 'source', data: gif });
+  await service.call(scope, { action: 'describe', ref });
+  await service.call(scope, { action: 'describe', ref, question: 'MOCK?' });
+  const other = Buffer.concat([Buffer.from(gif, 'base64'), Buffer.from('2')]).toString('base64');
+  await service.call(scope, { action: 'describe', ref: (await service.call(scope, { action: 'ingest', kind: 'image', sourceEventId: 'source', data: other })).id, sticker: true, collect: false });
+  assert.deepEqual(asked, [['high', null], ['high', null], ['low', 'sticker']]);
+});
+
 test('the summary and the stills of a video she watches on her own go to the gateway marked as hers', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-content-own-')), tokenFile = path.join(root, 'gateway.token'), socketPath = path.join(root, 'gateway.sock'), seen = [];
   fs.writeFileSync(tokenFile, 'synthetic-gateway-credential-for-media', { mode: 0o600 });

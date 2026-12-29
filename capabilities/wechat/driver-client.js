@@ -7,14 +7,14 @@ export const DRIVER_STATES = ['LOGGED_IN', 'QR_SHOWN', 'CONFIRM_ON_PHONE', 'BANN
 export const SEND_STATUSES = ['sent', 'failed', 'unknown'];
 /** The driver's version (screen/config.py VERSION, `GET /health`) this release was made with. The driver is in an image
  * of its own, so an older one may be running (deploy/wechat/prepare.test.mjs keeps the three in step). */
-export const DRIVER_VERSION = '0.5.0';
+export const DRIVER_VERSION = '0.6.0';
 /** Longest long poll the driver takes (seconds). */
 export const MAX_WAIT_S = 30;
 const MAX_RESPONSE_BYTES = 1024 * 1024;
 /** Largest thumbnail or file GET /media may answer (a crop of the chat area is far smaller, a file at most 8 MiB). */
 export const MAX_MEDIA_BYTES = 16 * 1024 * 1024;
 const MEDIA_ID = /^[A-Za-z0-9_-]{8,64}$/;
-const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), JPEG_SIGNATURE = Buffer.from([0xff, 0xd8, 0xff]);
 /** How long one /send call may take: the driver answers within about 90 s (then `unknown` with reason `in_progress`
  * when it is still watching the bubble). */
 export const SEND_TIMEOUT_MS = 120000;
@@ -23,7 +23,7 @@ export const SEND_TIMEOUT_MS = 120000;
 export const SEND_FILE = Object.freeze({ extensions: Object.freeze(['txt', 'md', 'csv', 'pdf', 'docx', 'xlsx', 'pptx']), maxBytes: 8 * 1024 * 1024 });
 
 /** The bridge's side of the screen driver (DRIVER-API.md): HTTP/1.1 + JSON on a Unix socket. Only these calls; any
- * answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE), except GET /media (a PNG, a file's bytes, or
+ * answer that is not 200 with a JSON body is an error (DRIVER_UNAVAILABLE), except GET /media (a picture, a file's bytes, or
  * 404). */
 export class DriverClient {
   #socketPath;
@@ -48,6 +48,7 @@ export class DriverClient {
             const data = Buffer.concat(chunks);
             if (res.statusCode !== 200) return finish(fail('DRIVER_UNAVAILABLE'));
             if (media === 'png' && (!String(res.headers['content-type'] ?? '').startsWith('image/png') || !data.subarray(0, 8).equals(PNG_SIGNATURE))) return finish(fail('DRIVER_RESPONSE_INVALID'));
+            if (media === 'picture' && ![PNG_SIGNATURE, JPEG_SIGNATURE].some(signature => data.subarray(0, signature.length).equals(signature))) return finish(fail('DRIVER_RESPONSE_INVALID'));
             return finish(null, data);
           }
           if (res.statusCode === 404 && missing) return finish(null, missing);
@@ -98,6 +99,8 @@ export class DriverClient {
   /** -> the PNG (Buffer) of an `image` or `sticker` event's `mediaId`, or null when the driver no longer has it (taken
    * already: each is answered once; older than 10 minutes; or never known). */
   async media(mediaId) { return this.#media(mediaId, 'png'); }
+  /** -> the PNG or JPEG (Buffer) of an `image` event's `opened.mediaId`, or null as above. */
+  async picture(mediaId) { return this.#media(mediaId, 'picture'); }
   /** -> the bytes (Buffer) of a file card's `mediaId`, whatever they are, or null as above. */
   async file(mediaId) { return this.#media(mediaId, 'file'); }
   async #media(mediaId, media) {

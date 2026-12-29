@@ -8,7 +8,7 @@
   POST /send-file {account, name, data (base64), sendId, checkNewer?}
                                    -> as /send
   GET  /health                     -> {ok: true, version, files: true}
-  GET  /media/<mediaId>            -> image/png (a file: application/octet-stream),
+  GET  /media/<mediaId>            -> image/png or image/jpeg (another file: application/octet-stream),
                                    once (then 404); 404 when
                                    unknown or expired
 
@@ -67,7 +67,8 @@ class Handler(BaseHTTPRequestHandler):
             if data is None:
                 return self._reply(404, {'error': 'not_found'})
             self.send_response(200)
-            self.send_header('Content-Type', 'image/png' if data.startswith(b'\x89PNG\r\n\x1a\n') else 'application/octet-stream')
+            self.send_header('Content-Type', 'image/png' if data.startswith(b'\x89PNG\r\n\x1a\n')
+                             else 'image/jpeg' if data.startswith(b'\xff\xd8\xff') else 'application/octet-stream')
             self.send_header('Content-Length', str(len(data)))
             self.send_header('Cache-Control', 'no-store')
             self.end_headers()

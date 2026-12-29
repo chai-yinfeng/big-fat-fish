@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fixture } from './fixture.mjs';
 import { MOCK_PNG } from './fake-driver.mjs';
-import { eventFromDriver, quoteLine, FACTS } from '../source.js';
+import { eventFromDriver, quoteLine, openedSeen, FACTS } from '../source.js';
 
 // The person's pictures, stickers and quotes on WeChat: the driver's thumbnail (GET /media, once) is filed under its
 // message and looked at through the content service (capabilities/channels/perception.js, shared with QQ); a sticker is
@@ -50,6 +50,44 @@ test('a picture and a sticker with thumbnails: fetched once, filed under their m
   assert.deepEqual(request.input.evidence.map(e => e.eventId), [first.eventId, second.eventId]);
   // Nothing of the picture or its description is in the log.
   assert.ok(!f.logs.some(line => /MOCK-PICTURE|MOCK-STICKER|media:/.test(line)), f.logs.join('\n'));
+});
+
+const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.from('MOCK-JPEG')]);
+test('a picture the driver opened comes instead of its thumbnail, and her input says what was looked at, with its pixels', async t => {
+  const f = await setup(t);
+  f.driver.putMedia(ID(8), JPEG);
+  f.send('Z00', 'image', { mediaId: ID(7), opened: { mediaId: ID(8), width: 4032, height: 3024 } });
+  await f.exchange();
+  assert.deepEqual([...f.driver.media.keys()], [ID(7)], 'the thumbnail stays with the driver, for its 10 minutes');
+  assert.deepEqual(f.calls.map(call => [call.action, call.data ?? null]), [['ingest', `<${JPEG.length} bytes>`], ['describe', null]]);
+  assert.match(f.requests[0].input.text, /图片 media:\S+ 的机器描述（来自点开后的图片，4032×3024 像素）：\nMOCK-PICTURE/);
+  assert.doesNotMatch(f.requests[0].input.text, /缩略图|原图/);
+  assert.equal(f.observations[0].text, FACTS.imageShown, 'observed as before');
+});
+
+test('the opened picture is gone or no picture: the thumbnail, said to be one', async t => {
+  const f = await setup(t);
+  for (const [n, bytes] of [[1, null], [3, Buffer.from('no picture')]]) {
+    const mediaId = ID(n), opened = { mediaId: ID(n + 1), width: 4032, height: 3024 };
+    if (bytes) f.driver.putMedia(opened.mediaId, bytes);
+    f.send('Z00', 'image', { mediaId, opened });
+    await f.exchange();
+    assert.equal(f.calls.at(-2).data, `<${MOCK_PNG.length} bytes>`);
+    assert.match(f.requests.at(-1).input.text, /（来自聊天窗口缩略图截屏）/);
+  }
+  assert.ok(f.logs.includes('wechat picture: the opened one not fetched - DRIVER_RESPONSE_INVALID'));
+});
+
+test('`opened` of an image event: out of shape, on a sticker, in a group or without a thumbnail it is not taken; the message is', () => {
+  const event = (kind, more) => ({ seq: 1, eventId: 'wechat:Z00:1', account: 'Z00', kind, at: new Date().toISOString(), mediaId: ID(1), ...more }), good = { mediaId: ID(2), width: 40, height: 30 };
+  assert.deepEqual(eventFromDriver(event('image', { opened: { ...good, more: 1 } })).message.opened, good);
+  for (const opened of [null, 'x', {}, { ...good, mediaId: '../state' }, { ...good, width: 0 }, { ...good, height: 1.5 }, { ...good, width: '40' }]) {
+    const { message } = eventFromDriver(event('image', { opened }));
+    assert.deepEqual([message.mediaId, 'opened' in message], [ID(1), false]);
+  }
+  assert.equal('opened' in eventFromDriver(event('sticker', { opened: good })).message, false);
+  assert.equal('opened' in eventFromDriver(event('image', { opened: good, mediaId: undefined })).message, false);
+  assert.equal(openedSeen(good), '来自点开后的图片，40×30 像素');
 });
 
 test('no thumbnail (no mediaId, the driver no longer has it, the cap refused it, or no content service): the fixed "not read" line, nothing filed', async t => {

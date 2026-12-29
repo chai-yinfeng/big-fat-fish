@@ -52,7 +52,10 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   `图片 … 的机器描述（来自聊天窗口缩略图截屏）` / `表情包 …：…（机器描述，来自聊天窗口缩略图截屏）`, never the person's words and
   no memory evidence. A look the daily cap refused says she did not see it; no `mediaId`, a 404 (taken, older than 10
   minutes, a driver restart), no content service or any other failure: the fixed "未读取" line, and the turn goes on.
-  The original picture is never opened. Group pictures stay fixed lines. A turn without the person's words looks her
+  When the event carries `opened` (driver 0.6.0 on, not in production yet), that picture is taken instead and its label says
+  so, with its pixels: `（来自点开后的图片，4032×3024 像素）`; not got: the thumbnail, labelled as one. Its bytes are filed as
+  they are, like a picture on QQ (the content service keeps at most 8 MiB each, 7 days, or until it is forgotten), and
+  shrunk for each look (`capabilities/media/normalize.js`). Group pictures stay fixed lines. A turn without the person's words looks her
   memory up by what was seen (as on QQ), else carries no `queryText` (the executor refuses an empty one).
 - A voice's transcript (`transcript` on a `voice` event, private conversations; WeChat's own 转文字, read by OCR): the
   one line `[对方发了一条 N 秒语音（微信自动转写，可能听错）：…]` is both what is observed (`origin: 'attachment'`,
@@ -207,9 +210,10 @@ console's channels page show its version beside the one this release expects (`d
 
 ## What runs now
 
-The bridge and the container run in production since 2026-12-12, now on driver 0.4.1: thumbnails, quotes,
-transcripts, what cards and files show, a file's content and a link's address. Seen there on 2026-12-26 under 0.4.0: a
+The bridge and the container run in production since 2026-12-12, on driver 0.5.0 since 2026-12-29T03:32Z: thumbnails, quotes,
+transcripts, what cards and files show, a file's content, a link's address, and files sent. 0.6.0 (the opened picture) is
+neither built nor live. Seen there on 2026-12-26 under 0.4.0: a
 file sent a second time was not found, and no link's address was ever got; 0.4.1 mends both, and on the real client
 the owner saw a voice, a PDF, a video site's card and an article's card come through. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
-account at hand. Original pictures, mini-programs and a group's pictures, voices and cards are not read
+account at hand. Mini-programs and a group's pictures, voices and cards are not read
 at all.

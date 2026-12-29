@@ -40,8 +40,14 @@ export const FACTS = Object.freeze({
 
 /** The driver's id of a picture's or sticker's thumbnail or of a file (DRIVER-API.md). */
 export const MEDIA_ID = /^[a-f0-9]{32}$/;
-/** What the machine description of a WeChat picture is, added to its label: never the original picture. */
+/** What the machine description of a WeChat picture is of, added to its label: its thumbnail in the chat, or the picture
+ * WeChat's viewer gave the driver, with its pixels (whether the person sent the original or WeChat had made it smaller is
+ * not known, so it is not called the original). */
 export const THUMBNAIL_SEEN = '来自聊天窗口缩略图截屏';
+export const openedSeen = ({ width, height }) => `来自点开后的图片，${width}×${height} 像素`;
+/** `opened` of an image event: { mediaId, width, height }, or null when it is absent or out of shape. */
+const openedOf = value => value && typeof value === 'object' && typeof value.mediaId === 'string' && MEDIA_ID.test(value.mediaId)
+  && [value.width, value.height].every(side => Number.isSafeInteger(side) && side >= 1 && side <= 65535) ? { mediaId: value.mediaId, width: value.width, height: value.height } : null;
 /** Longest quote taken into her input: the driver's own limit (it passes no longer block), so nothing it passes is cut. */
 export const QUOTE_CHARS = 300;
 /** Somebody else's words in one of her bracketed lines: one line, no control characters, no brackets of ours (as QQ's
@@ -162,8 +168,9 @@ export function eventFromDriver(event, { now = Date.now() } = {}) {
   // A picture or sticker with a thumbnail: the bridge fetches it once (`mediaId`) and looks at it; the line stays the
   // fixed "not read" one until it has.
   const mediaId = ['image', 'sticker'].includes(kind) && typeof event.mediaId === 'string' && MEDIA_ID.test(event.mediaId) ? event.mediaId : null;
+  const opened = kind === 'image' && mediaId ? openedOf(event.opened) : null;
   const line = kind === 'voice' ? FACTS.voice(event.voiceSeconds) : FACTS[kind];
-  return { ...head, message: { observation: { ...base, text: mediaId ? FACTS[kind + 'Shown'] : line, origin: 'attachment' }, line, queryText: '', chars: 0, low: false, ...(mediaId ? { mediaId, sticker: kind === 'sticker' } : {}) } };
+  return { ...head, message: { observation: { ...base, text: mediaId ? FACTS[kind + 'Shown'] : line, origin: 'attachment' }, line, queryText: '', chars: 0, low: false, ...(mediaId ? { mediaId, sticker: kind === 'sticker' } : {}), ...(opened ? { opened } : {}) } };
 }
 
 /** A group event's account: `group:` and the group's title as the screen shows it (DRIVER-API.md). */

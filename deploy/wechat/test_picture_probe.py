@@ -21,7 +21,6 @@ from health import WindowInfo  # noqa: E402
 from PIL import Image  # noqa: E402
 
 OWNER, PARK, CAL = base.OWNER, base.PARK, base.CAL
-picture_probe.PICTURE_DX = 0        # where the synthetic WeChat draws one
 MAIN = WindowInfo(0, 0, 1280, 800, wid='10')
 MENU = ('转发', '收藏', '复制', '删除')
 SECRET = '合成机密'

@@ -161,6 +161,12 @@ CALIBRATION = {
         'own_text_dx': (6, 197), 'own_icon_dx': (200, 250),
     },
 
+    # --- a peer's picture opened in WeChat's viewer (loop.py _ask_picture, pictures.py) ---
+    'picture': {
+        'dx': 6,                       # begins this far right of content_left: six on real screens (2026-12-25)
+        'most': 3,                     # opened of those held together; the rest go with their thumbnails
+    },
+
     # --- quote block under a peer's text bubble (bubbles.py) ---
     # Measured offline (2026-12-25): on the page background, a 2 px light-gray bar at the bubble's left edge, then
     # gray "名字: 内容", 19 rows high; a quoted picture is "名字:" and a small thumbnail, 41 rows.
@@ -279,6 +285,13 @@ CALIBRATION = {
         'link_open': 6.0,              # for the address after the click
         'link_more': 1.0,              # ... and then for a second one, which would make both worthless
         'link_wait': 60.0,             # a link card's turn to be asked comes within this, or it goes without
+        # Real client (2026-12-29, one picture of 3.5 MB): the viewer's window was there after 0.3 s and showed the same
+        # from 2.4 s on; Ctrl+C took a few ms, Escape 0.2 s.
+        'picture_window': 3.0,         # for the viewer's window after the click
+        'picture_still': 1.0,          # it has shown the same for this long: loaded, as far as can be seen
+        'picture_open': 8.0,           # from the click until then, at most
+        'picture_copy': 1.5,           # for the clipboard after Ctrl+C
+        'picture_turn': 60.0,          # a picture's turn to be opened comes within this, or it goes with its thumbnail
         'opened_watch': 60.0,          # so long after a click a new window is taken for what it opened, and closed
         'window_close': 2.0,           # for such a window to go once it was told to
         'button_again': 3.0,           # the button is not clicked again sooner

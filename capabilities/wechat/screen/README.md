@@ -2,7 +2,7 @@
 
 wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判断状态、发现新消息，用 xdotool 和 xclip 发消息，并在一个 Unix socket 上提供很小的 HTTP 接口。它不认识 Authority、人格或记忆，那些归仓库侧的桥（`capabilities/wechat/bridge.js`）管。
 
-当前状态：生产容器里跑的是 0.4.1：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址。仓库里是 0.5.0，镜像还没有构建：多了发文件（见“发文件”），画面的判断在真机截图上离线验过，驱动自己还没有在真机上发过文件。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
+当前状态：生产容器里跑的是 0.5.0（2026-12-29T03:32Z 上线）：除文字外还有图片和表情缩略图、引用、语音转写、卡片和文件信息、文件字节、链接网址、发文件。仓库里是 0.6.0，**镜像未构建、未上线**：多了点开对方的图片（见“点开图片”），步骤由试探脚本在真机上走通过一次，驱动自己还没有在真机上点开过。版面坐标、搜索弹窗、断网横幅、发送标记、语音气泡、转写、卡片、文件、引用和图片占位在真机截图上量过（`calibration.py` 里注明 measured 的），其余阈值是估计值，见下文“还是估计的值”。各模块用合成画面、假 OCR、假 X 测；整个进程用 `main.py --fake` 经 socket 和桥的 `driver-client.js` 跑端到端（`capabilities/wechat/test/screen-e2e.test.mjs`）。OCR 引擎是本地 RapidOCR；代码里 `ocr_engine` 的默认值是 `none`（只做健康分类，不打开任何会话，所有发送一律判 `failed/ocr_unavailable`），生产配置 `deploy/wechat/wxscreen.json` 写的是 `rapidocr`。
 
 ## OCR：RapidOCR（本地 CPU）
 
@@ -23,7 +23,8 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 | `bubbles.py` | 聊天区分块：左白（对方）、右绿（本号）、居中灰（系统行或时间）；图片、表情、卡片、语音；发送标记（转圈或红色感叹号）；群聊里左侧消息上方的昵称行；对方气泡下方没有头像的东西（文字的引用、语音的转写）；“转文字”按钮（`transcribe_button`）；卡片和文件上的字（`read_card`）；对方图片、表情的气泡框截图（`media_box`） |
 | `links.py` | 镜像里 `xdg-open` 写下的网址：取出、再校验、删掉 |
 | `files.py` | 对方发来的文件：在微信自己的 `msg/file/` 里按卡片上的名字、大小和时间找到字节，只读 |
-| `media.py` | `MediaStore`：图片、表情缩略图（PNG）和文件的字节只放内存，`/media` 取一次就删，10 分钟过期，个数和字节有上限，触顶不收新图并计数 |
+| `pictures.py` | 看图窗口里 Ctrl+C 写出的那个文件：核对路径和时间，读出后删掉；PNG、JPEG 的像素 |
+| `media.py` | `MediaStore`：图片、表情缩略图（PNG）、点开的图片和文件的字节只放内存，`/media` 取一次就删，10 分钟过期，个数和字节有上限，触顶不收新图并计数 |
 | `emoji.py` | 文字气泡里的小表情：找彩色小方块，和 `emoji/*.npy` 模板比，匹配到写 `[名称]`，否则写 `[表情]` |
 | `emoji/` | 小表情模板目录，目前为空，见其中 README |
 | `attribution.py` | 标题整串匹配 `^Z\d{2}`（后面可以跟空格和称呼，称呼丢弃，不进事件、日志、`/state` 和状态文件）是私聊；形如 `群名(人数)` 是群（账号 `group:群名`）；其余判为 unattributed。`mentions_self` |
@@ -50,13 +51,13 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `POST /send {account, text, sendId}` → `{sendId, status:'sent'|'failed'|'unknown', reason?}`；`account` 可以是 `group:<群名>`。
 - `POST /send-file {account, name, data（base64）, sendId, checkNewer?}` → 同 `/send`（返回码见 DRIVER-API.md）。
 - `GET /health` → `{ok:true, version, files:true}`。
-- `GET /media/<mediaId>` → `image/png`，取一次就删；不认识、已取过、过期都是 404。`image`、`sticker` 事件带可选的 `mediaId`，`text` 事件带可选的 `quote: {text, ocrConfidence}`；`/state` 多一个可选的 `media` 计数（详见 DRIVER-API.md 的 "Pictures, stickers and quotes"）。
+- `GET /media/<mediaId>` → `image/png`（点开的图片可能是 `image/jpeg`），取一次就删；不认识、已取过、过期都是 404。`image`、`sticker` 事件带可选的 `mediaId`，`text` 事件带可选的 `quote: {text, ocrConfidence}`；`/state` 多一个可选的 `media` 计数（详见 DRIVER-API.md 的 "Pictures, stickers and quotes"）。
 
 接口约定之外的几处行为（桥要知道）：
 - **seq** 写进 `state_dir/seq.json`，重启后接着增长。事件正文只放在内存里，不落盘。桥用 `after` 确认过的最大 seq 也一起持久化。重启时如果上次还有没确认的事件，会先补发一条 `kind:'gap'`，`account` 为 `'*'`（eventId 是 `wechat:*:<seq>`），表示这些事件可能已经丢失。
 - **gap**（按账号）：对不齐、无法确认中间有没有漏消息时发出。对不齐时，如果知道角标数，会在 gap 之后按角标数补报最后几条；不知道就只报 gap。
 - **self_sent_elsewhere**：右侧出现了本桥没发过的气泡，说明有人在手机上用小号发了话。这类事件**不带正文**，只报类型。
-- 对方的 `image`、`sticker` 另带 `mediaId`：识别到气泡时裁下气泡框（限聊天区、两侧头像列之间，见 `bubbles.media_box`），编成 PNG 放进 `MediaStore`（内存；`config.py` `media_ttl` 600 s、`media_max_items` 300、`media_max_bytes` 96 MiB）。触顶时不收新图、不挤掉旧图，事件照报但不带 `mediaId`，`/state` `media.refused` 加一，日志记 `evt:"media_full"`（只有计数）。PNG 编码只在报出事件时做，不碰发送状态机，也不点开大图。收到的表情包只识别，不收进她的表情库。
+- 对方的 `image`、`sticker` 另带 `mediaId`：识别到气泡时裁下气泡框（限聊天区、两侧头像列之间，见 `bubbles.media_box`），编成 PNG 放进 `MediaStore`（内存；`config.py` `media_ttl` 600 s、`media_max_items` 300、`media_max_bytes` 96 MiB）。触顶时不收新图、不挤掉旧图，事件照报但不带 `mediaId`，`/state` `media.refused` 加一，日志记 `evt:"media_full"`（只有计数）。PNG 编码只在报出事件时做，不碰发送状态机。收到的表情包只识别，不收进她的表情库。
 - 语音（只限私聊里对方的）：`voice` 带 `voiceSeconds`，另带可选的 `transcript`。屏幕上最靠上的未转写语音旁有“转文字”按钮，点它一次，微信会把它和下面的都转好；按钮要颜色、尺寸、位置和文字都对，点之前再截一帧核对没有移动，其它地方一律不点。转写气泡没有头像，归上面那条语音，不单独报消息；转圈不算结果，连续两次看到同样的内容才算转完。最多等 30 s（`transcript_wait`），等不到就照旧只报秒数。微信写的“语音未能转换”（浅灰字，文字和灰色两个条件都要）不是转写，按没有转写报，不再等；这时按钮还在就再点一次，最多一次。微信开了“自动转文字”时没有按钮，转写自己出现，一样读。
 - 卡片（只限私聊里对方的）：宽度固定、有灰字行的浅灰气泡是 `card`，带可选的 `card: {type, title, description, source, size}`；文件也是 `card`，`type` 为 `file`。去重只看“这是一张卡片”和标题那几行的像素，缩略图后加载、文件从上传中到已下载都不算新消息。
 - 文件内容（只限私聊里对方的，`files.py`）：在微信自己的 `<files_root>/<账号>/msg/file/YYYY-MM/`（当月和上月）里按卡片上的名字（OCR，允许小误差，认得微信加的 `(1)` 和卡片上的省略号，数字必须一致）、大小（1024 进位，和真机上一个文件核对过）和到这台机器的时间（ctime，不早于看到卡片前 10 分钟；不看 mtime：同一个文件重发时微信给新的一份写第一次的 mtime，真机上见过）找；几个都合适时，字节相同才取，否则当没有。只读普通文件，不跟链接，不读别的目录，不删不写；超过 8 MiB 不找。5 s 还没有就点一次卡片让微信下载，总共最多等 30 s。字节放 `MediaStore`，`card` 事件带 `mediaId`。`files_root` 不存在时不等不点。每张卡定论时记一行日志 `file`：`found`（几份）、`several`（合适但内容不同的几份）、`old`（名字大小都对但早就在的几份）、`size`（名字对、大小不对的几份；大小没读出或超限是 0）、`no_name`（没有名字对得上的，数字是看过的文件总数）。
@@ -64,6 +65,12 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 点卡片（`loop.py` `_click_card`）：点之前重新截图，标题仍是这个会话、只有主窗口、卡片还认得出才点。
 - 点出来的窗口（`_close_opened`）：真机上还没见过，留作别的卡片或那项设置被关掉时的保护。点击前没有的窗口，60 s 内（`opened_watch`）出现的都关掉（激活后按 alt+F4），日志 `window` 记 `closed` 或 `not_closed`。不关的话，小窗口会让状态停在 `POPUP`，和主窗口一样大的会停在 `UNKNOWN`，或者盖住聊天区被当成聊天来读。所以不只每轮开始时查：每次截图读会话、点开会话、停车之后都再查一遍（`_capture`、`_park`），关掉后重新截图。三次关不掉的，把主窗口提到它前面，以后不再算它。点击前的主窗口不在了就什么都不关，显示着二维码的登录窗口也不关。`xbackend.windows()` 除了类名是微信的，还算上当前激活的窗口，因为微信自带浏览器的窗口没见过。
 - 图片占位：只有细框的空图是还在加载，不截图，最多等 20 s（`picture_wait`），到时仍没有就不带 `mediaId` 报出。
+- 点开图片（只限私聊里对方的 `image`，`loop.py` `_ask_picture`、`pictures.py`）：图片加载好后在新截的一帧里再找到它，左键点一次；等看图窗口（独立窗口，最多 3 s），画面连续 1 s 不变算加载好（从点击起最多 8 s）；先清剪贴板，把窗口提到最前并核对后在里面按 Ctrl+C，等最多 1.5 s；读出文件，按 Esc 关窗，关不掉按下面 `_close_opened` 处理。
+  - 文件只认 `<files_root>/<账号>/temp/RWTemp/YYYY-MM/<文件>`：realpath 必须就在那里，逐级不跟链接，ctime 不早于这次 Ctrl+C，只读普通文件，PNG 或 JPEG，≤ 8 MiB、≤ 4000 万像素。读完就删这一个（不是图片或太大的也删，旧文件不碰）：它没有加密，留着“忘记”就不完整。删不掉记日志 `picture_left`。
+  - 比聊天里显示的大、长宽比对得上才用（不分横竖，方向可能只写在 EXIF 里；聊天里可能把很长的图裁短，所以更长的也收）。用了就在事件里多带 `opened: {mediaId, width, height}`，原来的 `mediaId` 仍是缩略图。
+  - 分不出是不是原图：对方没勾“原图”、或原图还没下载完时拿到的可能是较小的一份，所以只报像素，不叫原图。
+  - 一起扣着的图最多点开 3 张（`picture.most`），其余用缩略图；每眼最多一张，发送和别的会话插在中间；60 s 没轮到就不点。看图窗口关不掉时，在它消失之前不再点别的图。
+  - 日志 `picture`：`copied`，或没拿到的原因 `no_window`、`not_still`、`not_in_front`、`not_copied`、`elsewhere`、`gone`、`old`、`size`、`format`、`small`、`other`、`error`、`limit`、`not_found`、`not_a_picture`、`window`，另有字节数和毫秒。没拿到就照旧只报缩略图，不重试。
 - 等转写、图片、文件或链接网址时（`loop.py` `Wait`）：那条和它后面的消息先扣住，保持顺序；会话留着开，每秒看一眼，发送和别的会话的角标优先。扣住的条数写在 `state_dir/waits.json`（只有账号和条数），重启后接着读。`checkNewer` 遇到扣住的消息也算有新消息。
 - 引用：对方文字气泡正下方、左边有一条浅灰细线、没有头像、字是灰色的块，归为这条消息的引用，不单独报消息；OCR 读出的“名字：内容”放进 `quote`，不判断是谁（备注名只留码，称呼不出驱动）。引用的是图片时内容写 `[图片]`。读数低于 `quote.min_conf`、不是“名字 + 冒号 + 内容”或超过 `quote.max_chars` 时不带 `quote`，消息照报。形状不符的块照旧按普通气泡处理。
 - `text` 是机器 OCR 的结果，属于派生内容，要附带 `ocrConfidence`；桥必须把它标注为屏幕识别，不能当成原话。
@@ -84,7 +91,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 
 ## 发文件
 
-0.5.0 起有，镜像还没有上线。规则和文字一样，由 `Sender._attempt_file` 执行：同一本 `sends.json`（长度是字节数，HMAC 是内容哈希的），同一个 sendId 只试一次，按回车前先落盘 `unknown`，之后不重发。
+0.5.0 起有，2026-12-29T03:32Z 上线。规则和文字一样，由 `Sender._attempt_file` 执行：同一本 `sends.json`（长度是字节数，HMAC 是内容哈希的），同一个 sendId 只试一次，按回车前先落盘 `unknown`，之后不重发。
 文件写进 `out_dir`（tmpfs）下一个新建的 0700 目录，以 `text/uri-list` 放上剪贴板，这次发送结束就删。画面怎么看在 `filelook.py`，数字是 2026-12-28 在真机画面上量的（一个 txt、一个 xlsx 只粘贴，其中 xlsx 真发了一次）：
 
 1. **按回车前**：输入框里除了光标只有一张卡片，名字和大小都对得上，标题在同一帧上再核对一次；否则清空输入框，判 `failed`。
@@ -113,6 +120,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - `emoji.*`：小表情的尺寸、宽高比、彩色占比、模板距离上限和领先幅度。
 - `group.*`：群标题的正则、昵称行的最大高度、和消息之间的间距。
 - `file_rate`、`file_paste`、`chip.h`、`chip.icon_diff`、`icon_max_px`：上传速度、等文件进输入框的时间、卡片高度范围、图标比对的界线（只见过两种图标）。
+- `picture_*`（点开图片的几个时限）：只见过一张 3.5 MB 的图。
 - `transcript_wait`、`picture_wait`：只见过一次转写和两张图片的加载时间（最长 11 s）。
 - `quote.min_conf`、`max_chars`，`card.min_conf`、`max_chars`：OCR 置信度下限和长度上限。
 
@@ -137,6 +145,7 @@ wxscreen 跑在微信容器里，用来读写屏幕：它读 Xvfb 帧缓冲判�
 - 文件：是否总会自动下载；点还没下载的卡片（一个 PDF 左键点了界面没有反应）能不能触发下载、会不会弹窗、新窗口关不关得掉；重名时加的后缀；长文件名在卡片上怎么省略。
 - 发出去的文件：发送失败的样子；大文件上传时的进度圈、上传中微信还要不要原来的文件（发完就删，超时也删）；长文件名、别的图标（pdf、docx、pptx）；群里。
 - 链接：驱动自己点一次，微信会不会把同一个网址交两遍（手点时见过两条只隔 0.1 s，可能是连点）；别的卡片（视频号、其他应用）点开是什么样；真弹出窗口时关不关得掉、能不能放到主窗口后面。
+- 点开图片：驱动自己走一遍；原图没下载完时看图窗口的样子、Ctrl+C 给什么；没勾“原图”的、很长的、很小的图，动图，视频（可能被认成图片，点开会播放）；连着几张时每张要多久；alt+F4 关不关得掉看图窗口；Ctrl+C 超过 1.5 s 才写出文件时，那一份会留在盘上。
 - 图片、表情：图片气泡 PNG 的大小（只记数字），据此核对 `media_max_bytes`；动图表情在帧缓冲里是不是某一帧的静止画面；图片加载失败时的样子。
 - 小表情模板采集：按 `emoji/README.md` 采常用表情；核对 `find_emoji` 会不会把蓝色链接文字、彩色 emoji 字符当成小表情；发出去的文字里含 `[微笑]` 时微信会把它变成表情，发送回读和送达比对要另外处理（目前没做）。
 
