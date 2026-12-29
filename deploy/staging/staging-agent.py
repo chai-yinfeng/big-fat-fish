@@ -75,6 +75,7 @@ NODE_CACHE = Path.home() / '.cache/companion-staging'  # outside ROOT: survives 
 PREFIX = 'companion-staging-'
 OPERATOR_PORT, ONEBOT_PORT, ROOM_PORT = 13082, 13001, 14173
 INITIATION_POLL_MS = 3000  # scenario replay: how often the QQ bridge asks for an initiated run (production: 60 s)
+SCENARIO_TIMEOUT = 2700  # seconds; a safety limit for one whole segment of the replay (the first takes about 30 minutes and more)
 # scenario replay: the QQ bridge still merges a burst, but waits briefly and sends split replies without pauses
 SCENARIO_PACING = {'burstQuietMs': 500, 'burstMaxWaitMs': 1500, 'gapBaseMs': 0, 'gapPerLogMs': 0, 'gapJitterMs': 0, 'gapMinMs': 0, 'gapMaxMs': 0, 'firstMinMs': 0, 'firstMaxMs': 0}
 PROD_PORTS = (3001, 3082, 6099, 4173)
@@ -918,6 +919,23 @@ def scenarios(deployer, only=None):
     return summed(lines)
 
 
+def show_lines(*outputs):
+    """Prints what the scenario runner wrote, line by line, and returns the lines (a timeout gives bytes, or None)."""
+    lines = ''.join(out.decode('utf-8', 'replace') if isinstance(out, bytes) else out or '' for out in outputs).strip().splitlines()
+    for line in lines:
+        print('  | ' + line[:600], flush=True)
+    return lines
+
+
+def run_scenarios(command, env):
+    """Runs scenarios.mjs on one segment. Out of time it fails, after showing the scenarios it got through."""
+    try:
+        return subprocess.run(command, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=SCENARIO_TIMEOUT)
+    except subprocess.TimeoutExpired as error:
+        show_lines(error.stdout, error.stderr)
+        raise RuntimeError('scenario runner stopped after %d seconds' % SCENARIO_TIMEOUT) from None
+
+
 def replay_segment(deployer, data, names, release, second_channel, segment, only):
     """One segment of a replay (the scenarios of `segment` among `only`), on a world reset as before any replay: the
     units stopped while it is reset, then started again. Returns (its summary line, whether it passed)."""
@@ -975,7 +993,7 @@ def replay_segment(deployer, data, names, release, second_channel, segment, only
                    '--onebot-control', str(control), '--model-script', str(SCENARIO / 'model-script.json'), '--model-log', str(SCENARIO / 'model-requests.jsonl'),
                    '--scenarios', str(TOOLS / 'scenarios.json'),
                    '--inference-socket', str(BASE / 'ipc/model/inference.sock'), '--inference-token-file', str(BASE / 'service-config/inference.token')] + (['--mock-control', str(mock_control)] if second_channel else []) + (['--room-port', str(ROOM_PORT)] if room_ready(release) else []) + (['--wechat-control', str(wechat_control)] if driver else []) + (['--only', only] if only else []) + ['--segment', str(segment)]
-        result = subprocess.run(command, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=1800)
+        result = run_scenarios(command, env)
     finally:
         for process in (fake, mock, driver):
             if process is None:
@@ -985,9 +1003,7 @@ def replay_segment(deployer, data, names, release, second_channel, segment, only
                 process.wait(timeout=10)
             except subprocess.TimeoutExpired:
                 process.kill()
-    lines = (result.stdout + result.stderr).strip().splitlines()
-    for line in lines:
-        print('  | ' + line[:600], flush=True)
+    lines = show_lines(result.stdout, result.stderr)
     summary = next((json.loads(line[len('SCENARIOS '):]) for line in lines if line.startswith('SCENARIOS {')), None)
     if summary is None:
         raise RuntimeError('scenario runner exited %d without a summary' % result.returncode)

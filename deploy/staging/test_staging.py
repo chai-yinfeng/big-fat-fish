@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -753,3 +754,10 @@ class GroupRollbackTests(unittest.TestCase):
     def test_a_replay_starts_with_no_group_turns_counted_for_the_day(self):
         source = (HERE / 'staging-agent.py').read_text()
         self.assertIn("for key in ('budgetNotice', 'groupTurns') if state.pop(key, None) is not None", source)
+
+    def test_a_replay_out_of_time_shows_the_scenarios_it_got_through_and_fails(self):
+        code = "import sys, time; print('scenario S1 PASS 灯塔', flush=True); print('MOCK-ERR', file=sys.stderr, flush=True); time.sleep(30)"
+        with mock.patch.object(sa, 'SCENARIO_TIMEOUT', 2), mock.patch.object(sa, 'ROOT', HERE), mock.patch('builtins.print') as shown:
+            with self.assertRaisesRegex(RuntimeError, 'scenario runner stopped after 2 seconds'):
+                sa.run_scenarios([sys.executable, '-c', code], dict(os.environ, PYTHONIOENCODING='utf-8'))
+        self.assertEqual([call.args[0] for call in shown.call_args_list], ['  | scenario S1 PASS 灯塔', '  | MOCK-ERR'])
