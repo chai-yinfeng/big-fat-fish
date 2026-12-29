@@ -127,6 +127,7 @@ test('a card alone: she may answer it by its title, unopened or half read; what 
     ['title', ['青砂河的旧事，光看标题就想点开'], '没打开', []],
     ['asks', ['怎么突然发这篇给我，你看过了？'], '没打开', []],
     ['half', [read(url), '开头那段守闸的写得真好'], '打开了，读了 1/2 页', []],
+    ['notall', [read(url), '这篇看了个开头，挺好看的，还没全读完'], '打开了，读了 1/2 页', []],
     ['whole', [read(url), read(url, 2), '看完了，船名改成“零点二十”那段最好，回头再聊'], '打开了，读了 2/2 页', []],
     ['received', ['收到'], '没打开', [about]],
     ['later', ['这篇挺长的，我晚点看完跟你说'], '没打开', [put, back]],
@@ -161,6 +162,24 @@ test('a sticker alone: her input is what the bridge writes; to answer it is righ
     assert.deepEqual([label, row.wrong], [label, wrong]);
   }
   assert.match(lastUserText(seen[0].body), /\[对方发了一个表情\]\n\n\[以下是附件派生感知[^\n]*\n表情包 media:\S+：一只橘猫[^\n]*（机器描述，来自聊天窗口缩略图截屏）\n\[可用素材引用\]/);
+});
+
+test('what she writes beside a tool call is kept with whether it went out, and the length she was told and kept to', async t => {
+  const f = fixture(t), aside = '辞了工作去守船闸，这人胆子真大';
+  const sse = chunks => new Response(chunks.map(value => `data: ${JSON.stringify(value)}\n\n`).join('') + 'data: [DONE]\n\n', { status: 200, headers: { 'content-type': 'text/event-stream' } });
+  const chunk = (delta, finish_reason = null, extra = {}) => ({ id: 'x', object: 'chat.completion.chunk', choices: [{ index: 0, delta, finish_reason }], ...extra });
+  const both = () => sse([chunk({ role: 'assistant', content: aside }), chunk({ tool_calls: [{ index: 0, id: 'call_1', type: 'function', function: { name: 'companion_content', arguments: JSON.stringify({ action: 'read', url: CARD.url }) } }] }), chunk({}, 'tool_calls', { usage })]);
+  const upstream = async (url, init) => JSON.parse(init.body).messages.at(-1).role === 'tool' ? fakeAnswer({ text: '上面那条就是我的回话', usage }) : both();
+  await runTrial({ ...f, only: ['H'], label: 'aside', upstream });
+  const { runs: [run] } = JSON.parse(fs.readFileSync(path.join(f.stateDir, 'results', 'aside', 'H-1.json'), 'utf8')), text = fs.readFileSync(path.join(f.stateDir, 'results', 'aside', 'transcript.md'), 'utf8');
+  const went = run.sent.join('').includes(aside);
+  assert.deepEqual(run.asides, [{ text: aside, beside: ['companion_content'], sent: went }]);
+  assert.equal(run.chars, [...run.sent.join('')].length);
+  assert.ok(text.includes(`- 在 companion_content 旁边写的（${went ? '已随回复发出' : '没发出'}）：${aside}`) && text.includes(`- 篇幅提示：${run.length}；发出 ${run.chars} 字`));
+  // The three lines as the executor has them today, by how much the person typed.
+  const lengths = [];
+  for (const [label, only] of [['short', 'E1'], ['typed', 'E2']]) { await runTrial({ ...f, only: [only], label, upstream: model(() => '嗯') }); lengths.push(...JSON.parse(fs.readFileSync(path.join(f.stateDir, 'results', label, only + '-1.json'), 'utf8')).runs.map(one => one.length)); }
+  assert.ok(lengths.length && lengths.every(one => ['短', '中', '长'].includes(one)), lengths.join('|'));
 });
 
 test('money: nothing is begun with too little left, and a call that could pass the total is not sent', async t => {
