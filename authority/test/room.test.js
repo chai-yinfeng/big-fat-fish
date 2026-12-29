@@ -160,7 +160,7 @@ test('the entry point takes the room credential from its own private file beside
   const main = fileURLToPath(new URL('../src/main.js', import.meta.url));
   const token = randomBytes(32).toString('base64url'), other = randomBytes(32).toString('base64url');
   // What every release so far reads: no room credential in `credentials` (an older release would refuse one).
-  fs.writeFileSync(config, JSON.stringify({ schemaVersion: 1, databasePath: path.join(root, 'w.sqlite'), socketPath, credentials: [{ hash: hash(other), role: 'capability', capabilityId: 'health' }], capabilities: [{ id: 'health', policy: 'learning.v1' }], actors: [], streams: [], operator: { socketPath: path.join(root, 'o.sock'), tokenHash: 'b'.repeat(64), origins: [] } }), { mode: 0o600 });
+  fs.writeFileSync(config, JSON.stringify({ schemaVersion: 1, databasePath: path.join(root, 'w.sqlite'), socketPath, credentials: [{ hash: hash(other), role: 'capability', capabilityId: 'health' }], capabilities: [{ id: 'health', policy: 'health.v1' }], actors: [], streams: [], operator: { socketPath: path.join(root, 'o.sock'), tokenHash: 'b'.repeat(64), origins: [] } }), { mode: 0o600 });
   const refused = () => spawnSync(process.execPath, [main, '--config', config], { env: { PATH: process.env.PATH }, encoding: 'utf8', timeout: 5000, killSignal: 'SIGTERM' });
   for (const [text, mode] of [[JSON.stringify({ schemaVersion: 1, hash: hash(token) }), 0o644], ['{', 0o600], [JSON.stringify({ schemaVersion: 2, hash: hash(token) }), 0o600], [JSON.stringify({ schemaVersion: 1, hash: 'short' }), 0o600], [JSON.stringify({ schemaVersion: 1, hash: hash(token), role: 'admin' }), 0o600], [JSON.stringify({ schemaVersion: 1, hash: hash(other) }), 0o600]]) {
     fs.rmSync(roomFile, { force: true });

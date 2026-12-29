@@ -25,7 +25,7 @@ function fixture(t) {
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'reader', externalActorId: 'reader:author', personId: 'person:reader' });
   a.bindStream({ capabilityId: 'reader', streamId: 'reader:mock', personId: 'person:reader', audience: 'private' });
   a.bindActor({ capabilityId: 'qq', externalActorId: `qq:${SELF}:user:999900000002`, personId: 'person:owner' });
@@ -89,7 +89,7 @@ test('a relation that no longer holds shows nothing from that moment; one that c
   assert.deepEqual(who(id), ['甲']);
 });
 
-test('nowhere else, whatever the origin: no group, no learning capability, no memory tool of a person\'s conversation, no conversation under another persona card; nothing says whose it was', t => {
+test('nowhere else, whatever the origin: no group, no health capability, no memory tool of a person\'s conversation, no conversation under another persona card; nothing says whose it was', t => {
   const { a, clock, thought, seen } = fixture(t);
   const ids = [thought('own'), thought(person('甲')), thought(person('乙'), { share: true }), thought('own', { kind: 'view' })];
   for (const [capabilityId, streamId] of [['qq', GROUP], ['reader', 'reader:mock']]) assert.deepEqual(seen(capabilityId, streamId, ids), [], streamId);

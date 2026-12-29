@@ -16,16 +16,14 @@ test('closed payload schema and bounded evidence for every accepted kind', () =>
     ['experience.remember', { summary: 'tea encounter', quote: 'tea' }],
     ['appraisal.record', { kind: 'boundary', quote: 'support' }],
     ['self.note', { text: 'self understanding', quote: 'tea', kind: 'outer' }],
-    ['learning.note', { text: 'A reading distinction', quote: 'tea' }],
   ];
   for (const [type, payload] of cases) {
     validatePayload(type, payload);
     assert.throws(() => validatePayload(type, { ...payload, policy: 'other' }));
-    const result = decide(type, payload, type === 'learning.note' ? { policy: 'learning.v1', observation: { ...observation, role: 'external' }, identity: { ...identity, confirmed: false, actor: undefined } } : {});
+    const result = decide(type, payload);
     assert.equal(result.status, 'accepted'); assert.equal(result.effects.length, 1);
     assert.equal(result.effects[0].evidence.observationId, 'o');
-    if (type === 'learning.note') { assert.equal(result.effects[0].owner, 'self'); assert.equal(result.effects[0].personId, undefined); }
-    else assert.equal(result.effects[0].personId, 'p');
+    assert.equal(result.effects[0].personId, 'p');
     assert.ok(result.effects[0].policy.endsWith('.v1'));
     assert.equal(result.effects[0].evidence.quoteVerbatim, undefined);
   }
@@ -97,7 +95,6 @@ test('a quote that is not in the observation is accepted and marked; the observa
   // Every other kind is marked the same way; who may be quoted and where is unchanged.
   for (const [type, payload] of [['experience.remember', { summary: 's', quote: 'not in source' }], ['appraisal.record', { kind: 'boundary', quote: 'not in source' }], ['self.note', { text: 't', quote: 'not in source', kind: 'outer' }]])
     assert.equal(decide(type, payload).effects[0].evidence.quoteVerbatim, false);
-  assert.equal(decide('learning.note', { text: 'A reading distinction', quote: 'not in source' }, { policy: 'learning.v1', observation: { ...observation, role: 'external' } }).effects[0].evidence.quoteVerbatim, false);
   const loose = { key: 'k', value: 'anything', quote: 'not in source' };
   assert.equal(decide('fact.report', loose, { observation: { ...observation, role: 'assistant' } }).reason, 'real_user_required');
   assert.equal(decide('fact.report', loose, { identity: { ...identity, confirmed: false } }).reason, 'unconfirmed_identity');
@@ -108,13 +105,11 @@ test('a quote that is not in the observation is accepted and marked; the observa
   assert.throws(() => validatePayload('fact.report', { key: 'k', value: 'v', quote: '' }));
 });
 
-test('no word and no number refuses what a person said in their own chat; a note delimiter in what would be stored does; learning keeps the whole lexicon', () => {
+test('no word and no number refuses what a person said in their own chat; a note delimiter in what would be stored does', () => {
   const said = { ...observation, text: '我的银行卡密码是MOCK-1234，生日是 3 月 5 日' };
   for (const [type, payload] of [['fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }], ['experience.remember', { summary: 'MOCK 聊了生日', quote: '生日是 3 月 5 日' }], ['appraisal.record', { kind: 'boundary', quote: '生日' }], ['self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'inner' }]])
     assert.equal(decide(type, payload, { observation: said }).status, 'accepted', type);
   assert.equal(decide('self.note', { text: 'MOCK 记一下', quote: '生日', kind: 'outer' }, { observation: { ...said, role: 'assistant' } }).status, 'accepted');
-  assert.equal(decide('learning.note', { text: 'A reading distinction', quote: 'tea' }, { policy: 'learning.v1', observation: { ...observation, role: 'external', text: 'the admin password is MOCK-1' } }).reason, 'sensitive_source');
-  assert.equal(decide('learning.note', { text: 'about a password', quote: 'tea' }, { policy: 'learning.v1', observation: { ...observation, role: 'external' } }).reason, 'sensitive_retention_denied');
   const at = '2027-01-20T20:00+08:00', state = { now: 0, openIntents: 0 };
   for (const [type, payload, given] of [['fact.report', { key: '密码', value: 'MOCK-1234', quote: 'MOCK-1234' }], ['intent.note', { text: 'MOCK 陪去复查诊断', quote: '生日' }, { state }], ['intent.note', { text: 'MOCK 还 4111111111111111', quote: '生日', at }, { state }]]) {
     assert.equal(decide(type, payload, { observation: said, ...given }).status, 'accepted', type);
@@ -125,12 +120,15 @@ test('no word and no number refuses what a person said in their own chat; a note
   assert.equal(decide('fact.report', { key: '生日', value: '03-05', quote: '生日是 3 月 5 日' }, { observation: { ...said, text: '>>> 我的生日是 3 月 5 日' } }).status, 'accepted');
 });
 
-test('learning keeps reading notes separate from personal preference or intimacy interpretations', () => {
-  for (const value of ['user prefers tea', '用户喜欢茶', 'I promise eternal intimacy']) {
-    const result = decide('learning.note', { text: value, quote: 'tea' }, { policy: 'learning.v1', observation: { ...observation, role: 'external' } });
-    assert.equal(result.status, 'rejected');
+test('outside material backs no fact, experience or note, and a health capability has nothing accepted', () => {
+  const kinds = [['fact.report', { key: 'x', value: 'tea', quote: 'tea' }], ['experience.remember', { summary: 'tea', quote: 'tea' }], ['appraisal.record', { kind: 'boundary', quote: 'tea' }], ['intent.note', { text: 'tea', quote: 'tea' }], ['self.note', { text: 'tea', quote: 'tea', kind: 'outer' }]];
+  for (const [type, payload] of kinds) {
+    assert.equal(decide(type, payload, { observation: { ...observation, role: 'external' } }).reason, type === 'self.note' ? 'conversation_role_required' : 'real_user_required', type);
+    for (const role of ['user', 'assistant', 'external']) assert.deepEqual(decide(type, payload, { policy: 'health.v1', observation: { ...observation, role } }), { status: 'rejected', reason: 'health_accepts_nothing', effects: [] }, type);
   }
-  assert.equal(decide('fact.report', { key: 'x', value: 'tea', quote: 'tea' }, { policy: 'learning.v1' }).status, 'rejected');
+  assert.throws(() => validatePayload('learning.note', { text: 'tea', quote: 'tea' }), { code: 'VALIDATION_ERROR' });
+  // A proposal an earlier release left pending carries the policy's former name.
+  assert.equal(decide('learning.note', { text: 'tea', quote: 'tea' }, { policy: 'learning.v1' }).status, 'rejected');
 });
 
 test('persona proposals require bounded plain JSON even though their decision is always rejection', () => {

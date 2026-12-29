@@ -23,7 +23,7 @@ function fixture(t) {
   const a = new Authority({ file: path.join(root, 'world.sqlite'), clock: () => clock.now });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
   a.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-  a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'reader', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'qq', externalActorId: actor(OWNER), personId: 'person:owner' });
   a.bindStream({ capabilityId: 'qq', streamId: stream(OWNER), personId: 'person:owner', audience: 'private' });
   a.admitPerson('qq', admit(A)); a.admitPerson('qq', admit(B));
@@ -48,7 +48,7 @@ function fixture(t) {
   return { a, clock, say, item, ask };
 }
 
-test('her self document, of nobody\'s material, reaches every person\'s private conversation, in the system text only: nothing in a group, her own conversation or a learning capability', t => {
+test('her self document, of nobody\'s material, reaches every person\'s private conversation, in the system text only: nothing in a group, her own conversation or a health capability', t => {
   const { a, item, ask } = fixture(t);
   item('wonder', 'MOCK-ZIYOU 好奇深海的鱼'); item('want', 'MOCK-ZIYOU 打算看深海片子'); item('view', 'MOCK-ZIYOU 那篇深海的文章写得慢');
   item('selfdoc', 'MOCK-ZIYOU 旧的自我认识', { status: 'superseded' });
@@ -130,7 +130,7 @@ test('her views and wonders come up in a person\'s private conversation when a m
   assert.doesNotMatch(talk(B).memoryText, /MOCK镇/);
 });
 
-test('her thoughts stay out of a group, a learning capability and the memory tools of a person\'s conversation, and out of every conversation while another persona card is current', t => {
+test('her thoughts stay out of a group, a health capability and the memory tools of a person\'s conversation, and out of every conversation while another persona card is current', t => {
   const { a, item, ask } = fixture(t);
   const { id: other } = a.createPersonaCard({ title: 'MOCK-乙卡' });
   const mine = [item('view', 'MOCK-ZIYOU 看法潮水'), item('wonder', 'MOCK-ZIYOU 好奇潮水')], theirs = item('view', 'MOCK-ZIYOU 乙卡的潮水', { cardId: other });

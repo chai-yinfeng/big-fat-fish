@@ -33,7 +33,7 @@ write('operator/authority.json', {
     { hash: hash(source), role: 'capability', capabilityId: 'health' },
   ],
   // Health-only credential for model-gateway and content: no actor or stream bindings.
-  capabilities: [{ id: 'health', policy: 'learning.v1' }],
+  capabilities: [{ id: 'health', policy: 'health.v1' }],
   actors: [],
   streams: [],
   persona: { name: '大肥鱼' },

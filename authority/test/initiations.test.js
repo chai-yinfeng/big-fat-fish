@@ -56,7 +56,7 @@ test('without a bound owner there is nothing to poke; only the QQ conversation c
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-init-'));
   const a = new Authority({ file: path.join(root, 'world.sqlite') });
   t.after(() => { a.close(); fs.rmSync(root, { recursive: true, force: true }); });
-  a.registerCapability({ id: 'qq', policy: 'conversation.v1' }); a.registerCapability({ id: 'native', policy: 'conversation.v1' }); a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'qq', policy: 'conversation.v1' }); a.registerCapability({ id: 'native', policy: 'conversation.v1' }); a.registerCapability({ id: 'reader', policy: 'health.v1' });
   assert.throws(() => a.initiationPoke(), { code: 'CONFLICT' });
   // Any conversation channel may ask (and has nothing of its own to report on); no other capability may.
   assert.deepEqual(a.initiationNext('native'), { initiation: null, reason: 'idle' });

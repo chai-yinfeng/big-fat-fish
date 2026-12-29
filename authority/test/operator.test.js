@@ -80,7 +80,7 @@ test('/world counts memory without reading the whole store (snapshot is never ca
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'world-operator-'));
   const authority = new Authority({ file: path.join(dir, 'world.sqlite'), initialPaused: true });
   authority.registerCapability({ id: 'qq', policy: 'conversation.v1' });
-  authority.registerCapability({ id: 'learner', policy: 'learning.v1' });
+  authority.registerCapability({ id: 'learner', policy: 'health.v1' });
   authority.bindStream({ capabilityId: 'qq', streamId: 'qq:999900000001:private:999900000002', personId: 'person:owner', audience: 'private' });
   const entityId = authority.overviewState().streams[0].entityId;
   const add = (id, collection, extra = {}, options = {}) => authority.store.transaction(() => authority.store.insertMemory(entityId, collection, { id, personId: 'person:owner', revision: authority.store.nextRevision(), ...extra }, 0, options));

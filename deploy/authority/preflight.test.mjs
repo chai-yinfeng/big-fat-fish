@@ -38,6 +38,11 @@ test('a freshly initialized world passes, including speech and memory configs', 
   assert.deepEqual(codes(result.failures), []);
   assert.deepEqual(codes(result.warnings), []);
   assert.deepEqual(result.checked.sort(), ['authority.json', 'content.json', 'conversation.json', 'execution-storage.json', 'memory-worker.json', 'model-gateway.json', 'qq-bridge.json', 'speech-models.json', 'speech.json', 'workspace.json']);
+  // The health credential of a new installation has the policy's present name; an older one keeps the former name.
+  const health = () => JSON.parse(fs.readFileSync(path.join(w.base, 'operator/authority.json'), 'utf8')).capabilities.find(row => row.id === 'health').policy;
+  assert.equal(health(), 'health.v1');
+  w.edit('authority.json', value => { value.capabilities.find(row => row.id === 'health').policy = 'learning.v1'; });
+  assert.deepEqual(codes((await preflight({ base: w.base, release: w.release })).failures), []);
 });
 
 test('the workshop as the executors reach it: optional, private, a closed shape, its token there', async t => {
@@ -201,7 +206,7 @@ test('the database is read without a lock while the Authority runs; nothing pend
   assert.deepEqual([out.status, out.stdout, out.stderr], [0, 'PREFLIGHT OK checked=11 failures=0 warnings=0\n', '']);
   assert.ok(before.equals(fs.readFileSync(file)));
   assert.deepEqual(fs.readdirSync(path.dirname(file)), entries);
-  authority.registerCapability({ id: 'read', policy: 'learning.v1' });  // the writer was not disturbed
+  authority.registerCapability({ id: 'read', policy: 'health.v1' });  // the writer was not disturbed
 });
 
 test('pending migrations are reported, and refused when the backup cannot be written or the disk is too full', async t => {

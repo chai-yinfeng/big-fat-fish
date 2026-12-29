@@ -34,7 +34,7 @@ test('a request says what its part is for and carries one JSON message of that p
   const items = rows('i', 20, REFLECTION.itemChars, (ref, text) => ({ ref, kind: 'wonder', text, ageDays: 12, refreshed: 3 })), persona = '设'.repeat(CONSOLIDATION.personaChars);
   // (`digestChars` counts the rows as JSON.)
   const digests = Array.from({ length: Math.floor(REFLECTION.digestChars / 340) }, (_, index) => { const row = { ref: 'd' + (index + 1), time: '11-10 19:02', text: '' }; return { ...row, text: '字'.repeat(339 - JSON.stringify(row).length) }; });
-  const largest = { own: own({ persona, items, doc: { text: '文'.repeat(SELF_ITEMS.selfdoc.chars), locked: false }, seen: rows('s', REFLECTION.seen, REFLECTION.seenChars - REFLECTION.seen * 80, (ref, note) => ({ ref, kind: 'learning', time: '11-10 19:02', title: '题'.repeat(80), note })) }), chat: chat({ persona, items, digests }) };
+  const largest = { own: own({ persona, items, doc: { text: '文'.repeat(SELF_ITEMS.selfdoc.chars), locked: false }, seen: rows('s', REFLECTION.seen, REFLECTION.seenChars - REFLECTION.seen * 80, (ref, note) => ({ ref, kind: 'web', time: '11-10 19:02', title: '题'.repeat(80), note })) }), chat: chat({ persona, items, digests }) };
   for (const task of Object.values(largest)) {
     const large = reflectionMessages(task), input = JSON.parse(large[1].content);
     assert.ok(large.reduce((sum, message) => sum + message.content.length, 0) <= REQUEST_CHARS);

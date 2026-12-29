@@ -57,7 +57,7 @@ test('a finished job is handed out for the conversation it was registered in, wh
   // The owner's own job goes to the owner. Another conversation channel may ask, and is handed nothing of a QQ
   // conversation (nor told anything about its jobs); a capability that is no conversation channel may not ask.
   const own = job(OWNER);
-  a.registerCapability({ id: 'native', policy: 'conversation.v1' }); a.registerCapability({ id: 'reader', policy: 'learning.v1' });
+  a.registerCapability({ id: 'native', policy: 'conversation.v1' }); a.registerCapability({ id: 'reader', policy: 'health.v1' });
   assert.deepEqual(a.initiationNext('native', {}, [own, job(A)]), { initiation: null, reason: 'idle' });
   assert.deepEqual(a.initiationCarry('native', { streamId: stream(A) }, [own, job(A)]), { initiation: null });
   assert.deepEqual(notices(), []);

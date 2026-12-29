@@ -110,7 +110,7 @@ test('enabling a group: only a channel that declares groups, only inside its nam
   const { a, say, roster } = fixture(t);
   a.registerCapability({ id: 'other', policy: 'conversation.v1' });
   forbidden(() => a.enableGroup({ capabilityId: 'other', streamId: 'other:group:1' }));
-  a.registerCapability({ id: 'study', policy: 'learning.v1' });
+  a.registerCapability({ id: 'study', policy: 'health.v1' });
   forbidden(() => a.enableGroup({ capabilityId: 'study', streamId: 'study:group:1' }));
   for (const streamId of ['mock:group:1', 'group', `qq:${SELF}:group:9 9`, '']) assert.throws(() => a.enableGroup({ capabilityId: 'qq', streamId }), { code: 'VALIDATION_ERROR' }, streamId);
   // Somebody's private conversation is never turned into a group.
@@ -263,7 +263,7 @@ test('privacy: nothing of anybody\'s private conversation is readable in a group
 
 test('privacy: a group digest is read in its own group and in the private conversations of the members who were there, and nowhere else', t => {
   const { a, clock, roster, reads, groupDigest } = fixture(t);
-  a.registerCapability({ id: 'study', policy: 'learning.v1' });
+  a.registerCapability({ id: 'study', policy: 'health.v1' });
   a.bindStream({ capabilityId: 'study', streamId: 'study:a', personId: person(A), audience: 'private' });
   a.registerCapability({ id: 'mock', policy: 'conversation.v1' });
   for (const streamId of [G1, G2]) a.enableGroup({ capabilityId: 'qq', streamId });
@@ -284,7 +284,7 @@ test('privacy: a group digest is read in its own group and in the private conver
   assert.ok(context.memoryText.includes(`"you":"${opaqueMember('qq', G1, `qq:${SELF}:user:${A}`)}"`));
   assert.equal(a.contextTrace().traces[0].sections[0].kind, 'groupDigest');
   assert.equal(a.memoryRead('qq', { streamId: stream(A), id: one, windowFromAt: clock.now + 1 }).item.you, opaqueMember('qq', G1, `qq:${SELF}:user:${A}`));
-  // 7. Without a reported window, and to a learning capability: no digest at all.
+  // 7. Without a reported window, and to a health capability: no digest at all.
   for (const uid of [A, B, OWNER]) {
     const plain = JSON.stringify([a.context('qq', { streamId: stream(uid), query, profile: true }), a.memorySearch('qq', { streamId: stream(uid), query }), a.memoryRecall('qq', { streamId: stream(uid), fromAt: 0, toAt: clock.now }), a.memoryRead('qq', { streamId: stream(uid), id: one }).item]);
     assert.doesNotMatch(plain, /MOCK-ONE|MOCK-TWO/);

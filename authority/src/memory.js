@@ -164,10 +164,9 @@ export class MemoryDomain {
    * left the window, and no other group's. A member's private conversation, given `digestsBefore`, also reads the
    * digests of the enabled groups that person is in (GROUP_MEMBER); nothing of a private conversation is ever read in
    * a group.
-   * A learning note (kind 'learning', owned by nobody) is read by the learning capability and in her own conversation
-   * only: no person's private conversation and no group reads one.
+   * Only a conversation channel reads anything: a capability of another policy (health.v1) reads nothing.
    * Her own items (self-items.js: `wonder`, `want`, `view`, `selfdoc`, owned by `person:self`) are read in no person's
-   * conversation, no group and no learning capability (NOT_SELF); what her own conversation reads of them is below.
+   * conversation and no group (NOT_SELF); what her own conversation reads of them is below.
    * One exception, `thoughts: true`, given by engine.js `context()` for the association of a person's own private
    * conversation only: her `view`s and `wonder`s (never a `want`) by the origin Authority recorded on them (reflection.js):
    * 'own', this very person, or, marked `share`, another person this one has a valid relation with (relations.js:
@@ -201,6 +200,10 @@ export class MemoryDomain {
     return row?this.store.memory(row):null;
   }
   #visibility(scope,policy,{digestsBefore,records=false,clean=false}={}){
+    if(policy!=='conversation.v1')return{
+      sql:'0',
+      args:[]
+    };
     if(scope.audience==='shared'){
       const open=NOT_SELF+" AND m.visibility='public' AND COALESCE(m.kind,'') NOT IN ('inner','digest')";
       if(digestsBefore!==undefined&&policy==='conversation.v1'&&scope.personId.startsWith(GROUP_PREFIX))return{
@@ -212,18 +215,14 @@ export class MemoryDomain {
         args:[]
       };
     }
-    if(policy==='learning.v1')return{
-      sql:NOT_SELF+" AND COALESCE(m.kind,'') NOT IN ('inner','digest') AND m.collection='notes' AND m.kind='learning'",
-      args:[]
-    };
     // Her own conversation (the private wake-up) is bound to the reserved person, who is nobody: it reads what is
-    // hers, learning notes, and public material that belongs to no person. Public material of a person is left out
+    // hers, and public material that belongs to no person. Public material of a person is left out
     // as well, so nothing of anybody (not even an opaque label) is in a wake-up.
     // Of her own items (self-items.js) a `view` is retrieved: it is something she went through herself. A `wonder` and a
     // `want` are in her briefing, so only her memory tools (`records`) find them, as they do her records (moods,
     // essays, what she read or watched). `selfdoc` reaches her through her briefing alone.
     if(scope.personId===SELF_PERSON)return{
-      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','selfdoc'"+(records?'':",'wonder','want',"+SELF_RECORD_KINDS_SQL)+")"+(clean?CLEAN_SQL:'')+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=? OR (m.collection='notes' AND m.kind='learning' AND m.person_id IS NULL))",
+      sql:"COALESCE(m.kind,'') NOT IN ('inner','digest','intent','selfdoc'"+(records?'':",'wonder','want',"+SELF_RECORD_KINDS_SQL)+")"+(clean?CLEAN_SQL:'')+" AND ((m.visibility='public' AND m.person_id IS NULL) OR m.person_id=?)",
       args:[SELF_PERSON]
     };
     if(digestsBefore!==undefined&&scope.audience==='private'&&policy==='conversation.v1'){

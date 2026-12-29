@@ -14,7 +14,7 @@ async function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'fish-rt-'));
   const authority = new Authority({ file: path.join(root, 'state.sqlite') });
   const records = [], clients = {};
-  for (const [id, policy] of [['native', 'conversation.v1'], ['qq-fixture', 'conversation.v1'], ['reader', 'learning.v1']]) {
+  for (const [id, policy] of [['native', 'conversation.v1'], ['qq-fixture', 'conversation.v1'], ['reader', 'health.v1']]) {
     const token = randomBytes(32).toString('base64url');
     const tokenFile = path.join(root, id + '.token');
     fs.writeFileSync(tokenFile, token, { mode: 0o600 });

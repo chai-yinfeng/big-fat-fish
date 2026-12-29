@@ -29,7 +29,7 @@ variables containing the provider key:
 
 All three gateway paths must be absolute and distinct; hashes must be distinct
 64-character lowercase SHA-256 hex values. `authority.tokenFile` is the existing
-health-only `health` capability (policy `learning.v1`, no actor or stream binding), not admin. Main calls only
+health-only `health` capability (policy `health.v1`, in an older installation still written `learning.v1`; no actor or stream binding), not admin. Main calls only
 `new AuthorityClient({socketPath, tokenFile}).health()` and supplies its `.world`
 to the gateway. Health failure fails inference/settings updates closed.
 

@@ -182,7 +182,7 @@ test('named inserts keep every write path working after columns are added to exi
   const widen = { id: 1, name: 'widen-all', rollbackLevel: 1, up: db => { for (const name of names) db.exec(`ALTER TABLE ${name} ADD COLUMN drill_extra TEXT; ALTER TABLE ${name} ADD COLUMN drill_count INTEGER NOT NULL DEFAULT 7`); } };
   let a = new Authority({ file: w.file, migrations: [widen] });
   assert.equal(a.store.migrated.applied.length, 1);
-  a.registerCapability({ id: 'read', policy: 'learning.v1' });
+  a.registerCapability({ id: 'read', policy: 'health.v1' });
   a.bindActor({ capabilityId: 'chat', externalActorId: 'bob', personId: 'p2' });
   a.bindStream({ capabilityId: 'chat', streamId: 'two', personId: 'p2', audience: 'private' });
   assert.equal(write(a, 'second'), 2);
