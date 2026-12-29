@@ -26,7 +26,7 @@ import { ContentClient, capabilityGateway } from './client.js';
 import { forget as forgetOffline, forgetLive } from './forget.js';
 import { createJobs } from './jobs.js';
 import { createContentServer } from './server.mjs';
-import { MediaService, imageMime, webPages } from './service.js';
+import { CONTENT_SERVICE_ACTIONS, MediaService, imageMime, webPages } from './service.js';
 import { standInBwrap } from './test-bwrap.mjs';
 import { completionEvent } from '../channels/completion.js';
 
@@ -42,11 +42,11 @@ function streamed(step, n) {
 }
 
 /** `script`: the agent's answers in order (the last one repeats; a function gets the request's body). */
-async function setup(t, script, { limits = {}, sandbox } = {}) {
+async function setup(t, script, { limits = {}, sandbox, clock = Date.now } = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fish-task-'))), f = { root, bodies: [], pictures: [], log: [] }, at = name => path.join(root, name);
   const secret = name => { const file = at(name + '.token'), value = `MOCK-${name}-credential-0123456789abcdef`; fs.writeFileSync(file, value, { mode: 0o600 }); return { file, value, hash: createHash('sha256').update(value).digest('hex') }; };
   const channel = secret('channel'), control = secret('control'), infer = secret('infer'), operator = secret('operator');
-  const core = f.core = new Authority({ file: at('core.sqlite') });
+  const core = f.core = new Authority({ file: at('core.sqlite'), clock });
   core.registerCapability({ id: 'qq', policy: 'conversation.v1' });
   for (const [actor, person] of [['owner', 'person:owner'], ['friend', 'person:friend']]) {
     core.bindActor({ capabilityId: 'qq', externalActorId: actor, personId: person });
@@ -70,7 +70,7 @@ async function setup(t, script, { limits = {}, sandbox } = {}) {
   const provider = f.provider = createTaskProvider({ store, gateway, look: ports.lookForTask, jobs: () => f.jobs, workRoot: path.join(store.root, 'task-work'), pagesOf: webPages, imageMime, sandbox: sandbox ?? null, limits: { ...TASK, watchMs: 20, pauseMs: 300, ...limits }, log: line => f.log.push(line) });
   f.videos = [];
   const video = { title: 'MOCK 视频', action: 'watch', priority: 'yielding', deadlineMs: 60000, input: raw => raw, run: async ({ input }) => { f.videos.push(input.key); return { text: 'MOCK-视频' }; } };
-  f.jobs = createJobs({ file: path.join(store.root, 'jobs.json'), runners: { video, task: provider.runner }, worldStatus, worldCheckMs: 20, usage: { reserve: async () => {}, record: async () => {} } });
+  f.jobs = createJobs({ file: path.join(store.root, 'jobs.json'), runners: { video, task: provider.runner }, worldStatus, worldCheckMs: 20, usage: { reserve: async () => {}, record: async () => {} }, clock });
   const service = new MediaService({ store, workRoot: at('speech-data'), speech: {}, jobs: f.jobs, activities: { task: provider } });
   const content = createContentServer({ socketPath: at('content.sock'), tokenFile: control.file, service, worldStatus, jobsCall: input => f.jobs.control(input) });
   const authority = createAuthorityServer({ authority: core, socketPath: at('core.sock'), credentials: [{ role: 'capability', capabilityId: 'qq', hash: channel.hash }], contentControl: createContentControlClient({ socketPath: at('content.sock'), tokenFile: control.file }) });
@@ -325,10 +325,12 @@ test('it asks, the answer comes with a file, it goes on in the same folder and c
 });
 
 test('handed over in a turn of a timed intent: the job is that intent\'s, also when it goes on after a question; its result comes with what it is for; nobody can name an intent', needs, async t => {
-  const f = await setup(t, [...asks(), { text: 'MOCK-全好了。' }]), core = f.core, observed = core.store.db.prepare("SELECT id FROM observations WHERE event_id='friend-ask'").get().id;
+  // Two in the afternoon in Beijing: at night she is asleep, and what comes of work handed over waits for the morning.
+  const day = 86400000, offset = (Math.floor((Date.now() + day / 3) / day) * day - day / 3 + 14 * 3600000) - Date.now(), clock = () => Date.now() + offset;
+  const f = await setup(t, [...asks(), { text: 'MOCK-全好了。' }], { clock }), core = f.core, observed = core.store.db.prepare("SELECT id FROM observations WHERE event_id='friend-ask'").get().id;
   core.submit('qq', { proposalId: 'p-1', observationId: observed, type: 'intent.note', payload: { text: 'MOCK 盯票价', quote: 'MOCK', at: '2099-01-15T20:00+08:00', quiet: true } }); core.processPending();
-  const { id, body } = core.store.db.prepare("SELECT id,body FROM memory_items WHERE kind='intent'").get(), due = Date.now() - 1000;
-  core.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(body), timedAt: new Date(due + 8 * 3600000).toISOString().slice(0, 16) + '+08:00', nextAt: due, expiresAt: Date.now() + 3 * 86400000 }), id);
+  const { id, body } = core.store.db.prepare("SELECT id,body FROM memory_items WHERE kind='intent'").get(), due = clock() - 1000;
+  core.store.db.prepare('UPDATE memory_items SET body=? WHERE id=?').run(JSON.stringify({ ...JSON.parse(body), timedAt: new Date(due + 8 * 3600000).toISOString().slice(0, 16) + '+08:00', nextAt: due, expiresAt: clock() + 3 * 86400000 }), id);
   const untold = () => f.jobs.control({ action: 'pending' }).jobs, turn = core.initiationNext('qq', {}).initiation;
   assert.deepEqual([turn?.kind, turn?.sourceEventId], ['timed', 'friend-ask']);
   // The channel's request ID holds the one Authority gave; the owner's conversation gets nothing by it, and no field names an intent.
@@ -561,6 +563,22 @@ for (const event of ['owner-ask', 'owner-file', 'owner-later', 'owner-extra']) f
   const run = plan => offline ? forgetOffline(plan, { base: f.root, storage: { media: { root: 'media-data', workRoot: 'speech-data' } }, inside: (_root, file) => file, dryRun: false }) : forgetLive(plan, live(f));
   run(planFor(f, event, 0, 'friend')); assert.equal(fs.existsSync(where), true);
   run(planFor(f, event)); assert.deepEqual([fs.existsSync(where), f.store.list(scopeOf(f, 'owner'), 'task-file').length], [false, 0]); await assert.rejects(attach(f, 'owner', ref));
+});
+test('a file of her own is kept for this private conversation alone, under the message of the turn, and goes out and is forgotten like a file a task made', needs, async t => {
+  const f = await setup(t, []), own = (who, name, text, extra = {}) => f.content(who, { action: 'ownFile', sourceEventId: who + '-ask', name, data: Buffer.from(text).toString('base64'), ...extra });
+  const { id } = await own('owner', 'MOCK-灯塔.md', 'MOCK-灯塔');
+  const kept = f.store.list(scopeOf(f, 'owner'), 'task-file'); assert.deepEqual(kept.map(item => [item.id, item.sourceEventId]), [[id, 'owner-ask']]);
+  assert.equal((await attach(f, 'owner', id, {})).queued, false); assert.equal((await attach(f, 'owner', id)).queued, true);
+  await assert.rejects(attach(f, 'friend', id)); await assert.rejects(f.content('friend', { action: 'asset', ref: id }));
+  const asset = await f.content('owner', { action: 'asset', ref: id }); assert.deepEqual([asset.name, Buffer.from(asset.data, 'base64').toString()], ['MOCK-灯塔.md', 'MOCK-灯塔']);
+  // Not a type that is sent, or nothing in it: no file is kept.
+  for (const [name, text] of [['MOCK.html', '<p>MOCK</p>'], ['MOCK.js', 'MOCK'], ['MOCK', 'MOCK'], ['MOCK.md', ''], ['MOCK.pdf', 'MOCK']]) assert.deepEqual(await own('owner', name, text), { id: null }, name);
+  // Without a message of the person it needs the request of a turn she starts here; a made-up one is none.
+  await assert.rejects(own('owner', 'MOCK.md', 'MOCK', { sourceEventId: undefined, requestId: 'MOCK-reply' }));
+  await assert.rejects(own('owner', 'MOCK.md', 'MOCK', { sourceEventId: 'friend-ask' }));
+  for (const scope of [{ ...scopeOf(f, 'owner'), audience: 'shared' }, { ...scopeOf(f, 'owner'), personId: 'person:self' }]) assert.throws(() => CONTENT_SERVICE_ACTIONS.ownFile.run.call({ store: f.store }, scope, { action: 'ownFile', sourceEventId: 'owner-ask', name: 'MOCK.md', data: 'TU9DSw==' }), { code: 'MEDIA_FORBIDDEN' });
+  assert.equal(f.store.list(scopeOf(f, 'owner'), 'task-file').length, 1);
+  const where = f.store.directory(id); forgetLive(planFor(f, 'owner-ask'), live(f)); assert.equal(fs.existsSync(where), false);
 });
 test('what the agent is told it can make is what was found there', () => {
   const say = (python, libraries) => /What you can make: (.*?)\. Anything/.exec(system({ about: 'x', python, libraries }))[1];

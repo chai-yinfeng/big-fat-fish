@@ -104,8 +104,8 @@ Channel declaration: `capabilities/channels/wechat/manifest.js`. Credentials: `d
   10 s, or the process crashes, no delivery report is made, so her replayed history shows the whole reply as sent. A
   reply with a file is the exception: the next start reports it from what the record holds (kinds, statuses and lengths,
   no text and no file name), what was in flight as unknown and what came after it as unsent.
-- Files a task made for the person (private conversations; `capabilities/providers/task/`, "交回文件"; usable once a driver
-  from 0.5.0 on is live): when the driver's `GET /health` says `files: true` (asked once per connection) as a turn begins, the executor is told so (`files`), and
+- Files a task made for the person (private conversations; `capabilities/providers/task/`, "交回文件"; needs a driver
+  from 0.5.0 on, in production since 2026-12-29): when the driver's `GET /health` says `files: true` (asked once per connection) as a turn begins, the executor is told so (`files`), and
   only then can she attach one. After her reply the bridge asks the content service once what is attached (`pending`;
   references only, kept in the record), sends the text, then each file by `POST /send-file` with the bytes read just
   before (`asset`, in this conversation's scope). The same rules as for a text: a record before the call, one sendId per
@@ -210,9 +210,9 @@ console's channels page show its version beside the one this release expects (`d
 
 ## What runs now
 
-The bridge and the container run in production since 2026-12-12, on driver 0.5.0 since 2026-12-29T03:32Z: thumbnails, quotes,
-transcripts, what cards and files show, a file's content, a link's address, and files sent. 0.6.0 (the opened picture) is
-neither built nor live. Seen there on 2026-12-26 under 0.4.0: a
+The bridge and the container run in production since 2026-12-12, now on driver 0.5.0 (since 2026-12-29):
+thumbnails, quotes, transcripts, what cards and files show, a file's content, a link's address, and sending files (the
+owner has not yet accepted that on the real client). 0.6.0 (the opened picture) is neither built nor live. Seen there on 2026-12-26 under 0.4.0: a
 file sent a second time was not found, and no link's address was ever got; 0.4.1 mends both, and on the real client
 the owner saw a voice, a PDF, a video site's card and an article's card come through. Replacing the image (docs/WECHAT_DRIVER.md "换镜像") needs the phone of her
 account at hand. Mini-programs and a group's pictures, voices and cards are not read

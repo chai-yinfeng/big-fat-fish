@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { SENSITIVE, UNSAFE_DIGEST } from '../../../authority/src/policies.js';
+import { NOTE_DELIMITER } from '../../../authority/src/policies.js';
 import { ownNote, excerptOf } from './note.js';
 import { fail, matchSite } from './source.js';
 
@@ -28,8 +28,8 @@ const derived = value => ({ ...value, derived: true, isNewEvidence: false, isVer
 const refused = code => derived({ status: 'failed', code });
 // What ends a job without saying anything about the video: it may be chosen again later.
 const NOT_THE_VIDEO = ['blocked', 'paused', 'closing', 'cancelled', 'not_configured'];
-// A title or uploader with a sensitive word, or that could pass for a memory-hub note or holds an ID or card number, is not shown to her.
-const withheld = item => [item.title, item.uploader].some(value => SENSITIVE.test(value) || UNSAFE_DIGEST.test(value));
+// A title or uploader that could pass for a memory-hub note is not shown to her.
+const withheld = item => [item.title, item.uploader].some(value => NOTE_DELIMITER.test(value));
 
 /**
  * `file`: her record's file. `config()`: the operator's video configuration or null. `feed`: what the accounts she

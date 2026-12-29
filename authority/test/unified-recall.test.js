@@ -96,7 +96,7 @@ test('recall in her own conversation reaches her records and diaries by words, b
   assert.equal(a.memoryRead('qq', { streamId: stream(B), id: fact }).item, null);
 });
 
-test('recall in her work time reaches what she read or watched, and none of her moods, essays or diaries (the work time holds nothing written with people\'s cards before her)', t => {
+test('recall in her clean time reaches what she read or watched, and no diary, mood or essay written with people\'s cards before her', t => {
   const { a, clock, chat, wake } = fixture(t);
   chat(B, 'MOCK-B 今天下雨', 'MOCK-摘要乙 对方说今天下雨');
   clock.now += HOUR;
@@ -109,15 +109,15 @@ test('recall in her work time reaches what she read or watched, and none of her 
   const { task } = a.diaryNext(DEFAULT_ENTITY_ID);
   const diary = a.diaryCommit(DEFAULT_ENTITY_ID, { taskId: task.taskId, outcome: 'ok', private: { text: 'MOCK-私密日记 灯塔' }, usedIds: ['m1'] }).privateId;
   const ids = Object.fromEntries(a.store.db.prepare("SELECT id,kind FROM memory_items WHERE person_id=? AND kind IN ('mood','essay','activity')").all(SELF_PERSON).map(row => [row.kind, row.id]));
-  // Her work time is out in her own conversation (work.js).
-  a.workOut = (capabilityId, streamId) => capabilityId === 'qq' && streamId === OWN;
+  // A clean time (her own time or her work time, initiations.js) is out in her own conversation.
+  a.cleanOut = (capabilityId, streamId) => capabilityId === 'qq' && streamId === OWN;
   const kinds = value => value.items.map(item => item.kind).sort();
   assert.deepEqual(kinds(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 8 })), ['activity']);
   assert.deepEqual(kinds(a.memoryRecall('qq', { streamId: OWN, fromAt: 0, toAt: clock.now + DAY, limit: 8 })), ['activity']);
   assert.equal(a.memoryRead('qq', { streamId: OWN, id: ids.activity }).item.kind, 'activity');
   for (const id of [ids.mood, ids.essay, diary]) assert.equal(a.memoryRead('qq', { streamId: OWN, id }).item, null, id);
-  // Out of her work time (a wake-up), all of them again.
-  a.workOut = () => false;
+  // Out of it (a wake-up with cards), all of them again.
+  a.cleanOut = () => false;
   assert.deepEqual(kinds(a.memorySearch('qq', { streamId: OWN, query: '灯塔', limit: 8 })), ['activity', 'diary', 'essay', 'mood']);
 });
 
@@ -129,13 +129,13 @@ test('remember with a target: confirm, update, fade and merge this person\'s own
   assert.ok(a.store.db.prepare('SELECT 1 FROM memory_sources WHERE memory_id=? AND observation_id=?').get(cat, again));
   assert.deepEqual(maintain({ op: 'confirm', target: cat, observationId: again }), { status: 'rejected', reason: 'already_source' });
   const renamed = say(A, '煤球改名叫团子了');
-  const update = maintain({ op: 'update', target: cat, observationId: renamed, value: 'MOCK-团子', aliases: ['橘猫', '密码'] });
+  const update = maintain({ op: 'update', target: cat, observationId: renamed, value: 'MOCK-团子', aliases: ['橘猫', '密码<<<'] });
   assert.equal(update.status, 'accepted');
   assert.deepEqual([row(cat).status, row(cat).superseded_by], ['superseded', update.id]);
   const body = JSON.parse(row(update.id).body);
   assert.deepEqual([body.value, body.via, body.evidence.observationId, body.previousIds], ['MOCK-团子', 'conversation', renamed, [cat]]);
   assert.ok(!body.proposalId.startsWith('cons:'));
-  // Its alias word is a token (the sensitive one is not).
+  // Its alias word is a token (the one with a note delimiter is not).
   assert.equal(a.memorySearch('qq', { streamId: stream(A), query: '橘猫' }).items[0]?.id, update.id);
   assert.equal(a.memorySearch('qq', { streamId: stream(A), query: '密码' }).items.length, 0);
   // The old one is no longer there to change.
@@ -171,10 +171,10 @@ test('remember with a target is refused for anything not this person\'s own, act
   assert.deepEqual(refused({ op: 'update', target: mine, value: 'MOCK-新' }), { status: 'rejected', reason: 'pinned' });
   assert.deepEqual(refused({ op: 'fade', target: mine }), { status: 'rejected', reason: 'pinned' });
   a.setMemoryRetention({ entityId: DEFAULT_ENTITY_ID, id: mine, pinned: false });
-  // The words: of this conversation, the person's own, not her reply, not another person's, not forgotten, nothing sensitive.
+  // The words: of this conversation, the person's own, not her reply, not another person's, not forgotten; no note delimiter in what is written.
   assert.deepEqual(maintain({ op: 'confirm', target: mine, observationId: say(B, '我家猫叫MOCK-煤球') }), { status: 'rejected', reason: 'ref_unavailable' });
   assert.ok(['unconfirmed_identity', 'real_user_required'].includes(maintain({ op: 'fade', target: mine, observationId: say(A, '好的', { she: true }) }).reason));
-  assert.deepEqual(maintain({ op: 'update', target: mine, observationId: say(A, '我的密码是 123'), value: 'MOCK-新' }), { status: 'rejected', reason: 'sensitive_source' });
+  assert.deepEqual(maintain({ op: 'update', target: mine, observationId: say(A, '我的密码是 123'), value: 'MOCK<<<新' }), { status: 'rejected', reason: 'unsafe_text' });
   assert.deepEqual(maintain({ op: 'confirm', target: mine, observationId: 'no-such-observation' }), { status: 'rejected', reason: 'ref_unavailable' });
   // Only in a person's private conversation: not hers, not a group.
   wake(() => {});

@@ -777,9 +777,9 @@ const hers = f => ({ feed: (scope = herself()) => f.provider.own.call(scope, { a
 
 test('she chooses for herself: titles without links, one number starts a job of her own, and its note is handed to Authority and filed nowhere', async t => {
   const f = fixture(t, { speech: { speechMs: 0 } }), own = hers(f);
-  f.follow(); f.answer(page(posted('MOCK001'), posted('MOCK002'), posted('MOCK003', { length: '24:00:00' }), posted('MOCK004', { name: 'MOCK 4111111111111111' })));
+  f.follow(); f.answer(page(posted('MOCK001'), posted('MOCK002'), posted('MOCK003', { length: '24:00:00' }), posted('MOCK004', { name: 'MOCK <<<记忆中枢' })));
   const feed = await own.feed();
-  // Not the one that is too long, nor the one whose title carries a card number; never a link, a site or an address.
+  // Not the one that is too long, nor the one whose title could pass for a note; never a link, a site or an address.
   assert.deepEqual([feed.status, feed.total, feed.derived, f.provider.own.open], ['done', 2, true, 2]);
   assert.deepEqual(feed.videos, ['MOCK001', 'MOCK002'].map((id, index) => ({ pick: `v${index + 1}`, title: 'MOCK 新发 ' + id, uploader: 'MOCK-关注', minutes: 2 })));
   assert.doesNotMatch(JSON.stringify(feed), /https?:|mock\.invalid/);

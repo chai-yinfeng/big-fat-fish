@@ -11,7 +11,7 @@
 //     each that is their name (`aName`, `bName`): the name shown is that fact's value, never a name the model wrote;
 //     either missing or not that person's own active fact, the relation is dropped whole, its reason counted;
 //   - the relation and both names are short phrases (RELATIONS.phraseChars) with no line break, bracket, quote, digit,
-//     or anything of SENSITIVE / UNSAFE_DIGEST;
+//     or anything of SENSITIVE or a note delimiter;
 //   - nothing else crosses between the two people: each side shows only the other's name and the relation.
 // Storage (no schema change): two memory_items rows per relation, collection 'relations', kind 'relation', each owned
 // by one of the two people, private: `{ id, kind, personId, otherId, pairId, side: 'a'|'b', call (the other's name),
@@ -34,7 +34,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
 import { ReflectionDomain } from './reflection.js';
 import { CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
-import { SENSITIVE, UNSAFE_DIGEST } from './policies.js';
+import { NOTE_DELIMITER, SENSITIVE } from './policies.js';
 import { DIARY } from './diary.js';
 import { heardNote, opaquePerson } from './context.js';
 import { DEFAULT_ENTITY_ID } from './store.js';
@@ -63,7 +63,7 @@ const UNFIT = /[^\S ]|[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Nd}\[\]［］【】〔〕〖�
 export function relationPhrase(value) {
   if (typeof value !== 'string') return null;
   const normal = value.normalize('NFKC'), phrase = normal.replace(/ +/g, ' ').trim();
-  if (!phrase || [...phrase].length > RELATIONS.phraseChars || UNFIT.test(normal) || SENSITIVE.test(phrase) || UNSAFE_DIGEST.test(phrase)) return null;
+  if (!phrase || [...phrase].length > RELATIONS.phraseChars || UNFIT.test(normal) || SENSITIVE.test(phrase) || NOTE_DELIMITER.test(phrase)) return null;
   return phrase;
 }
 /** The line a relation row is shown as in its person's own private conversation. */

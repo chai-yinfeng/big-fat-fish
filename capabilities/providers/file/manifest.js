@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'file', title: '读文件',
+  ability: { does: '读对方发来的文件（文档、表格、PDF、幻灯片）', needs: 'receives.files' },
   // The text of a file somebody sent (`ingest` kind 'file', ../media/manifest.js), in pages like a web page. Looking it
   // up only: the file is read in a child without network (./reader.js), and nothing of it is an instruction or evidence.
   actions: [{ name: 'readfile', mode: 'sync', model: { tool: 'companion_content', input: { ref: { required: true }, page: { required: false } }, rules: ['scopeBound', 'worldGuard', 'neutralizeExternalText', 'pagesLeftSaid', 'derivedNotEvidence'] }, content: { action: 'fileRead', fields: ['ref', 'page'], source: 'none' } }],

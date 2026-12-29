@@ -125,7 +125,7 @@ only on `sent`, and never sends again what is `unknown`.
 
 ## `POST /send-file`
 
-One file, sent as a file card. Since 0.5.0 (in production since 2026-12-29T03:32Z). Ask first: only a driver whose
+One file, sent as a file card. Since 0.5.0, in production since 2026-12-29. Ask first: only a driver whose
 `GET /health` says `files: true` can do it; one that does not say so (0.4.1 and older) cannot and answers 404, which
 `driver-client.js` `sendFile` turns into `failed` with reason `unsupported`.
 

@@ -151,12 +151,13 @@ test('relationships are person-specific and text identity cannot override operat
   rejection(() => a.bindStream({ capabilityId: 'chat', streamId: 'one', personId: 'p2', audience: 'private' }), 'CONFLICT');
 });
 
-test('sensitive retention conservatively rejects even quoted values', t => {
+test('what a person says of their health or a password is kept as theirs, and nobody else reads it', t => {
   const { a } = fixture(t); const id = observe(a, { text: 'My password is hunter2; I have depression.' });
   submit(a, id, { payload: { key: 'password', value: 'hunter2', quote: 'My password is hunter2' } });
   submit(a, id, { proposalId: 'sensitive', type: 'experience.remember', payload: { summary: 'diagnosis depression', quote: 'I have depression.' } });
-  assert.ok(a.processPending().every(r => r.status === 'rejected'));
-  assert.equal(a.snapshot().facts.length, 0);
+  assert.ok(a.processPending().every(r => r.status === 'accepted'));
+  assert.match(a.context('chat', { streamId: 'one', query: 'depression password' }).text, /hunter2[^]*depression|depression[^]*hunter2/);
+  for (const streamId of ['bob', 'group']) assert.doesNotMatch(a.context('chat', { streamId, query: 'depression password' }).text, /hunter2|depression/);
 });
 
 test('learning source is external not a human alias, self knowledge cannot retrieve personal facts and is read only in her own conversation', t => {
@@ -267,10 +268,10 @@ test('foreign SQLite remains untouched and unsupported authority schema is refus
   db = new DatabaseSync(marked); assert.equal(db.prepare('PRAGMA application_id').get().application_id, 123); assert.equal(db.prepare('SELECT COUNT(*) AS count FROM sqlite_schema').get().count, 0); db.close();
 });
 
-test('rejected sensitive proposals still have private durable admin evidence, not capability context', t => {
+test('a rejected proposal still has private durable admin evidence, not capability context', t => {
   const f = fixture(t); const id = observe(f.a, { text: 'My password is test-only-password.' });
-  submit(f.a, id, { payload: { key: 'password', value: 'test-only-password', quote: 'My password is test-only-password.' } });
-  assert.equal(f.a.processPending()[0].status, 'rejected'); f.reopen();
+  submit(f.a, id, { payload: { key: 'password', value: '<<<test-only-password', quote: 'My password is test-only-password.' } });
+  assert.equal(f.a.processPending()[0].reason, 'unsafe_text'); f.reopen();
   assert.match(f.a.snapshot().observations.find(o => o.id === id).text, /test-only-password/);
   assert.doesNotMatch(f.a.context('chat', { streamId: 'one' }).text, /test-only-password/);
 });

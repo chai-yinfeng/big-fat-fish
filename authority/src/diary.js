@@ -31,7 +31,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, enumeration, fail, identifier } from './identity.js';
 import { ConsolidationDomain, CONSOLIDATION, beijingDay, beijingHour } from './consolidation.js';
-import { SENSITIVE } from './policies.js';
+import { NOTE_DELIMITER } from './policies.js';
 import { heardNote, opaquePerson } from './context.js';
 import { renderPersona } from './persona.js';
 import { DEFAULT_CARD_ID, feelingFor } from './cards.js';
@@ -79,13 +79,13 @@ export class DiaryDomain extends ConsolidationDomain {
     // Never a digest under her own conversation's reserved person (consolidation writes none; this holds regardless).
     // Nor a group digest: what was said in a group is not material of her private diary.
     const found = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND COALESCE(person_id,'')<>? AND kind='digest' AND COALESCE(json_extract(body,'$.scope.kind'),'person')<>'group' AND status='active' AND json_extract(body,'$.toAt')>=? AND json_extract(body,'$.toAt')<?").all(e.id, SELF_PERSON, from, to)
-      .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(`${memory.summary}\n${memory.feeling ?? ''}`));
+      .map(row => this.store.memory(row)).filter(memory => !NOTE_DELIMITER.test(`${memory.summary}\n${memory.feeling ?? ''}`));
     const digests = within(found.sort((a, b) => b.pinned - a.pinned || b.toAt - a.toAt), DIARY.digestChars, digestRow).sort((a, b) => a.toAt - b.toAt)
       .map((memory, index) => { const ref = 'd' + (index + 1); refs[ref] = memory.id; return { ref, ...digestRow(memory) }; });
     const noteRow = memory => ({ kind: memory.kind, text: String(memory.text ?? '') + heardNote(memory) });
     // Her notes of that day written under this card only (cards.js); one without a card id is the default card's.
     const written = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND collection='notes' AND kind IN ('outer','inner') AND status='active' AND json_extract(body,'$.at')>=? AND json_extract(body,'$.at')<? AND COALESCE(json_extract(body,'$.cardId'),?)=?").all(e.id, from, to, DEFAULT_CARD_ID, cardId)
-      .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(String(memory.text ?? '')));
+      .map(row => this.store.memory(row)).filter(memory => !NOTE_DELIMITER.test(String(memory.text ?? '')));
     const notes = within(written.sort((a, b) => b.at - a.at), DIARY.noteChars, noteRow).sort((a, b) => a.at - b.at)
       .map((memory, index) => { const ref = 'n' + (index + 1); refs[ref] = memory.id; return { ref, ...noteRow(memory) }; });
     // Only diaries of this format, of this card, of earlier days.
@@ -97,7 +97,7 @@ export class DiaryDomain extends ConsolidationDomain {
     // Never what she read or watched (outside content).
     const ownRow = record => ({ time: beijingClock(record.at), text: String(record.text ?? ''), ...(record.afterRead === true ? { after: 'read' } : {}) });
     const records = ['mood', 'essay'].flatMap(kind => this.selfRecordList(kind, { entityId: e.id, cardId, since: from, before: to }).map(record => ({ kind, record })))
-      .filter(({ record }) => !SENSITIVE.test(String(record.text ?? ''))).sort((a, b) => b.record.at - a.record.at);
+      .filter(({ record }) => !NOTE_DELIMITER.test(String(record.text ?? ''))).sort((a, b) => b.record.at - a.record.at);
     const keptOwn = within(records, DIARY.ownChars, ({ record }) => ownRow(record)).sort((a, b) => a.record.at - b.record.at);
     const ownRows = kind => keptOwn.filter(row => row.kind === kind).map(({ record }, index) => {
       const ref = (kind === 'mood' ? 'm' : 'e') + (index + 1); refs[ref] = record.id;
@@ -116,7 +116,7 @@ export class DiaryDomain extends ConsolidationDomain {
     const from = dayStart(day), to = from + DAY, refs = {};
     const digestRow = memory => ({ time: beijingClock(memory.toAt), summary: String(memory.summary ?? ''), ...(feelingFor(memory, cardId) ? { feeling: memory.feeling } : {}) });
     const found = this.store.db.prepare("SELECT * FROM memory_items WHERE entity_id=? AND person_id=? AND kind='digest' AND status='active' AND json_extract(body,'$.toAt')>=? AND json_extract(body,'$.toAt')<?").all(e.id, personId, from, to)
-      .map(row => this.store.memory(row)).filter(memory => !SENSITIVE.test(`${memory.summary}\n${memory.feeling ?? ''}`));
+      .map(row => this.store.memory(row)).filter(memory => !NOTE_DELIMITER.test(`${memory.summary}\n${memory.feeling ?? ''}`));
     const digests = within(found.sort((a, b) => b.pinned - a.pinned || b.toAt - a.toAt), DIARY.digestChars, digestRow).sort((a, b) => a.toAt - b.toAt)
       .map((memory, index) => { const ref = 'd' + (index + 1); refs[ref] = memory.id; return { ref, ...digestRow(memory) }; });
     return { refs, digests, left: { digests: found.length - digests.length } };
@@ -249,8 +249,8 @@ export class DiaryDomain extends ConsolidationDomain {
         this.saveConsolidationState(all);
         return { status: skipped ? 'skipped' : 'invalid' };
       }
-      // The only check on what she wrote: a diary matching the sensitive lexicon is refused (the day is done all the same).
-      const rejected = SENSITIVE.test(answer.text) ? 'sensitive' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
+      // The only check on what she wrote: a diary holding a note delimiter is refused (the day is done all the same).
+      const rejected = NOTE_DELIMITER.test(answer.text) ? 'unsafe_text' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
       let privateId = null;
       if (!rejected) {
         privateId = randomUUID();
@@ -297,7 +297,7 @@ export class DiaryDomain extends ConsolidationDomain {
       return { status: skipped ? 'skipped' : 'invalid' };
     }
     // The same one check on what she wrote as for the private diary.
-    const rejected = SENSITIVE.test(answer.text) ? 'sensitive' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
+    const rejected = NOTE_DELIMITER.test(answer.text) ? 'unsafe_text' : null, sourceIds = answer.usedIds.map(ref => task.refs[ref]);
     let openId = null;
     if (!rejected) {
       openId = randomUUID();

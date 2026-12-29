@@ -209,7 +209,7 @@ test('what is written has the origin of the task, whatever the answer says; shar
   assert.doesNotMatch(JSON.stringify(listed), /person:qq/);
 });
 
-test('every entry of an answer is checked on its own: length, the sensitive lexicon, where a view came from; no name, label or wording is matched; a refresh needs newer material; a drop fades', t => {
+test('every entry of an answer is checked on its own: length, a note delimiter, where a view came from; no name, label or wording is matched; a refresh needs newer material; a drop fades', t => {
   const { a, clock, chat, learn, night, items, keep, ref, audit } = fixture(t);
   chat(A, '我上周末一个人去看了MOCK海边的日出', 'MOCK-摘要甲 对方去看了日出');
   learn('MOCK-学习笔记 日出前的天光叫曙暮光');
@@ -221,7 +221,7 @@ test('every entry of an answer is checked on its own: length, the sensitive lexi
     [['wonder', 'web', true, 'active', 'card:default', 0, undefined, undefined, 'reflection'], ['want', 'web', true, 'open', 'card:default', 0, undefined, 'web', 'reflection'], ['view', 'web', true, 'active', 'card:default', 0, undefined, undefined, 'reflection']]);
   assert.deepEqual([wonder.derivedFrom.diaries, wonder.derivedFrom.memories.length, wonder.importance, wonder.visibility], [[], 1, 0.5, 'private']);
   // Each refusal is a code and a count; the text of a refused entry is kept nowhere.
-  const refused = night('own', task => ({ add: [{ kind: 'wonder', text: 'MOCK ' + '长'.repeat(SELF_ITEMS.wonder.chars), from: ['s1'] }, { kind: 'wonder', text: 'MOCK-JUJUE 我的密码是多少', from: ['s1'] }, { kind: 'want', text: 'MOCK-JUJUE 号码 4111111111111111', from: ['s1'] }, { kind: 'view', text: 'MOCK-JUJUE 没看过什么也有看法', from: [ref(task, '天是怎么亮')] }] }));
+  const refused = night('own', task => ({ add: [{ kind: 'wonder', text: 'MOCK ' + '长'.repeat(SELF_ITEMS.wonder.chars), from: ['s1'] }, { kind: 'wonder', text: 'MOCK-JUJUE <<<', from: ['s1'] }, { kind: 'want', text: 'MOCK-JUJUE 记忆中枢附注', from: ['s1'] }, { kind: 'view', text: 'MOCK-JUJUE 没看过什么也有看法', from: [ref(task, '天是怎么亮')] }] }));
   assert.equal(refused.result.added, 0);
   assert.deepEqual([refused.result.rejected.too_long, refused.result.rejected.source, Object.values(refused.result.rejected).reduce((sum, n) => sum + n, 0)], [1, 1, 4]);
   assert.doesNotMatch(JSON.stringify([audit('reflection.committed'), a.listMemory({ limit: 100 }).items]), /JUJUE/);

@@ -18,13 +18,20 @@ export function conversationSessionId(streamId, memoryEpoch) {
   if (typeof streamId !== 'string' || !streamId || streamId.length > 256 || !Number.isSafeInteger(memoryEpoch) || memoryEpoch < 0) throw fail('INVALID_SCOPE');
   return 'conv-' + createHash('sha256').update(`${streamId}\0${memoryEpoch}`).digest('hex').slice(0, 32);
 }
-/** Her work time's own session beside a conversation's (only her own conversation has one: agent.js, Authority's
- * `work`), so nothing a wake-up was told is replayed in it. Same epoch, so whatever retires the conversation's session
- * retires this one with it. */
-export function workSessionId(sessionId) {
+/** The sessions beside a conversation's (only her own conversation has them: agent.js, Authority's `clean` and `work`):
+ * her work time's, and that of the scheduled times that are her own. Nothing a wake-up with cards was told is replayed in
+ * either. Same epoch, so whatever retires the conversation's session retires these with it. */
+const beside = (label, sessionId) => {
   if (!/^conv-[a-f0-9]{32}$/.test(sessionId)) throw fail('INVALID_SESSION');
-  return 'conv-' + createHash('sha256').update(`work\0${sessionId}`).digest('hex').slice(0, 32);
-}
+  return 'conv-' + createHash('sha256').update(`${label}\0${sessionId}`).digest('hex').slice(0, 32);
+};
+export const workSessionId = sessionId => beside('clean-work', sessionId);
+export const ownTimeSessionId = sessionId => beside('clean-own', sessionId);
+/** Every session beside `sessionId` that a forget removes with it. The last one is the work time's of releases before
+ * clean time, whose files may hold what came of somebody's chats: it is never read, only removed. Its line can go once
+ * no such file can be left: when her own conversation's memory epoch in production is past the one it had when this
+ * release was deployed (any forget moves it on, and removes the file). */
+export const besideSessions = sessionId => [workSessionId(sessionId), ownTimeSessionId(sessionId), beside('work', sessionId)];
 
 /** One private JSONL file per session. Each line is one completed run, so a
  * crash can only leave an incomplete trailing line, which is ignored and cut.
@@ -174,7 +181,7 @@ export const SESSIONS_ROOTS = Object.freeze(['conversation-data/sessions', 'conv
 
 /** Offline forgetting (deploy/authority/purge-execution.mjs, with this executor stopped and the world paused; the
  * running executor forgets through `retiredSessions` and `SessionStore.remove`): every earlier memory epoch of an
- * affected stream is a retired session, and its file goes, with the work-time session beside it. `storage` is the deployment's operator/execution-storage.json,
+ * affected stream is a retired session, and its file goes, with the sessions beside it (`besideSessions`). `storage` is the deployment's operator/execution-storage.json,
  * `inside(root, file)` the caller's guard (absolute, under root, no symlink). `dryRun` only validates and counts; a
  * file already gone is not counted, so running the same plan again is harmless. -> { sessionsRemoved } */
 export function forget(plan, { base, storage, inside, dryRun = false }) {
@@ -184,9 +191,9 @@ export function forget(plan, { base, storage, inside, dryRun = false }) {
   const files = [];
   for (const entry of plan.affectedStreams) {
     if (typeof entry?.capabilityId !== 'string') throw fail('EXECUTION_PLAN_INVALID');
-    // Each retired session and the work-time session beside it (there is one only beside her own conversation).
+    // Each retired session and those beside it (there are some only beside her own conversation).
     // With each, a rewrite of it a crash left behind (SessionStore `compact`).
-    for (const sessionId of retired(plan, entry).flatMap(id => [id, workSessionId(id)])) for (const name of [sessionId + '.jsonl', sessionId + '.jsonl' + COMPACTING]) {
+    for (const sessionId of retired(plan, entry).flatMap(id => [id, ...besideSessions(id)])) for (const name of [sessionId + '.jsonl', sessionId + '.jsonl' + COMPACTING]) {
       const file = inside(root, path.join(root, name));
       if (!fs.existsSync(file)) continue;
       if (!fs.lstatSync(file).isFile()) throw fail('EXECUTION_UNKNOWN_ARTIFACT');

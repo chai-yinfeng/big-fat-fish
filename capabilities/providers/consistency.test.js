@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
+import { DECLARATIONS, CAPABILITIES, ACTIVITIES, ACTIVITY_TOOL, CONTENT_TOOL, MODEL_ACTIONS, ACTIVITY_TOOL_DEFINITION, CONTENT_SCOPE_FIELDS, CONTENT_ACTIONS, CONTENT_FIELDS, GATEWAY_PURPOSES, abilityList, SPEND_CATEGORIES, CONFIGS, FORGET_OWNERS } from './index.js';
 import { TOOL_RULES } from '../conversation/tool-rules.js';
 import { ACTIVITY_TOOL_SCHEMA, CONTENT_TOOL_SCHEMA, RECALL_TOOL_SCHEMA, REMEMBER_TOOL_SCHEMA, SELF_TOOL_SCHEMA, createCompanionTools, createSelfTools } from '../conversation/tools.js';
 import { CATEGORIES, RESERVED_CATEGORIES } from '../../model-gateway/spend.mjs';
@@ -35,8 +35,8 @@ test('declarations: the new fields have one closed shape, and `rules` only picks
       const activity = action.model.tool === ACTIVITY_TOOL;
       assert.deepEqual(Object.keys(action.model).sort(), activity ? ['description', 'input', 'rules', 'tool'] : ['input', 'rules', 'tool'], where);
       assert.ok([ACTIVITY_TOOL, CONTENT_TOOL].includes(action.model.tool), where);
-      // What the model may call is reached through /v1/content.
-      assert.notEqual(action.content, null, where);
+      // What the model may call is reached through /v1/content; only her own workspace is read by the executor itself.
+      assert.equal(action.content === null, where === 'media.mine', where);
       for (const [key, field] of Object.entries(action.model.input)) {
         assert.equal(typeof field.required, 'boolean', `${where} ${key}`);
         // Only a generated tool carries what the model is shown; the frozen tool's schema stays in tools.js.
@@ -64,8 +64,8 @@ test('declarations: the new fields have one closed shape, and `rules` only picks
   // Name -> function: each rule is code of the tool layer, run at one of its stages.
   assert.ok(Object.isFrozen(TOOL_RULES) && Object.values(TOOL_RULES).every(rule => typeof rule === 'function' && ['turn', 'request', 'call', 'result'].includes(rule.stage) && typeof rule.text === 'string' && rule.text.length > 0));
   // The seven actions that had no declaration now have one, none of them with a ledger row.
-  const unmetered = DECLARATIONS.filter(item => !item.meter).flatMap(item => item.actions.map(action => action.content.action));
-  assert.deepEqual(unmetered, ['ingest', 'asset', 'attach', 'pending', 'stickerKeep', 'stickerPick', 'jobResult']);
+  const unmetered = DECLARATIONS.filter(item => !item.meter).flatMap(item => item.actions.map(action => action.content?.action ?? null));
+  assert.deepEqual(unmetered, ['ingest', 'asset', 'attach', null, 'ownFile', 'pending', 'stickerKeep', 'stickerPick', 'jobResult']);
 });
 
 test('executor (tools.js): the companion_activity definition is the generated one', () => {
@@ -108,7 +108,9 @@ const FROZEN_TOOLS = Object.freeze({
   // the tool definition changed and the prompt cache is lost once.
   // `readfile` (the text of a file somebody sent, in pages) was added for the owner's request of 12-25 for reading files
   // (主人 12-25 要求补上文件内容); the tool definition changed and the prompt cache is lost once.
-  companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach', 'readfile'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'file.readfile', 'media.attach'] }),
+  // `mine` (what she made herself in her workspace: the list, or one piece in pages; `attach` takes its ref) was added with the
+  // owner's approval of 12-28 (主人 12-28 批准); the tool definition changed and the prompt cache is lost once.
+  companion_content: Object.freeze({ actions: ['search', 'read', 'describe', 'transcribe', 'attach', 'readfile', 'mine'], declared: ['vision.describe', 'web.search', 'web.read', 'speech-asr.transcribe', 'file.readfile', 'media.attach', 'media.mine'] }),
 });
 
 test('frozen tools: recall, remember and companion_content offer the written-out actions, and no declaration adds one', () => {
@@ -125,6 +127,39 @@ test('frozen tools: recall, remember and companion_content offer the written-out
   }
   // And none has gone missing: the list is exactly what is declared.
   for (const [tool, frozen] of Object.entries(FROZEN_TOOLS)) assert.deepEqual(DECLARATIONS.flatMap(item => item.actions.filter(action => action.model && action.model.tool === tool).map(action => `${item.id}.${action.name}`)), frozen.declared, how);
+});
+
+test('the list of what she can do in a private chat: every line has something behind it, and everything the model can call there is under a line', () => {
+  const listed = DECLARATIONS.filter(item => item.ability), tools = [RECALL_TOOL_SCHEMA.name, REMEMBER_TOOL_SCHEMA.name];
+  const has = (channel, field) => field.split('.').reduce((value, key) => value?.[key], channel);
+  for (const { id, ability, actions } of listed) {
+    assert.deepEqual(Object.keys(ability).filter(key => !['does', 'needs', 'where', 'tools'].includes(key)), [], id);
+    assert.ok(ability.does.length > 0 && !/\n|<<<|>>>|应该|记得|一定要/.test(JSON.stringify(ability)), id);
+    for (const field of [ability.needs, ability.where?.field].filter(Boolean)) for (const channel of CHANNELS) assert.equal(typeof has(channel, field), 'boolean', `${id}: ${field} on ${channel.id}`);
+    if (ability.where) assert.deepEqual(Object.keys(ability.where), ['field', 'yes', 'no'], id);
+    // Behind a line: an action of this capability the model can call, an older tool of the chat, or what a reply itself
+    // can carry there (the bridge calls the declared action: her voice, a sticker).
+    const carried = ability.needs?.startsWith('expression.') && actions.some(action => action.content);
+    assert.ok(actions.some(action => action.model) || ability.tools?.length || carried, `${id}: nothing can be called for this line`);
+    for (const tool of ability.tools ?? []) assert.ok(tools.includes(tool), `${id}: ${tool}`);
+  }
+  // The other way round, so a capability added later cannot be left off the list.
+  for (const { capability, action } of MODEL_ACTIONS) assert.ok(listed.some(item => item.id === capability), `${capability}.${action}: the model can call it, and its declaration has no \`ability\``);
+  for (const tool of tools) assert.ok(listed.some(item => item.ability.tools?.includes(tool)), tool);
+  // Her own time's, and the workshop, are nothing of a chat.
+  for (const id of ['workshop', 'web-self', 'video-self', 'chat', 'group-chat']) assert.ok(!listed.some(item => item.id === id), id);
+});
+
+test('the list by channel: what a channel cannot do is not offered or said otherwise, by its declaration; the same bytes each time and short', () => {
+  const of = Object.fromEntries(CHANNELS.map(channel => [channel.id, abilityList(channel)]));
+  for (const channel of CHANNELS) { assert.equal(abilityList(channel), of[channel.id]); assert.ok(of[channel.id].length <= 400 && of[channel.id].startsWith('你会做的事：\n- '), channel.id); assert.doesNotMatch(of[channel.id], /工坊/); }
+  const say = { voice: /以语音发出/, heard: /听对方发来的语音/, files: /读对方发来的文件/, stickers: /表情包/, send: /或者发文件/, none: /念一段或讲讲，这里发不了文件/ };
+  const said = id => Object.keys(say).filter(key => say[key].test(of[id]));
+  assert.deepEqual([said('qq'), said('wechat'), said('mock')], [['voice', 'heard', 'stickers', 'none'], ['files', 'send'], ['none']]);
+  // It follows the declaration, not the channel's name.
+  const changed = structuredClone(CHANNELS.find(channel => channel.id === 'qq')); changed.expression.files = true; changed.expression.voice = false;
+  assert.match(abilityList(changed), say.send); assert.doesNotMatch(abilityList(changed), say.voice);
+  assert.equal(abilityList(null), '');
 });
 
 // companion_self, written out: her own tool in her private wake-up, with recall after it (design §3.0). It is a
@@ -174,6 +209,7 @@ test('executor (tools.js): every declared model action runs with its declared fi
     for (const keys of new Set([action.required, action.keys])) {
       asked.length = 0;
       await tool(action.tool).execute('call', call(pick(keys)));
+      if (action.contentAction === null) { assert.equal(asked.length, 0, where); continue; }
       assert.equal(asked.length, 1, where);
       const [request] = asked, used = CONTENT_ACTIONS.find(row => row.action === action.contentAction).uses.find(use => use.capability === action.capability && use.name === action.action);
       assert.equal(request.action, action.contentAction, where);

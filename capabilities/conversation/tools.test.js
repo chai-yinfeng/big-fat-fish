@@ -35,7 +35,7 @@ test('a rejected proposal says it was not remembered and how to correct it, for 
     assert.equal(result.status, 'rejected'); assert.equal(result.reason, reason); assert.equal(result.remembered, false);
     assert.equal(result.hint, '没有记住。' + hint, reason);
   }
-  assert.deepEqual(Object.keys(REJECTION_HINTS).sort(), ['authored_text_required', 'conversation_role_required', 'intent_due_passed', 'intent_limit_reached', 'observation_already_appraised', 'ocr_confidence_low', 'private_binding_required', 'real_user_required', 'sensitive_retention_denied', 'sensitive_source', 'timed_at_night', 'timed_at_passed', 'timed_limit_reached', 'timed_too_soon', 'unconfirmed_identity', 'world_paused']);
+  assert.deepEqual(Object.keys(REJECTION_HINTS).sort(), ['authored_text_required', 'conversation_role_required', 'intent_due_passed', 'intent_limit_reached', 'observation_already_appraised', 'ocr_confidence_low', 'private_binding_required', 'real_user_required', 'timed_at_night', 'timed_at_passed', 'timed_limit_reached', 'timed_too_soon', 'unconfirmed_identity', 'unsafe_text', 'world_paused']);
   assert.match(REJECTION_HINTS.real_user_required, /ref 要选 role 为 user 的那条/);
   // A reason without a hint is passed on as its code; a world paused at submit is rejected at once.
   assert.equal((await tools({ review: () => ({ status: 'rejected', reason: 'unknown_kind' }) }).call({ ref: 'obs-1', type: 'fact.report', payload: fact })).hint, '没有记住。被拒收（unknown_kind）。');
@@ -81,7 +81,7 @@ test('an invalid call names the field and the expected shape', async () => {
 
 test('the tool definition says what is remembered and that value is her normalised reading', () => {
   assert.match(REMEMBER_TOOL_SCHEMA.description, /Only status accepted is kept\.$/);
-  assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.description, /fact\.report value is the fact as you understand it, normalised \(a relative date as the concrete date\)\.$/);
+  assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.description, /fact\.report value is the fact as you understand it, normalised \(a relative date as the concrete date\)\. A password, a code, an ID or card number itself is not kept, only that it came up\.$/);
   assert.match(REMEMBER_TOOL_SCHEMA.parameters.properties.payload.properties.quote.description, /^The source: copy the words of the evidence message as closely as you can/);
   // No `ref` in a turn about a timed intent: it is asked for in the call itself (see the first test), not by the schema.
   assert.equal(REMEMBER_TOOL_SCHEMA.parameters.required, undefined);

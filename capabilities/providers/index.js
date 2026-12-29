@@ -3,6 +3,11 @@
 // object saying what it is called, which actions it has, how it is metered, where its credentials
 // live (locations only, never values), what it produces and what it needs to run.
 //
+// `ability` (only on what she can do in a private chat): the one line of the list she is given there (`abilityList`), a
+// plain fact in Chinese. `does`: the text. `needs`: a field of the channel's declaration ('expression.voice') without which
+// it is not listed. `where`: how the line ends by such a field (`yes`, `no`). `tools`: older tools of a chat that are no
+// declared action (recall, remember) and belong to it. What has none is not listed: internal, or her own time's.
+//
 // Adding a capability = one directory with a manifest, plus one import line here. A declaration without a `meter`
 // (meter: null) is a set of content actions that are not counted: it has no ledger row.
 //
@@ -72,12 +77,23 @@ export const CONTENT_TOOL = 'companion_content';
 const offered = (item, tool) => item.actions.filter(action => action.model && action.model.tool === tool);
 export const ACTIVITIES = frozen(DECLARATIONS.map(item => ({ capability: item.id, title: item.title, actions: offered(item, ACTIVITY_TOOL).map(action => action.name) })).filter(item => item.actions.length));
 
+/** The list of what she can do in a private chat of `channel` (its declaration, ../channels/index.js), for the system
+ * message: one line for each `ability` that channel allows, in the order of the declarations; the same bytes on every
+ * request of that channel. '' without a channel. */
+export function abilityList(channel) {
+  if (!channel) return '';
+  const has = field => field.split('.').reduce((value, key) => value[key], channel) === true;
+  const lines = DECLARATIONS.map(item => item.ability).filter(ability => ability && (!ability.needs || has(ability.needs)))
+    .map(({ does, where }) => `- ${does}${where ? (has(where.field) ? where.yes : where.no) : ''}`);
+  return ['你会做的事：', ...lines].join('\n');
+}
+
 // ---- Derived tables. Each is computed from the declarations above and from nothing else. ----
 
-/** Every action a model tool offers: which tool, the content action behind it, the fields the model may give
+/** Every action a model tool offers: which tool, the content action behind it (null: the executor answers it itself), the fields the model may give
  * (`keys`, of which `required`), their declared shape and the named rules that apply (tool-rules.js). */
 export const MODEL_ACTIONS = frozen(DECLARATIONS.flatMap(item => item.actions.filter(action => action.model).map(action => ({
-  tool: action.model.tool, capability: item.id, action: action.name, contentAction: action.content.action,
+  tool: action.model.tool, capability: item.id, action: action.name, contentAction: action.content?.action ?? null,
   keys: Object.keys(action.model.input), required: Object.keys(action.model.input).filter(key => action.model.input[key].required),
   input: action.model.input, rules: action.model.rules,
 }))));

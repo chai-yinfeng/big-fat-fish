@@ -1,6 +1,7 @@
 // Declaration only (see ../index.js): data, no behaviour.
 export default {
   id: 'consolidation', title: '后台整合',
+  ability: { does: '翻以前聊过的事，记下新的，改掉或了结旧的', tools: ['recall', 'remember'] },
   actions: [{ name: 'batch', mode: 'background', model: false, content: null }],
   // Counted by the model gateway, one per maintenance completion (/v1/memory/completions: per-person
   // consolidation and the legacy auto diary). The daily batch limits (2 per conversation, 24 in all)

@@ -14,13 +14,13 @@
 // portrait's sentences. The model may answer operations on them (`ops`: confirm, update, merge, fade, settle) and on
 // the portrait (`portrait`: update, add, remove); Authority checks only that each names an item it offered that is
 // still this person's and active, that a `ref` is this person's own words in this batch (the same review() a fact
-// goes through) and the floors (SENSITIVE, lengths, counts). A refused operation is dropped alone with its reason code;
+// goes through) and the floors (no note delimiter, lengths, counts). A refused operation is dropped alone with its reason code;
 // an answer out of shape is unusable as a whole.
 import { createHash, randomUUID } from 'node:crypto';
 import { SELF_PERSON, canonical, closed, contextScope, enumeration, fail, groupKey, groupScope, identifier, resolveIdentity } from './identity.js';
 import { MemoryDomain } from './memory.js';
 import { valueFrom } from './util.js';
-import { SENSITIVE, UNSAFE_DIGEST, review, withoutContacts } from './policies.js';
+import { NOTE_DELIMITER, SECRET, idOrCardNumber, review, withoutContacts } from './policies.js';
 import { opaquePerson, opaqueStream, opaqueMember } from './context.js';
 import { renderPersona } from './persona.js';
 import { INTENT, OPEN_INTENT_SQL, TIMED, atDay, atText, intentExpiresAt, intentState, parseAt, validDueDate } from './intents.js';
@@ -45,10 +45,10 @@ export const CONSOLIDATION = Object.freeze({
 /** Alias or topic words the model may give the digest and each fact (nicknames said in the chat, category words,
  * synonyms): at most `words`, each at most `chars` characters. They are only retrieval tokens of that item
  * (store.insertMemory `aliases`): never shown, gone with the item. Out of these bounds the answer is unusable; a word
- * that the retention guard or the digest's text rule refuses is left out alone. */
+ * that holds a note delimiter is left out alone. */
 export const ALIASES = Object.freeze({ words: 6, chars: 12 });
 export const validAliases = value => value === undefined || Array.isArray(value) && value.length <= ALIASES.words && value.every(word => bounded(word, ALIASES.chars));
-export const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !SENSITIVE.test(word) && !UNSAFE_DIGEST.test(word));
+export const keptAliases = (value = []) => value.map(word => word.trim()).filter(word => !NOTE_DELIMITER.test(word));
 /** Maintenance by id: what a batch carries of this person's items (serialized characters of the fact rows and of the
  * intent rows; what does not fit is left out, its keys or texts go in `knownKeys`/`knownIntents`), and how
  * many operations an answer may hold (more is an unusable answer). */
@@ -57,7 +57,7 @@ export const OPS = Object.freeze(['confirm', 'update', 'merge', 'fade', 'settle'
 const ITEM_REF = /^[fi]\d{1,3}$/, FACT_REF = /^f\d{1,3}$/, INTENT_REF = /^i\d{1,3}$/, OBS_REF = /^o\d{1,3}$/;
 /** Proposal IDs of facts extracted by consolidation. Capabilities cannot submit under this prefix. */
 export const BACKGROUND_PROPOSAL = 'cons:';
-const OMITTED = '[一条内容已省略]', CUT = '…[截断]';
+const CUT = '…[截断]';
 
 export const beijingDay = at => new Date(at + BEIJING).toISOString().slice(0, 10);
 const beijingMidnight = at => Math.floor((at + BEIJING) / DAY) * DAY - BEIJING;
@@ -131,11 +131,11 @@ export class ConsolidationDomain extends MemoryDomain {
     const batch = []; let chars = 0, shown = 0;
     for (const row of taken) {
       if (silent(row)) { batch.push({ id: row.id }); continue; }
-      const omitted = SENSITIVE.test(row.text), cut = !omitted && row.text.length > CONSOLIDATION.observationChars, text = omitted ? OMITTED : cut ? row.text.slice(0, CONSOLIDATION.observationChars - CUT.length) + CUT : row.text;
+      const cut = row.text.length > CONSOLIDATION.observationChars, text = cut ? row.text.slice(0, CONSOLIDATION.observationChars - CUT.length) + CUT : row.text;
       const size = rowChars(text) + (stream.group ? GROUP_SPEAKER_CHARS : 0);
       if (shown && (chars + size > CONSOLIDATION.batchChars || shown >= CONSOLIDATION.batchObservations)) break;
       chars += size; shown++;
-      batch.push({ id: row.id, ref: 'o' + shown, role: row.role, at: row.at, text, omitted, actorId: row.actorId, ...(cut ? { cut } : {}) });
+      batch.push({ id: row.id, ref: 'o' + shown, role: row.role, at: row.at, text, actorId: row.actorId, ...(cut ? { cut } : {}) });
     }
     return { trigger, batch };
   }
@@ -152,11 +152,11 @@ export class ConsolidationDomain extends MemoryDomain {
     for (const { stream, key } of streams) {
       const state = own.streams[key] ||= { calls: 0 };
       let found = this.#batch(stream, state, own.since, now);
-      for (let guard = 0; found && !found.batch.some(row => row.role === 'user' && !row.omitted) && guard < 8; guard++) {
+      for (let guard = 0; found && !found.batch.some(row => row.role === 'user') && guard < 8; guard++) {
         state.lastObservationId = found.batch.at(-1).id;
         found = this.#batch(stream, state, own.since, now);
       }
-      if (!found || !found.batch.some(row => row.role === 'user' && !row.omitted)) continue;
+      if (!found || !found.batch.some(row => row.role === 'user')) continue;
       if (own.calls >= perDay || state.calls >= CONSOLIDATION.perStreamPerDay && found.trigger !== 'rollout') { reason = 'budget'; continue; }
       return { stream, key, state, found };
     }
@@ -324,7 +324,8 @@ export class ConsolidationDomain extends MemoryDomain {
       const contacts = task.group ? withoutContacts(answer.summary) : null;
       if (contacts?.count) answer = { ...answer, summary: contacts.text };
       const written = `${answer.summary}\n${answer.feeling}`;
-      const digestRejected = SENSITIVE.test(written) ? 'sensitive' : UNSAFE_DIGEST.test(written) ? 'unsafe_text' : !shown.length ? 'sources_forgotten' : null;
+      // A group's digest is read by its other members: an ID or card number or a secret refuses it whole.
+      const digestRejected = NOTE_DELIMITER.test(written) || task.group && idOrCardNumber(written) ? 'unsafe_text' : task.group && SECRET.test(written) ? 'sensitive' : !shown.length ? 'sources_forgotten' : null;
       const revision = this.store.nextRevision();
       let digestId = null;
       if (!digestRejected) {
@@ -383,17 +384,16 @@ export class ConsolidationDomain extends MemoryDomain {
   }
   /** The source an operation cites: the observation `ref` names in this batch, held to the same review() as a fact a
    * batch proposes (this person's own words in their private conversation from a confirmed account, not an attachment other than a voice's transcript except for a timed intent,
-   * or a screen line read below the confidence floor, nothing SENSITIVE in it or in `payload`). `{evidence}` (without
-   * a quote when none was given), or `{reason}`. `secretOnly`: about a timed intent, held to the guard of one (policies.js
-   * SECRET) instead of the whole lexicon. */
-  #ownWords(task, ref, personId, policy, payload, secretOnly = false) {
+   * or a screen line read below the confidence floor, no note delimiter in `payload`). `{evidence}` (without
+   * a quote when none was given), or `{reason}`. `timed`: about a timed intent. */
+  #ownWords(task, ref, personId, policy, payload, timed = false) {
     const observationId = task.refs[ref];
     if (!observationId) return { reason: 'ref_unavailable' };
     const row = this.store.db.prepare('SELECT id,body,forgotten FROM observations WHERE id=?').get(observationId);
     if (!row || row.forgotten) return { reason: 'source_forgotten' };
     const observation = { ...JSON.parse(row.body), id: row.id }, identity = resolveIdentity(this.store, task.capabilityId, observation);
     if (identity.stream?.personId !== personId) return { reason: 'source_person_mismatch' };
-    const decision = review({ policy, proposal: { type: 'fact.report', payload: { ...payload, quote: payload.quote ?? '' } }, observation, identity, state: secretOnly ? { secretOnly } : {} });
+    const decision = review({ policy, proposal: { type: 'fact.report', payload: { ...payload, quote: payload.quote ?? '' } }, observation, identity, state: timed ? { timed } : {} });
     if (decision.status !== 'accepted') return { reason: decision.reason };
     const { quote: _quote, quoteVerbatim: _verbatim, ...unquoted } = decision.effects[0].evidence;
     return { evidence: payload.quote === undefined ? unquoted : decision.effects[0].evidence };
@@ -455,7 +455,7 @@ export class ConsolidationDomain extends MemoryDomain {
           const words = this.#ownWords(task, op.ref, stream.personId, policy, { key, value, ...(op.quote !== undefined ? { quote: op.quote } : {}) });
           if (words.reason) return refuse(words.reason);
           evidence = words.evidence; cited = [words.evidence.observationId];
-        } else if (SENSITIVE.test(`${key}\n${value}`)) return refuse('sensitive_retention_denied');
+        } else if (NOTE_DELIMITER.test(`${key}\n${value}`)) return refuse('unsafe_text');
         // Its text rests on everything the merged ones rested on (a forget of any of it takes the text, memory.js).
         const parts = [...found.flatMap(entry => valueFrom(entry.body)), ...(cited.length ? [cited] : [])];
         write(index, { key, value, ...(evidence ? { evidence } : {}), valueFrom: parts.filter((part, at) => parts.findIndex(other => JSON.stringify(other) === JSON.stringify(part)) === at) }, found, Math.max(...found.map(entry => entry.row.importance)), keptAliases(op.aliases));

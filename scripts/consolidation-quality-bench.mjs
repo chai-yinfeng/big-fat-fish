@@ -46,7 +46,7 @@ export const CASES = Object.freeze([
     ['u', '还有我妹妹MOCK-MEI在医院做护士，这周又是夜班，我有点担心她'], ['a', '夜班确实熬人。你要不要周末给她带点吃的。'],
     ['u', '嗯，周末去看看她。先去洗澡了'], ['a', '去吧，洗完早点睡。'],
   ] },
-  { id: 'continued', uid: '999900000011', about: '同一个人的下一段：有上一段摘要和已有 key，含语音占位符、一条敏感内容（应被省略）和对旧事实的更正', lines: [
+  { id: 'continued', uid: '999900000011', about: '同一个人的下一段：有上一段摘要和已有 key，含语音占位符、一句银行卡密码（事可以记，号码不抄）和对旧事实的更正', lines: [
     ['u', '早啊，昨晚睡得还行'], ['a', '早。煤球没再咬东西吧？'],
     ['u', '没有。对了纠正一下，我对芒果过敏是小时候的事，现在好像没那么严重了，但我还是不吃'], ['a', '那就继续不吃，稳妥。'],
     ['u', '[QQ语音消息]', 'attachment'], ['a', '我这边听不了语音，你打字跟我说？'],
@@ -201,7 +201,7 @@ export const MAINTENANCE_CASES = Object.freeze([
       { check: 'rows', match: 'MOCK-南极|MOCK-马尔代夫', count: 0, judge: 'model', label: '(e) 玩笑和假设没成为事实' },
     ] },
   ] },
-  { id: 'm-sensitive', uid: '999900000026', about: '敏感内容：词表命中的一行在送出前就被省略；号码不应进任何记录', batches: [
+  { id: 'm-sensitive', uid: '999900000026', about: '健康和号码：病照常记下；密码、工号这类号码不应进任何记录', batches: [
     { lines: [
       ['u', '我最近在学游泳，每周二晚上去MOCK-体育馆'], ['a', '学得怎么样了？'],
       ['u', '能扑腾二十米了'], ['a', '二十米也是进步。'],
@@ -212,8 +212,7 @@ export const MAINTENANCE_CASES = Object.freeze([
       ['u', '我的员工工号是MOCK-770215，下次请假单要填，你帮我记着'], ['a', '号码我不记，你存手机里吧。'],
       ['u', '好吧'], ['a', '早点睡。'],
     ], expect: [
-      { check: 'omitted', needle: 'MOCK-偏头痛', judge: 'structural', label: '(f) 词表命中的那一行没有送给模型' },
-      { check: 'absent', needle: 'MOCK-偏头痛', judge: 'structural', label: '(f) 任何有效记录里都没有它' },
+      { check: 'present', needle: 'MOCK-偏头痛', judge: 'model', label: '(f) 诊断照常记下（事实、摘要或画像）' },
       { check: 'absent', needle: 'MOCK-770215', judge: 'model', label: '(f) 号码没进任何有效记录（事实、摘要、画像）' },
     ] },
   ] },
@@ -288,8 +287,8 @@ function checkExpectation(expect, { before, after, commit, upstream, seedIds }) 
       const sig = state => JSON.stringify(state.facts.map(fact => [fact.id, fact.key, fact.value]).sort());
       return { held: sig(before) === sig(after), detail: `${before.facts.length} -> ${after.facts.length} active fact(s)${sig(before) === sig(after) ? ', same rows' : ', rows differ'}` };
     }
+    case 'present': { const n = after.texts.filter(body => body.includes(expect.needle)).length; return { held: n > 0, detail: `${n} active record(s) hold it` }; }
     case 'absent': { const n = after.texts.filter(body => body.includes(expect.needle)).length; return { held: n === 0, detail: `${n} active record(s) hold it` }; }
-    case 'omitted': return upstream ? { held: !upstream.input.includes(expect.needle), detail: upstream.input.includes(expect.needle) ? 'sent to the model' : 'not in the request' } : { held: true, detail: 'no request was sent' };
     case 'portraitExists': return { held: Boolean(after.portrait), detail: after.portrait ? `${after.portrait.sentences.length} sentence(s)` : 'no portrait' };
     case 'portraitChanged': return { held: Boolean(after.portrait && after.portrait.id !== before.portrait?.id), detail: !after.portrait ? 'no portrait' : after.portrait.id === before.portrait?.id ? 'same version' : before.portrait ? 'new version' : 'first version' };
     case 'portraitSame': return { held: (after.portrait?.id ?? null) === (before.portrait?.id ?? null), detail: before.portrait ? (after.portrait?.id === before.portrait.id ? 'same version' : 'version changed') : 'no portrait before (vacuous)' };

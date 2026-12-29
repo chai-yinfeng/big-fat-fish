@@ -4,7 +4,7 @@
 // as fetchImpl. No provider is ever called. Never part of a release or a production unit;
 // the production gateway has no configurable upstream.
 //   node fake-model.mjs --release <release dir> --config <model-gateway.json> --script <rules.json> --log <requests.jsonl>
-// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, maintain?: { op, progress?, at? }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], task?: [[tool, args], ...], content?: { action, ref }, usage?: { prompt_tokens, completion_tokens }, delayMs? }]
+// Script file: [{ match, reply?, propose?: { type, payload }, retry?: { type, payload }, maintain?: { op, progress?, at? }, activity?: { capability, action, input? }, scope?: { action, query?|id?|from?,to? }, self?: { mood?, note?, outreach? }, workspace?: { action, ... } | [...], task?: [[tool, args], ...], content?: { action, ref? } | [...], usage?: { prompt_tokens, completion_tokens }, delayMs? }]
 // `delayMs` (1..10000): every answer of that rule comes that much later (logged as `delayMs`; `at` is when it was asked),
 // so a scenario can tell two turns that overlapped from two that ran one after the other.
 // The first rule whose `match` occurs in the newest user message applies. `propose` makes the
@@ -21,12 +21,13 @@
 // `self` makes the first answer a companion_self tool call with exactly these arguments (only when the request offers
 // that tool, i.e. in her private wake-up); the answer after its result is `reply`. A list of such arguments makes one
 // call after another, each after the result of the one before, and `reply` after the last. In an `activity`,
-// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text,
+// `about: "@text"` stands for the ref (i1, i2, ...) of the briefing line under "最近在想的事" that contains that text
+// (in a `reach` also c1, ... of a card and w1, ... of what she made),
 // and `pick: "@text"` for the number (v1, v2, ...) of the video whose title contains it in a tool result of this turn.
 // `workspace` does the same with companion_workspace (only when the request offers it, i.e. in her work time): one
 // call or a list of them, each after the result of the one before, then `reply`.
 // `task` answers the agent of a task handed over in a chat (only a request that offers its `bash`) with these calls, one
-// after another, then `reply`. `content` makes the first answer a companion_content call; its `ref: "@name"` stands for
+// after another, then `reply`. `content` makes the first answer a companion_content call (a list: one after another, like `self`); its `ref: "@name"` stands for
 // the reference given with the file of that name in the newest user message ("- name（size）：media:...").
 // Each logged request also records `tools` (the names of the tools it offered), `notes` (the memory-hub note of every user message, oldest first),
 // `turns` (the number of user messages) and `hashes` (one per message, system first), so a scenario can
@@ -224,11 +225,13 @@ export function planReply(body, rules = []) {
     return { ...base, kind: 'tool', call: { name: 'recall', arguments: action === 'search' ? { query } : action === 'read' ? { id } : { from, to } } };
   }
   if (base.stream && rule.activity && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_activity')) return { ...base, kind: 'tool', call: { name: 'companion_activity', arguments: rule.activity } };
-  if (base.stream && rule.content && !afterTool && body.tools?.some(tool => tool?.function?.name === 'companion_content')) {
-    const named = typeof rule.content.ref === 'string' && rule.content.ref.startsWith('@') ? userText.split('\n').find(line => line.startsWith(`- ${rule.content.ref.slice(1)}（`))?.split('）：').at(-1) ?? 'media:none' : rule.content.ref;
-    return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: { ...rule.content, ...(named === undefined ? {} : { ref: named }) } } };
+  const answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
+  const looked = rule.content === undefined ? undefined : [rule.content].flat()[answered];
+  if (base.stream && looked && body.tools?.some(tool => tool?.function?.name === 'companion_content')) {
+    const named = typeof looked.ref === 'string' && looked.ref.startsWith('@') ? userText.split('\n').find(line => line.startsWith(`- ${looked.ref.slice(1)}（`))?.split('）：').at(-1) ?? 'media:none' : looked.ref;
+    return { ...base, kind: 'tool', call: { name: 'companion_content', arguments: { ...looked, ...(named === undefined ? {} : { ref: named }) } } };
   }
-  const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self], answered = last < 0 ? 0 : messages.slice(last + 1).filter(message => message?.role === 'tool').length;
+  const selfCalls = rule.self === undefined ? [] : Array.isArray(rule.self) ? rule.self : [rule.self];
   if (base.stream && answered < selfCalls.length && body.tools?.some(tool => tool?.function?.name === 'companion_self')) {
     const args = selfCalls[answered], about = args.activity?.about, pick = args.activity?.pick;
     if (typeof pick === 'string' && pick.startsWith('@')) {
@@ -237,7 +240,7 @@ export function planReply(body, rules = []) {
     }
     // "@text": the ref of the briefing line that holds it ("- [i2] ...text...", "  - [c1] ...text..." on a card); one that
     // is nowhere stays as written.
-    const refOf = value => typeof value === 'string' && value.startsWith('@') ? /^ *- \[([ci]\d+)\] /.exec(userText.split('\n').find(line => /^ *- \[[ci]\d+\] /.test(line) && line.includes(value.slice(1))) ?? '')?.[1] ?? value : value;
+    const refOf = value => typeof value === 'string' && value.startsWith('@') ? /^ *- \[([ciw]\d+)\] /.exec(userText.split('\n').find(line => /^ *- \[[ciw]\d+\] /.test(line) && line.includes(value.slice(1))) ?? '')?.[1] ?? value : value;
     return { ...base, kind: 'tool', call: { name: 'companion_self', arguments: { ...args, ...(about === undefined ? {} : { activity: { ...args.activity, about: refOf(about) } }),
       ...(Array.isArray(args.reach) ? { reach: args.reach.map(item => item?.about === undefined ? item : { ...item, about: refOf(item.about) }) } : {}) } } };
   }
