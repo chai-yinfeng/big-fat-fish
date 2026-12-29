@@ -24,7 +24,7 @@ const MAX_PROFILE_CHARS = 1000;
  * SELF_DOC_CHARS). Its own budget: it is not counted in the 4000 characters of persona and memory, so it never pushes
  * retrieved memory out, and it sits in the system text after the persona. */
 const MAX_SELF_DOC_CHARS = 600;
-/** The line on what she made herself (authority/src/work.js `renderMade`: three names of at most 80 characters). */
+/** The line on what she made herself (authority/src/work.js `renderMade`: three names of at most 80 characters, each with its day). */
 const MAX_MADE_CHARS = 400;
 /** Authority's bounds for the continuation block (authority/src/context.js CONTINUATION_CHARS, CONTINUATION_ITEMS). */
 const MAX_CONTINUATION_CHARS = 800, MAX_CONTINUATION_ITEMS = 2;
